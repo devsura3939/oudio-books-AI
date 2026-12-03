@@ -46,6 +46,7 @@ from app.training_engine import (
     generate_new_training_key
 )
 from app.server_stats import get_full_server_stats
+from app import web_assets
 import base64
 from io import BytesIO
 
@@ -91,6 +92,9 @@ app.add_middleware(
 # Mount static files (HTML, CSS, JS)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+# Compression, cache headers, content-hashed asset URLs and PWA routes (/sw.js, /manifest.webmanifest)
+web_assets.install(app)
+
 # Progress subscribers: dict of book_id -> list of asyncio.Queue
 _PROGRESS_SUBSCRIBERS: Dict[str, List[asyncio.Queue]] = {}
 
@@ -116,8 +120,8 @@ def broadcast_progress(book_id: str, payload: dict):
             del _PROGRESS_SUBSCRIBERS[book_id]
 
 @app.get("/")
-async def serve_index():
-    return FileResponse(STATIC_DIR.parent / "index.html")
+async def serve_index(request: Request):
+    return web_assets.render_index(request)
 
 @app.get("/api/voices", response_model=List[TTSVoice])
 async def list_voices():
