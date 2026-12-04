@@ -306,8 +306,47 @@ test('Standalone PWA CSS and HTML enforce hit-target separation, zero mobile blu
     assert.match(stylesCss, /@media \(max-width:\s*767px\)\s*\{\s*html\s*\{\s*scroll-behavior:\s*auto;/);
 
     // Service worker and asset query strings bumped together
-    assert.match(swJs, /CACHE_VERSION = 'engbot-v1\.59\.0-r32'/);
-    assert.match(html, /studio-ui\.css\?v=1\.59\.0&release=31/);
+    assert.match(swJs, /CACHE_VERSION = 'engbot-v1\.59\.0-r33'/);
+    assert.match(html, /studio-ui\.css\?v=1\.59\.0&release=32/);
     assert.match(html, /app\.js\?v=1\.59\.0&release=31/);
     assert.match(html, /embeddinggemma-studio\.js\?v=2\.0\.0&release=31/);
+});
+
+test('Reader top toolbar eliminates mobile clutter and zero buttons are duplicated with the 3-dot More menu', () => {
+    const html = read('index.html');
+    const studioCss = read('static/studio-ui.css');
+
+    const topStart = html.indexOf('<header id="readerTopToolbar"');
+    const topEnd = html.indexOf('</header>', topStart);
+    assert.ok(topStart > 0 && topEnd > topStart);
+    const topBarHtml = html.slice(topStart, topEnd);
+
+    const overflowStart = topBarHtml.indexOf('<div id="readerOverflowMenu"');
+    assert.ok(overflowStart > 0);
+    const directBarHtml = topBarHtml.slice(0, overflowStart);
+    const overflowHtml = topBarHtml.slice(overflowStart);
+
+    // Count buttons visible on mobile in the right-hand direct toolbar (excluding Back button & desktop-only shortcuts)
+    const rightStart = directBarHtml.indexOf('<!-- Right Actions:');
+    const rightDirectHtml = directBarHtml.slice(rightStart);
+    const allDirectButtons = [...rightDirectHtml.matchAll(/<button\b([^>]*)>/g)].map(m => m[1]);
+    const mobileVisibleDirectButtons = allDirectButtons.filter(attrs => !attrs.includes('reader-desktop-only'));
+
+    // Mobile direct toolbar has strictly 4 icons: Bookmark, Language, Chapters, and 3-dot More
+    assert.equal(mobileVisibleDirectButtons.length, 4, `Expected exactly 4 mobile direct reader buttons, got ${mobileVisibleDirectButtons.length}`);
+    assert.ok(mobileVisibleDirectButtons.some(a => a.includes('EngbotReadingUI.bookmark()')));
+    assert.ok(mobileVisibleDirectButtons.some(a => a.includes('id="btnReaderLangToggle"')));
+    assert.ok(mobileVisibleDirectButtons.some(a => a.includes('openToCDrawer()')));
+    assert.ok(mobileVisibleDirectButtons.some(a => a.includes('id="btnReaderOverflow"')));
+
+    // Rare / secondary actions live ONLY in More on mobile (desktop-only on top bar, mobile-only in More -> zero duplicates on either!)
+    for (const action of ['startWholeBookTranslation()', 'elevateCurrentChapterProse()', "openModal('voiceModal')", "openModal('readerThemeModal')", 'toggleReaderToolbars()']) {
+        const directMatch = allDirectButtons.find(a => a.includes(action));
+        assert.ok(directMatch && directMatch.includes('reader-desktop-only'), `Direct toolbar button for ${action} must be desktop-only`);
+        assert.match(overflowHtml, new RegExp(action.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^>]*reader-overflow-mobile-only'), `Overflow item for ${action} must be mobile-only (no desktop duplicate)`);
+    }
+
+    // CSS enforces deterministic offline separation without relying solely on Tailwind CDN
+    assert.match(studioCss, /#readerTopToolbar \.reader-desktop-only\s*\{\s*display:\s*none !important;\s*\}/);
+    assert.match(studioCss, /#readerOverflowMenu \.reader-overflow-mobile-only\s*\{\s*display:\s*none !important;\s*\}/);
 });

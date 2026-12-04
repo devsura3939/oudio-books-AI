@@ -1499,11 +1499,17 @@ html.theme-light .studio-book-actions button:first-child {
 #readerView[data-reader-lang="ka"] .book-prose { hyphens: none; letter-spacing: 0; }
 #readerBottomToolbar > div:first-child { min-height: 44px; }
 
+@media (min-width: 768px) {
+    #readerOverflowMenu .reader-overflow-mobile-only { display: none !important; }
+}
 @media (max-width: 767px) {
     #readerView { padding-bottom: 0 !important; }
     #readerTopToolbar,
     #readerBottomToolbar { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
     #readerTopToolbar { padding-top: max(8px, env(safe-area-inset-top, 0px)) !important; }
+    #readerTopToolbar .reader-desktop-only { display: none !important; }
+    #readerTopToolbar > div:last-child { gap: 4px; }
+    #readerTopToolbar .reader-btn { min-height: 40px; min-width: 40px; justify-content: center; }
     #readerBottomToolbar { padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important; touch-action: manipulation; }
     #readerBottomToolbar button { min-height: 40px; touch-action: manipulation; }
     .book-page-spread { max-width: 100% !important; }
@@ -1511,19 +1517,13 @@ html.theme-light .studio-book-actions button:first-child {
     .book-page-card .book-page-text-flow > div { width: 100%; }
     .book-prose { line-height: 1.78; }
 }
-@media (max-width: 640px) {
-    #readerTopToolbar > div:last-child button[title="Batch Translate Whole Book"] { display: none; }
-    #readerTopToolbar > div:last-child { gap: 3px; }
-    #readerTopToolbar .reader-btn { min-height: 40px; }
-}
 @media (max-width: 380px) {
     #studioMain { padding-inline: 11px; }
     #booksGrid { gap: 16px 10px; }
     .studio-book h4 { font-size: 12px; }
     .studio-book-meta { font-size: 9.5px; }
     #readerTopToolbar { padding-inline: 8px !important; }
-    #readerTopToolbar > div:first-child { max-width: 46%; }
-    #readerTopToolbar > div:last-child button[title="TTS & Audio Settings"] { display: none; }
+    #readerTopToolbar .reader-btn { min-width: 36px; min-height: 36px; padding-inline: 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
