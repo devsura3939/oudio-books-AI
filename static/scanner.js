@@ -51,6 +51,9 @@
       state.orderNote = null;
     }
     render("chooser");
+    if (typeof window !== "undefined" && window.isCurrentUserAdmin?.() && window.EngbotAdminAiRoute) {
+      void window.EngbotAdminAiRoute.refreshServerStatus(false);
+    }
     if (typeof openModal === "function") openModal("scanModal");
     else document.getElementById("scanModal").classList.add("active");
   }
@@ -89,6 +92,28 @@
       </div>`;
   }
 
+  function adminScanAiBar() {
+    if (typeof window === "undefined" || typeof window.isCurrentUserAdmin !== "function" || !window.isCurrentUserAdmin()) {
+      return "";
+    }
+    const router = window.EngbotAdminAiRoute;
+    if (!router) return "";
+    const opts = router.getOptions("ocr");
+    const current = router.getRaw("ocr");
+    const optHtml = opts.map(o => `<option value="${o.value.replace(/"/g, '&quot;')}"${o.value === current ? ' selected' : ''}>${o.label.replace(/</g, '&lt;')}</option>`).join("");
+    return `
+      <div id="adminScanAiBar" class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-amber-500/[0.08] border border-amber-400/25 text-[11px]">
+        <span class="inline-flex items-center gap-1 text-amber-300 font-semibold shrink-0">
+          <span class="material-symbols-outlined text-[14px]">tune</span>
+          <span>Admin OCR AI:</span>
+        </span>
+        <select id="adminScanAiSelect" data-admin-ai-op="ocr" onchange="onAdminAiRouteChange(this.value, 'ocr')" class="flex-1 min-w-0 bg-black/50 text-white text-[11px] font-medium rounded-lg px-2 py-1 border border-white/15 focus:outline-none focus:border-primary-container" aria-label="Admin Scanner OCR AI Engine">${optHtml}</select>
+        <button type="button" onclick="refreshAdminAiStatus()" class="p-1 rounded-lg hover:bg-white/10 text-amber-300/80 hover:text-amber-200 transition shrink-0" title="Refresh active AI models">
+          <span class="material-symbols-outlined text-[14px]">sync</span>
+        </button>
+      </div>`;
+  }
+
   function visionStatusPill() {
     const hasLocal = !!(window.EngbotLmStudio?.enabled?.());
     const localModel = hasLocal ? (window.EngbotLmStudio.settings()?.model || 'Local Model') : '';
@@ -96,15 +121,18 @@
     const hasOR = !!(localStorage.getItem("openRouterApiKey") || "").trim();
     const active = hasLocal ? `Primary: ${localModel} (collaborating with cloud)` : hasGemini ? "Gemini assistance configured" : hasOR ? "OpenRouter assistance configured" : "Optional AI assistance";
     return `
-      <div class="flex items-center justify-between p-2.5 rounded-xl bg-white/5 border border-white/10 text-xs">
-        <div class="flex items-center gap-2 overflow-hidden">
-          <span class="material-symbols-outlined text-base ${hasLocal || hasGemini || hasOR ? 'text-primary-fixed' : 'text-on-surface-variant'}">neurology</span>
-          <div class="truncate">
-            <span class="text-white font-medium text-[11px] block truncate">${hasLocal ? 'Local AI Active · ' + localModel : 'Local Georgian &amp; English OCR'}</span>
-            <span class="text-[10px] text-on-surface-variant">${active} · review difficult pages</span>
+      <div class="space-y-2">
+        ${adminScanAiBar()}
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-white/5 border border-white/10 text-xs">
+          <div class="flex items-center gap-2 overflow-hidden">
+            <span class="material-symbols-outlined text-base ${hasLocal || hasGemini || hasOR ? 'text-primary-fixed' : 'text-on-surface-variant'}">neurology</span>
+            <div class="truncate">
+              <span class="text-white font-medium text-[11px] block truncate">${hasLocal ? 'Local AI Active · ' + localModel : 'Local Georgian &amp; English OCR'}</span>
+              <span class="text-[10px] text-on-surface-variant">${active} · review difficult pages</span>
+            </div>
           </div>
+          <button onclick="LuminaScanner.promptVisionKey()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white transition flex-shrink-0">Key</button>
         </div>
-        <button onclick="LuminaScanner.promptVisionKey()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white transition flex-shrink-0">Key</button>
       </div>`;
   }
 
@@ -984,9 +1012,15 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
 
   function canUseNeuralOCR() { return state.tier0 !== false || Date.now() >= state.neuralRetryAt; }
 
-  async function ocrGateway(dataUrl, lang, hint) {
+  async function ocrGateway(dataUrl, lang, hint, routeOverride = null) {
+    const adminRoute = routeOverride || (typeof window !== "undefined" && window.EngbotAdminAiRoute?.get ? window.EngbotAdminAiRoute.get("ocr") : { id: "auto", kind: "auto", provider: null, model: null });
+    const allowLm = adminRoute.kind === "auto" || adminRoute.kind === "local";
+    const allowServerOcr = adminRoute.kind === "auto" || adminRoute.kind === "server" || adminRoute.id === "cloud:gemini";
+    const allowClientGemini = adminRoute.kind === "auto" || adminRoute.id === "cloud:gemini";
+    const allowClientOr = adminRoute.kind === "auto" || adminRoute.id === "cloud:openrouter";
+
     // 0. Primary Local LLM Vision (LM Studio with Vision Model, e.g. Qwen2-VL or local vision)
-    if (window.EngbotLmStudio?.enabled?.() && window.EngbotLmStudio?.available?.()) {
+    if (allowLm && window.EngbotLmStudio?.enabled?.() && window.EngbotLmStudio?.available?.()) {
       try {
         const saved = window.EngbotLmStudio.settings();
         if (saved && saved.url && saved.model) {
@@ -996,7 +1030,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
           if (saved.token) headers["Authorization"] = "Bearer " + saved.token;
           const lmRes = await fetch(lmUrl, {
             method: "POST",
-            signal: AbortSignal.timeout(20000),
+            signal: AbortSignal.timeout(25000),
             headers,
             body: JSON.stringify({
               model: saved.model,
@@ -1027,26 +1061,36 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
       } catch (lmErr) {
         // Text-only model or local server rejection, proceed smoothly to cloud/local OCR
       }
+      if (adminRoute.kind === "local") throw new Error("Local LM Studio Vision model unavailable or did not return text.");
     }
 
     const geminiKey = (typeof window.sanitizeApiKey === 'function' ? window.sanitizeApiKey(localStorage.getItem("geminiApiKey") || "") : (localStorage.getItem("geminiApiKey") || "").trim());
     const openRouterKey = (typeof window.sanitizeApiKey === 'function' ? window.sanitizeApiKey(localStorage.getItem("openRouterApiKey") || "") : (localStorage.getItem("openRouterApiKey") || "").trim());
 
-    // 1. Try server-side endpoint first (/api/ocr)
+    // 1. Server-side endpoint (/api/ocr) — honors explicit admin server/vision/tesseract override
     const apiBase = (typeof window !== 'undefined' && window.LUMINA_RUNTIME_CONFIG?.API_URL) ? window.LUMINA_RUNTIME_CONFIG.API_URL.replace(/\/+$/, '') : '';
-    if (!location.hostname.endsWith('.github.io') || apiBase) try {
+    const tryServerBeforeDirectGemini = adminRoute.kind === "server" || (adminRoute.kind === "auto") || (adminRoute.id === "cloud:gemini" && !geminiKey);
+    if (allowServerOcr && tryServerBeforeDirectGemini && (!location.hostname.endsWith('.github.io') || apiBase)) try {
       const ocrUrl = apiBase ? `${apiBase}/api/ocr` : '/api/ocr';
       const headers = { "Content-Type": "application/json" };
-      if (geminiKey) headers["X-Gemini-Key"] = geminiKey;
-      if (openRouterKey) headers["X-OpenRouter-Key"] = openRouterKey;
+      const bodyPayload = { image: dataUrl, lang, hint: hint || undefined };
+      if (adminRoute.kind === "server") {
+        bodyPayload.force_engine = adminRoute.provider === "vision"
+          ? "server_vision"
+          : (adminRoute.provider === "tesseract" ? "tesseract" : "server_auto");
+        if (adminRoute.model) bodyPayload.force_model = adminRoute.model;
+      } else {
+        if (geminiKey) headers["X-Gemini-Key"] = geminiKey;
+        if (openRouterKey && adminRoute.kind === "auto") headers["X-OpenRouter-Key"] = openRouterKey;
+        if (adminRoute.id === "cloud:gemini") bodyPayload.force_engine = "gemini";
+      }
 
+      const ocrTimeout = adminRoute.provider === "vision" ? 65000 : (adminRoute.kind === "server" ? 45000 : 15000);
       const res = await window.EngbotProviders.request(ocrUrl, {
         method: "POST",
-              // Vision is an enhancement. Keep its deadline short so an
-              // expired gateway key immediately falls through to local OCR.
-              signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(ocrTimeout),
         headers,
-        body: JSON.stringify({ image: dataUrl, lang, hint: hint || undefined }),
+        body: JSON.stringify(bodyPayload),
       });
       if (res.ok) {
         state.tier0 = true;
@@ -1060,11 +1104,16 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
       }
       console.warn(`[scanner] ${ocrUrl} responded with status ${res.status}`);
     } catch (err) {
-      console.warn("[scanner] OCR request failed, trying client-side vision", err);
+      console.warn("[scanner] OCR request failed", err);
+      if (adminRoute.kind === "server") throw err;
+    }
+
+    if (adminRoute.kind === "server") {
+      throw new Error(`Selected Server OCR (${adminRoute.id}) returned no text.`);
     }
 
     // 2. Direct Client-Side Gemini Vision (Frontier Models: Gemini 2.5 Pro / Flash)
-    if (geminiKey) {
+    if (allowClientGemini && geminiKey) {
       let prefModel = localStorage.getItem("geminiModel") || "gemini-2.5-flash";
       const modelsToTry = window.EngbotCore.geminiModels(prefModel);
 
@@ -1121,7 +1170,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
     }
 
     // 3. Direct Client-Side OpenRouter Vision
-    if (openRouterKey) {
+    if (allowClientOr && openRouterKey) {
       try {
         const promptRules = getVisionPrompt(lang, hint);
         const orModel = localStorage.getItem("openRouterModel") || "openrouter/free";
@@ -1699,35 +1748,44 @@ ${text.slice(0, 10000)}`;
       const enhanced = await preprocess(page, needsPreEnhance ? "enhanced" : "original");
       const coverage = text => Math.min(1, String(text).split('\n').filter(line => line.trim()).length / Math.max(1, page._textLineCount || 1));
       const localScore = result => scoreText(result.text, lang) * (0.5 + Math.max(0, Math.min(100, result.confidence)) / 200) * coverage(result.text);
-      try {
-        const local = await ocrLocal(enhanced.blob, lang);
-        attempts.push({ text: local.text, engine: "offline", score: localScore(local), confidence: local.confidence });
-      } catch (err) { if (state.cancel) throw err; }
-      const first = attempts[0];
-      const isBlurry = (page._sharpness ?? 999) < 140;
-      if (!first || first.score < 0.8) {
+      const adminRoute = (typeof window !== "undefined" && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get("ocr") : { id: "auto", kind: "auto" };
+
+      // Admin explicit non-auto OCR engine override (Cloud Vision, LM Studio Vision, Server Vision, or Server Tesseract)
+      if (adminRoute.id !== "auto" && adminRoute.id !== "browser:tesseract") {
+        const res = await ocrGateway(enhanced.dataUrl, lang, ocrHint(page, lang), adminRoute);
+        const score = scoreText(res.text, lang) * coverage(res.text);
+        attempts.push({ text: res.text, engine: res.engine || adminRoute.id, score });
+      } else {
         try {
-          const local = await ocrLocal(enhanced.blob, lang, '6');
-          attempts.push({ text: local.text, engine: 'offline+text-block', score: localScore(local), confidence: local.confidence });
+          const local = await ocrLocal(enhanced.blob, lang);
+          attempts.push({ text: local.text, engine: "offline", score: localScore(local), confidence: local.confidence });
         } catch (err) { if (state.cancel) throw err; }
-      }
-      if (!attempts.some(a => a.score >= 0.8) && canUseNeuralOCR() && !state.cancel) {
-        try {
-          const res = await ocrGateway(enhanced.dataUrl, lang, ocrHint(page, lang));
-          const score = scoreText(res.text, lang) * coverage(res.text);
-          const currentBest = [...attempts].sort((a, b) => b.score - a.score)[0];
-          if (!currentBest?.text || res.text.length >= currentBest.text.length * 0.8) {
-            attempts.push({ text: res.text, engine: res.engine || "neural", score });
-          }
-        } catch (err) { console.warn("[scanner] optional vision unavailable; local text retained."); }
-      }
-      if (!attempts.some(a => a.score >= 0.8)) {
-        try {
-          const variant = isBlurry && (first?.score || 0) < 0.55 ? "super_res" : "binary";
-          const recovery = await preprocess(page, variant);
-          const local = await ocrLocal(recovery.blob, lang);
-          attempts.push({ text: local.text, engine: "offline+" + variant, score: localScore(local), confidence: local.confidence });
-        } catch (err) { if (state.cancel) throw err; }
+        const first = attempts[0];
+        const isBlurry = (page._sharpness ?? 999) < 140;
+        if (!first || first.score < 0.8) {
+          try {
+            const local = await ocrLocal(enhanced.blob, lang, '6');
+            attempts.push({ text: local.text, engine: 'offline+text-block', score: localScore(local), confidence: local.confidence });
+          } catch (err) { if (state.cancel) throw err; }
+        }
+        if (adminRoute.id !== "browser:tesseract" && !attempts.some(a => a.score >= 0.8) && canUseNeuralOCR() && !state.cancel) {
+          try {
+            const res = await ocrGateway(enhanced.dataUrl, lang, ocrHint(page, lang), adminRoute);
+            const score = scoreText(res.text, lang) * coverage(res.text);
+            const currentBest = [...attempts].sort((a, b) => b.score - a.score)[0];
+            if (!currentBest?.text || res.text.length >= currentBest.text.length * 0.8) {
+              attempts.push({ text: res.text, engine: res.engine || "neural", score });
+            }
+          } catch (err) { console.warn("[scanner] optional vision unavailable; local text retained."); }
+        }
+        if (!attempts.some(a => a.score >= 0.8)) {
+          try {
+            const variant = isBlurry && (first?.score || 0) < 0.55 ? "super_res" : "binary";
+            const recovery = await preprocess(page, variant);
+            const local = await ocrLocal(recovery.blob, lang);
+            attempts.push({ text: local.text, engine: "offline+" + variant, score: localScore(local), confidence: local.confidence });
+          } catch (err) { if (state.cancel) throw err; }
+        }
       }
 
       if (!attempts.length) throw new Error('Text recognition is unavailable. Retry this page when the OCR engine is ready.');

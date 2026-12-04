@@ -386,18 +386,25 @@
       return;
     }
 
-    // Actively translate via server translation API
+    // Actively translate via server translation API (honoring admin AI route if set)
     if (translText) translText.innerText = `Generating neural ${targetLang === "ka" ? "Georgian" : "English"} translation...`;
     try {
+      const adminRoute = (typeof window !== "undefined" && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get("translate") : { id: "auto", kind: "auto", provider: null, model: null };
+      const payload = {
+        text: sourceText,
+        source_lang: "auto",
+        target_lang: targetLang
+      };
+      if (adminRoute.kind === "server") {
+        payload.force_server = true;
+        payload.prefer_engine = adminRoute.provider === "google" ? "server_google" : "server_kona";
+        if (adminRoute.model) payload.force_model = adminRoute.model;
+      }
       const transRes = await fetch(getApiBase() + "/api/server-translate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: sourceText,
-          source_lang: "auto",
-          target_lang: targetLang
-        }),
-        signal: AbortSignal.timeout(25000)
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(adminRoute.kind === "server" ? 65000 : 25000)
       });
       if (transRes.ok) {
         const transData = await transRes.json();

@@ -120,22 +120,28 @@ def transcribe_audio_bytes(
     mime_type: str = "audio/mp3",
     language: str = "auto",
     prompt: Optional[str] = None,
-    api_key: Optional[str] = None
+    api_key: Optional[str] = None,
+    force_engine: str = "auto",
+    force_model: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Transcribes audio bytes in Georgian or English into high-fidelity literary text.
     Tier 1: Google Gemini 2.5 Flash multimodal transcription (native Georgian and English acoustic comprehension).
     Tier 2: Neural SpeechRecognition (Google Web Speech API for ka-GE and en-US).
+    Supports optional `force_engine` ('auto', 'gemini', 'google_speech', 'server') for admin testing.
     """
     if not audio_bytes or len(audio_bytes) == 0:
         return {"text": "", "language": language, "engine": "none", "success": False, "error": "Empty audio"}
 
-    # Normalize language code
+    # Normalize language code & optional engine override
     lang = normalize_language(language)
-    effective_key = api_key or os.environ.get("GEMINI_API_KEY")
+    fe = (force_engine or "auto").strip().lower()
+    allow_gemini = fe in ("auto", "gemini", "cloud")
+    allow_speech = fe in ("auto", "google_speech", "server", "server_auto", "speech")
+    effective_key = (api_key or os.environ.get("GEMINI_API_KEY")) if allow_gemini else None
 
     # Tier 1: Gemini 2.5 Flash Multimodal Audio Transcription
-    if genai is not None and effective_key:
+    if allow_gemini and genai is not None and effective_key:
         try:
             client = genai.Client(api_key=effective_key, http_options={"timeout": 12000})
             instruction = (
@@ -188,7 +194,7 @@ def transcribe_audio_bytes(
             print(f"[transcription_engine] Tier 1 Gemini audio transcription failed: {e}")
 
     # Tier 2: Neural SpeechRecognition Fallback
-    if sr is not None and lang != "auto":
+    if allow_speech and sr is not None and lang != "auto":
         try:
             r = sr.Recognizer()
             r.operation_timeout = 10
@@ -282,19 +288,26 @@ def transcribe_image_bytes(
     mime_type: str = "image/jpeg",
     language: str = "auto",
     hint: Optional[str] = None,
-    api_key: Optional[str] = None
+    api_key: Optional[str] = None,
+    force_engine: str = "auto",
+    force_model: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     High-accuracy neural vision OCR transcription for book photographs and camera captures.
     Preprocesses photo with illumination flattening and unsharp masking,
     runs Gemini 2.5 Flash vision with Georgian linguistic restoration rules,
-    and post-edits with clean morphology and active rule packs.
+    or server-side Tesseract / Ollama Vision LLM (`qwen3.5:4b`), and post-edits with clean morphology.
+    Supports optional `force_engine` ('auto', 'gemini', 'server_vision', 'tesseract', 'server') and `force_model`.
     """
     if not image_bytes or len(image_bytes) == 0:
         return {"text": "", "language": language, "engine": "none", "success": False, "error": "Empty image bytes"}
 
     lang = normalize_language(language)
-    effective_key = api_key or os.environ.get("GEMINI_API_KEY")
+    fe = (force_engine or "auto").strip().lower()
+    allow_gemini = fe in ("auto", "gemini", "cloud")
+    allow_tesseract = fe in ("auto", "tesseract", "server_tesseract", "server", "server_auto")
+    force_server_vision = fe in ("server_vision", "ollama_vision", "server_model")
+    effective_key = (api_key or os.environ.get("GEMINI_API_KEY")) if allow_gemini else None
 
     # 1. Preprocess & Enhance Image for Optimal OCR
     processed_bytes = image_bytes
@@ -322,10 +335,10 @@ def transcribe_image_bytes(
 
     instruction = vision_prompt(lang, hint)
 
-    # 3. Neural Execution via Gemini 2.5 Flash Vision
+    # 3. Neural Execution via Gemini 2.5 Flash Vision (skipped when admin forces server OCR/Vision)
     result_text = ""
     engine_name = "gemini-2.5-flash"
-    if genai is not None and effective_key:
+    if allow_gemini and genai is not None and effective_key:
         try:
             with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
                 if acquired:
@@ -348,7 +361,7 @@ def transcribe_image_bytes(
             print(f"[transcription_engine] Tier 1 Gemini vision failed: {e}")
 
     # HTTP Fallback if SDK failed or not initialized but effective_key exists
-    if not result_text and effective_key:
+    if allow_gemini and not result_text and effective_key:
         try:
             import base64
             clean_mime = processed_mime.split(";")[0].strip() if processed_mime else "image/jpeg"
@@ -376,11 +389,28 @@ def transcribe_image_bytes(
         except Exception as e:
             print(f"[transcription_engine] HTTP Gemini vision fallback failed: {e}")
 
+    # Explicit Server Vision LLM override (admin testing of qwen3.5:4b / gemma4 direct Vision OCR)
+    if force_server_vision and not result_text:
+        try:
+            from app.ollama_client import ollama_vision_ocr
+            v_text, v_eng = ollama_vision_ocr(
+                processed_bytes,
+                instruction,
+                model=force_model or None,
+                max_edge=1280,
+                timeout=65.0,
+            )
+            if v_text and v_text.strip():
+                result_text = v_text.strip()
+                engine_name = f"ollama-vision:{v_eng}"
+        except Exception as e_vis:
+            print(f"[transcription_engine] forced Vision LLM OCR failed: {e_vis}")
+
     # Tier 2: Fast Local Tesseract first (~0.4s/page), with selective confidence-gated
     # escalation to local Vision LLM (qwen3.5:4b / gemma4 via native Ollama /api/chat,
     # think=False) ONLY on low-confidence/curved/shadowed pages so 4-core CPU never stalls!
     tess_quality = 0.0
-    if not result_text and pytesseract is not None:
+    if allow_tesseract and not result_text and pytesseract is not None:
         try:
             image = Image.open(io.BytesIO(processed_bytes))
             tess_lang = "kat" if lang == "ka" else "eng" if lang == "en" else "eng"
@@ -402,11 +432,17 @@ def transcribe_image_bytes(
             print(f"[transcription_engine] local Tesseract fallback unavailable: {e}")
 
     # Tier 2.5: Selective Local Vision LLM rescue (qwen3.5:4b / gemma4, think=False)
-    # Triggered ONLY when Cloud Vision wasn't used AND Tesseract was missing or low confidence (< 0.72)
-    if (not result_text or tess_quality < 0.72) and not effective_key:
+    # Triggered ONLY in auto/server mode when Cloud Vision wasn't used AND Tesseract was missing or low confidence (< 0.72)
+    if fe in ("auto", "server", "server_auto") and (not result_text or tess_quality < 0.72) and not effective_key:
         try:
             from app.ollama_client import ollama_vision_ocr
-            v_text, v_eng = ollama_vision_ocr(processed_bytes, instruction, max_edge=1280, timeout=50.0)
+            v_text, v_eng = ollama_vision_ocr(
+                processed_bytes,
+                instruction,
+                model=force_model or None,
+                max_edge=1280,
+                timeout=50.0,
+            )
             if v_text and len(v_text.strip()) >= max(15, int(len(result_text) * 0.5)):
                 result_text = v_text.strip()
                 engine_name = f"ollama-vision:{v_eng}"

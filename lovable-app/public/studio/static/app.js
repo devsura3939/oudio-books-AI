@@ -1173,17 +1173,19 @@ const _isStaticHost = (() => {
 })();
 let luminaGatewayAvailable = true;
 
-async function callLuminaGatewayJSON(prompt, { temperature = 0.2, maxTokens = 8192, systemPrompt = null, signal } = {}) {
+async function callLuminaGatewayJSON(prompt, { temperature = 0.2, maxTokens = 8192, systemPrompt = null, signal, forceServer = false, forceModel = null } = {}) {
     const jobSignal = signal || (typeof translationRequestController !== 'undefined' ? translationRequestController?.signal : null);
     jobSignal?.throwIfAborted();
-    if (!luminaGatewayAvailable) return null;
+    if (!luminaGatewayAvailable && !forceServer) return null;
     try {
         const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 30000); // 30s max for server AI models
+        const tid = setTimeout(() => controller.abort(), forceServer ? 65000 : 30000);
         const payload = { prompt, temperature, maxTokens };
         if (systemPrompt) payload.systemPrompt = systemPrompt;
+        if (forceServer) payload.force_server = true;
+        if (forceModel) payload.force_model = forceModel;
         const headers = { 'Content-Type': 'application/json' };
-        if (typeof geminiApiKey !== 'undefined' && geminiApiKey) {
+        if (!forceServer && !forceModel && typeof geminiApiKey !== 'undefined' && geminiApiKey) {
             headers['x-gemini-key'] = geminiApiKey;
         }
         const apiBase = (typeof window !== 'undefined' && window.LUMINA_RUNTIME_CONFIG?.API_URL)
@@ -4646,6 +4648,12 @@ function openModal(modalId) {
             renderAiKeyStatusPanel();
             void discoverAiModels();
         }
+        if (['aiSettingsModal', 'wholeBookTranslateModal', 'retranscribeModal', 'uploadModal', 'catchMeUpModal'].includes(modalId)) {
+            if (typeof window !== 'undefined' && window.EngbotAdminAiRoute && typeof isCurrentUserAdmin === 'function' && isCurrentUserAdmin()) {
+                window.EngbotAdminAiRoute.refreshAllSelectors();
+                void window.EngbotAdminAiRoute.refreshServerStatus(false);
+            }
+        }
         if (modalId === 'trainingLabModal') {
             if (typeof initTrainingLabUI === 'function') initTrainingLabUI();
         }
@@ -5201,6 +5209,338 @@ function checkAuthState() {
     }
 }
 
+function isCurrentUserAdmin() {
+    const emailClean = (typeof currentUser !== 'undefined' && currentUser?.email ? String(currentUser.email) : '').trim().toLowerCase();
+    const isVerified = Boolean(typeof verifiedAuthUserId !== 'undefined' && verifiedAuthUserId && currentUser?.id && verifiedAuthUserId === currentUser.id);
+    return Boolean(isVerified && emailClean === 'ananiadevsurashvili@gmail.com');
+}
+if (typeof window !== 'undefined') window.isCurrentUserAdmin = isCurrentUserAdmin;
+
+const EngbotAdminAiRoute = (function () {
+    const STORAGE_KEY = 'engbot_admin_ai_routes_v1';
+    const OPS = ['recap', 'translate', 'ocr', 'repair'];
+    let serverStatus = {
+        fetchedAt: 0,
+        loaded: false,
+        geminiConfigured: false,
+        installedModels: [],
+        loadedModels: [],
+        visionModel: '',
+        enModel: 'qwen3.5:4b',
+        kaModel: 'kona2-small-3.8B:latest',
+    };
+    let inflightFetch = null;
+
+    function _apiBase() {
+        if (typeof window !== 'undefined' && window.LUMINA_RUNTIME_CONFIG?.API_URL) {
+            return window.LUMINA_RUNTIME_CONFIG.API_URL.replace(/\/+$/, '');
+        }
+        if (typeof location !== 'undefined' && /github\.io|vercel\.app|netlify\.app|pages\.dev|file:/i.test(location.hostname || location.protocol || '')) {
+            return 'https://92.5.71.162.sslip.io';
+        }
+        return '';
+    }
+
+    function _hasKey(varVal, storageKeys) {
+        if (typeof varVal === 'string' && varVal.trim()) return true;
+        try {
+            if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+                for (const k of storageKeys) {
+                    if ((localStorage.getItem(k) || '').trim()) return true;
+                }
+            }
+        } catch (_) {}
+        return false;
+    }
+
+    function _loadSaved() {
+        try {
+            const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') return parsed;
+            }
+        } catch (_) {}
+        return {};
+    }
+
+    function _saveAll(map) {
+        try {
+            if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+            }
+        } catch (_) {}
+    }
+
+    function parse(rawId) {
+        const id = String(rawId || 'auto').trim() || 'auto';
+        if (id === 'auto') return { id: 'auto', kind: 'auto', provider: null, model: null };
+        if (id.startsWith('cloud:')) {
+            return { id, kind: 'cloud', provider: id.slice(6), model: null };
+        }
+        if (id === 'local:lmstudio') {
+            const lmModel = (typeof window !== 'undefined' && window.EngbotLmStudio?.settings?.()?.model) || '';
+            return { id, kind: 'local', provider: 'lmstudio', model: lmModel || null };
+        }
+        if (id === 'server:auto') return { id, kind: 'server', provider: 'auto', model: null };
+        if (id === 'server:google') return { id, kind: 'server', provider: 'google', model: null };
+        if (id === 'server:tesseract') return { id, kind: 'server', provider: 'tesseract', model: null };
+        if (id.startsWith('server:vision:')) {
+            return { id, kind: 'server', provider: 'vision', model: id.slice(14) || null };
+        }
+        if (id.startsWith('server:model:')) {
+            return { id, kind: 'server', provider: 'model', model: id.slice(13) || null };
+        }
+        if (id === 'browser:tesseract') {
+            return { id, kind: 'browser', provider: 'tesseract', model: null };
+        }
+        return { id: 'auto', kind: 'auto', provider: null, model: null };
+    }
+
+    function _activeEnvSummary() {
+        const hasClientGemini = _hasKey(typeof geminiApiKey !== 'undefined' ? geminiApiKey : '', ['geminiApiKey', 'lumina_saved_gemini_key', 'lumina_gemini_key']);
+        const hasServerGemini = Boolean(serverStatus.geminiConfigured);
+        const hasGroq = _hasKey(typeof groqApiKey !== 'undefined' ? groqApiKey : '', ['groqApiKey']);
+        const hasOpenRouter = _hasKey(typeof openRouterApiKey !== 'undefined' ? openRouterApiKey : '', ['openRouterApiKey', 'lumina_saved_openrouter_key']);
+        const hasMistral = _hasKey(typeof mistralApiKey !== 'undefined' ? mistralApiKey : '', ['mistralApiKey']);
+        const hasCustom = _hasKey(typeof customProviderUrl !== 'undefined' ? customProviderUrl : '', ['customProviderUrl']);
+        const hasLmStudio = Boolean(typeof window !== 'undefined' && window.EngbotLmStudio?.enabled?.());
+        const lmModel = hasLmStudio ? (window.EngbotLmStudio.settings?.()?.model || 'Local LLM') : '';
+        const installed = serverStatus.installedModels.length
+            ? serverStatus.installedModels
+            : [serverStatus.enModel || 'qwen3.5:4b', serverStatus.kaModel || 'kona2-small-3.8B:latest'].filter(Boolean);
+        return { hasClientGemini, hasServerGemini, hasGroq, hasOpenRouter, hasMistral, hasCustom, hasLmStudio, lmModel, installed };
+    }
+
+    function getOptions(op = 'recap') {
+        const env = _activeEnvSummary();
+        const opts = [{ value: 'auto', label: '✨ Auto (Default Priority)' }];
+        const cloudAdded = [];
+
+        if (env.hasClientGemini || env.hasServerGemini) {
+            const tag = env.hasClientGemini ? 'Your Key' : 'Server Key';
+            opts.push({ value: 'cloud:gemini', label: `☁️ Cloud · Gemini (${tag})` });
+            cloudAdded.push('gemini');
+        }
+        if (op === 'ocr') {
+            if (env.hasOpenRouter) {
+                opts.push({ value: 'cloud:openrouter', label: '☁️ Free Cloud · OpenRouter Vision' });
+                cloudAdded.push('openrouter');
+            }
+        } else {
+            if (env.hasGroq) {
+                opts.push({ value: 'cloud:groq', label: '☁️ Free Cloud · Groq' });
+                cloudAdded.push('groq');
+            }
+            if (env.hasOpenRouter) {
+                opts.push({ value: 'cloud:openrouter', label: '☁️ Free Cloud · OpenRouter' });
+                cloudAdded.push('openrouter');
+            }
+            if (env.hasMistral) {
+                opts.push({ value: 'cloud:mistral', label: '☁️ Cloud · Mistral' });
+                cloudAdded.push('mistral');
+            }
+            if (env.hasCustom) {
+                opts.push({ value: 'cloud:custom', label: '☁️ Custom Cloud API' });
+                cloudAdded.push('custom');
+            }
+            if (cloudAdded.length >= 2) {
+                opts.push({ value: 'cloud:any', label: '☁️ Cloud Only (Priority Chain)' });
+            }
+        }
+
+        if (env.hasLmStudio) {
+            opts.push({ value: 'local:lmstudio', label: `💻 Local LM Studio (${env.lmModel})` });
+        }
+
+        const loadedSet = new Set(serverStatus.loadedModels || []);
+        const isLoaded = (name) => loadedSet.has(name) || Array.from(loadedSet).some(m => m.split(':')[0] === name.split(':')[0]);
+
+        if (op === 'ocr') {
+            opts.push({ value: 'server:auto', label: '🖥️ Server OCR · Smart Hybrid (Tesseract + Vision)' });
+            const visionModels = env.installed.filter(m => /qwen3\.5|gemma4|vl|vision|llava|minicpm/i.test(m));
+            if (!visionModels.length && serverStatus.visionModel) visionModels.push(serverStatus.visionModel);
+            for (const m of visionModels) {
+                opts.push({ value: `server:vision:${m}`, label: `🖥️ Server Vision · ${m}${isLoaded(m) ? ' · RAM' : ''}` });
+            }
+            opts.push({ value: 'server:tesseract', label: '🖥️ Server OCR · Tesseract + Local Repair' });
+            opts.push({ value: 'browser:tesseract', label: '📱 Browser Offline OCR (Tesseract.js)' });
+        } else {
+            opts.push({ value: 'server:auto', label: '🖥️ Server LLM · Auto (Smart Dual-Model)' });
+            for (const m of env.installed) {
+                const lower = m.toLowerCase();
+                const role = lower.includes('qwen3.5') ? 'EN + Vision' : lower.includes('kona') ? 'Georgian' : lower.includes('gemma') ? 'Multilingual' : 'Server';
+                const ram = isLoaded(m) ? ' · RAM' : '';
+                opts.push({ value: `server:model:${m}`, label: `🖥️ Server · ${m} (${role}${ram})` });
+            }
+            if (op === 'translate') {
+                opts.push({ value: 'server:google', label: '🖥️ Server Neural · Google + KA Morphology' });
+            }
+        }
+        return opts;
+    }
+
+    function getRaw(op = 'recap') {
+        if (typeof isCurrentUserAdmin !== 'function' || !isCurrentUserAdmin()) return 'auto';
+        const saved = _loadSaved();
+        const candidate = String(saved[op] || 'auto');
+        if (candidate === 'auto') return 'auto';
+        const valid = getOptions(op);
+        if (valid.some(o => o.value === candidate)) return candidate;
+        if (!serverStatus.loaded && candidate.startsWith('server:')) return candidate;
+        return 'auto';
+    }
+
+    function get(op = 'recap') {
+        return parse(getRaw(op));
+    }
+
+    function set(op, value) {
+        if (typeof isCurrentUserAdmin !== 'function' || !isCurrentUserAdmin()) return 'auto';
+        const saved = _loadSaved();
+        saved[op] = String(value || 'auto');
+        _saveAll(saved);
+        refreshAllSelectors();
+        return saved[op];
+    }
+
+    function setAll(preset) {
+        if (typeof isCurrentUserAdmin !== 'function' || !isCurrentUserAdmin()) return;
+        const saved = _loadSaved();
+        for (const op of OPS) saved[op] = String(preset || 'auto');
+        _saveAll(saved);
+        refreshAllSelectors();
+    }
+
+    function getServerStatus() {
+        return { ...serverStatus };
+    }
+
+    function _setServerStatusForTest(next) {
+        serverStatus = Object.assign({}, serverStatus, next || {}, { loaded: true, fetchedAt: Date.now() });
+    }
+
+    async function refreshServerStatus(force = false) {
+        if (typeof isCurrentUserAdmin !== 'function' || !isCurrentUserAdmin()) return serverStatus;
+        if (!force && serverStatus.loaded && (Date.now() - serverStatus.fetchedAt) < 60000) {
+            return serverStatus;
+        }
+        if (inflightFetch) return inflightFetch;
+        inflightFetch = (async () => {
+            try {
+                const res = await fetch(`${_apiBase()}/api/settings/ai-status`, {
+                    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    serverStatus = {
+                        fetchedAt: Date.now(),
+                        loaded: true,
+                        geminiConfigured: Boolean(data.gemini_configured),
+                        installedModels: Array.isArray(data.installed_ollama_models) ? data.installed_ollama_models : [],
+                        loadedModels: Array.isArray(data.loaded_ollama_models) ? data.loaded_ollama_models : [],
+                        visionModel: data.vision_model || '',
+                        enModel: data.en_model || 'qwen3.5:4b',
+                        kaModel: data.ka_model || 'kona2-small-3.8B:latest',
+                    };
+                }
+            } catch (_) {
+                // Keep defaults cleanly if offline
+            } finally {
+                inflightFetch = null;
+                refreshAllSelectors();
+            }
+            return serverStatus;
+        })();
+        return inflightFetch;
+    }
+
+    function refreshAllSelectors() {
+        if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+        if (typeof isCurrentUserAdmin !== 'function' || !isCurrentUserAdmin()) return;
+        document.querySelectorAll('select[data-admin-ai-op]').forEach(sel => {
+            const op = sel.getAttribute('data-admin-ai-op') || 'recap';
+            const opts = getOptions(op);
+            const current = getRaw(op);
+            sel.innerHTML = opts.map(o => `<option value="${o.value.replace(/"/g, '&quot;')}">${o.label.replace(/</g, '&lt;')}</option>`).join('');
+            sel.value = opts.some(o => o.value === current) ? current : 'auto';
+        });
+        const summary = document.getElementById('adminAiDiscoverySummary');
+        if (summary) {
+            const env = _activeEnvSummary();
+            const clouds = [
+                (env.hasClientGemini || env.hasServerGemini) ? 'Gemini' : null,
+                env.hasGroq ? 'Groq' : null,
+                env.hasOpenRouter ? 'OpenRouter' : null,
+                env.hasMistral ? 'Mistral' : null,
+                env.hasCustom ? 'Custom' : null,
+            ].filter(Boolean);
+            const ramText = serverStatus.loadedModels.length
+                ? `Server RAM: ${serverStatus.loadedModels.join(', ')}`
+                : `Server LLMs: ${env.installed.join(', ')}`;
+            const cloudText = clouds.length ? `Active Cloud: ${clouds.join(', ')}` : 'No Cloud Keys';
+            const lmText = env.hasLmStudio ? ` · LM Studio: ${env.lmModel}` : '';
+            summary.textContent = `${ramText} · ${cloudText}${lmText}`;
+        }
+    }
+
+    return {
+        get,
+        getRaw,
+        set,
+        setAll,
+        parse,
+        getOptions,
+        getServerStatus,
+        refreshServerStatus,
+        refreshAllSelectors,
+        _setServerStatusForTest,
+    };
+})();
+if (typeof window !== 'undefined') window.EngbotAdminAiRoute = EngbotAdminAiRoute;
+
+function onAdminAiRouteChange(value, op = 'recap') {
+    if (!isCurrentUserAdmin()) return;
+    EngbotAdminAiRoute.set(op, value);
+    if (op === 'translate') {
+        phaseTranslator = null;
+        machineTranslator = null;
+    }
+    if (op === 'recap') {
+        const modal = document.getElementById('catchMeUpModal');
+        if (modal && modal.classList.contains('active') && typeof _activeRecapState !== 'undefined' && _activeRecapState.book) {
+            openCatchMeUpRecap(_activeRecapState.book, {
+                lang: _activeRecapState.lang,
+                mode: _activeRecapState.mode,
+                forceRefresh: true,
+            });
+        }
+    }
+    if (typeof showToast === 'function') {
+        const opt = EngbotAdminAiRoute.getOptions(op).find(o => o.value === value);
+        showToast(`Admin ${op.toUpperCase()} AI: ${opt ? opt.label : value}`, 'info');
+    }
+}
+if (typeof window !== 'undefined') window.onAdminAiRouteChange = onAdminAiRouteChange;
+
+async function refreshAdminAiStatus() {
+    if (!isCurrentUserAdmin()) return;
+    await EngbotAdminAiRoute.refreshServerStatus(true);
+    if (typeof showToast === 'function') showToast('Refreshed active Cloud, Local & Server AI models', 'success');
+}
+if (typeof window !== 'undefined') window.refreshAdminAiStatus = refreshAdminAiStatus;
+
+function setAllAdminAiRoutes(preset) {
+    if (!isCurrentUserAdmin()) return;
+    EngbotAdminAiRoute.setAll(preset);
+    phaseTranslator = null;
+    machineTranslator = null;
+    if (typeof showToast === 'function') {
+        showToast(preset === 'auto' ? 'All AI operations reset to Auto (Default Priority)' : 'All AI operations forced to Server LLMs', 'info');
+    }
+}
+if (typeof window !== 'undefined') window.setAllAdminAiRoutes = setAllAdminAiRoutes;
+
 function updateAuthUI() {
     const emailClean = (currentUser?.email || '').trim().toLowerCase();
     const isVerified = Boolean(verifiedAuthUserId && currentUser?.id && verifiedAuthUserId === currentUser.id);
@@ -5223,6 +5563,12 @@ function updateAuthUI() {
             else el.style.setProperty('display', 'none', 'important');
         }
     });
+    if (isAdmin && typeof window !== 'undefined' && window.EngbotAdminAiRoute) {
+        try {
+            window.EngbotAdminAiRoute.refreshAllSelectors();
+            void window.EngbotAdminAiRoute.refreshServerStatus(false);
+        } catch (_) {}
+    }
     if (!isAdmin && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
         const curView = document.querySelector('main > div:not(.hidden)');
         if (curView && (curView.id === 'view-server-stats' || curView.id === 'view-embeddinggemma') && typeof navigate === 'function') {
@@ -9320,6 +9666,13 @@ function readerForwardSentence() {
 // providers exhaust their free quota mid-run. Returns parsed JSON or null.
 async function callGeminiJSON(prompt, { temperature = 0.2, maxTokens = 8192, retries = 2, systemPrompt = null, validateResponse = () => true, signal } = {}) {
     const opts = {temperature, maxTokens, retries, systemPrompt, validateResponse, signal: signal || translationRequestController?.signal};
+    const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto' };
+    if (adminRoute.kind === 'local' && window.EngbotLmStudio?.json) {
+        return window.EngbotLmStudio.json(prompt, {...opts, parse: parseModelJSON});
+    }
+    if (adminRoute.kind === 'cloud' || adminRoute.kind === 'server') {
+        return callCloudJSON(prompt, opts);
+    }
     if (!window.EngbotLmStudio?.enabled()) return callCloudJSON(prompt, opts);
     if (window.EngbotLmStudio.withPrimary) {
         return window.EngbotLmStudio.withPrimary(
@@ -9338,17 +9691,29 @@ async function callCloudJSON(prompt, { temperature = 0.2, maxTokens = 8192, retr
     jobSignal?.throwIfAborted();
     const providers = [];
     const options = attempt => ({temperature,maxTokens,retries,systemPrompt,signal:attempt});
+    const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto' };
+    if (adminRoute.kind === 'server') {
+        providers.push({
+            name: adminRoute.model ? `Server AI (${adminRoute.model})` : 'Server AI',
+            timeoutMs: 65000,
+            run: attempt => callLuminaGatewayJSON(prompt, { ...options(attempt), forceServer: true, forceModel: adminRoute.model }),
+        });
+        return window.EngbotProviders.firstValid(providers, { signal: jobSignal, validate: validateResponse, timeoutMs: 65000 });
+    }
+    const want = (p) => adminRoute.kind !== 'cloud' || adminRoute.provider === 'any' || adminRoute.provider === p;
     // Respect the explicitly selected custom model; isolate each provider deadline
     // so a stalled endpoint cannot consume every fallback's opportunity.
-    if (customProviderUrl) providers.push({name:'Custom provider',timeoutMs:30000,run:async attempt=>{
+    if (want('custom') && customProviderUrl) providers.push({name:'Custom provider',timeoutMs:30000,run:async attempt=>{
         const text=await callCustomProviderText(prompt,options(attempt));
         return text ? parseModelJSON(text) : null;
     }});
-    if (geminiApiKey) providers.push({name:'Gemini',timeoutMs:30000,run:attempt=>callGeminiJSONDirect(prompt,options(attempt))});
-    if (groqApiKey) providers.push({name:'Groq',timeoutMs:30000,run:attempt=>callGroqJSON(prompt,options(attempt))});
-    if (openRouterApiKey) providers.push({name:'OpenRouter',timeoutMs:30000,run:attempt=>callOpenRouterJSON(prompt,options(attempt))});
-    if (mistralApiKey) providers.push({name:'Mistral',timeoutMs:30000,run:attempt=>callMistralJSON(prompt,options(attempt))});
-    if (luminaGatewayAvailable) providers.push({name:'Server AI',timeoutMs:30000,run:attempt=>callLuminaGatewayJSON(prompt,options(attempt))});
+    if (want('gemini') && geminiApiKey) providers.push({name:'Gemini',timeoutMs:30000,run:attempt=>callGeminiJSONDirect(prompt,options(attempt))});
+    if (want('groq') && groqApiKey) providers.push({name:'Groq',timeoutMs:30000,run:attempt=>callGroqJSON(prompt,options(attempt))});
+    if (want('openrouter') && openRouterApiKey) providers.push({name:'OpenRouter',timeoutMs:30000,run:attempt=>callOpenRouterJSON(prompt,options(attempt))});
+    if (want('mistral') && mistralApiKey) providers.push({name:'Mistral',timeoutMs:30000,run:attempt=>callMistralJSON(prompt,options(attempt))});
+    if ((adminRoute.kind === 'auto' || (adminRoute.kind === 'cloud' && adminRoute.provider === 'gemini' && !geminiApiKey)) && luminaGatewayAvailable) {
+        providers.push({name:'Server AI',timeoutMs:30000,run:attempt=>callLuminaGatewayJSON(prompt,options(attempt))});
+    }
     return window.EngbotProviders.firstValid(providers,{signal:jobSignal,validate:validateResponse,timeoutMs:30000});
 }
 
@@ -10092,6 +10457,9 @@ async function fetchServerAiStatus() {
 try { fetchServerAiStatus(); } catch (_) {}
 
 function renderAiKeyStatusPanel() {
+    if (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.refreshAllSelectors) {
+        window.EngbotAdminAiRoute.refreshAllSelectors();
+    }
     const panel = document.getElementById('aiKeyStatusPanel');
     const list = document.getElementById('aiKeyStatusList');
     if (!panel || !list) return;
@@ -10578,6 +10946,11 @@ function setPrimaryTranslationEngine(engine) {
     if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
         localStorage.setItem('luminaPreferredTranslationEngine', engine);
     }
+    if (typeof isCurrentUserAdmin === 'function' && isCurrentUserAdmin() && typeof window !== 'undefined' && window.EngbotAdminAiRoute) {
+        if (engine === 'server_kona') window.EngbotAdminAiRoute.set('translate', 'server:auto');
+        else if (engine === 'lm_studio') window.EngbotAdminAiRoute.set('translate', 'local:lmstudio');
+        else if (engine === 'ensemble') window.EngbotAdminAiRoute.set('translate', 'auto');
+    }
     phaseTranslator = null; // force reload with new preference
     machineTranslator = null;
     let msg = 'Dual-AI Ensemble (Server Kona + LM Studio)';
@@ -10667,14 +11040,18 @@ function getPhaseTranslator() {
     const owner = getCurrentUserId();
     const serverKonaActive = isServerKonaPreferred();
     const pref = (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && localStorage.getItem('luminaPreferredTranslationEngine')) || 'ensemble';
-    const isLmPrimary = pref === 'lm_studio';
-    const isEnsemble = pref === 'ensemble';
-    const hasLocal = !!(window.EngbotLmStudio?.available() && !isLocalSlow());
-    const hasCloud = !!(luminaGatewayAvailable || geminiApiKey || groqApiKey || mistralApiKey || openRouterApiKey || customProviderUrl || serverKonaActive);
-    const aiFirst = isEnsemble || pref === 'gemini' || pref === 'server_kona' || hasCloud;
-    if (!phaseTranslator || owner !== phaseTranslatorOwner || pref !== phaseTranslatorPref) {
+    const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto' };
+    const effectiveKey = `${pref}|${adminRoute.id}`;
+    const isLmPrimary = adminRoute.kind === 'local' || (adminRoute.kind === 'auto' && pref === 'lm_studio');
+    const isEnsemble = adminRoute.kind === 'auto' && pref === 'ensemble';
+    const forceServerOnly = adminRoute.kind === 'server';
+    const forceCloudOnly = adminRoute.kind === 'cloud';
+    const hasLocal = !forceServerOnly && !forceCloudOnly && !!(window.EngbotLmStudio?.available() && !isLocalSlow());
+    const hasCloud = !forceServerOnly && (forceCloudOnly || !!(luminaGatewayAvailable || geminiApiKey || groqApiKey || mistralApiKey || openRouterApiKey || customProviderUrl || serverKonaActive));
+    const aiFirst = !forceServerOnly && (forceCloudOnly || isEnsemble || pref === 'gemini' || pref === 'server_kona' || hasCloud);
+    if (!phaseTranslator || owner !== phaseTranslatorOwner || effectiveKey !== phaseTranslatorPref) {
         phaseTranslatorOwner = owner;
-        phaseTranslatorPref = pref;
+        phaseTranslatorPref = effectiveKey;
         phaseTranslator = window.EngbotTranslationPhases.create({
             machine: (source, target) => deterministicTranslateChunk(source, target),
             local: async (prompt, options) => {
@@ -10689,14 +11066,14 @@ function getPhaseTranslator() {
                 }
             },
             cloud: (prompt, options) => callCloudJSON(prompt, options),
-            localAvailable: () => !!(window.EngbotLmStudio?.available() && !isLocalSlow()),
-            cloudAvailable: () => !!(luminaGatewayAvailable || geminiApiKey || groqApiKey || mistralApiKey || openRouterApiKey || customProviderUrl || serverKonaActive),
+            localAvailable: () => !forceServerOnly && !forceCloudOnly && !!(window.EngbotLmStudio?.available() && !isLocalSlow()),
+            cloudAvailable: () => !forceServerOnly && (forceCloudOnly || !!(luminaGatewayAvailable || geminiApiKey || groqApiKey || mistralApiKey || openRouterApiKey || customProviderUrl || serverKonaActive)),
             assess: assessTranslation,
             ruleEngine: applyKaRuleEngine,
             onStage: stage => {
                 setTranslationStage(stage);
                 if (/ensemble/i.test(stage)) recordEngineUse('ensemble');
-                else if (/kona/i.test(stage)) recordEngineUse('kona2');
+                else if (/kona|qwen|gemma|server ai/i.test(stage)) recordEngineUse('kona2');
                 else if (/LM Studio/.test(stage)) recordEngineUse('lm_studio');
                 else if (/Cloud AI/.test(stage)) recordEngineUse('cloud_ai');
                 else if (/Machine|Deterministic/.test(stage)) recordEngineUse('rules');
@@ -10708,7 +11085,7 @@ function getPhaseTranslator() {
             localPrimary: (isLmPrimary || isEnsemble) && hasLocal,
             maxCloudCalls: 100000,
             maxCloudTokens: 1000000000,
-            cloudTimeoutMs: 35000,
+            cloudTimeoutMs: forceServerOnly ? 65000 : 35000,
         });
     }
     return phaseTranslator;
@@ -10722,9 +11099,15 @@ function translationMachine() {
         machineTranslator = window.EngbotTranslationMachine.create({
             assess: assessTranslation, server: serverTarget,
             onEngine: engine => {
-                if (engine && (engine.includes('kona') || engine === 'server' || engine.includes('3.8B'))) {
-                    setTranslationStage('Native Server AI (Kona 3.8B)');
+                if (engine && (engine.includes('kona') || engine.includes('3.8B'))) {
+                    setTranslationStage(`Server AI (${engine})`);
                     recordEngineUse('kona2');
+                } else if (engine && (engine.includes('qwen') || engine.includes('gemma') || engine === 'server')) {
+                    setTranslationStage(`Server AI (${engine})`);
+                    recordEngineUse('kona2');
+                } else if (engine && engine.includes('server_neural_google')) {
+                    setTranslationStage('Server Neural (Google + KA Morphology)');
+                    recordEngineUse('rules');
                 } else if (engine && (engine.includes('gemini') || engine.includes('cloud'))) {
                     setTranslationStage('Frontier AI (Gemini 2.5 Flash)');
                     recordEngineUse('cloud_ai');
@@ -14702,23 +15085,35 @@ async function handleFileUpload(file) {
                     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
                     let parsedText = '';
                     let engineUsed = null;
+                    const ocrRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('ocr') : { id: 'auto', kind: 'auto' };
+                    const useParsePageServer = ocrRoute.id === 'auto' || ocrRoute.kind === 'server' || ocrRoute.id === 'cloud:gemini';
 
-                    // Tier 1: Server-side neural Vision / OCR + small model repair
-                    try {
+                    // Tier 1: Server-side neural Vision / OCR + small model repair (honors admin OCR AI choice)
+                    if (useParsePageServer) try {
                         const b64 = canvas.toDataURL('image/jpeg', 0.85);
                         if (b64) {
                             const reqHeaders = { 'Content-Type': 'application/json' };
-                            if (_ocrGeminiKey) reqHeaders['X-Gemini-Key'] = _ocrGeminiKey;
+                            const reqPayload = {
+                                raw_text: entry.text,
+                                image_base64: b64,
+                                lang: ocrHintLang,
+                                page_number: i
+                            };
+                            if (ocrRoute.kind === 'server') {
+                                reqPayload.force_engine = ocrRoute.provider === 'vision'
+                                    ? 'server_vision'
+                                    : (ocrRoute.provider === 'tesseract' ? 'tesseract' : 'server_auto');
+                                if (ocrRoute.model) reqPayload.force_model = ocrRoute.model;
+                            } else {
+                                if (_ocrGeminiKey) reqHeaders['X-Gemini-Key'] = _ocrGeminiKey;
+                                if (ocrRoute.id === 'cloud:gemini') reqPayload.force_engine = 'gemini';
+                            }
+                            const ocrTimeoutMs = (ocrRoute.provider === 'vision') ? 65000 : 20000;
                             const resp = await fetch(parsePageUrl, {
                                 method: 'POST',
                                 headers: reqHeaders,
-                                body: JSON.stringify({
-                                    raw_text: entry.text,
-                                    image_base64: b64,
-                                    lang: ocrHintLang,
-                                    page_number: i
-                                }),
-                                signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
+                                body: JSON.stringify(reqPayload),
+                                signal: AbortSignal.timeout ? AbortSignal.timeout(ocrTimeoutMs) : undefined
                             });
                             if (resp.ok) {
                                 const data = await resp.json();
@@ -16366,8 +16761,9 @@ function _recapScriptMatches(text, lang) {
  * Runs the user's existing Cloud & Free Cloud LLM priority chain FIRST (preserving
  * Custom Provider -> Gemini -> Groq -> OpenRouter free models -> Mistral)
  * so configured cloud/free-cloud LLMs produce instant ~1-2s Frontier recaps with zero server load.
+ * Supports optional `onlyProvider` ('any', 'gemini', 'groq', 'openrouter', 'mistral', 'custom') for admin testing.
  */
-async function callCloudRecapWithPriority(displayTitle, author, chapDisplayTitle, progressPct, excerpt, lang, mode) {
+async function callCloudRecapWithPriority(displayTitle, author, chapDisplayTitle, progressPct, excerpt, lang, mode, { onlyProvider = 'any' } = {}) {
     const hasCloud = Boolean(
         (typeof customProviderUrl !== 'undefined' && customProviderUrl) ||
         (typeof geminiApiKey !== 'undefined' && geminiApiKey) ||
@@ -16403,23 +16799,24 @@ async function callCloudRecapWithPriority(displayTitle, author, chapDisplayTitle
             return { parsed, provider: label };
         },
     });
+    const allow = (p) => !onlyProvider || onlyProvider === 'any' || onlyProvider === p;
 
-    if (typeof customProviderUrl !== 'undefined' && customProviderUrl && typeof callCustomProviderText === 'function') {
+    if (allow('custom') && typeof customProviderUrl !== 'undefined' && customProviderUrl && typeof callCustomProviderText === 'function') {
         providers.push(wrap('Custom Cloud', async (a) => {
             const t = await callCustomProviderText(prompt, opts(a));
             return t && typeof parseModelJSON === 'function' ? parseModelJSON(t) : null;
         }));
     }
-    if (typeof geminiApiKey !== 'undefined' && geminiApiKey && typeof callGeminiJSONDirect === 'function') {
+    if (allow('gemini') && typeof geminiApiKey !== 'undefined' && geminiApiKey && typeof callGeminiJSONDirect === 'function') {
         providers.push(wrap('Gemini', (a) => callGeminiJSONDirect(prompt, opts(a))));
     }
-    if (typeof groqApiKey !== 'undefined' && groqApiKey && typeof callGroqJSON === 'function') {
+    if (allow('groq') && typeof groqApiKey !== 'undefined' && groqApiKey && typeof callGroqJSON === 'function') {
         providers.push(wrap('Groq', (a) => callGroqJSON(prompt, opts(a))));
     }
-    if (typeof openRouterApiKey !== 'undefined' && openRouterApiKey && typeof callOpenRouterJSON === 'function') {
+    if (allow('openrouter') && typeof openRouterApiKey !== 'undefined' && openRouterApiKey && typeof callOpenRouterJSON === 'function') {
         providers.push(wrap('OpenRouter', (a) => callOpenRouterJSON(prompt, opts(a))));
     }
-    if (typeof mistralApiKey !== 'undefined' && mistralApiKey && typeof callMistralJSON === 'function') {
+    if (allow('mistral') && typeof mistralApiKey !== 'undefined' && mistralApiKey && typeof callMistralJSON === 'function') {
         providers.push(wrap('Mistral', (a) => callMistralJSON(prompt, opts(a))));
     }
     if (!providers.length) return null;
@@ -16623,13 +17020,24 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
     _updateRecapLangToggleUI(book, lang, mode);
     openModal('catchMeUpModal');
 
-    const cacheKey = `${book.id}:${chap.id}:${Math.floor(sentIdx / 5)}:${lang}:${mode}`;
+    const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get)
+        ? window.EngbotAdminAiRoute.get('recap')
+        : { id: 'auto', kind: 'auto', provider: null, model: null };
+    const cacheKey = `${book.id}:${chap.id}:${Math.floor(sentIdx / 5)}:${lang}:${mode}:${adminRoute.id}`;
     if (!options.forceRefresh && _recapMemoryCache.has(cacheKey)) {
         const cached = _recapMemoryCache.get(cacheKey);
         if (bodyEl) bodyEl.innerHTML = formatRecapHtml(cached.text);
         if (engineTextEl) engineTextEl.textContent = `${cached.engineLabel} (cached)`;
         return;
     }
+
+    const loadingLabel = adminRoute.kind === 'server'
+        ? (adminRoute.model ? `Server LLM • ${adminRoute.model}…` : 'Server LLM • Analyzing…')
+        : adminRoute.kind === 'local'
+            ? `Local LM Studio • ${adminRoute.model || 'Analyzing'}…`
+            : adminRoute.kind === 'cloud'
+                ? `Cloud LLM • ${adminRoute.provider}…`
+                : (isKa ? 'AI • მუშავდება…' : 'AI • Analyzing…');
 
     if (bodyEl) {
         bodyEl.innerHTML = `
@@ -16645,26 +17053,60 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
             </div>
         `;
     }
-    if (engineTextEl) engineTextEl.textContent = isKa ? 'AI • მუშავდება…' : 'AI • Analyzing…';
+    if (engineTextEl) engineTextEl.textContent = loadingLabel;
 
-    // 1. Respect user's Cloud & Free Cloud AI priority chain FIRST (Custom -> Gemini -> Groq -> OpenRouter -> Mistral)
-    const cloudHit = await callCloudRecapWithPriority(
-        displayTitle, book.author || '', chapDisplayTitle, progressPct, cloudExcerpt, lang, mode
-    );
-    if (_activeRecapState.requestId !== reqId) return;
-    if (cloudHit && cloudHit.text) {
-        _recapMemoryCache.set(cacheKey, cloudHit);
-        if (bodyEl) bodyEl.innerHTML = formatRecapHtml(cloudHit.text);
-        if (engineTextEl) engineTextEl.textContent = cloudHit.engineLabel;
+    // 0. Admin explicit Local LM Studio route
+    if (adminRoute.kind === 'local' && window.EngbotLmStudio?.enabled?.()) {
+        try {
+            const lmPrompt = isKa
+                ? `წიგნი: ${displayTitle}\nდაწერე 3 მოკლე პუნქტიანი AI შეჯამება ქართულად სპოილერების გარეშე:\n\n${cloudExcerpt}`
+                : `Book: ${displayTitle}\nWrite a crisp 3-bullet spoiler-free recap in clear English (Core Recap, Key Figures & Ideas, Where You Left Off):\n\n${cloudExcerpt}`;
+            const lmOut = await window.EngbotLmStudio.text(lmPrompt, { temperature: 0.22, maxTokens: 480 });
+            if (_activeRecapState.requestId !== reqId) return;
+            if (lmOut && lmOut.trim().length >= 30) {
+                const engineLabel = `Local LM Studio • ${adminRoute.model || 'Local'}`;
+                _recapMemoryCache.set(cacheKey, { text: lmOut.trim(), engineLabel });
+                if (bodyEl) bodyEl.innerHTML = formatRecapHtml(lmOut.trim());
+                if (engineTextEl) engineTextEl.textContent = engineLabel;
+                return;
+            }
+        } catch (_) {}
+        if (_activeRecapState.requestId !== reqId) return;
+        if (bodyEl) bodyEl.innerHTML = formatRecapHtml('Local LM Studio did not respond. Check that LM Studio server is running and CORS is enabled.');
+        if (engineTextEl) engineTextEl.textContent = 'Local LM Studio • Unavailable';
         return;
+    }
+
+    // 1. Cloud & Free Cloud AI priority chain (skipped completely when admin forces Server LLM!)
+    if (adminRoute.kind !== 'server') {
+        const cloudHit = await callCloudRecapWithPriority(
+            displayTitle, book.author || '', chapDisplayTitle, progressPct, cloudExcerpt, lang, mode,
+            { onlyProvider: adminRoute.kind === 'cloud' ? adminRoute.provider : 'any' }
+        );
+        if (_activeRecapState.requestId !== reqId) return;
+        if (cloudHit && cloudHit.text) {
+            _recapMemoryCache.set(cacheKey, cloudHit);
+            if (bodyEl) bodyEl.innerHTML = formatRecapHtml(cloudHit.text);
+            if (engineTextEl) engineTextEl.textContent = cloudHit.engineLabel;
+            return;
+        }
+        if (adminRoute.kind === 'cloud' && adminRoute.provider !== 'gemini') {
+            if (bodyEl) bodyEl.innerHTML = formatRecapHtml(`Selected Cloud provider (${adminRoute.provider}) did not return a valid recap. Verify its API key/quota or switch AI engine.`);
+            if (engineTextEl) engineTextEl.textContent = `Cloud LLM • ${adminRoute.provider} failed`;
+            return;
+        }
     }
 
     const apiBase = ((window.LUMINA_RUNTIME_CONFIG && window.LUMINA_RUNTIME_CONFIG.API_URL) || '').replace(/\/$/, '');
     const headers = { 'Content-Type': 'application/json' };
-    const savedGeminiKey = (typeof geminiApiKey === 'string' && geminiApiKey.trim())
-        ? geminiApiKey.trim()
-        : (localStorage.getItem('lumina_gemini_key') || '').trim();
-    if (savedGeminiKey) headers['x-gemini-key'] = savedGeminiKey;
+    const forceServer = adminRoute.kind === 'server';
+    const forceModel = forceServer ? (adminRoute.model || undefined) : undefined;
+    if (!forceServer) {
+        const savedGeminiKey = (typeof geminiApiKey === 'string' && geminiApiKey.trim())
+            ? geminiApiKey.trim()
+            : (localStorage.getItem('lumina_gemini_key') || '').trim();
+        if (savedGeminiKey) headers['x-gemini-key'] = savedGeminiKey;
+    }
 
     let llmText = '';
     let llmEngine = '';
@@ -16685,6 +17127,8 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
                 language: lang,
                 mode,
                 force_refresh: Boolean(options.forceRefresh),
+                force_server: forceServer,
+                force_model: forceModel,
             }),
             signal: AbortSignal.timeout(85000),
         });
@@ -16745,6 +17189,8 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
                     language: lang,
                     mode,
                     force_refresh: Boolean(options.forceRefresh),
+                    force_server: forceServer,
+                    force_model: forceModel,
                 }),
                 signal: AbortSignal.timeout(85000),
             });
@@ -16780,6 +17226,8 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
                     task_tier: 'fast',
                     temperature: 0.22,
                     max_tokens: 240,
+                    force_server: forceServer,
+                    force_model: forceModel,
                 }),
                 signal: AbortSignal.timeout(58000),
             });
@@ -17146,14 +17594,22 @@ Return the FULL corrected passage, plain text only. Your proposal will be review
 Text to restore:
 ${cleaned}`;
 
+    const repairRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get)
+        ? window.EngbotAdminAiRoute.get('repair')
+        : { id: 'auto', kind: 'auto', provider: null, model: null };
+    const allowLm = repairRoute.kind === 'auto' || repairRoute.kind === 'local';
+    const allowCloud = (p) => repairRoute.kind === 'auto' || (repairRoute.kind === 'cloud' && (repairRoute.provider === 'any' || repairRoute.provider === p));
+    const allowServer = repairRoute.kind === 'auto' || repairRoute.kind === 'server' || (repairRoute.kind === 'cloud' && repairRoute.provider === 'gemini');
+
     // Step 2: Try Primary Local Model (LM Studio e.g. Qwen 27B) - fast, free, private
-    if (window.EngbotLmStudio?.enabled?.() && window.EngbotLmStudio?.available?.()) {
+    if (allowLm && window.EngbotLmStudio?.enabled?.() && window.EngbotLmStudio?.available?.()) {
         try {
             const lmRepair = await window.EngbotLmStudio.text(prompt, {temperature: 0.1, maxTokens: 4096});
             if (lmRepair && lmRepair.length > 20) return lmRepair.replace(/^```(?:[a-z]*\n)?/i, '').replace(/\n?```$/i, '').trim();
         } catch (e) {
             console.warn('[repair] local LM Studio repair notice:', e);
         }
+        if (repairRoute.kind === 'local') return null;
     }
 
     // Step 3: Try AI reconstruction if Gemini, OpenRouter, Groq, Custom Provider, or /api/ai is available
@@ -17163,7 +17619,7 @@ ${cleaned}`;
     prefModel = EngbotCore.geminiModels(prefModel)[0];
     const modelsToTry = EngbotCore.geminiModels(prefModel);
 
-    if (geminiKey) {
+    if (allowCloud('gemini') && geminiKey) {
         for (const model of modelsToTry) {
             try {
                 const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey.trim()}`, {
@@ -17196,7 +17652,7 @@ ${cleaned}`;
     }
 
     const orKey = (localStorage.getItem('openRouterApiKey') || openRouterApiKey || '').trim();
-    if (orKey) {
+    if (allowCloud('openrouter') && orKey) {
         try {
             const orModel = localStorage.getItem('openRouterModel') || openRouterModel || 'openrouter/free';
             const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -17228,7 +17684,7 @@ ${cleaned}`;
     }
 
     // Groq fallback for repair
-    if (groqApiKey) {
+    if (allowCloud('groq') && groqApiKey) {
         try {
             const groqModel = localStorage.getItem('groqSelectedModel') || GROQ_MODELS[0];
             const res = await fetch(GROQ_API_URL, {
@@ -17255,19 +17711,30 @@ ${cleaned}`;
     }
 
     // Custom provider fallback for repair
-    {
+    if (allowCloud('custom')) {
         const cpOut = await callCustomProviderText(prompt, { temperature: 0.1, maxTokens: 8192 });
         if (cpOut && cpOut.length > 20) {
             return cpOut.replace(/^```(?:[a-z]*\n)?/i, '').replace(/\n?```$/i, '').trim();
         }
     }
 
-    try {
-        const res = await fetch('/api/ai', {
+    if (allowServer) try {
+        const apiBase = ((window.LUMINA_RUNTIME_CONFIG && window.LUMINA_RUNTIME_CONFIG.API_URL) || '').replace(/\/$/, '');
+        const forceServer = repairRoute.kind === 'server';
+        const reqHeaders = { 'Content-Type': 'application/json' };
+        if (!forceServer && geminiKey) reqHeaders['x-gemini-key'] = geminiKey;
+        const res = await fetch(`${apiBase}/api/ai`, {
             method: 'POST',
-                    signal: AbortSignal.timeout(45000),
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prompt, temperature: 0.1, maxTokens: 8192 })
+            signal: AbortSignal.timeout(65000),
+            headers: reqHeaders,
+            body: JSON.stringify({
+                prompt,
+                language: isKa ? 'ka' : 'en',
+                temperature: 0.1,
+                maxTokens: 4096,
+                force_server: forceServer,
+                force_model: forceServer ? (repairRoute.model || undefined) : undefined,
+            })
         });
         if (res.ok) {
             const data = await res.json();

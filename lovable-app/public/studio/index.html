@@ -3065,21 +3065,33 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 </div>
             </div>
 
-            <!-- Primary Engine Selector / Switcher -->
-            <div data-admin-only hidden class="hidden flex items-center justify-between p-2 rounded-xl bg-white/5 border border-white/10 text-xs">
-                <div class="flex items-center gap-1.5 text-on-surface-variant text-[11px]">
-                    <span class="material-symbols-outlined text-sm text-georgian-gold">psychology</span>
-                    <span>Primary Engine:</span>
+            <!-- Primary Engine Selector / Switcher (Admin Only) -->
+            <div data-admin-only hidden class="hidden space-y-2 p-2.5 rounded-xl bg-white/5 border border-white/10 text-xs">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 text-on-surface-variant text-[11px]">
+                        <span class="material-symbols-outlined text-sm text-georgian-gold">psychology</span>
+                        <span>Primary Engine:</span>
+                    </div>
+                    <div class="flex items-center gap-1">
+                        <button type="button" id="btnEngineEnsemble" onclick="setPrimaryTranslationEngine('ensemble'); updateEngineSelectorUI();" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-sky-500/20 text-sky-300 border-sky-500/40 shadow-sm cursor-pointer" title="Dual-AI Ensemble: OCI Server Kona 3.8B + Local LM Studio">
+                            <span>✨ Ensemble</span>
+                        </button>
+                        <button type="button" id="btnEngineKona" onclick="setPrimaryTranslationEngine('server_kona'); updateEngineSelectorUI();" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-white/5 text-on-surface-variant border-white/10 hover:text-white cursor-pointer" title="Server-side Tbilisi AI Lab Kona 3.8B Georgian Model">
+                            <span>⚡ Kona 3.8B</span>
+                        </button>
+                        <button type="button" id="btnEngineLmStudio" onclick="setPrimaryTranslationEngine('lm_studio'); updateEngineSelectorUI();" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-white/5 text-on-surface-variant border-white/10 hover:text-white cursor-pointer" title="Local LM Studio Model">
+                            <span>💻 LM Studio</span>
+                        </button>
+                    </div>
                 </div>
-                <div class="flex items-center gap-1">
-                    <button type="button" id="btnEngineEnsemble" onclick="setPrimaryTranslationEngine('ensemble'); updateEngineSelectorUI();" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-sky-500/20 text-sky-300 border-sky-500/40 shadow-sm cursor-pointer" title="Dual-AI Ensemble: OCI Server Kona 3.8B + Local LM Studio">
-                        <span>✨ Ensemble</span>
-                    </button>
-                    <button type="button" id="btnEngineKona" onclick="setPrimaryTranslationEngine('server_kona'); updateEngineSelectorUI();" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-white/5 text-on-surface-variant border-white/10 hover:text-white cursor-pointer" title="Server-side Tbilisi AI Lab Kona 3.8B Georgian Model">
-                        <span>⚡ Kona 3.8B</span>
-                    </button>
-                    <button type="button" id="btnEngineLmStudio" onclick="setPrimaryTranslationEngine('lm_studio'); updateEngineSelectorUI();" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-white/5 text-on-surface-variant border-white/10 hover:text-white cursor-pointer" title="Local LM Studio Model">
-                        <span>💻 LM Studio</span>
+                <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                    <span class="inline-flex items-center gap-1 text-amber-300 font-semibold text-[11px] shrink-0">
+                        <span class="material-symbols-outlined text-[14px]">tune</span>
+                        <span>Admin AI:</span>
+                    </span>
+                    <select id="adminTranslateAiSelect" data-admin-ai-op="translate" onchange="onAdminAiRouteChange(this.value, 'translate')" class="flex-1 min-w-0 bg-black/50 text-white text-[11px] font-medium rounded-lg px-2 py-1 border border-white/15 focus:outline-none focus:border-primary-container" aria-label="Admin Translation AI Engine"></select>
+                    <button type="button" onclick="refreshAdminAiStatus()" class="p-1 rounded-lg hover:bg-white/10 text-amber-300/80 hover:text-amber-200 transition shrink-0" title="Refresh active Cloud, Local &amp; Server AI models">
+                        <span class="material-symbols-outlined text-[14px]">sync</span>
                     </button>
                 </div>
             </div>
@@ -3190,6 +3202,47 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 </button>
             </div>
             
+            <!-- Admin-Only AI Testing Router (ananiadevsurashvili@gmail.com) -->
+            <div id="adminAiRouterPanel" data-admin-only hidden class="hidden rounded-2xl border border-amber-400/30 bg-amber-500/[0.06] p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <span class="material-symbols-outlined text-amber-300 text-lg">tune</span>
+                        <div>
+                            <h3 class="text-xs font-bold text-white flex items-center gap-1.5">
+                                <span>Admin AI Engine Switcher</span>
+                                <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-400/15 text-amber-300 font-mono">Admin Only</span>
+                            </h3>
+                            <p id="adminAiDiscoverySummary" class="text-[11px] text-on-surface-variant mt-0.5">Choose active Cloud, Local LM Studio, or Server LLMs for each AI operation.</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" onclick="setAllAdminAiRoutes('auto')" class="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white/10 hover:bg-white/15 text-white border border-white/15 transition cursor-pointer">Auto</button>
+                        <button type="button" onclick="setAllAdminAiRoutes('server:auto')" class="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/35 transition cursor-pointer">Force Server LLMs</button>
+                        <button type="button" onclick="refreshAdminAiStatus()" class="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-amber-300 border border-white/10 transition cursor-pointer" title="Refresh live models">
+                            <span class="material-symbols-outlined text-[14px]">sync</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                    <label class="flex flex-col gap-1">
+                        <span class="text-on-surface-variant font-semibold">AI Recap &amp; Key Ideas</span>
+                        <select id="adminSettingsRecapAiSelect" data-admin-ai-op="recap" onchange="onAdminAiRouteChange(this.value, 'recap')" class="bg-black/50 text-white rounded-lg px-2.5 py-1.5 border border-white/15 focus:outline-none focus:border-primary-container"></select>
+                    </label>
+                    <label class="flex flex-col gap-1">
+                        <span class="text-on-surface-variant font-semibold">Translation</span>
+                        <select id="adminSettingsTranslateAiSelect" data-admin-ai-op="translate" onchange="onAdminAiRouteChange(this.value, 'translate')" class="bg-black/50 text-white rounded-lg px-2.5 py-1.5 border border-white/15 focus:outline-none focus:border-primary-container"></select>
+                    </label>
+                    <label class="flex flex-col gap-1">
+                        <span class="text-on-surface-variant font-semibold">Photo &amp; Scanned PDF OCR</span>
+                        <select id="adminSettingsOcrAiSelect" data-admin-ai-op="ocr" onchange="onAdminAiRouteChange(this.value, 'ocr')" class="bg-black/50 text-white rounded-lg px-2.5 py-1.5 border border-white/15 focus:outline-none focus:border-primary-container"></select>
+                    </label>
+                    <label class="flex flex-col gap-1">
+                        <span class="text-on-surface-variant font-semibold">Text Repair &amp; Transcription</span>
+                        <select id="adminSettingsRepairAiSelect" data-admin-ai-op="repair" onchange="onAdminAiRouteChange(this.value, 'repair')" class="bg-black/50 text-white rounded-lg px-2.5 py-1.5 border border-white/15 focus:outline-none focus:border-primary-container"></select>
+                    </label>
+                </div>
+            </div>
+
             <!-- Smart Auto-Connect & Key Merge System -->
             <div class="rounded-2xl border border-primary-container/30 bg-gradient-to-br from-primary-container/10 via-white/5 to-secondary-container/10 p-4 sm:p-5 space-y-3 shadow-lg">
                 <div class="flex items-center justify-between flex-wrap gap-2">
@@ -3638,6 +3691,18 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 <input type="file" id="fileInput" accept=".pdf,application/pdf" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" aria-label="Upload PDF book file" onclick="event.stopPropagation()">
             </div>
 
+            <!-- Admin-Only Scanned PDF OCR Engine Switcher -->
+            <div id="adminUploadOcrAiBar" data-admin-only hidden class="hidden mt-4 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/[0.08] border border-amber-400/25 text-[11px]">
+                <span class="inline-flex items-center gap-1 text-amber-300 font-semibold shrink-0">
+                    <span class="material-symbols-outlined text-[14px]">tune</span>
+                    <span>OCR AI:</span>
+                </span>
+                <select id="adminUploadOcrAiSelect" data-admin-ai-op="ocr" onchange="onAdminAiRouteChange(this.value, 'ocr')" class="flex-1 min-w-0 bg-black/50 text-white text-[11px] font-medium rounded-lg px-2 py-1 border border-white/15 focus:outline-none focus:border-primary-container" aria-label="Admin PDF OCR AI Engine"></select>
+                <button type="button" onclick="refreshAdminAiStatus()" class="p-1 rounded-lg hover:bg-white/10 text-amber-300/80 hover:text-amber-200 transition shrink-0" title="Refresh active AI models">
+                    <span class="material-symbols-outlined text-[14px]">sync</span>
+                </button>
+            </div>
+
             <div id="uploadProgressContainer" class="hidden mt-6 space-y-2">
                 <div class="flex justify-between text-xs font-medium">
                     <span id="uploadStatusText" class="text-primary-fixed">Processing PDF pages...</span>
@@ -3745,19 +3810,31 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 Create suggested corrections for this scanned book, then compare them with the original before accepting. Unclear or missing text may require a new photograph.
             </p>
 
-            <!-- Active AI Engine & API Key Status Card -->
-            <div data-admin-only hidden class="hidden p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-3">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="material-symbols-outlined text-xl text-primary-fixed flex-shrink-0">neurology</span>
-                    <div class="min-w-0">
-                        <span class="block text-white font-bold text-xs truncate" id="retranscribeAiStatusTitle">Frontier AI: Gemini 2.5 Pro</span>
-                        <span class="block text-on-surface-variant text-[11px] truncate" id="retranscribeAiStatusSub">Custom API key active (High Precision)</span>
+            <!-- Active AI Engine & API Key Status Card (Admin Only) -->
+            <div data-admin-only hidden class="hidden p-3 rounded-2xl bg-white/5 border border-white/10 space-y-2.5">
+                <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="material-symbols-outlined text-xl text-primary-fixed flex-shrink-0">neurology</span>
+                        <div class="min-w-0">
+                            <span class="block text-white font-bold text-xs truncate" id="retranscribeAiStatusTitle">Frontier AI: Gemini 2.5 Pro</span>
+                            <span class="block text-on-surface-variant text-[11px] truncate" id="retranscribeAiStatusSub">Custom API key active (High Precision)</span>
+                        </div>
                     </div>
+                    <button type="button" onclick="closeModal('retranscribeModal'); openModal('aiSettingsModal')" class="flex-shrink-0 px-3 py-1.5 rounded-xl bg-primary-container/20 hover:bg-primary-container/35 border border-primary-container/40 text-primary-fixed text-xs font-bold transition flex items-center gap-1">
+                        <span class="material-symbols-outlined text-sm">key</span>
+                        <span>Set API Key</span>
+                    </button>
                 </div>
-                <button type="button" onclick="closeModal('retranscribeModal'); openModal('aiSettingsModal')" class="flex-shrink-0 px-3 py-1.5 rounded-xl bg-primary-container/20 hover:bg-primary-container/35 border border-primary-container/40 text-primary-fixed text-xs font-bold transition flex items-center gap-1">
-                    <span class="material-symbols-outlined text-sm">key</span>
-                    <span>Set API Key</span>
-                </button>
+                <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px]">
+                    <span class="inline-flex items-center gap-1 text-amber-300 font-semibold shrink-0">
+                        <span class="material-symbols-outlined text-[14px]">tune</span>
+                        <span>Repair AI:</span>
+                    </span>
+                    <select id="adminRepairAiSelect" data-admin-ai-op="repair" onchange="onAdminAiRouteChange(this.value, 'repair')" class="flex-1 min-w-0 bg-black/50 text-white text-[11px] font-medium rounded-lg px-2 py-1 border border-white/15 focus:outline-none focus:border-primary-container" aria-label="Admin Repair AI Engine"></select>
+                    <button type="button" onclick="refreshAdminAiStatus()" class="p-1 rounded-lg hover:bg-white/10 text-amber-300/80 hover:text-amber-200 transition shrink-0" title="Refresh active AI models">
+                        <span class="material-symbols-outlined text-[14px]">sync</span>
+                    </button>
+                </div>
             </div>
 
             <div class="space-y-3 pt-1">
@@ -3832,16 +3909,16 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/lm-studio.js?v=1.59.0&release=20"></script>
     <script src="static/translation-phases.js?v=1.59.0&release=25"></script>
     <script src="static/local-translation.js?v=1.59.0&release=20"></script>
-    <script src="static/translation-machine.js?v=1.59.0&release=25"></script>
+    <script src="static/translation-machine.js?v=1.59.0&release=30"></script>
     <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/app.js?v=1.59.0&release=29"></script>
+    <script src="static/app.js?v=1.59.0&release=30"></script>
     <script src="static/reading-state.js?v=1.59.0&release=24"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=24"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
     <script src="static/georgian-linguistics.js?v=1.59.0&release=20"></script>
     <script src="static/english-linguistics.js?v=1.59.0&release=20"></script>
     <script src="static/engine-pack.js?v=1.59.0&release=20"></script>
-    <script src="static/scanner.js?v=1.59.0&release=25"></script>
+    <script src="static/scanner.js?v=1.59.0&release=30"></script>
     <script src="static/embeddinggemma-studio.js?v=2.0.0"></script>
     <script src="static/pwa-install.js?v=1.59.0&release=23" defer></script>
 
@@ -3884,6 +3961,18 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                     <button type="button" id="btnRecapLangEn" onclick="switchCatchMeUpLanguage('en')" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold transition">EN</button>
                     <button type="button" id="btnRecapLangKa" onclick="switchCatchMeUpLanguage('ka')" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold transition">ქარ</button>
                 </div>
+            </div>
+
+            <!-- Admin-Only AI Engine Switcher (ananiadevsurashvili@gmail.com) -->
+            <div id="adminRecapAiBar" data-admin-only hidden class="hidden flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-amber-500/[0.08] border border-amber-400/25 text-[11px]">
+                <span class="inline-flex items-center gap-1 text-amber-300 font-semibold shrink-0">
+                    <span class="material-symbols-outlined text-[14px]">tune</span>
+                    <span>Admin AI:</span>
+                </span>
+                <select id="adminRecapAiSelect" data-admin-ai-op="recap" onchange="onAdminAiRouteChange(this.value, 'recap')" class="flex-1 min-w-0 bg-black/50 text-white text-[11px] font-medium rounded-lg px-2 py-1 border border-white/15 focus:outline-none focus:border-primary-container" aria-label="Admin Recap AI Engine"></select>
+                <button type="button" onclick="refreshAdminAiStatus()" class="p-1 rounded-lg hover:bg-white/10 text-amber-300/80 hover:text-amber-200 transition shrink-0" title="Refresh active Cloud, Local &amp; Server AI models">
+                    <span class="material-symbols-outlined text-[14px]">sync</span>
+                </button>
             </div>
 
             <div id="catchMeUpBody" class="catch-me-up-body text-[13.5px] sm:text-sm text-on-surface/95 leading-relaxed max-h-[52vh] overflow-y-auto pr-1 space-y-2.5">

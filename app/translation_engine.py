@@ -1413,6 +1413,7 @@ def translate_with_kona(
     context_after: str = "",
     force: bool = False,
     wait_timeout: float = 1.2,
+    model_override: Optional[str] = None,
 ) -> Optional[str]:
     """
     Translates text between English and Georgian using native server-side tbilisi-ai-lab/kona2-small-3.8B.
@@ -1473,9 +1474,10 @@ def translate_with_kona(
 
             # Production path: use native Ollama `/api/chat` with `"think": false` + priority lanes
             # (preserves unit tests that monkeypatch `httpx.post` directly).
+            override_clean = model_override.strip() if isinstance(model_override, str) and model_override.strip() else ""
             if httpx.post is _ORIG_HTTPX_POST:
                 from app.ollama_client import ollama_chat, select_local_model
-                chosen = select_local_model(language=target_lang, task_type="translate") or model_name
+                chosen = override_clean or select_local_model(language=target_lang, task_type="translate") or model_name
                 cand, _eng = ollama_chat(
                     messages,
                     model=chosen,
@@ -1508,7 +1510,7 @@ def translate_with_kona(
             resp = _http_post(
                 url,
                 json={
-                    "model": model_name,
+                    "model": override_clean or model_name,
                     "messages": messages,
                     "temperature": 0.1,
                     "frequency_penalty": 0.2,
@@ -1846,8 +1848,13 @@ def _translate_text_impl(
     use_server_cache = (httpx.get is _ORIG_HTTPX_GET) and (httpx.post is _ORIG_HTTPX_POST) and not is_testing_env()
     prefer_engine = str(req_ctx.get("prefer_engine") or os.environ.get("PREFER_TRANSLATION_ENGINE", "")).lower()
     requested_tier = str(req_ctx.get("task_tier") or "auto").lower()
+    force_server = bool(req_ctx.get("force_server", False))
+    force_model = str(req_ctx.get("force_model") or "").strip() or None
     checker_url_cfg = req_ctx.get("checker_url") or os.environ.get("PC_LM_STUDIO_URL")
     checker_model_cfg = req_ctx.get("checker_model") or os.environ.get("PC_LM_STUDIO_MODEL", "default")
+    if force_server or force_model or prefer_engine in ("google", "server_google", "neural_google"):
+        correction_key = None
+        checker_url_cfg = None
 
     def _compute_single_chunk(chunk_index: int, p: str):
         before_ctx = chunks[chunk_index - 1] if chunk_index > 0 else req_ctx.get("before", "")
@@ -1888,9 +1895,9 @@ def _translate_text_impl(
         p_trans = None
         engine = "server_neural_translate"
 
-        # Tier -1: Learned Active Pack Glossary exact / calibrated matches
+        # Tier -1: Learned Active Pack Glossary exact / calibrated matches (skipped when explicitly benchmarking a forced model)
         active_pack = None
-        if load_active_pack and apply_pack:
+        if load_active_pack and apply_pack and not force_model:
             try:
                 active_pack = load_active_pack(tgt)
                 if active_pack and active_pack.get("enabled", True):
@@ -1901,24 +1908,35 @@ def _translate_text_impl(
             except Exception as e_pack:
                 print(f"[translation_engine] active_pack pre-check error: {e_pack}")
 
-        force_kona = prefer_engine in ("kona", "kona2", "server_kona")
+        force_google = prefer_engine in ("google", "server_google", "neural_google")
+        force_kona = (not force_google) and (
+            bool(force_model)
+            or force_server
+            or prefer_engine in ("kona", "kona2", "server_kona", "server", "server_auto")
+        )
 
         # Smart Small-vs-Big Orchestration:
-        # 1. Explicit Kona preference -> run Kona first (with bounded bulkhead)
-        if force_kona:
-            p_trans = translate_with_kona(p, src, tgt, context_before=before_ctx, context_after=after_ctx, force=True)
+        # 1. Explicit Server LLM / Kona / forced model preference -> run local Ollama first
+        if force_kona and not p_trans:
+            p_trans = translate_with_kona(
+                p, src, tgt,
+                context_before=before_ctx,
+                context_after=after_ctx,
+                force=True,
+                model_override=force_model,
+            )
             if p_trans:
-                engine = "kona2-small-3.8B"
+                engine = (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
 
         # 2. Small-tier fast-path (routine/simple segments when no explicit big-tier override & no Gemini key):
         #    Try lightweight local Kona2 ONLY if a bulkhead slot is immediately free (<= 0.6s), else spill over fast.
-        if not p_trans and not force_kona and effective_tier == "small" and not correction_key and not checker_url_cfg:
+        if not p_trans and not force_kona and not force_google and effective_tier == "small" and not correction_key and not checker_url_cfg:
             p_trans = translate_with_kona(p, src, tgt, context_before=before_ctx, context_after=after_ctx, force=False, wait_timeout=0.6)
             if p_trans:
                 engine = "kona2-small-3.8B"
 
         # Tier 0A: Frontier Gemini API (adapts prompt size to complexity tier: compact for small, full literary for big)
-        if not p_trans and correction_key and not force_kona:
+        if not p_trans and correction_key and not force_kona and not force_google:
             p_trans = translate_with_gemini(
                 p, src, tgt, correction_key,
                 context_before=before_ctx, context_after=after_ctx,
@@ -1928,7 +1946,7 @@ def _translate_text_impl(
                 engine = "gemini-2.5-flash" if not use_compact_prompt else "gemini-2.5-flash-fast"
 
         # Tier 0B: Local / PC LM Studio endpoint if configured
-        if not p_trans and checker_url_cfg and not force_kona:
+        if not p_trans and checker_url_cfg and not force_kona and not force_google:
             p_trans = translate_with_local_llm(
                 p, src, tgt, checker_url_cfg, checker_model_cfg,
                 context_before=before_ctx, context_after=after_ctx,
@@ -1938,10 +1956,16 @@ def _translate_text_impl(
                 engine = "local_llm"
 
         # Tier 0C: Native server LLM translation via tbilisi-ai-lab/kona2-small-3.8B
-        if not p_trans:
-            p_trans = translate_with_kona(p, src, tgt, context_before=before_ctx, context_after=after_ctx, force=force_kona)
+        if not p_trans and not force_google:
+            p_trans = translate_with_kona(
+                p, src, tgt,
+                context_before=before_ctx,
+                context_after=after_ctx,
+                force=force_kona,
+                model_override=force_model,
+            )
             if p_trans:
-                engine = "kona2-small-3.8B"
+                engine = (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
 
         # Tier 1: Direct Google Neural translation fallback (0.1s ultra-fast, pooled connection)
         if not p_trans:
@@ -2074,7 +2098,7 @@ def _translate_text_impl(
 
     def _translate_single_chunk(chunk_index: int, p: str):
         if use_server_cache and not checker_url_cfg:
-            tier_tag = f"{prefer_engine or 'auto'}:{requested_tier}:{'key' if correction_key else 'nokey'}"
+            tier_tag = f"{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             p_trans, engine = TRANSLATION_CACHE.get_or_compute(
                 ckey,
@@ -2089,7 +2113,9 @@ def _translate_text_impl(
         len(chunks) >= 3
         and httpx.get is _ORIG_HTTPX_GET
         and httpx.post is _ORIG_HTTPX_POST
-        and prefer_engine not in ("kona", "kona2", "server_kona")
+        and not force_server
+        and not force_model
+        and prefer_engine not in ("kona", "kona2", "server_kona", "server", "server_auto")
         and (bool(correction_key) or not get_kona_circuit_status()["active"])
     )
     if can_parallelize:

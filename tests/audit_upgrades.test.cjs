@@ -80,3 +80,96 @@ test('Home book cards expose always-visible AI Recap button and language-aware S
     assert.match(appSrc, /\/api\/book\/recap\/stream/);
     assert.match(appSrc, /\/api\/book\/recap/);
 });
+
+test('Admin-only AI Engine Switcher is strictly hidden for regular users and dynamically lists active providers for admin', () => {
+    const vm = require('node:vm');
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'static', 'app.js'), 'utf8');
+    const scannerSrc = fs.readFileSync(path.join(ROOT, 'static', 'scanner.js'), 'utf8');
+
+    // Every admin AI bar/panel in index.html must carry data-admin-only and hidden
+    for (const id of ['adminRecapAiBar', 'adminUploadOcrAiBar', 'adminAiRouterPanel']) {
+        const re = new RegExp(`id="${id}"[^>]*data-admin-only[^>]*\\bhidden\\b`);
+        assert.match(html, re, `${id} must carry data-admin-only and hidden`);
+    }
+    assert.equal(html.includes('id="adminRecapAiSelect"'), true);
+    assert.equal(html.includes('id="adminTranslateAiSelect"'), true);
+    assert.equal(html.includes('id="adminRepairAiSelect"'), true);
+    assert.equal(html.includes('id="adminUploadOcrAiSelect"'), true);
+    assert.match(scannerSrc, /adminScanAiBar/);
+    assert.match(scannerSrc, /isCurrentUserAdmin/);
+
+    // Evaluate isCurrentUserAdmin + EngbotAdminAiRoute in isolated VM
+    const startIdx = appSrc.indexOf('function isCurrentUserAdmin()');
+    const endIdx = appSrc.indexOf('function updateAuthUI()');
+    assert.ok(startIdx >= 0 && endIdx > startIdx, 'Expected EngbotAdminAiRoute block before updateAuthUI');
+
+    const storage = {};
+    const ctx = {
+        currentUser: { id: 'u1', email: 'regular.user@example.com', role: 'admin' },
+        verifiedAuthUserId: 'u1',
+        geminiApiKey: 'AIzaTestKey',
+        groqApiKey: 'gsk_test',
+        openRouterApiKey: '',
+        mistralApiKey: '',
+        customProviderUrl: '',
+        localStorage: {
+            getItem: k => (Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : null),
+            setItem: (k, v) => { storage[k] = String(v); },
+        },
+        window: {
+            EngbotLmStudio: { enabled: () => false, settings: () => ({ model: '' }) },
+        },
+        document: { querySelectorAll: () => [], getElementById: () => null },
+        location: { hostname: 'devsura3939.github.io', protocol: 'https:' },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(appSrc.slice(startIdx, endIdx), ctx);
+    const router = ctx.window.EngbotAdminAiRoute;
+
+    // 1. Regular user (even with spoofed role:'admin') cannot activate or read overrides
+    assert.equal(ctx.isCurrentUserAdmin(), false);
+    router.set('recap', 'server:model:qwen3.5:4b');
+    assert.equal(router.get('recap').id, 'auto');
+
+    // 2. Verified admin (ananiadevsurashvili@gmail.com) gets dynamic active-only options
+    ctx.currentUser = { id: 'adm1', email: 'ananiadevsurashvili@gmail.com' };
+    ctx.verifiedAuthUserId = 'adm1';
+    assert.equal(ctx.isCurrentUserAdmin(), true);
+    router._setServerStatusForTest({
+        geminiConfigured: false,
+        installedModels: ['qwen3.5:4b', 'kona2-small-3.8B:latest'],
+        loadedModels: ['qwen3.5:4b', 'kona2-small-3.8B:latest'],
+        visionModel: 'qwen3.5:4b',
+    });
+
+    const recapOpts = router.getOptions('recap').map(o => o.value);
+    assert.ok(recapOpts.includes('auto'));
+    assert.ok(recapOpts.includes('cloud:gemini'), 'Gemini active via key');
+    assert.ok(recapOpts.includes('cloud:groq'), 'Groq active via key');
+    assert.ok(!recapOpts.includes('cloud:openrouter'), 'Unconfigured OpenRouter must not appear');
+    assert.ok(!recapOpts.includes('local:lmstudio'), 'Inactive LM Studio must not appear');
+    assert.ok(recapOpts.includes('server:auto'));
+    assert.ok(recapOpts.includes('server:model:qwen3.5:4b'));
+    assert.ok(recapOpts.includes('server:model:kona2-small-3.8B:latest'));
+
+    // Enabling LM Studio dynamically adds it to options
+    ctx.window.EngbotLmStudio = { enabled: () => true, settings: () => ({ model: 'qwen2.5-14b' }) };
+    const withLm = router.getOptions('recap').map(o => o.value);
+    assert.ok(withLm.includes('local:lmstudio'));
+
+    // OCR options include server Vision qwen3.5:4b and exclude text-only Groq
+    const ocrOpts = router.getOptions('ocr').map(o => o.value);
+    assert.ok(ocrOpts.includes('server:vision:qwen3.5:4b'));
+    assert.ok(ocrOpts.includes('server:tesseract'));
+    assert.ok(!ocrOpts.includes('cloud:groq'));
+
+    // Selecting server model persists and parses cleanly for admin
+    router.set('recap', 'server:model:qwen3.5:4b');
+    assert.deepEqual({ ...router.get('recap') }, {
+        id: 'server:model:qwen3.5:4b',
+        kind: 'server',
+        provider: 'model',
+        model: 'qwen3.5:4b',
+    });
+});

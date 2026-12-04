@@ -336,6 +336,10 @@ async def server_translate(req: Request):
         context_after = body.get("context_after") or body.get("after") or ""
         prefer_engine = body.get("prefer_engine") or body.get("engine") or req.headers.get("x-prefer-engine")
         task_tier = body.get("task_tier") or body.get("tier") or req.headers.get("x-task-tier") or "auto"
+        force_server = bool(body.get("force_server", False))
+        force_model = str(body.get("force_model") or req.headers.get("x-force-model") or "").strip() or None
+        if force_server or force_model or str(prefer_engine or "").lower() in ("google", "server_google", "neural_google"):
+            api_key = None
         req_ctx = {
             "before": context_before,
             "after": context_after,
@@ -343,6 +347,8 @@ async def server_translate(req: Request):
             "checker_model": checker_model,
             "prefer_engine": prefer_engine,
             "task_tier": task_tier,
+            "force_server": force_server,
+            "force_model": force_model,
             "complexity": body.get("complexity"),
             "book_id": body.get("book_id") or body.get("doc_id"),
             "glossary": body.get("glossary"),
@@ -364,15 +370,37 @@ async def server_translate(req: Request):
 
 @app.get("/api/settings/ai-status")
 async def get_ai_status():
-    """Returns availability and status of server and cloud AI engines."""
+    """Returns availability, installed/hot server Ollama models, and status of server and cloud AI engines."""
     from app.translation_engine import get_kona_circuit_status
+    from app.ollama_client import (
+        get_installed_ollama_models,
+        get_loaded_ollama_models,
+        select_local_model,
+    )
     gemini_key = os.environ.get("GEMINI_API_KEY", "")
     kona_circuit = get_kona_circuit_status()
+    installed_models: List[str] = []
+    loaded_models: List[str] = []
+    vision_model = ""
+    en_model = os.environ.get("ENGBOT_EN_LLM_MODEL", "qwen3.5:4b")
+    ka_model = os.environ.get("ENGBOT_KA_LLM_MODEL") or os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
+    if not is_testing_env():
+        try:
+            installed_models = sorted(await run_in_threadpool(get_installed_ollama_models, False))
+            loaded_models = sorted(await run_in_threadpool(get_loaded_ollama_models))
+            vision_model = await run_in_threadpool(lambda: select_local_model(vision=True)) or ""
+        except Exception:
+            pass
     return JSONResponse({
         "gemini_configured": bool(gemini_key),
         "gemini_model": "gemini-2.5-flash",
         "server_ollama_url": os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions"),
         "primary_engine": "gemini-2.5-flash" if gemini_key else "kona2-small-3.8B",
+        "installed_ollama_models": installed_models,
+        "loaded_ollama_models": loaded_models,
+        "vision_model": vision_model,
+        "en_model": en_model,
+        "ka_model": ka_model,
         "kona_circuit": kona_circuit,
     })
 
@@ -693,13 +721,16 @@ async def server_ai_gateway(req: Request):
             ka_c, en_c = _count_scripts(prompt[:600])
             language = "ka" if ka_c > en_c and ka_c >= 8 else "en"
         task_type = str(body.get("task_type") or "general").strip().lower()
-        requested_model = body.get("model")
+        force_server = bool(body.get("force_server", False))
+        requested_model = str(body.get("force_model") or body.get("model") or "").strip() or None
         api_key = (
             req.headers.get("x-gemini-key")
             or req.headers.get("x-goog-api-key")
             or body.get("api_key")
             or os.environ.get("GEMINI_API_KEY", "")
         ).strip()
+        if force_server or (requested_model and not requested_model.lower().startswith("gemini")):
+            api_key = ""
 
         text_out, engine_name = await _run_server_llm_completion(
             prompt=prompt,
@@ -790,6 +821,24 @@ def _build_recap_prompts(
     return system_prompt, prompt
 
 
+def _localize_ka_recap_headings(text: str, mode: str = "catch_up") -> str:
+    """Ensure Georgian recap headings stay crisp literary Georgian after English->KA bridge."""
+    if not text:
+        return text
+    replacements = [
+        (r"\*\*\s*(?:Core Recap|ძირითადი შეჯამება|ძირითადი რეზიუმე)\s*\*\*", "**მოკლე შეჯამება**"),
+        (r"\*\*\s*(?:Key Figures\s*&\s*Ideas|Key Figures and Ideas|ძირითადი ფიგურები და იდეები|მთავარი ფიგურები და იდეები)\s*\*\*", "**მთავარი გმირები და იდეები**"),
+        (r"\*\*\s*(?:Where You Left Off|სად შეჩერდით|სად გაჩერდით)\s*\*\*", "**სად გაჩერდი**"),
+        (r"\*\*\s*(?:Central Thesis|ცენტრალური თეზისი)\s*\*\*", "**მთავარი თეზისი**"),
+        (r"\*\*\s*(?:Key Takeaways|ძირითადი დასკვნები)\s*\*\*", "**საკვანძო დასკვნები**"),
+        (r"\*\*\s*(?:Bottom Line|საბოლოო დასკვნა|ქვედა ხაზი)\s*\*\*", "**მთავარი აზრი**"),
+    ]
+    out = text
+    for pattern, target in replacements:
+        out = re.sub(pattern, target, out, flags=re.IGNORECASE)
+    return out
+
+
 @app.post("/api/book/recap")
 async def book_recap_endpoint(req: Request):
     """
@@ -797,6 +846,7 @@ async def book_recap_endpoint(req: Request):
     Supports modes: 'catch_up', 'overview', and 'key_ideas'.
     Uses Gemini Flash (when configured) or local Ollama LLMs (`qwen3.5:4b` / `kona2-small-3.8B`
     / `gemma4`) via native `/api/chat` with `think=False`, Redis shared cache, and strict language guard.
+    Supports optional `force_server` and `force_model` for admin A/B testing.
     """
     _enforce_rate_limit(req, "book_recap", capacity=40.0, refill_per_sec=0.8)
     try:
@@ -810,6 +860,8 @@ async def book_recap_endpoint(req: Request):
         if mode not in ("catch_up", "overview", "key_ideas"):
             mode = "catch_up"
         force_refresh = bool(body.get("force_refresh", False))
+        force_server = bool(body.get("force_server", False))
+        force_model = str(body.get("force_model") or "").strip() or None
         raw_excerpt = str(body.get("excerpt") or body.get("text") or "").strip()
         if not raw_excerpt:
             raise HTTPException(status_code=400, detail="Book excerpt is required for AI recap.")
@@ -825,11 +877,14 @@ async def book_recap_endpoint(req: Request):
             or body.get("api_key")
             or os.environ.get("GEMINI_API_KEY", "")
         ).strip()
+        if force_server or force_model:
+            api_key = ""
 
         # Compact sentence-aligned excerpt for 3B-4B CPU speed (~1150 chars), wider for Cloud Gemini (~2800 chars)
         condensed = _condense_excerpt_for_llm(raw_excerpt, max_chars=2800 if api_key else 1150)
+        route_tag = f"{'srv' if force_server else 'auto'}|{force_model or ''}"
         cache_key = hashlib.sha256(
-            f"{title}|{chapter_title}|{req_lang}|{mode}|{condensed}".encode("utf-8")
+            f"{title}|{chapter_title}|{req_lang}|{mode}|{route_tag}|{condensed}".encode("utf-8")
         ).hexdigest()[:24]
 
         now = time.time()
@@ -847,13 +902,14 @@ async def book_recap_endpoint(req: Request):
                 return JSONResponse(out)
 
         # Smart High-Quality Local Georgian Pipeline:
-        # Small 3-4B local models (qwen3.5:4b / kona2-small-3.8B) produce dramatically deeper,
-        # hallucination-free book analysis when synthesizing in English with qwen3.5:4b and
-        # polishing into literary Georgian via our neural+morphology translation engine (~0.2s),
-        # while Frontier Gemini generates native Georgian directly!
+        # When no explicit Georgian-native model (e.g. kona2/gemma4) is forced, qwen3.5:4b
+        # synthesizes in English and translates/polishes into crisp literary Georgian (~0.2s).
+        # When admin explicitly forces kona2-small-3.8B, run it directly for honest comparison!
+        force_direct_ka = bool(force_model and any(tag in force_model.lower() for tag in ("kona", "gemma")))
         use_smart_ka_bridge = (
             req_lang == "ka"
             and not api_key
+            and not force_direct_ka
             and not is_testing_env()
         )
         if use_smart_ka_bridge:
@@ -880,6 +936,7 @@ async def book_recap_endpoint(req: Request):
                 api_key="",
                 temperature=0.2,
                 max_tokens=200,
+                requested_model=force_model,
             )
             if not en_recap:
                 raise HTTPException(status_code=503, detail="Server LLM is temporarily busy or unavailable.")
@@ -888,6 +945,7 @@ async def book_recap_endpoint(req: Request):
             )
             recap_text = (tr_out.get("translated", "") if tr_out and tr_out.get("success") else "").strip()
             if recap_text:
+                recap_text = _localize_ka_recap_headings(recap_text, mode)
                 engine_name = f"{engine_name}+ka-literary"
             else:
                 recap_text = en_recap
@@ -904,6 +962,7 @@ async def book_recap_endpoint(req: Request):
                 api_key=api_key,
                 temperature=0.22,
                 max_tokens=200 if not api_key else 460,
+                requested_model=force_model,
             )
             if not recap_text:
                 raise HTTPException(status_code=503, detail="Server LLM is temporarily busy or unavailable.")
@@ -975,6 +1034,8 @@ async def book_recap_stream_endpoint(req: Request):
     if mode not in ("catch_up", "overview", "key_ideas"):
         mode = "catch_up"
     force_refresh = bool(body.get("force_refresh", False))
+    force_server = bool(body.get("force_server", False))
+    force_model = str(body.get("force_model") or "").strip() or None
     raw_excerpt = str(body.get("excerpt") or body.get("text") or "").strip()
     if not raw_excerpt:
         raise HTTPException(status_code=400, detail="Book excerpt is required for AI recap.")
@@ -990,10 +1051,13 @@ async def book_recap_stream_endpoint(req: Request):
         or body.get("api_key")
         or os.environ.get("GEMINI_API_KEY", "")
     ).strip()
+    if force_server or force_model:
+        api_key = ""
 
     condensed = _condense_excerpt_for_llm(raw_excerpt, max_chars=2800 if api_key else 1150)
+    route_tag = f"{'srv' if force_server else 'auto'}|{force_model or ''}"
     cache_key = hashlib.sha256(
-        f"{title}|{chapter_title}|{req_lang}|{mode}|{condensed}".encode("utf-8")
+        f"{title}|{chapter_title}|{req_lang}|{mode}|{route_tag}|{condensed}".encode("utf-8")
     ).hexdigest()[:24]
 
     async def _sse_gen():
@@ -1039,8 +1103,10 @@ async def book_recap_stream_endpoint(req: Request):
                 return
 
         # 2b. Zero-key local Georgian recap -> smart qwen3.5:4b analysis + 0.2s literary KA translation
-        if req_lang == "ka" and not api_key and not is_testing_env():
-            chosen_en = _pick_server_llm_model("en", "recap")
+        #     (bypassed if admin explicitly forced a KA-native model like kona2-small-3.8B)
+        force_direct_ka = bool(force_model and any(tag in force_model.lower() for tag in ("kona", "gemma")))
+        if req_lang == "ka" and not api_key and not force_direct_ka and not is_testing_env():
+            chosen_en = _pick_server_llm_model("en", "recap", force_model)
             short_en = chosen_en.split(":")[0]
             yield f"data: {json.dumps({'type': 'meta', 'engine': f'{short_en}+ka-literary', 'cached': False, 'language': 'ka'}, ensure_ascii=False)}\n\n"
             bridge_excerpt = condensed
@@ -1064,10 +1130,12 @@ async def book_recap_stream_endpoint(req: Request):
                 api_key="",
                 temperature=0.2,
                 max_tokens=200,
+                requested_model=force_model,
             )
             if en_recap:
                 tr_out = await run_in_threadpool(translate_text, en_recap, source_lang="en", target_lang="ka")
                 ka_final = (tr_out.get("translated", "") if tr_out and tr_out.get("success") else "").strip() or en_recap
+                ka_final = _localize_ka_recap_headings(ka_final, mode)
                 eng_label = f"{used_en or short_en}+ka-literary"
                 payload = {"recap": ka_final, "text": ka_final, "language": "ka", "engine": eng_label, "source": "llm", "mode": mode, "cached": False}
                 _RECAP_CACHE[cache_key] = (now, payload)
@@ -1079,7 +1147,7 @@ async def book_recap_stream_endpoint(req: Request):
             return
 
         # 3. Native Ollama streaming (word-by-word via thread queue so event loop never blocks!)
-        chosen_model = _pick_server_llm_model(req_lang, "recap")
+        chosen_model = _pick_server_llm_model(req_lang, "recap", force_model)
         short_eng = chosen_model.split(":")[0]
         yield f"data: {json.dumps({'type': 'meta', 'engine': short_eng, 'cached': False, 'language': req_lang}, ensure_ascii=False)}\n\n"
 
@@ -1191,13 +1259,17 @@ async def transcribe_endpoint(
         mime_type = "audio/mp3"
         language = "auto"
         prompt = None
-        api_key = req.headers.get("x-goog-api-key")
+        api_key = req.headers.get("x-goog-api-key") or req.headers.get("x-gemini-key")
+        force_engine = req.headers.get("x-force-engine") or "auto"
+        force_model = req.headers.get("x-force-model") or None
 
         if file is not None:
             audio_bytes = await file.read()
             mime_type = file.content_type or "audio/mp3"
             language = req.query_params.get("language", "auto")
             prompt = req.query_params.get("prompt")
+            force_engine = req.query_params.get("force_engine") or force_engine
+            force_model = req.query_params.get("force_model") or force_model
             if not api_key:
                 api_key = req.query_params.get("api_key")
         else:
@@ -1211,18 +1283,23 @@ async def transcribe_endpoint(
                 audio_bytes = base64.b64decode(b64)
             language = body.get("language", "auto")
             prompt = body.get("prompt")
+            force_engine = body.get("force_engine") or force_engine
+            force_model = body.get("force_model") or force_model
             if not api_key:
                 api_key = body.get("api_key")
 
         if not audio_bytes:
             raise HTTPException(status_code=400, detail="No audio data provided")
 
-        result = await run_in_threadpool(transcribe_audio_bytes,
+        result = await run_in_threadpool(
+            transcribe_audio_bytes,
             audio_bytes=audio_bytes,
             mime_type=mime_type,
             language=language,
             prompt=prompt,
-            api_key=api_key
+            api_key=api_key,
+            force_engine=str(force_engine or "auto"),
+            force_model=str(force_model).strip() or None if force_model else None,
         )
         return JSONResponse(result)
     except HTTPException:
@@ -1256,11 +1333,15 @@ async def ocr_endpoint(req: Request):
 
             lang = body.get("lang") or body.get("language") or "kat"
             hint = body.get("hint")
+            force_engine = str(body.get("force_engine") or req.headers.get("x-force-engine") or "auto").strip()
+            force_model = str(body.get("force_model") or req.headers.get("x-force-model") or "").strip() or None
             api_key = (
                 req.headers.get("x-gemini-key")
                 or req.headers.get("x-goog-api-key")
                 or body.get("api_key")
             )
+            if force_engine.lower() in ("server_vision", "ollama_vision", "tesseract", "server_tesseract", "server", "server_auto"):
+                api_key = None
             with OCR_CPU_BULKHEAD.acquire(timeout=25.0) as acquired:
                 if not acquired:
                     return {
@@ -1277,6 +1358,8 @@ async def ocr_endpoint(req: Request):
                     language=lang,
                     hint=hint,
                     api_key=api_key,
+                    force_engine=force_engine,
+                    force_model=force_model,
                 )
             if res.get("text") and get_embeddinggemma_engine:
                 try:
@@ -1320,17 +1403,21 @@ async def parse_page_endpoint(req: Request):
         lang = body.get("lang") or body.get("language") or "auto"
         page_num = body.get("page_number") or body.get("page") or 1
         hint = body.get("hint")
+        force_engine = str(body.get("force_engine") or req.headers.get("x-force-engine") or "auto").strip()
+        force_model = str(body.get("force_model") or req.headers.get("x-force-model") or "").strip() or None
         api_key = (
             req.headers.get("x-gemini-key")
             or req.headers.get("x-goog-api-key")
             or body.get("api_key")
         )
+        if force_engine.lower() in ("server_vision", "ollama_vision", "tesseract", "server_tesseract", "server", "server_auto"):
+            api_key = None
 
         def _parse_worker():
             from app.english_linguistics import clean_english_ocr, refine_english_with_small_model
 
-            # 1. If we already have decent raw text from the PDF stream, repair and enhance it
-            if raw_text and len(raw_text.split()) >= 4:
+            # 1. If we already have decent raw text from the PDF stream (and admin didn't force image OCR), repair & enhance it
+            if raw_text and len(raw_text.split()) >= 4 and force_engine.lower() == "auto":
                 if lang in ("en", "eng") or (lang == "auto" and not re.search(r'[\u10A0-\u10FF]', raw_text)):
                     repaired = clean_english_ocr(raw_text)
                     refined = refine_english_with_small_model(repaired, task="page_parse")
@@ -1369,6 +1456,8 @@ async def parse_page_endpoint(req: Request):
                         language=lang,
                         hint=hint,
                         api_key=api_key,
+                        force_engine=force_engine,
+                        force_model=force_model,
                     )
                 parsed_text = (result.get("text") or "").strip()
                 final_text = parsed_text if parsed_text else raw_text

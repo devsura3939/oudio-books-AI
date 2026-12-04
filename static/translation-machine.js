@@ -76,7 +76,8 @@
         }
         function valid(src, output, target) { return typeof output === 'string' && assess(src, output, target).ok; }
         async function chunk(source, sourceLang, targetLang, signal, options = {}) {
-            const key = JSON.stringify([sourceLang, targetLang, source]);
+            const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto', provider: null, model: null };
+            const key = JSON.stringify([sourceLang, targetLang, adminRoute.id, source]);
             const cached = cache.get(key);
             if (cached && Date.now() - cached.at < 600000) { onEngine('cache'); return cached.text; }
             if (inFlight.has(key) && !signal?.aborted) {
@@ -131,9 +132,18 @@
                 if (options?.context_before) payload.context_before = options.context_before;
                 if (options?.context_after) payload.context_after = options.context_after;
                 const headers = { 'Content-Type': 'application/json' };
+                const forceServer = adminRoute.kind === 'server';
+                if (forceServer) {
+                    payload.force_server = true;
+                    payload.prefer_engine = adminRoute.provider === 'google' ? 'server_google' : 'server_kona';
+                    if (adminRoute.model) {
+                        payload.force_model = adminRoute.model;
+                        headers['X-Force-Model'] = String(adminRoute.model);
+                    }
+                }
                 if (payload.prefer_engine) headers['X-Prefer-Engine'] = String(payload.prefer_engine);
                 if (payload.task_tier) headers['X-Task-Tier'] = String(payload.task_tier);
-                try {
+                if (!forceServer) try {
                     const sessionApiKey = options?.api_key || (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' ? (localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key') || localStorage.getItem('openRouterApiKey') || localStorage.getItem('lumina_saved_openrouter_key') || '') : '') || (typeof globalThis !== 'undefined' && globalThis.geminiApiKey) || (typeof window !== 'undefined' && window.geminiApiKey) || '';
                     if (sessionApiKey) {
                         const cleanKey = sessionApiKey.trim();

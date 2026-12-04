@@ -484,4 +484,80 @@ def test_recap_stream_sse_and_key_ideas_mode():
         assert '"type": "done"' in r_sse.text
 
 
+def test_admin_ai_override_backend_recap_ocr_and_status(monkeypatch):
+    import app.main as main_mod
+    from app.transcription_engine import transcribe_image_bytes
+    from unittest.mock import AsyncMock
+    from PIL import Image, ImageDraw
+    import io
+
+    # 1. /api/settings/ai-status exposes installed/loaded Ollama model lists
+    client = TestClient(app)
+    r_status = client.get("/api/settings/ai-status")
+    assert r_status.status_code == 200
+    s_data = r_status.json()
+    assert "installed_ollama_models" in s_data
+    assert "loaded_ollama_models" in s_data
+    assert "en_model" in s_data and "ka_model" in s_data
+
+    # 2. /api/book/recap with force_server=True & force_model skips Gemini API key and passes requested_model
+    main_mod._RECAP_CACHE.clear()
+    captured = {}
+
+    async def fake_llm(**kwargs):
+        captured.update(kwargs)
+        return ("**Core Recap** — Forced server model response.", "qwen3.5")
+
+    with patch.object(main_mod, "_run_server_llm_completion", side_effect=fake_llm):
+        r_force = client.post(
+            "/api/book/recap",
+            headers={"x-gemini-key": "AIzaFakeUserKey123"},
+            json={
+                "title": "Zero to One",
+                "chapter_title": "Follow the Money",
+                "excerpt": "Venture capital returns obey a stark power law where one company outweighs the entire fund.",
+                "language": "en",
+                "force_server": True,
+                "force_model": "qwen3.5:4b",
+                "force_refresh": True,
+            },
+        )
+        assert r_force.status_code == 200
+        assert captured.get("api_key") == ""
+        assert captured.get("requested_model") == "qwen3.5:4b"
+        assert r_force.json()["engine"] == "qwen3.5"
+
+    # 3. Georgian heading localizer cleans English headings cleanly
+    localized = main_mod._localize_ka_recap_headings("**Core Recap** — ტექსტი\n**Key Figures & Ideas**\n**Where You Left Off** — დასასრული")
+    assert "**მოკლე შეჯამება**" in localized
+    assert "**მთავარი გმირები და იდეები**" in localized
+    assert "**სად გაჩერდი**" in localized
+
+    # 4. transcribe_image_bytes with force_engine="server_vision" calls ollama_vision_ocr directly without Gemini
+    img = Image.new("RGB", (320, 120), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([20, 20, 300, 100], fill="black")
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    vision_called = {}
+
+    def fake_vision(img_bytes, prompt, model=None, max_edge=1280, timeout=65.0):
+        vision_called["model"] = model
+        return ("Direct Qwen Vision extracted book paragraph text.", "qwen3.5")
+
+    with patch("app.ollama_client.ollama_vision_ocr", side_effect=fake_vision):
+        res_ocr = transcribe_image_bytes(
+            buf.getvalue(),
+            language="en",
+            api_key="AIzaFakeKeyMustBeSkipped",
+            force_engine="server_vision",
+            force_model="qwen3.5:4b",
+        )
+        assert res_ocr["success"] is True
+        assert vision_called.get("model") == "qwen3.5:4b"
+        assert "ollama-vision:qwen3.5" in res_ocr["engine"]
+        assert "Direct Qwen Vision" in res_ocr["text"]
+
+
+
 
