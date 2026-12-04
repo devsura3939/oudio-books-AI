@@ -850,11 +850,12 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
         right: 10px !important;
         height: 52px;
         border-radius: 16px;
-        background: rgba(11, 15, 24, 0.90) !important;
+        background: rgba(11, 15, 24, 0.97) !important;
         border: 1px solid rgba(255, 255, 255, 0.10) !important;
         box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
-        backdrop-filter: blur(16px) !important;
-        -webkit-backdrop-filter: blur(16px) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        transform: translateZ(0);
     }
     .workspace-heading { margin-bottom: 14px; }
     .workspace-heading h2 { font-size: 30px; }
@@ -907,44 +908,73 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
     #chaptersContainer { padding: 16px 14px; margin-top: 24px; border-radius: 18px; }
     #chaptersList > div { content-visibility: visible; padding: 11px 12px !important; }
 
-    /* Floating Spatial Mini-Player Capsule above Dynamic Nav Island */
+    /* Floating Spatial Mini-Player Capsule strictly above Dynamic Nav Island (zero hit-target overlap) */
     #playerDock {
         left: 10px !important;
         right: 10px !important;
         width: auto !important;
         max-width: none !important;
         --tw-translate-x: 0px !important;
-        bottom: calc(74px + env(safe-area-inset-bottom));
+        bottom: calc(86px + env(safe-area-inset-bottom, 0px)) !important;
+        z-index: 35 !important;
         padding: 9px 11px !important;
         gap: 6px !important;
         border-radius: 20px;
-        background: rgba(11, 15, 24, 0.96) !important;
+        background: rgba(11, 15, 24, 0.98) !important;
         border: 1px solid rgba(255, 255, 255, 0.13) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        transition: transform 0.22s ease, opacity 0.22s ease !important;
     }
 
     #studioActionStatus {
         right: 12px;
         left: 12px;
-        bottom: calc(222px + env(safe-area-inset-bottom));
+        bottom: calc(234px + env(safe-area-inset-bottom, 0px));
         justify-content: center;
     }
-    #translationMiniDock { bottom: calc(222px + env(safe-area-inset-bottom)) !important; right: 12px !important; }
+    #translationMiniDock { bottom: calc(234px + env(safe-area-inset-bottom, 0px)) !important; right: 12px !important; }
 
-    /* Floating Dynamic Island Bottom Nav */
-    #appMainContainer > nav.md\:hidden {
-        bottom: max(10px, env(safe-area-inset-bottom)) !important;
+    /* Floating Dynamic Island Bottom Nav (zero blur lag, isolated GPU layer, strictly above #playerDock) */
+    #appMainContainer > nav.md\:hidden,
+    #mobileBottomNav {
+        bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important;
         left: 10px !important;
         right: 10px !important;
+        z-index: 60 !important;
         border-radius: 22px !important;
-        background: rgba(11, 15, 24, 0.95) !important;
-        border: 1px solid rgba(255, 255, 255, 0.11) !important;
+        background: rgba(11, 15, 24, 0.98) !important;
+        border: 1px solid rgba(255, 255, 255, 0.12) !important;
         box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.09) !important;
-        padding: 6px 10px !important;
+        padding: 6px 8px !important;
         min-height: 58px;
-        backdrop-filter: blur(18px) !important;
-        -webkit-backdrop-filter: blur(18px) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        transform: translateZ(0);
+        isolation: isolate;
+        touch-action: manipulation;
     }
-    #appMainContainer > nav.md\:hidden button { min-width: 56px; min-height: 44px; border-radius: 14px; }
+    #appMainContainer > nav.md\:hidden button,
+    #mobileBottomNav button {
+        min-width: 52px;
+        min-height: 44px;
+        border-radius: 14px;
+        touch-action: manipulation;
+    }
+}
+
+/* Installed Standalone PWA (Android WebAPK / iOS Home Screen): extra bottom gesture-bar clearance */
+@media (max-width: 767px) and (display-mode: standalone) {
+    #appMainContainer > nav.md\:hidden,
+    #mobileBottomNav {
+        bottom: max(16px, env(safe-area-inset-bottom, 0px)) !important;
+    }
+    #playerDock {
+        bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    #readerBottomToolbar {
+        padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)) !important;
+    }
 }
 
 @media (hover: none) { .studio-book-actions, .studio-book .studio-delete { opacity: 1; transform: none; } }
@@ -1470,8 +1500,12 @@ html.theme-light .studio-book-actions button:first-child {
 #readerBottomToolbar > div:first-child { min-height: 44px; }
 
 @media (max-width: 767px) {
-    #readerTopToolbar { padding-top: max(8px, env(safe-area-inset-top)) !important; }
-    #readerBottomToolbar { padding-bottom: max(10px, env(safe-area-inset-bottom)) !important; }
+    #readerView { padding-bottom: 0 !important; }
+    #readerTopToolbar,
+    #readerBottomToolbar { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+    #readerTopToolbar { padding-top: max(8px, env(safe-area-inset-top, 0px)) !important; }
+    #readerBottomToolbar { padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important; touch-action: manipulation; }
+    #readerBottomToolbar button { min-height: 40px; touch-action: manipulation; }
     .book-page-spread { max-width: 100% !important; }
     .book-page-card { padding: 18px 16px !important; border-radius: 12px !important; }
     .book-page-card .book-page-text-flow > div { width: 100%; }

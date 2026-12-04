@@ -726,8 +726,8 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=20">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=28">
+    <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=31">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=31">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -2489,7 +2489,7 @@
         <!-- Reader Canvas -->
         <div id="readerScrollContainer" class="flex-grow overflow-y-auto overscroll-contain px-2 sm:px-6 md:px-12 py-3 sm:py-6 flex flex-col justify-start relative select-text" style="-webkit-overflow-scrolling: touch;">
             <!-- Left Page Floating Turn Button -->
-            <button onclick="readerPrevPage()" class="hidden md:flex fixed left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/40 hover:bg-black/70 text-white items-center justify-center backdrop-blur-md border border-white/20 transition-all opacity-40 hover:opacity-100 hover:scale-110 shadow-2xl z-40" title="Previous Page (Key: Left Arrow / Tap Left)">
+            <button type="button" onclick="event.stopPropagation(); readerPrevPage()" class="hidden md:flex fixed left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/40 hover:bg-black/70 text-white items-center justify-center backdrop-blur-md border border-white/20 transition-all opacity-40 hover:opacity-100 hover:scale-110 shadow-2xl z-40" title="Previous Page (Key: Left Arrow / Tap Left)">
                 <span class="material-symbols-outlined text-2xl">chevron_left</span>
             </button>
 
@@ -2498,7 +2498,7 @@
             </div>
 
             <!-- Right Page Floating Turn Button -->
-            <button onclick="readerNextPage()" class="hidden md:flex fixed right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/40 hover:bg-black/70 text-white items-center justify-center backdrop-blur-md border border-white/20 transition-all opacity-40 hover:opacity-100 hover:scale-110 shadow-2xl z-40" title="Next Page (Key: Right Arrow / Tap Right)">
+            <button type="button" onclick="event.stopPropagation(); readerNextPage()" class="hidden md:flex fixed right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/40 hover:bg-black/70 text-white items-center justify-center backdrop-blur-md border border-white/20 transition-all opacity-40 hover:opacity-100 hover:scale-110 shadow-2xl z-40" title="Next Page (Key: Right Arrow / Tap Right)">
                 <span class="material-symbols-outlined text-2xl">chevron_right</span>
             </button>
         </div>
@@ -2510,29 +2510,29 @@
         </div>
 
         <!-- Reader Bottom Sticky Synchronized Playbar -->
-        <footer id="readerBottomToolbar" class="reader-toolbar px-3 sm:px-8 py-2.5 border-t flex flex-col gap-1.5 flex-shrink-0 z-30 shadow-lg transition-transform duration-300">
+        <footer id="readerBottomToolbar" onclick="event.stopPropagation()" class="reader-toolbar px-3 sm:px-8 py-2.5 border-t flex flex-col gap-1.5 flex-shrink-0 z-30 shadow-lg transition-transform duration-300">
             <div class="flex items-center justify-between w-full">
                 <!-- Prev Page Button -->
-                <button onclick="readerPrevPage()" class="reader-btn px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 transition shadow-sm">
+                <button type="button" onclick="event.stopPropagation(); readerPrevPage()" class="reader-btn px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 transition shadow-sm">
                     <span class="material-symbols-outlined text-base">chevron_left</span>
                     <span>Prev Page</span>
                 </button>
 
                 <!-- Center: Audio Controls -->
                 <div class="flex items-center gap-2 sm:gap-3">
-                    <button onclick="readerRewindSentence()" class="p-1.5 sm:p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition" title="Previous Sentence">
+                    <button type="button" onclick="event.stopPropagation(); readerRewindSentence()" class="p-1.5 sm:p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition" title="Previous Sentence">
                         <span class="material-symbols-outlined text-lg sm:text-xl">replay_10</span>
                     </button>
-                    <button onclick="togglePlayPause()" id="btnReaderPlayPause" class="reader-btn-primary w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shadow-xl hover:scale-105 transition" title="Play / Pause Voice Narration (Space)">
+                    <button type="button" onclick="event.stopPropagation(); togglePlayPause()" id="btnReaderPlayPause" class="reader-btn-primary w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shadow-xl hover:scale-105 transition" title="Play / Pause Voice Narration (Space)">
                         <span class="material-symbols-outlined text-xl sm:text-2xl" id="readerPlayIcon">play_arrow</span>
                     </button>
-                    <button onclick="readerForwardSentence()" class="p-1.5 sm:p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition" title="Next Sentence">
+                    <button type="button" onclick="event.stopPropagation(); readerForwardSentence()" class="p-1.5 sm:p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition" title="Next Sentence">
                         <span class="material-symbols-outlined text-lg sm:text-xl">forward_10</span>
                     </button>
                 </div>
 
                 <!-- Next Page Button -->
-                <button onclick="readerNextPage()" class="reader-btn-primary px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1 transition shadow-md">
+                <button type="button" onclick="event.stopPropagation(); readerNextPage()" class="reader-btn-primary px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1 transition shadow-md">
                     <span>Next Page</span>
                     <span class="material-symbols-outlined text-base">chevron_right</span>
                 </button>
@@ -2575,24 +2575,24 @@
     </div>
 
     <!-- ════════════════ Mobile Bottom Navigation Bar ════════════════ -->
-    <nav id="mobileBottomNav" class="fixed bottom-0 left-0 right-0 z-40 flex md:hidden items-center justify-around border-t border-white/[0.08] bg-[#0c1016]/95 py-2 px-3 backdrop-blur-[16px]">
-        <button type="button" onclick="navToSection('home')" id="bottomNavHome" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-primary-container">
+    <nav id="mobileBottomNav" aria-label="Mobile Navigation" class="fixed bottom-0 left-0 right-0 z-40 flex md:hidden items-center justify-around border-t border-white/[0.08] bg-[#0c1016]/95 py-2 px-3 backdrop-blur-[16px]">
+        <button type="button" onclick="navToSection('home', event)" id="bottomNavHome" aria-current="page" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-primary-container">
             <span class="material-symbols-outlined text-[22px]">home</span>
             <span>Home</span>
         </button>
-        <button type="button" onclick="navToSection('scanner')" id="bottomNavScanner" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
+        <button type="button" onclick="navToSection('scanner', event)" id="bottomNavScanner" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
             <span class="material-symbols-outlined text-[22px]">document_scanner</span>
             <span>Scanner</span>
         </button>
-        <button type="button" onclick="navigate('embeddinggemma')" id="bottomNavGemma" data-admin-only hidden class="hidden flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
+        <button type="button" onclick="navToSection('gemma', event)" id="bottomNavGemma" data-admin-only hidden class="hidden flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
             <span class="material-symbols-outlined text-[22px] text-primary-container">psychology</span>
             <span>Gemma 2</span>
         </button>
-        <button type="button" onclick="navToSection('engbot')" id="bottomNavEngbot" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
+        <button type="button" onclick="navToSection('engbot', event)" id="bottomNavEngbot" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
             <span class="material-symbols-outlined text-[22px]">graphic_eq</span>
             <span>EngBot</span>
         </button>
-        <button type="button" onclick="navToSection('profile')" id="bottomNavProfile" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
+        <button type="button" onclick="navToSection('profile', event)" id="bottomNavProfile" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
             <span class="material-symbols-outlined text-[22px]">account_circle</span>
             <span>Profile</span>
         </button>
@@ -3911,7 +3911,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/local-translation.js?v=1.59.0&release=20"></script>
     <script src="static/translation-machine.js?v=1.59.0&release=30"></script>
     <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/app.js?v=1.59.0&release=30"></script>
+    <script src="static/app.js?v=1.59.0&release=31"></script>
     <script src="static/reading-state.js?v=1.59.0&release=24"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=24"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
@@ -3919,8 +3919,8 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/english-linguistics.js?v=1.59.0&release=20"></script>
     <script src="static/engine-pack.js?v=1.59.0&release=20"></script>
     <script src="static/scanner.js?v=1.59.0&release=30"></script>
-    <script src="static/embeddinggemma-studio.js?v=2.0.0"></script>
-    <script src="static/pwa-install.js?v=1.59.0&release=23" defer></script>
+    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=31"></script>
+    <script src="static/pwa-install.js?v=1.59.0&release=31" defer></script>
 
     <!-- ════════════════ Catch Me Up (Server-LLM AI Recap) Modal ════════════════ -->
     <div id="catchMeUpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="AI Book Recap" onclick="if (event.target === this) closeCatchMeUpRecap()">

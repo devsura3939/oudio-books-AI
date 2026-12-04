@@ -111,12 +111,21 @@
     return isStaticHost ? 'https://92.5.71.162.sslip.io' : '';
   }
 
-  // Initialize or update the EmbeddingGemma view
-  async function initEmbeddingGemmaView() {
-    loadPersistedDocs();
-    renderDocGrid();
-    updateMrlLabels();
-    await checkBackendHealth();
+  // Initialize or update the EmbeddingGemma view (idempotent & non-blocking on tab switches)
+  let _eg2Initialized = false;
+  let _eg2LastHealthAt = 0;
+  function initEmbeddingGemmaView() {
+    if (!_eg2Initialized) {
+      loadPersistedDocs();
+      renderDocGrid();
+      updateMrlLabels();
+      _eg2Initialized = true;
+    }
+    const now = Date.now();
+    if (now - _eg2LastHealthAt > 60000) {
+      _eg2LastHealthAt = now;
+      void checkBackendHealth();
+    }
   }
 
   // Check health of server endpoint (same-origin or direct OCI port 8001)

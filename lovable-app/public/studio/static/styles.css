@@ -27,6 +27,11 @@ html {
     color-scheme: dark;
     -webkit-text-size-adjust: 100%;
 }
+@media (max-width: 767px) {
+    html {
+        scroll-behavior: auto;
+    }
+}
 
 body {
     background-color: var(--bg-cosmic);
