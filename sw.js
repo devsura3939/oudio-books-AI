@@ -13,7 +13,7 @@
  *
  * Bump CACHE_VERSION to drop every old cache on the next visit.
  */
-const CACHE_VERSION = 'engbot-v1.59.0-r25';
+const CACHE_VERSION = 'engbot-v1.59.0-r26';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;

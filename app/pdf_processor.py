@@ -23,6 +23,104 @@ CHAPTER_PATTERNS = [
 
 PAGE_NUMBER_PATTERN = re.compile(r'^\s*(?:page\s+)?(?:\d+|[ivxlcdm]+)(?:\s+of\s+\d+)?\s*$', re.IGNORECASE)
 HYPHENATED_LINE_BREAK = re.compile(r'(\b\w+)-\n(\w+\b)')
+TOC_DOTTED_LINE_RE = re.compile(r'\.{3,}\s*\d+\s*$|…\s*\d+\s*$')
+
+
+def strip_running_headers_footers(page_texts: List[str]) -> List[str]:
+    """
+    Remove repeated running headers/footers (book title, author name, section header)
+    that appear verbatim in the top 2 or bottom 2 lines across >= 3 pages (and >= 25% of pages).
+    Prevents repeated page headers from interrupting spoken audiobook narration mid-sentence.
+    """
+    non_empty = [p for p in page_texts if p and p.strip()]
+    if len(non_empty) < 4:
+        return page_texts
+
+    edge_counts: Dict[str, int] = {}
+    for p in non_empty:
+        lines = [ln.strip() for ln in p.splitlines() if ln.strip()]
+        if len(lines) < 3:
+            continue
+        candidates = set(lines[:2] + lines[-2:])
+        for cand in candidates:
+            if len(cand) <= 90 and not re.search(r'[.!?…]$', cand):
+                norm = re.sub(r'\s+', ' ', cand).lower()
+                edge_counts[norm] = edge_counts.get(norm, 0) + 1
+
+    min_hits = max(3, int(len(non_empty) * 0.25))
+    repeated = {k for k, cnt in edge_counts.items() if cnt >= min_hits}
+    if not repeated:
+        return page_texts
+
+    cleaned_pages: List[str] = []
+    for p in page_texts:
+        if not p or not p.strip():
+            cleaned_pages.append(p)
+            continue
+        raw_lines = p.splitlines()
+        # Only strip matching lines near top (first 2 non-empty) or bottom (last 2 non-empty)
+        non_empty_indices = [i for i, ln in enumerate(raw_lines) if ln.strip()]
+        edge_indices = set(non_empty_indices[:2] + non_empty_indices[-2:])
+        out_lines = []
+        for idx, ln in enumerate(raw_lines):
+            if idx in edge_indices:
+                norm = re.sub(r'\s+', ' ', ln.strip()).lower()
+                if norm in repeated:
+                    continue
+            out_lines.append(ln)
+        cleaned_pages.append("\n".join(out_lines).strip())
+    return cleaned_pages
+
+
+def _split_text_cleanly(text: str, target_words: int = 1800) -> List[str]:
+    """
+    Subdivide oversized chapters strictly on paragraph or sentence boundaries
+    so audiobook chapters never cut a sentence in half.
+    """
+    paragraphs = [p.strip() for p in re.split(r'\n\s*\n', text) if p.strip()]
+    if not paragraphs:
+        return [text]
+
+    parts: List[str] = []
+    cur_paras: List[str] = []
+    cur_words = 0
+
+    def _flush():
+        nonlocal cur_paras, cur_words
+        if cur_paras:
+            parts.append("\n\n".join(cur_paras).strip())
+            cur_paras = []
+            cur_words = 0
+
+    for para in paragraphs:
+        p_words = len(para.split())
+        if cur_words > 0 and cur_words + p_words > target_words:
+            _flush()
+        if p_words > target_words:
+            # Split single huge paragraph on sentence boundaries
+            sentences = re.split(r'(?<=[.!?…])\s+', para)
+            s_buf: List[str] = []
+            s_words = 0
+            for sent in sentences:
+                sw = len(sent.split())
+                if s_words > 0 and s_words + sw > target_words:
+                    cur_paras.append(" ".join(s_buf))
+                    cur_words += s_words
+                    _flush()
+                    s_buf = [sent]
+                    s_words = sw
+                else:
+                    s_buf.append(sent)
+                    s_words += sw
+            if s_buf:
+                cur_paras.append(" ".join(s_buf))
+                cur_words += s_words
+        else:
+            cur_paras.append(para)
+            cur_words += p_words
+
+    _flush()
+    return parts or [text]
 
 def clean_page_text(text: str) -> str:
     """Clean common PDF extraction artifacts from a single page's text using English linguistics."""
@@ -88,6 +186,9 @@ def extract_pdf_data(pdf_path: Path) -> BookData:
             page_texts.append(clean_page_text(raw_text))
         except Exception:
             page_texts.append("")
+
+    # Remove repeated running headers/footers across pages before chapter assembly
+    page_texts = strip_running_headers_footers(page_texts)
             
     # Auto-detect language from extracted PDF text distributed across non-empty pages
     non_empty_pages = [p for p in page_texts if p and p.strip()]
@@ -156,6 +257,8 @@ def extract_pdf_data(pdf_path: Path) -> BookData:
             lines = p_text.splitlines()
             for line in lines[:8]:
                 s = line.strip()
+                if not s or len(s) > 120 or TOC_DOTTED_LINE_RE.search(s):
+                    continue
                 for pat in CHAPTER_PATTERNS:
                     m = pat.match(s)
                     if m:
@@ -220,18 +323,16 @@ def extract_pdf_data(pdf_path: Path) -> BookData:
             ))
             chap_id += 1
     else:
-        # Subdivide oversized chapters (>2,500 words) into clean digestible parts
+        # Subdivide oversized chapters (>2,500 words) cleanly on paragraph/sentence boundaries
         refined: List[Chapter] = []
         new_id = 1
         for c in chapters:
             words = c.text.split()
             if len(words) > 2500:
-                chunk_len = 1800
-                part_no = 1
-                for w_idx in range(0, len(words), chunk_len):
-                    w_chunk = words[w_idx:w_idx + chunk_len]
-                    chunk_text = " ".join(w_chunk)
-                    dur = (len(w_chunk) / 150.0) * 60.0
+                clean_parts = _split_text_cleanly(c.text, target_words=1800)
+                for part_no, chunk_text in enumerate(clean_parts, start=1):
+                    w_count = len(chunk_text.split())
+                    dur = (w_count / 150.0) * 60.0
                     part_title = f"{c.title} - ნაწილი {part_no}" if is_ka else f"{c.title} - Part {part_no}"
                     refined.append(Chapter(
                         id=new_id,
@@ -240,12 +341,11 @@ def extract_pdf_data(pdf_path: Path) -> BookData:
                         end_page=c.end_page,
                         text=chunk_text,
                         text_ka=chunk_text if is_ka else None,
-                        word_count=len(w_chunk),
+                        word_count=w_count,
                         estimated_duration_sec=round(dur, 1),
                         status="idle"
                     ))
                     new_id += 1
-                    part_no += 1
             else:
                 c.id = new_id
                 refined.append(c)

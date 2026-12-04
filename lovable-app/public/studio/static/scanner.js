@@ -1233,6 +1233,11 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
     const worker = async () => {
       while (queue.length && !state.cancel) {
         const page = queue.shift();
+        // Pipeline-warm the next page's greyscale/deskew base while current page runs OCR
+        const nextPage = queue[0];
+        if (nextPage && !nextPage._base && typeof renderBase === 'function') {
+          void renderBase(nextPage).then(b => { if (!nextPage._base) nextPage._base = b; }).catch(() => {});
+        }
         await scanOnePage(page);
         done++;
         setProgress(done, total, page);
@@ -1688,7 +1693,10 @@ ${text.slice(0, 10000)}`;
       const attempts = [];
 
       // Local OCR is the baseline. Paid vision is a bounded second opinion on difficult pages.
-      const enhanced = await preprocess(page, "original");
+      // Automatically apply illumination flattening & contrast enhancement first on dim/glare/blurry camera photos.
+      const needsPreEnhance = (page._sharpness != null && page._sharpness < 140) ||
+        (page._exposure != null && (page._exposure < 85 || page._exposure > 220));
+      const enhanced = await preprocess(page, needsPreEnhance ? "enhanced" : "original");
       const coverage = text => Math.min(1, String(text).split('\n').filter(line => line.trim()).length / Math.max(1, page._textLineCount || 1));
       const localScore = result => scoreText(result.text, lang) * (0.5 + Math.max(0, Math.min(100, result.confidence)) / 200) * coverage(result.text);
       try {

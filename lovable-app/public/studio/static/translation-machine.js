@@ -51,6 +51,7 @@
     function create({ fetchImpl = fetch, assess, offline = () => null, server = false, onEngine = () => {} } = {}) {
         const cooldown = new Map();
         const cache = new Map();
+        const inFlight = new Map();
         let cacheChars = 0;
         const failures = new Map();
         function failure(provider,reason) {failures.set(provider,reason);}
@@ -78,6 +79,16 @@
             const key = JSON.stringify([sourceLang, targetLang, source]);
             const cached = cache.get(key);
             if (cached && Date.now() - cached.at < 600000) { onEngine('cache'); return cached.text; }
+            if (inFlight.has(key) && !signal?.aborted) {
+                try {
+                    const shared = await inFlight.get(key);
+                    signal?.throwIfAborted();
+                    if (shared) { onEngine('coalesced'); return shared; }
+                } catch (_) {
+                    signal?.throwIfAborted();
+                }
+            }
+            const runChunk = async () => {
             const accept = (rawText, engine) => {
                 let text = rawText;
                 if (targetLang === 'ka' && typeof text === 'string' && text.trim()) {
@@ -110,11 +121,18 @@
             const serverEndpoint = typeof server === 'string' && server ? server : (server ? '/api/server-translate' : null);
             if (serverEndpoint) {
                 const preferredEngine = (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && localStorage.getItem('luminaPreferredTranslationEngine')) || (targetLang === 'ka' ? 'kona' : 'auto');
-                const payload = { text: source, source_lang: sourceLang, target_lang: targetLang, prefer_engine: options?.prefer_engine || preferredEngine };
+                const phasesApi = (typeof globalThis !== 'undefined' && globalThis.EngbotTranslationPhases) || (typeof root !== 'undefined' && root.EngbotTranslationPhases) || null;
+                const complexity = typeof options?.complexity === 'number'
+                    ? options.complexity
+                    : (typeof phasesApi?.complexityScore === 'function' ? phasesApi.complexityScore(source) : undefined);
+                const taskTier = options?.task_tier || (typeof complexity === 'number' ? (complexity >= 28 ? 'big' : 'small') : 'auto');
+                const payload = { text: source, source_lang: sourceLang, target_lang: targetLang, prefer_engine: options?.prefer_engine || preferredEngine, task_tier: taskTier };
+                if (typeof complexity === 'number') payload.complexity = complexity;
                 if (options?.context_before) payload.context_before = options.context_before;
                 if (options?.context_after) payload.context_after = options.context_after;
                 const headers = { 'Content-Type': 'application/json' };
                 if (payload.prefer_engine) headers['X-Prefer-Engine'] = String(payload.prefer_engine);
+                if (payload.task_tier) headers['X-Task-Tier'] = String(payload.task_tier);
                 try {
                     const sessionApiKey = options?.api_key || (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' ? (localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key') || localStorage.getItem('openRouterApiKey') || localStorage.getItem('lumina_saved_openrouter_key') || '') : '') || (typeof globalThis !== 'undefined' && globalThis.geminiApiKey) || (typeof window !== 'undefined' && window.geminiApiKey) || '';
                     if (sessionApiKey) {
@@ -183,6 +201,14 @@
             if (valid(source, fallback, targetLang)) { onEngine('offline'); return fallback; }
 
             return null;
+            };
+            const promise = runChunk();
+            inFlight.set(key, promise);
+            try {
+                return await promise;
+            } finally {
+                if (inFlight.get(key) === promise) inFlight.delete(key);
+            }
         }
         async function translate(text, sourceLang, targetLang, signal, options = {}) {
             failures.clear();

@@ -14617,76 +14617,127 @@ async function handleFileUpload(file) {
                 : 'auto';
             const ocrHintLang = preliminaryLang === 'en' ? 'eng' : preliminaryLang === 'ka' ? 'kat' : 'auto';
 
-            // Pass 2: Run OCR only on pages that actually need it, using the book's detected language hint
-            for (let idx = 0; idx < ocrIndices.length; idx++) {
-                const i = ocrIndices[idx];
-                const entry = rawPages[i - 1];
-                updateUploadProgress(
-                    30 + Math.round(((idx + 1) / Math.max(1, ocrIndices.length)) * 30),
-                    `Recognizing printed text · page ${i} of ${totalPages}…`
-                );
-                const page = await pdf.getPage(i);
-                const base = page.getViewport({ scale: 1 });
-                const viewport = page.getViewport({ scale: Math.min(3, 2400 / Math.max(base.width, base.height)) });
-                const canvas = document.createElement('canvas'); canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
-                await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-                const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            // Pass 2: Run OCR only on pages that actually need it, using the book's detected language hint,
+            // compact JPEG transfer (~15x smaller than raw PNG), blank-page short-circuit, and bounded 2-lane parallelism.
+            const _parseApiBase = (typeof window !== 'undefined' && window.LUMINA_RUNTIME_CONFIG?.API_URL)
+                ? window.LUMINA_RUNTIME_CONFIG.API_URL.replace(/\/+$/, '')
+                : ((typeof location !== 'undefined' && /github\.io|vercel\.app|netlify\.app|pages\.dev/i.test(location.hostname)) ? 'https://92.5.71.162.sslip.io' : '');
+            const parsePageUrl = `${_parseApiBase}/api/parse-page`;
+            const _ocrGeminiKey = (typeof geminiApiKey === 'string' && geminiApiKey.trim())
+                ? geminiApiKey.trim()
+                : ((typeof localStorage !== 'undefined' && (localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key'))) || '').trim();
 
-                let parsedText = '';
-                let engineUsed = null;
-
-                // Tier 1: Try server-side AI model first (Ollama/LM Studio small models, or server vision OCR)
+            const isCanvasBlank = (ctx, w, h) => {
                 try {
-                    const reader = new FileReader();
-                    const b64Promise = new Promise(resolve => {
-                        reader.onloadend = () => resolve(reader.result);
-                        reader.onerror = () => resolve(null);
-                        reader.readAsDataURL(blob);
-                    });
-                    const b64 = await b64Promise;
-                    if (b64) {
-                        const resp = await fetch('/api/parse-page', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                raw_text: entry.text,
-                                image_base64: b64,
-                                lang: ocrHintLang,
-                                page_number: i
-                            }),
-                            signal: AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined
-                        });
-                        if (resp.ok) {
-                            const data = await resp.json();
-                            if (data && data.success && data.text && data.text.trim()) {
-                                parsedText = data.text.trim();
-                                engineUsed = data.engine || 'server-ai';
+                    const stepX = Math.max(4, Math.floor(w / 48));
+                    const stepY = Math.max(4, Math.floor(h / 48));
+                    const data = ctx.getImageData(0, 0, w, h).data;
+                    let sum = 0, sumSq = 0, n = 0;
+                    for (let y = 0; y < h; y += stepY) {
+                        for (let x = 0; x < w; x += stepX) {
+                            const off = (y * w + x) * 4;
+                            const luma = 0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2];
+                            sum += luma; sumSq += luma * luma; n++;
+                        }
+                    }
+                    if (!n) return false;
+                    const mean = sum / n;
+                    const std = Math.sqrt(Math.max(0, (sumSq / n) - mean * mean));
+                    return std < 6.5 || mean > 249;
+                } catch (_) { return false; }
+            };
+
+            let ocrCompleted = 0;
+            const ocrQueue = ocrIndices.slice();
+            const runOcrWorker = async () => {
+                while (ocrQueue.length > 0) {
+                    const i = ocrQueue.shift();
+                    const entry = rawPages[i - 1];
+                    const page = await pdf.getPage(i);
+                    const base = page.getViewport({ scale: 1 });
+                    const viewport = page.getViewport({ scale: Math.min(2.6, 2200 / Math.max(base.width, base.height)) });
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.ceil(viewport.width);
+                    canvas.height = Math.ceil(viewport.height);
+                    const cctx = canvas.getContext('2d', { willReadFrequently: true });
+                    cctx.fillStyle = '#ffffff';
+                    cctx.fillRect(0, 0, canvas.width, canvas.height);
+                    await page.render({ canvasContext: cctx, viewport }).promise;
+
+                    if (isCanvasBlank(cctx, canvas.width, canvas.height)) {
+                        canvas.width = canvas.height = 0;
+                        page.cleanup();
+                        ocrCompleted++;
+                        updateUploadProgress(
+                            30 + Math.round((ocrCompleted / Math.max(1, ocrIndices.length)) * 30),
+                            `Recognizing printed text · page ${i} of ${totalPages}…`
+                        );
+                        continue;
+                    }
+
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+                    let parsedText = '';
+                    let engineUsed = null;
+
+                    // Tier 1: Server-side neural Vision / OCR + small model repair
+                    try {
+                        const b64 = canvas.toDataURL('image/jpeg', 0.85);
+                        if (b64) {
+                            const reqHeaders = { 'Content-Type': 'application/json' };
+                            if (_ocrGeminiKey) reqHeaders['X-Gemini-Key'] = _ocrGeminiKey;
+                            const resp = await fetch(parsePageUrl, {
+                                method: 'POST',
+                                headers: reqHeaders,
+                                body: JSON.stringify({
+                                    raw_text: entry.text,
+                                    image_base64: b64,
+                                    lang: ocrHintLang,
+                                    page_number: i
+                                }),
+                                signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
+                            });
+                            if (resp.ok) {
+                                const data = await resp.json();
+                                if (data && data.success && data.text && data.text.trim()) {
+                                    parsedText = data.text.trim();
+                                    engineUsed = data.engine || 'server-ai';
+                                }
                             }
                         }
+                    } catch (serverErr) {
+                        // Server offline/timeout; fallback to local
                     }
-                } catch (serverErr) {
-                    // Server offline/timeout; fallback to local
-                }
 
-                // Tier 2: In-browser local OCR (LuminaScanner)
-                if (!parsedText && window.LuminaScanner) {
-                    try {
-                        const ocr = await window.LuminaScanner.transcribeBlob(blob, ocrHintLang);
-                        if (ocr && ocr.text && ocr.text.trim()) {
-                            parsedText = ocr.text.trim();
-                            engineUsed = ocr.engine || 'local-ocr';
+                    // Tier 2: In-browser local OCR (LuminaScanner)
+                    if (!parsedText && blob && window.LuminaScanner) {
+                        try {
+                            const ocr = await window.LuminaScanner.transcribeBlob(blob, ocrHintLang);
+                            if (ocr && ocr.text && ocr.text.trim()) {
+                                parsedText = ocr.text.trim();
+                                engineUsed = ocr.engine || 'local-ocr';
+                            }
+                        } catch (scannerErr) {
+                            console.warn(`[upload] Page ${i} local OCR notice:`, scannerErr.message);
                         }
-                    } catch (scannerErr) {
-                        console.warn(`[upload] Page ${i} local OCR notice:`, scannerErr.message);
                     }
-                }
 
-                if (parsedText) {
-                    entry.text = parsedText;
-                    entry.ocr = engineUsed;
+                    if (parsedText) {
+                        entry.text = parsedText;
+                        entry.ocr = engineUsed;
+                    }
+                    canvas.width = canvas.height = 0;
+                    page.cleanup();
+                    ocrCompleted++;
+                    updateUploadProgress(
+                        30 + Math.round((ocrCompleted / Math.max(1, ocrIndices.length)) * 30),
+                        `Recognizing printed text · page ${i} of ${totalPages}…`
+                    );
                 }
-                canvas.width = canvas.height = 0;
-                page.cleanup();
+            };
+
+            if (ocrIndices.length > 0) {
+                const ocrConcurrency = Math.min(2, ocrIndices.length);
+                await Promise.all(Array.from({ length: ocrConcurrency }, runOcrWorker));
             }
 
             const pageTexts = rawPages.map(p => ({ index: p.index, text: p.text, ocr: p.ocr }));

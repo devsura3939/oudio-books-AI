@@ -296,20 +296,23 @@ def refine_english_with_small_model(text: str, task: str = "ocr_repair") -> str:
 
     for url, model_name in candidate_endpoints:
         try:
-            import httpx
-            resp = httpx.post(
-                url,
-                json={
-                    "model": model_name,
-                    "messages": [
-                        {"role": "system", "content": sys_prompt},
-                        {"role": "user", "content": text}
-                    ],
-                    "temperature": 0.0,
-                    "max_tokens": min(4096, max(256, len(text) * 2))
-                },
-                timeout=5.0
-            )
+            from app.runtime_guard import get_sync_http_client, LOCAL_LLM_BULKHEAD
+            with LOCAL_LLM_BULKHEAD.acquire(timeout=1.5) as acquired:
+                if not acquired:
+                    return cleaned
+                resp = get_sync_http_client().post(
+                    url,
+                    json={
+                        "model": model_name,
+                        "messages": [
+                            {"role": "system", "content": sys_prompt},
+                            {"role": "user", "content": text}
+                        ],
+                        "temperature": 0.0,
+                        "max_tokens": min(4096, max(256, len(text) * 2))
+                    },
+                    timeout=5.0
+                )
             if resp.status_code == 200:
                 data = resp.json()
                 content = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()

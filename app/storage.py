@@ -3,6 +3,7 @@ import json
 import os
 import zipfile
 import shutil
+from collections import OrderedDict
 from typing import Dict, Optional, List
 from pathlib import Path
 import mutagen
@@ -11,12 +12,15 @@ from mutagen.id3 import ID3, TIT2, TPE1, TALB, TRCK, TCON
 from app.config import AUDIO_DIR, UPLOAD_DIR
 from app.models import BookData, Chapter
 
-# In-memory store of book sessions (backed by json in data dir)
-_BOOKS_CACHE: Dict[str, BookData] = {}
+# Bounded LRU in-memory store of book sessions (backed by json in data dir)
+# Prevents unbounded per-worker RAM growth when many users upload large books.
+_BOOKS_CACHE_MAX = max(16, int(os.environ.get("ENGBOT_BOOKS_CACHE_MAX", "64")))
+_BOOKS_CACHE: "OrderedDict[str, BookData]" = OrderedDict()
 
 # Per-book write locks: serialize read-modify-write cycles so concurrent
 # requests (e.g. generate + chapter update) cannot drop each other's updates.
-_BOOK_LOCKS: Dict[str, asyncio.Lock] = {}
+_BOOK_LOCKS: "OrderedDict[str, asyncio.Lock]" = OrderedDict()
+_BOOK_LOCKS_MAX = 256
 
 def book_lock(book_id: str) -> asyncio.Lock:
     """Return the write lock for a book session."""
@@ -24,11 +28,22 @@ def book_lock(book_id: str) -> asyncio.Lock:
     if lock is None:
         lock = asyncio.Lock()
         _BOOK_LOCKS[book_id] = lock
+        while len(_BOOK_LOCKS) > _BOOK_LOCKS_MAX:
+            k, v = next(iter(_BOOK_LOCKS.items()))
+            if not v.locked():
+                _BOOK_LOCKS.pop(k, None)
+            else:
+                break
+    else:
+        _BOOK_LOCKS.move_to_end(book_id)
     return lock
 
 def save_book_session(book: BookData) -> bool:
     """Save book session in memory and to disk (atomic tmp+rename)."""
     _BOOKS_CACHE[book.id] = book
+    _BOOKS_CACHE.move_to_end(book.id)
+    while len(_BOOKS_CACHE) > _BOOKS_CACHE_MAX:
+        _BOOKS_CACHE.popitem(last=False)
     book_file = UPLOAD_DIR / f"{book.id}_meta.json"
     tmp_file = book_file.with_suffix(".json.tmp")
     with open(tmp_file, "w", encoding="utf-8") as f:
@@ -52,6 +67,7 @@ def recover_stale_chapters(book: BookData) -> bool:
 def get_book_session(book_id: str) -> Optional[BookData]:
     """Retrieve book session by ID."""
     if book_id in _BOOKS_CACHE:
+        _BOOKS_CACHE.move_to_end(book_id)
         return _BOOKS_CACHE[book_id]
     
     book_file = UPLOAD_DIR / f"{book_id}_meta.json"
@@ -60,12 +76,13 @@ def get_book_session(book_id: str) -> Optional[BookData]:
             with open(book_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 book = BookData(**data)
-                # Cold load from disk = fresh process (the cache is never
-                # evicted). Exactly the case where a 'processing' chapter is
-                # stale: the synthesis died with the previous process.
+                # Cold load from disk = fresh process (or cache eviction).
                 if recover_stale_chapters(book):
                     save_book_session(book)
                 _BOOKS_CACHE[book_id] = book
+                _BOOKS_CACHE.move_to_end(book_id)
+                while len(_BOOKS_CACHE) > _BOOKS_CACHE_MAX:
+                    _BOOKS_CACHE.popitem(last=False)
                 return book
         except Exception as e:
             print(f"Error loading book session {book_id}: {e}")

@@ -47,10 +47,32 @@ from app.training_engine import (
 )
 from app.server_stats import get_full_server_stats
 from app import web_assets
+from app.runtime_guard import (
+    get_async_http_client,
+    close_http_clients,
+    get_genai_client,
+    LOCAL_LLM_BULKHEAD,
+    OCR_CPU_BULKHEAD,
+    CLOUD_API_BULKHEAD,
+    RATE_LIMITER,
+    extract_client_ip,
+    get_runtime_health,
+)
 import base64
 from io import BytesIO
 
 from contextlib import asynccontextmanager
+
+
+def _enforce_rate_limit(req: Request, scope: str, capacity: float, refill_per_sec: float) -> None:
+    allowed, retry_after = RATE_LIMITER.allow(scope, extract_client_ip(req), capacity, refill_per_sec)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many concurrent {scope} requests. Retry after {retry_after}s.",
+            headers={"Retry-After": str(int(max(1, round(retry_after))))},
+        )
+
 
 @asynccontextmanager
 async def _lifespan(app_instance: FastAPI):
@@ -60,18 +82,21 @@ async def _lifespan(app_instance: FastAPI):
                 await asyncio.sleep(1.5)
                 ollama_url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
                 model = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
-                async with httpx.AsyncClient(timeout=60.0) as client:
-                    await client.post(ollama_url, json={
-                        "model": model,
-                        "messages": [{"role": "user", "content": "ok"}],
-                        "max_tokens": 1,
-                        "keep_alive": "24h",
-                        "stream": False
-                    })
+                client = get_async_http_client()
+                await client.post(ollama_url, json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": "ok"}],
+                    "max_tokens": 1,
+                    "keep_alive": "24h",
+                    "stream": False
+                }, timeout=60.0)
             except Exception:
                 pass
         asyncio.create_task(_warm())
-    yield
+    try:
+        yield
+    finally:
+        await close_http_clients()
 
 app = FastAPI(
     title="PDF to High-Quality Audiobook Studio",
@@ -122,6 +147,12 @@ def broadcast_progress(book_id: str, payload: dict):
 @app.get("/")
 async def serve_index(request: Request):
     return web_assets.render_index(request)
+
+
+@app.get("/api/health")
+async def health_check():
+    """Fast non-blocking liveness & multi-user resource health telemetry."""
+    return JSONResponse(get_runtime_health())
 
 @app.get("/api/voices", response_model=List[TTSVoice])
 async def list_voices():
@@ -207,10 +238,10 @@ async def tts_endpoint(
 @app.post("/api/translate")
 async def server_translate(req: Request):
     """
-    Lightweight, high-speed server-side translation.
-    Zero external dependencies on client mobile devices.
-    Supports Frontier AI (Gemini 2.5 Flash), Google Neural Translate, and deep-translator.
+    Lightweight, high-speed server-side translation with per-request isolation,
+    smart small/big model routing, bounded LRU caching, and in-flight coalescing.
     """
+    _enforce_rate_limit(req, "translate", capacity=90.0, refill_per_sec=2.0)
     try:
         body = await req.json()
         text = body.get("text", "")
@@ -222,15 +253,25 @@ async def server_translate(req: Request):
         context_before = body.get("context_before") or body.get("before") or ""
         context_after = body.get("context_after") or body.get("after") or ""
         prefer_engine = body.get("prefer_engine") or body.get("engine") or req.headers.get("x-prefer-engine")
-        from app.translation_engine import set_translation_request_context
-        set_translation_request_context(
-            before=context_before,
-            after=context_after,
-            checker_url=checker_url,
-            checker_model=checker_model,
-            prefer_engine=prefer_engine
+        task_tier = body.get("task_tier") or body.get("tier") or req.headers.get("x-task-tier") or "auto"
+        req_ctx = {
+            "before": context_before,
+            "after": context_after,
+            "checker_url": checker_url,
+            "checker_model": checker_model,
+            "prefer_engine": prefer_engine,
+            "task_tier": task_tier,
+            "complexity": body.get("complexity"),
+            "book_id": body.get("book_id") or body.get("doc_id"),
+        }
+        result = await run_in_threadpool(
+            translate_text,
+            text,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            api_key=api_key,
+            request_context=req_ctx,
         )
-        result = await run_in_threadpool(translate_text, text, source_lang=source_lang, target_lang=target_lang, api_key=api_key)
         return JSONResponse(result)
     except HTTPException:
         raise
@@ -311,17 +352,18 @@ async def save_ai_key(req: Request):
 @app.post("/api/ai")
 async def server_ai_gateway(req: Request):
     """
-    Direct server AI gateway for clients without local keys or hardware.
-    Powers callLuminaGatewayJSON(), literary copy-editing, and translation phases.
-    Uses Gemini 2.5 Flash if GEMINI_API_KEY is available (in env or headers),
-    falling back to local server Ollama/LM Studio.
+    Non-blocking server AI gateway with smart small-vs-big model routing,
+    shared HTTP connection pooling, and concurrency bulkheads.
+    Supports optional `task_tier` ("fast"/"small", "quality"/"big", or "auto").
     """
+    _enforce_rate_limit(req, "ai", capacity=45.0, refill_per_sec=1.0)
     try:
         body = await req.json()
         prompt = body.get("prompt", "")
         system_prompt = body.get("systemPrompt") or body.get("system_prompt", "")
         temperature = float(body.get("temperature", 0.2))
         max_tokens = int(body.get("maxTokens") or body.get("max_tokens", 8192))
+        task_tier = str(body.get("task_tier") or body.get("tier") or "auto").strip().lower()
         api_key = (
             req.headers.get("x-gemini-key")
             or req.headers.get("x-goog-api-key")
@@ -329,96 +371,117 @@ async def server_ai_gateway(req: Request):
             or os.environ.get("GEMINI_API_KEY", "")
         ).strip()
 
-        # Tier 1: Gemini 2.5 Flash (0.3s - 0.5s)
-        if api_key:
-            # 1a. Try Google genai SDK if installed
+        def _format_ai_response(text_out: str, engine_name: str):
+            return JSONResponse({
+                "text": text_out,
+                "status": "ok",
+                "finish_reason": "stop",
+                "choices": [{"finish_reason": "stop", "message": {"content": text_out}}],
+                "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text_out}]}}],
+                "engine": engine_name,
+            })
+
+        async def _try_ollama() -> Optional[JSONResponse]:
+            ollama_url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
+            model_name = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
+            # Non-blocking bulkhead check: avoid piling requests onto 4-core local Ollama
+            def _run_local():
+                with LOCAL_LLM_BULKHEAD.acquire(timeout=2.0) as acquired:
+                    if not acquired:
+                        return None
+                    from app.runtime_guard import get_sync_http_client
+                    messages = []
+                    if system_prompt:
+                        messages.append({"role": "system", "content": system_prompt})
+                    messages.append({"role": "user", "content": prompt})
+                    resp = get_sync_http_client().post(ollama_url, json={
+                        "model": model_name,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "max_tokens": min(max_tokens, 2048),
+                        "keep_alive": "24h",
+                        "stream": False,
+                    }, timeout=45.0)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        choice = data.get("choices", [{}])[0]
+                        return (choice.get("message", {}).get("content", "") or "").strip()
+                return None
             try:
-                from google import genai
-                client = genai.Client(api_key=api_key, http_options={"timeout": 15000})
-                config = {"temperature": temperature, "max_output_tokens": max_tokens}
-                if system_prompt:
-                    config["system_instruction"] = system_prompt
-                resp = client.models.generate_content(
-                    model="gemini-2.5-flash",
-                    contents=prompt,
-                    config=config
-                )
-                if resp and getattr(resp, "text", None):
-                    text_out = resp.text.strip()
-                    return JSONResponse({
-                        "text": text_out,
-                        "status": "ok",
-                        "finish_reason": "stop",
-                        "choices": [{"finish_reason": "stop", "message": {"content": text_out}}],
-                        "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text_out}]}}],
-                        "engine": "gemini-2.5-flash"
-                    })
+                content = await run_in_threadpool(_run_local)
+                if content:
+                    return _format_ai_response(content, model_name.split(":")[0])
+            except Exception:
+                pass
+            return None
+
+        # Fast/small local tier for short low-complexity tasks when explicitly requested
+        if task_tier in ("small", "fast") and len(prompt) < 1200 and not api_key:
+            local_res = await _try_ollama()
+            if local_res is not None:
+                return local_res
+
+        # Tier 1: Gemini Frontier / Flash (fully non-blocking)
+        if api_key:
+            gemini_model = (
+                os.environ.get("GEMINI_FAST_MODEL", "gemini-2.5-flash")
+                if task_tier in ("small", "fast")
+                else os.environ.get("GEMINI_QUALITY_MODEL", "gemini-2.5-flash")
+            )
+
+            # 1a. Pooled Google genai SDK executed off the event loop
+            def _run_genai_sdk():
+                with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                    if not acquired:
+                        return None
+                    from google import genai
+                    client = get_genai_client(genai, api_key, timeout_ms=20000)
+                    if client is None:
+                        return None
+                    config = {"temperature": temperature, "max_output_tokens": max_tokens}
+                    if system_prompt:
+                        config["system_instruction"] = system_prompt
+                    resp = client.models.generate_content(
+                        model=gemini_model,
+                        contents=prompt,
+                        config=config,
+                    )
+                    return resp.text.strip() if resp and getattr(resp, "text", None) else None
+
+            try:
+                text_out = await run_in_threadpool(_run_genai_sdk)
+                if text_out:
+                    return _format_ai_response(text_out, gemini_model)
             except Exception as sdk_err:
                 print(f"[api/ai] Genai SDK attempt: {sdk_err}, trying REST fallback...")
 
-            # 1b. Direct HTTP REST fallback
+            # 1b. Non-blocking HTTP REST fallback via shared AsyncClient
             try:
-                import httpx
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
                 payload = {
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": {
                         "temperature": temperature,
-                        "maxOutputTokens": max_tokens
-                    }
+                        "maxOutputTokens": max_tokens,
+                    },
                 }
                 if system_prompt:
                     payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-                resp = httpx.post(url, json=payload, timeout=20.0)
+                resp = await get_async_http_client().post(url, json=payload, timeout=20.0)
                 if resp.status_code == 200:
                     data = resp.json()
                     cands = data.get("candidates", [])
                     if cands and cands[0].get("content", {}).get("parts", []):
                         cand_text = cands[0]["content"]["parts"][0].get("text", "").strip()
-                        return JSONResponse({
-                            "text": cand_text,
-                            "status": "ok",
-                            "finish_reason": "stop",
-                            "choices": [{"finish_reason": "stop", "message": {"content": cand_text}}],
-                            "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": cand_text}]}}],
-                            "engine": "gemini-2.5-flash"
-                        })
+                        if cand_text:
+                            return _format_ai_response(cand_text, gemini_model)
             except Exception as rest_err:
                 print(f"[api/ai] Gemini REST attempt failed: {rest_err}")
 
-        # Tier 2: Local server Ollama / Kona proxy
-        ollama_url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
-        try:
-            import httpx
-            messages = []
-            if system_prompt:
-                messages.append({"role": "system", "content": system_prompt})
-            messages.append({"role": "user", "content": prompt})
-            def _post_ollama():
-                return httpx.post(ollama_url, json={
-                    "model": os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest"),
-                    "messages": messages,
-                    "temperature": temperature,
-                    "max_tokens": max_tokens,
-                    "keep_alive": "24h",
-                    "stream": False
-                }, timeout=45.0)
-            resp = await run_in_threadpool(_post_ollama)
-            if resp.status_code == 200:
-                data = resp.json()
-                choice = data.get("choices", [{}])[0]
-                content = choice.get("message", {}).get("content", "").strip()
-                if content:
-                    return JSONResponse({
-                        "text": content,
-                        "status": "ok",
-                        "finish_reason": "stop",
-                        "choices": [{"finish_reason": "stop", "message": {"content": content}}],
-                        "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": content}]}}],
-                        "engine": "kona2-small-3.8B"
-                    })
-        except Exception as ollama_err:
-            pass
+        # Tier 2: Local server Ollama / Kona proxy (protected by bulkhead)
+        local_res = await _try_ollama()
+        if local_res is not None:
+            return local_res
 
         raise HTTPException(status_code=503, detail="No AI engine currently available on server. Set GEMINI_API_KEY in settings.")
     except HTTPException:
@@ -432,29 +495,29 @@ async def server_ai_gateway(req: Request):
 async def ollama_proxy(path: str, req: Request):
     """
     OpenAI-compatible server proxy for Ollama models on OCI.
-    Allows clients to use the server-side model (e.g., qwen2.5:3b)
-    for translation editing, transcription correction, and text review
-    without local hardware requirements or API keys.
+    Uses shared connection-pooled AsyncClient to prevent socket churn.
     """
     if req.method == "OPTIONS":
         return Response(status_code=204)
+    _enforce_rate_limit(req, "ollama_proxy", capacity=45.0, refill_per_sec=1.0)
     target_url = f"http://127.0.0.1:11434/v1/{path}"
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            headers = {k: v for k, v in req.headers.items() if k.lower() not in ("host", "content-length")}
-            content = await req.body()
-            response = await client.request(
-                method=req.method,
-                url=target_url,
-                headers=headers,
-                content=content,
-                params=req.query_params
-            )
-            return Response(
-                content=response.content,
-                status_code=response.status_code,
-                headers={k: v for k, v in response.headers.items() if k.lower() not in ("content-encoding", "transfer-encoding", "content-length")}
-            )
+        client = get_async_http_client()
+        headers = {k: v for k, v in req.headers.items() if k.lower() not in ("host", "content-length")}
+        content = await req.body()
+        response = await client.request(
+            method=req.method,
+            url=target_url,
+            headers=headers,
+            content=content,
+            params=req.query_params,
+            timeout=60.0,
+        )
+        return Response(
+            content=response.content,
+            status_code=response.status_code,
+            headers={k: v for k, v in response.headers.items() if k.lower() not in ("content-encoding", "transfer-encoding", "content-length")}
+        )
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Ollama server proxy error: {str(e)}")
 
@@ -517,54 +580,68 @@ async def transcribe_endpoint(
 async def ocr_endpoint(req: Request):
     """
     Direct neural OCR endpoint for printed book photos and camera frames.
-    Integrates Gemini 2.5 Flash Vision with Georgian Mkhedruli morphology restoration
-    and active rule pack repairs.
+    Protected by OCR CPU bulkhead & per-IP rate limiting for multi-user stability.
     """
+    _enforce_rate_limit(req, "ocr", capacity=60.0, refill_per_sec=1.5)
     try:
         body = await req.json()
         image_str = body.get("image") or body.get("image_base64")
         if not image_str:
             raise HTTPException(status_code=400, detail="Missing image data")
 
-        mime_type = "image/jpeg"
-        if image_str.startswith("data:"):
-            header, b64_data = image_str.split(",", 1)
-            if ";" in header and ":" in header:
-                mime_type = header.split(";")[0].split(":")[1]
-            image_bytes = base64.b64decode(b64_data)
-        else:
-            image_bytes = base64.b64decode(image_str)
+        def _decode_and_ocr():
+            mime_type = "image/jpeg"
+            if image_str.startswith("data:"):
+                header, b64_data = image_str.split(",", 1)
+                if ";" in header and ":" in header:
+                    mime_type = header.split(";")[0].split(":")[1]
+                image_bytes = base64.b64decode(b64_data)
+            else:
+                image_bytes = base64.b64decode(image_str)
 
-        lang = body.get("lang") or body.get("language") or "kat"
-        hint = body.get("hint")
-        api_key = (
-            req.headers.get("x-gemini-key")
-            or req.headers.get("x-goog-api-key")
-            or body.get("api_key")
-        )
+            lang = body.get("lang") or body.get("language") or "kat"
+            hint = body.get("hint")
+            api_key = (
+                req.headers.get("x-gemini-key")
+                or req.headers.get("x-goog-api-key")
+                or body.get("api_key")
+            )
+            with OCR_CPU_BULKHEAD.acquire(timeout=25.0) as acquired:
+                if not acquired:
+                    return {
+                        "text": "",
+                        "language": lang,
+                        "engine": "busy",
+                        "success": False,
+                        "error": "Server OCR queue is busy. Please retry shortly.",
+                        "_http_status": 503,
+                    }
+                res = transcribe_image_bytes(
+                    image_bytes=image_bytes,
+                    mime_type=mime_type,
+                    language=lang,
+                    hint=hint,
+                    api_key=api_key,
+                )
+            if res.get("text") and get_embeddinggemma_engine:
+                try:
+                    eg = get_embeddinggemma_engine()
+                    eg.index_page(
+                        doc_id=body.get("book_id", "scanned_photo"),
+                        page_number=int(body.get("page_number", 1)),
+                        title=body.get("title", f"Scanned Page {body.get('page_number', 1)}"),
+                        text_content=res["text"],
+                    )
+                except Exception as eg_e:
+                    print(f"[EmbeddingGemma auto-index] {eg_e}")
+            return res
 
-        result = await run_in_threadpool(transcribe_image_bytes,
-            image_bytes=image_bytes,
-            mime_type=mime_type,
-            language=lang,
-            hint=hint,
-            api_key=api_key
-        )
+        result = await run_in_threadpool(_decode_and_ocr)
+        if result.get("_http_status") == 503:
+            result.pop("_http_status", None)
+            return JSONResponse(result, status_code=503, headers={"Retry-After": "3"})
         if not result.get("success", False) and not result.get("text"):
             return JSONResponse(result, status_code=400)
-
-        # Auto-index into EmbeddingGemma 2 multimodal space
-        if result.get("text") and get_embeddinggemma_engine:
-            try:
-                eg = get_embeddinggemma_engine()
-                eg.index_page(
-                    doc_id=body.get("book_id", "scanned_photo"),
-                    page_number=int(body.get("page_number", 1)),
-                    title=body.get("title", f"Scanned Page {body.get('page_number', 1)}"),
-                    text_content=result["text"]
-                )
-            except Exception as eg_e:
-                print(f"[EmbeddingGemma auto-index] {eg_e}")
 
         return JSONResponse(result)
     except HTTPException:
@@ -577,14 +654,9 @@ async def ocr_endpoint(req: Request):
 async def parse_page_endpoint(req: Request):
     """
     Intelligent server-side book page parsing & reconstruction endpoint.
-    Called during PDF upload when client parsing gets stuck, has low confidence,
-    or requires neural vision/OCR and small model textual repair.
-    Tiers:
-    1. Fast linguistic & small model repair if raw_text is supplied.
-    2. Vision OCR (Gemini / local neural vision) if image is supplied.
-    3. Tesseract OCR with English/Georgian small model restoration.
-    4. Safe fallback preserving existing text — NEVER aborts the book upload!
+    Offloads all CPU/vision/LLM work off the event loop under OCR_CPU_BULKHEAD.
     """
+    _enforce_rate_limit(req, "parse_page", capacity=80.0, refill_per_sec=2.0)
     raw_text = ""
     try:
         body = await req.json()
@@ -599,74 +671,86 @@ async def parse_page_endpoint(req: Request):
             or body.get("api_key")
         )
 
-        from app.english_linguistics import clean_english_ocr, refine_english_with_small_model, score_english_text
+        def _parse_worker():
+            from app.english_linguistics import clean_english_ocr, refine_english_with_small_model
 
-        # 1. If we already have decent raw text from the PDF stream, repair and enhance it
-        if raw_text and len(raw_text.split()) >= 4:
-            if lang in ("en", "eng") or (lang == "auto" and not re.search(r'[\u10A0-\u10FF]', raw_text)):
-                repaired = clean_english_ocr(raw_text)
-                refined = refine_english_with_small_model(repaired, task="page_parse")
-                return JSONResponse({
-                    "success": True,
-                    "text": refined or repaired,
-                    "engine": "server-english-small-model",
-                    "status": "repaired",
-                    "page_number": page_num
-                })
+            # 1. If we already have decent raw text from the PDF stream, repair and enhance it
+            if raw_text and len(raw_text.split()) >= 4:
+                if lang in ("en", "eng") or (lang == "auto" and not re.search(r'[\u10A0-\u10FF]', raw_text)):
+                    repaired = clean_english_ocr(raw_text)
+                    refined = refine_english_with_small_model(repaired, task="page_parse")
+                    return {
+                        "success": True,
+                        "text": refined or repaired,
+                        "engine": "server-english-small-model",
+                        "status": "repaired",
+                        "page_number": page_num,
+                    }
 
-        # 2. If image is supplied, run vision OCR and small model restoration
-        if image_str:
-            mime_type = "image/jpeg"
-            if image_str.startswith("data:"):
-                header, b64_data = image_str.split(",", 1)
-                if ";" in header and ":" in header:
-                    mime_type = header.split(";")[0].split(":")[1]
-                image_bytes = base64.b64decode(b64_data)
-            else:
-                image_bytes = base64.b64decode(image_str)
+            # 2. If image is supplied, run vision OCR and small model restoration under bulkhead
+            if image_str:
+                mime_type = "image/jpeg"
+                if image_str.startswith("data:"):
+                    header, b64_data = image_str.split(",", 1)
+                    if ";" in header and ":" in header:
+                        mime_type = header.split(";")[0].split(":")[1]
+                    image_bytes = base64.b64decode(b64_data)
+                else:
+                    image_bytes = base64.b64decode(image_str)
 
-            result = await run_in_threadpool(transcribe_image_bytes,
-                image_bytes=image_bytes,
-                mime_type=mime_type,
-                language=lang,
-                hint=hint,
-                api_key=api_key
-            )
-            parsed_text = (result.get("text") or "").strip()
-            # If vision returned text, use it; otherwise fall back to raw_text
-            final_text = parsed_text if parsed_text else raw_text
-
-            if final_text and get_embeddinggemma_engine:
-                try:
-                    eg = get_embeddinggemma_engine()
-                    eg.index_page(
-                        doc_id=body.get("book_id", "pdf_document"),
-                        page_number=int(page_num or 1),
-                        title=body.get("title", f"Page {page_num}"),
-                        text_content=final_text
+                with OCR_CPU_BULKHEAD.acquire(timeout=25.0) as acquired:
+                    if not acquired:
+                        return {
+                            "success": True,
+                            "text": raw_text,
+                            "engine": "busy-fallback",
+                            "status": "fallback",
+                            "page_number": page_num,
+                            "warning": "OCR worker pool busy; retained raw text.",
+                        }
+                    result = transcribe_image_bytes(
+                        image_bytes=image_bytes,
+                        mime_type=mime_type,
+                        language=lang,
+                        hint=hint,
+                        api_key=api_key,
                     )
-                except Exception as eg_e:
-                    print(f"[EmbeddingGemma auto-index] {eg_e}")
+                parsed_text = (result.get("text") or "").strip()
+                final_text = parsed_text if parsed_text else raw_text
 
-            return JSONResponse({
+                if final_text and get_embeddinggemma_engine:
+                    try:
+                        eg = get_embeddinggemma_engine()
+                        eg.index_page(
+                            doc_id=body.get("book_id", "pdf_document"),
+                            page_number=int(page_num or 1),
+                            title=body.get("title", f"Page {page_num}"),
+                            text_content=final_text,
+                        )
+                    except Exception as eg_e:
+                        print(f"[EmbeddingGemma auto-index] {eg_e}")
+
+                return {
+                    "success": True,
+                    "text": final_text,
+                    "engine": result.get("engine", "server-vision"),
+                    "status": "ok" if final_text else "empty",
+                    "page_number": page_num,
+                    "needs_review": result.get("needs_review", False),
+                    "warning": result.get("warning"),
+                }
+
+            # 3. Fallback: clean whatever raw text is available
+            cleaned_text = clean_english_ocr(raw_text) if raw_text else ""
+            return {
                 "success": True,
-                "text": final_text,
-                "engine": result.get("engine", "server-vision"),
-                "status": "ok" if final_text else "empty",
+                "text": cleaned_text,
+                "engine": "server-linguistic-fallback",
+                "status": "ok" if cleaned_text else "empty",
                 "page_number": page_num,
-                "needs_review": result.get("needs_review", False),
-                "warning": result.get("warning")
-            })
+            }
 
-        # 3. Fallback: clean whatever raw text is available
-        cleaned_text = clean_english_ocr(raw_text) if raw_text else ""
-        return JSONResponse({
-            "success": True,
-            "text": cleaned_text,
-            "engine": "server-linguistic-fallback",
-            "status": "ok" if cleaned_text else "empty",
-            "page_number": page_num
-        })
+        return JSONResponse(await run_in_threadpool(_parse_worker))
     except Exception as e:
         print(f"[api/parse-page] Error parsing page: {e}")
         return JSONResponse({
@@ -681,47 +765,56 @@ async def parse_page_endpoint(req: Request):
 @app.post("/api/server-burst-fuse")
 async def server_burst_fuse(req: Request):
     """
-    Receives multi-frame burst shots, scores their edge sharpness,
-    picks the winning frame with zero motion blur, applies homomorphic shadow flattening,
-    adaptive super-resolution upscaling, and 2-pass Laplacian unsharp masking.
+    Receives multi-frame burst shots (bounded to 8 frames), runs sharpness selection,
+    auto-deskew, homomorphic illumination flattening, adaptive upscaling, and unsharp
+    masking off the async event loop under OCR_CPU_BULKHEAD.
     """
+    _enforce_rate_limit(req, "burst_fuse", capacity=30.0, refill_per_sec=0.75)
     try:
         body = await req.json()
         frames_b64 = body.get("frames", [])
         if not frames_b64:
             raise HTTPException(status_code=400, detail="No frames provided")
+        frames_b64 = frames_b64[:8]
 
-        frame_bytes_list = []
-        for f in frames_b64:
-            if "," in f:
-                f = f.split(",", 1)[1]
-            frame_bytes_list.append(base64.b64decode(f))
+        def _fuse_worker():
+            frame_bytes_list = []
+            for f in frames_b64:
+                if "," in f:
+                    f = f.split(",", 1)[1]
+                frame_bytes_list.append(base64.b64decode(f))
 
-        winner_idx, winner_img, winner_score = select_best_burst_frame(frame_bytes_list)
-        enhanced_img = enhance_page_image(winner_img)
-        jpeg_bytes = image_to_jpeg_bytes(enhanced_img)
-        out_b64 = "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes).decode("ascii")
+            with OCR_CPU_BULKHEAD.acquire(timeout=25.0) as acquired:
+                if not acquired:
+                    raise HTTPException(status_code=503, detail="Image processing pool busy. Retry shortly.")
+                winner_idx, winner_img, winner_score = select_best_burst_frame(frame_bytes_list)
+                enhanced_img = enhance_page_image(winner_img)
+                jpeg_bytes = image_to_jpeg_bytes(enhanced_img)
+                out_b64 = "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes).decode("ascii")
+                return {
+                    "winner_index": winner_idx,
+                    "sharpness": round(winner_score, 1),
+                    "width": enhanced_img.width,
+                    "height": enhanced_img.height,
+                    "dataUrl": out_b64,
+                }
 
-        return {
-            "winner_index": winner_idx,
-            "sharpness": round(winner_score, 1),
-            "width": enhanced_img.width,
-            "height": enhanced_img.height,
-            "dataUrl": out_b64
-        }
+        return await run_in_threadpool(_fuse_worker)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/supabase/status")
 async def supabase_status():
     """Returns health status of the external Supabase project."""
-    return check_supabase_health()
+    return await run_in_threadpool(check_supabase_health)
 
 @app.post("/api/supabase/admin-session")
 async def supabase_admin_session():
     """Generates an authentic Supabase Auth session for the admin using the Secret Key."""
     try:
-        session = get_admin_session()
+        session = await run_in_threadpool(get_admin_session)
         return session
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -730,7 +823,7 @@ async def supabase_admin_session():
 async def supabase_books():
     """Fetches user books directly from Supabase Postgres."""
     try:
-        return fetch_supabase_books()
+        return await run_in_threadpool(fetch_supabase_books)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -776,7 +869,10 @@ async def get_admin_server_stats(request: Request):
             detail="Access forbidden: Server statistics are restricted to administrator ananiadevsurashvili@gmail.com."
         )
     try:
-        return get_full_server_stats()
+        stats = await run_in_threadpool(get_full_server_stats)
+        if isinstance(stats, dict):
+            stats["runtime_guard"] = get_runtime_health()
+        return stats
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to collect server stats: {e}")
 
@@ -789,29 +885,36 @@ async def public_auth_recover(request: Request):
         email = (body.get("email") or "").strip().lower()
         if not email or "@" not in email:
             raise HTTPException(status_code=400, detail="A valid email address is required.")
-        return generate_recovery_link(email)
+        return await run_in_threadpool(generate_recovery_link, email)
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/upload")
-async def upload_pdf(file: UploadFile = File(...)):
-    """Upload and process a PDF file into chapters."""
+async def upload_pdf(request: Request, file: UploadFile = File(...)):
+    """Upload and process a PDF file into chapters off the async event loop."""
+    _enforce_rate_limit(request, "upload", capacity=20.0, refill_per_sec=0.35)
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
-    
-    # Save uploaded file
+
     file_id = sanitize_filename(Path(file.filename).stem)[:20]
-    temp_path = UPLOAD_DIR / f"{file_id}_{file.filename}"
-    
-    with open(temp_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-        
+    temp_path = UPLOAD_DIR / f"{file_id}_{sanitize_filename(Path(file.filename).name)}"
+
+    def _save_and_extract():
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        with OCR_CPU_BULKHEAD.acquire(timeout=30.0) as acquired:
+            if not acquired:
+                raise HTTPException(status_code=503, detail="PDF parsing pool is busy. Please retry shortly.")
+            book_data = extract_pdf_data(temp_path)
+            save_book_session(book_data)
+            return book_data
+
     try:
-        book_data = extract_pdf_data(temp_path)
-        save_book_session(book_data)
-        return book_data
+        return await run_in_threadpool(_save_and_extract)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to parse PDF: {str(e)}")
 
@@ -1043,7 +1146,7 @@ async def download_zip(book_id: str):
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
         
-    zip_path = create_book_zip_package(book)
+    zip_path = await run_in_threadpool(create_book_zip_package, book)
     if not zip_path or not zip_path.exists():
         raise HTTPException(status_code=404, detail="No generated audio chapters found to zip.")
         
@@ -1256,7 +1359,7 @@ async def embeddinggemma_search(req: Request):
         raise HTTPException(status_code=400, detail="Query parameter is required")
     
     engine = get_embeddinggemma_engine()
-    matches = engine.search(query=query, top_k=top_k, dim=dim)
+    matches = await run_in_threadpool(engine.search, query=query, top_k=top_k, dim=dim)
     return {
         "query": query,
         "dimension": dim,
@@ -1276,7 +1379,7 @@ async def embeddinggemma_index_page(req: Request):
     text_content = body.get("text_content")
 
     engine = get_embeddinggemma_engine()
-    record = engine.index_page(doc_id=doc_id, page_number=page_number, title=title, text_content=text_content)
+    record = await run_in_threadpool(engine.index_page, doc_id=doc_id, page_number=page_number, title=title, text_content=text_content)
     return {
         "status": "indexed",
         "record": record

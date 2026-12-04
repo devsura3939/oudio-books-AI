@@ -256,19 +256,24 @@ def trim_speech_silence(
     if _FFMPEG_BIN:
         try:
             import subprocess
-            proc = subprocess.run(
-                [
-                    _FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
-                    "-f", "mp3", "-i", "pipe:0",
-                    "-af", af,
-                    "-ar", "44100", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "160k",
-                    "-f", "mp3", "pipe:1",
-                ],
-                input=audio_bytes,
-                capture_output=True,
-                timeout=15,
-                check=True,
-            )
+            from app.runtime_guard import FFMPEG_BULKHEAD
+            with FFMPEG_BULKHEAD.acquire(timeout=10.0) as acquired:
+                if not acquired:
+                    # Under heavy multi-user burst, serve raw MP3 cleanly instead of starving CPU
+                    return audio_bytes
+                proc = subprocess.run(
+                    [
+                        _FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
+                        "-f", "mp3", "-i", "pipe:0",
+                        "-af", af,
+                        "-ar", "44100", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "160k",
+                        "-f", "mp3", "pipe:1",
+                    ],
+                    input=audio_bytes,
+                    capture_output=True,
+                    timeout=15,
+                    check=True,
+                )
             out_bytes = proc.stdout
             return out_bytes if len(out_bytes) > 200 else audio_bytes
         except FileNotFoundError:

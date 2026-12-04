@@ -4,8 +4,21 @@ import re
 import time
 import threading
 import concurrent.futures
-from typing import Optional
+from contextvars import ContextVar
+from typing import Any, Dict, Optional
+import httpx
 from app.text_integrity import normalize_language, detect_language, split_bounded, translation_is_valid, polish_georgian_literary_syntax, reflow_narrative_paragraphs
+from app.runtime_guard import (
+    get_sync_http_client,
+    get_genai_client,
+    LOCAL_LLM_BULKHEAD,
+    CLOUD_API_BULKHEAD,
+    TRANSLATION_CACHE,
+    is_testing_env,
+)
+
+_ORIG_HTTPX_GET = httpx.get
+_ORIG_HTTPX_POST = httpx.post
 
 try:
     from google import genai
@@ -962,7 +975,106 @@ def translate_offline_en_to_ka(text: str) -> str:
     return clean_georgian_morphology(t)
 
 
-_translation_request_context = {}
+# Per-request isolated context (eliminates cross-user race conditions under concurrent requests)
+_TRANSLATION_REQUEST_CTX: ContextVar[Dict[str, Any]] = ContextVar("translation_request_context", default={})
+
+_COMPACT_KA_SYSTEM_PROMPT = (
+    "You are an expert English-to-Georgian literary translator. Translate into natural literary Georgian (ქართული სამწერლო ენა).\n"
+    "Core Rules:\n"
+    "1. Natural Georgian Topic-Focus/SOV syntax; omit redundant pronouns.\n"
+    "2. Series II Aorist transitive subjects take Ergative (-მა/-მ); experiencers take Dative (მას უნდა/უყვარს/ახსოვს); Series III takes Dative subject.\n"
+    "3. Numerals/quantifiers take singular nouns (სამი წიგნი); negative imperatives take ნუ (ნუ წახვალ); oblique consonant-stem adjectives drop -ი (უცნობ სივრცეში).\n"
+    "4. Transliterate proper names phonetically; preserve digits, facts, and paragraph count; translate idioms naturally without calques.\n"
+    "Output ONLY the Georgian translation without commentary."
+)
+
+_COMPACT_EN_SYSTEM_PROMPT = (
+    "You are an expert Georgian-to-English literary translator. Translate into natural, fluent literary English prose. "
+    "Preserve all names, digits, facts, and paragraph boundaries. Output ONLY the final translation without commentary."
+)
+
+_IDIOM_OR_DIALOGUE_RE = re.compile(
+    r'[„“”"\'—;:]|\b(?:not|never|neither|nor|unless|although|however|nonetheless|meanwhile|whispered|shouted|'
+    r'catch\s+\w+\s+breath|lost\s+\w+\s+mind|out\s+of\s+the\s+blue|at\s+a\s+loss|dawned\s+on|take\s+for\s+granted)\b|'
+    r'(?:არასოდეს|ვერ|ნუ|თუმცა|რადგან|როდესაც|თურმე)',
+    re.IGNORECASE,
+)
+
+
+def classify_translation_complexity(text: str, source_lang: str = "en", target_lang: str = "ka") -> Dict[str, Any]:
+    """
+    Score segment translation difficulty (0-100) to orchestrate small vs big models smartly:
+    - 'small' tier (score < 28): headings, short routine narrative -> compact prompt + fast model, skip redundant big audit.
+    - 'big' tier (score >= 28): dialogue, idioms, negations, long multi-clause literary prose -> full prompt + frontier/checker tier.
+    """
+    s = (text or "").strip()
+    if not s:
+        return {"score": 0, "tier": "small", "reasons": []}
+
+    words = s.split()
+    word_count = len(words)
+    sentences = [x for x in re.split(r'[.!?…]+', s) if x.strip()]
+    avg_sent_words = word_count / max(1, len(sentences))
+
+    score = 0
+    reasons = []
+
+    if word_count >= 120:
+        score += 22
+        reasons.append("long_passage")
+    elif word_count >= 55:
+        score += 12
+        reasons.append("medium_passage")
+
+    if avg_sent_words >= 20:
+        score += 14
+        reasons.append("complex_clauses")
+
+    if re.search(r'[„“”"]', s) or re.search(r'(?:^|\n)\s*[—–-]\s+', s):
+        score += 16
+        reasons.append("dialogue")
+
+    idiom_hits = len(_IDIOM_OR_DIALOGUE_RE.findall(s))
+    if idiom_hits >= 3:
+        score += 18
+        reasons.append("dense_idioms_or_negation")
+    elif idiom_hits >= 1:
+        score += 8
+        reasons.append("idiom_or_negation")
+
+    if re.search(r'\d', s):
+        score += 6
+        reasons.append("numeric_facts")
+
+    # Multi-word capitalized proper names (mid-sentence)
+    proper_hits = len(re.findall(r'(?<=[a-z,;]\s)[A-Z][a-z]{2,}', s))
+    if proper_hits >= 2:
+        score += 10
+        reasons.append("proper_names")
+
+    if word_count <= 14 and not re.search(r'[„“”"]', s):
+        score = max(0, score - 12)
+
+    score = max(0, min(100, score))
+    return {
+        "score": score,
+        "tier": "big" if score >= 28 else "small",
+        "reasons": reasons,
+    }
+
+
+def _http_post(url: str, **kwargs):
+    """Use shared keep-alive client in production, while honoring monkeypatched httpx.post in tests."""
+    if httpx.post is not _ORIG_HTTPX_POST:
+        return httpx.post(url, **kwargs)
+    return get_sync_http_client().post(url, **kwargs)
+
+
+def _http_get(url: str, **kwargs):
+    """Use shared keep-alive client in production, while honoring monkeypatched httpx.get in tests."""
+    if httpx.get is not _ORIG_HTTPX_GET:
+        return httpx.get(url, **kwargs)
+    return get_sync_http_client().get(url, **kwargs)
 
 
 def set_translation_request_context(
@@ -970,18 +1082,22 @@ def set_translation_request_context(
     after: str = "",
     checker_url: Optional[str] = None,
     checker_model: Optional[str] = None,
-    prefer_engine: Optional[str] = None
+    prefer_engine: Optional[str] = None,
+    task_tier: Optional[str] = None,
+    complexity: Optional[int] = None,
 ):
-    global _translation_request_context
-    _translation_request_context = {
+    _TRANSLATION_REQUEST_CTX.set({
         "before": before or "",
         "after": after or "",
         "checker_url": checker_url,
         "checker_model": checker_model,
         "prefer_engine": prefer_engine,
-    }
+        "task_tier": task_tier,
+        "complexity": complexity,
+    })
 
 
+_kona_circuit_lock = threading.Lock()
 _kona_circuit = {
     "consecutive_slow": 0,
     "degraded_until": 0.0,
@@ -990,19 +1106,24 @@ _kona_circuit = {
 
 def reset_kona_circuit():
     """Resets the circuit breaker state for Kona2 native translation."""
-    _kona_circuit["consecutive_slow"] = 0
-    _kona_circuit["degraded_until"] = 0.0
-    return {"status": "ok", "circuit": _kona_circuit}
+    with _kona_circuit_lock:
+        _kona_circuit["consecutive_slow"] = 0
+        _kona_circuit["degraded_until"] = 0.0
+        snap = dict(_kona_circuit)
+    return {"status": "ok", "circuit": snap}
 
 
 def get_kona_circuit_status():
     """Returns the live status of the Kona2 circuit breaker."""
     now = time.time()
+    with _kona_circuit_lock:
+        degraded_until = _kona_circuit["degraded_until"]
+        consec = _kona_circuit["consecutive_slow"]
     return {
-        "active": _kona_circuit["degraded_until"] <= now,
-        "degraded_until": _kona_circuit["degraded_until"],
-        "remaining_seconds": max(0.0, _kona_circuit["degraded_until"] - now),
-        "consecutive_slow": _kona_circuit["consecutive_slow"]
+        "active": degraded_until <= now,
+        "degraded_until": degraded_until,
+        "remaining_seconds": max(0.0, degraded_until - now),
+        "consecutive_slow": consec
     }
 
 
@@ -1012,18 +1133,26 @@ def translate_with_gemini(
     target_lang: str,
     api_key: str,
     context_before: str = "",
-    context_after: str = ""
+    context_after: str = "",
+    compact_prompt: bool = False,
 ) -> Optional[str]:
     """
     Direct Frontier AI translation using Google Gemini 2.5 Flash.
-    Executes in 0.3-0.6s with authentic literary syntax and full grammatical precision.
+    Adapts prompt footprint to segment complexity (compact for simple chunks, full literary for complex)
+    and reuses pooled SDK/HTTP transports under CLOUD_API_BULKHEAD.
     """
     if not text or not text.strip() or not api_key:
         return None
     try:
         if genai is not None:
-            client = genai.Client(api_key=api_key, http_options={"timeout": 6000})
-            sys_inst = (
+            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                if not acquired:
+                    return None
+                client = get_genai_client(genai, api_key, timeout_ms=12000)
+                if compact_prompt:
+                    sys_inst = _COMPACT_KA_SYSTEM_PROMPT if target_lang == "ka" else _COMPACT_EN_SYSTEM_PROMPT
+                else:
+                    sys_inst = (
                 "You are an expert bilingual literary translator specializing in English and Georgian. "
                 "Translate into natural, authentic, elegant literary Georgian (ქართული სამწერლო ენა).\n"
                 "Strict Literary Rules:\n"
@@ -1105,47 +1234,46 @@ def translate_with_gemini(
                 "You are an expert bilingual literary translator specializing in Georgian and English. "
                 "Translate into natural, fluent literary English prose. Preserve all names and numbers. "
                 "Output ONLY the final translation without commentary."
-            )
-            user_parts = []
-            if context_before:
-                user_parts.append(f"[Preceding Context]: {context_before}")
-            if context_after:
-                user_parts.append(f"[Following Context]: {context_after}")
-            user_parts.append(f"Text to translate:\n{text}\n\nTranslation:")
-            resp = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents="\n\n".join(user_parts),
-                config=dict(system_instruction=sys_inst, temperature=0.1)
-            )
-            cands = getattr(resp, "candidates", None)
-            if cands and str(getattr(cands[0], "finish_reason", "")).split(".")[-1] not in ("STOP", ""):
-                return None
-            cand = resp.text.strip() if resp and getattr(resp, "text", None) else ""
-            if cand and translation_is_valid(text, cand, target_lang):
-                return cand
+                    )
+                user_parts = []
+                if context_before:
+                    user_parts.append(f"[Preceding Context]: {context_before}")
+                if context_after:
+                    user_parts.append(f"[Following Context]: {context_after}")
+                user_parts.append(f"Text to translate:\n{text}\n\nTranslation:")
+                resp = client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents="\n\n".join(user_parts),
+                    config=dict(system_instruction=sys_inst, temperature=0.1)
+                )
+                cands = getattr(resp, "candidates", None)
+                if cands and str(getattr(cands[0], "finish_reason", "")).split(".")[-1] not in ("STOP", ""):
+                    return None
+                cand = resp.text.strip() if resp and getattr(resp, "text", None) else ""
+                if cand and translation_is_valid(text, cand, target_lang):
+                    return cand
     except Exception as e:
         print(f"[translation_engine] Gemini direct translation skipped: {e}")
 
     # HTTP REST Fallback if SDK failed, timed out, or genai is None
     if api_key:
         try:
-            import httpx
-            sys_inst = (
-                "You are an expert bilingual literary translator specializing in English and Georgian. "
-                "Translate into natural, authentic, elegant literary Georgian (ქართული სამწერლო ენა).\n"
-                "Strict Literary Rules:\n"
-                "1. TOPIC-FOCUS ARCHITECTURE: Arrange sentence constituents naturally with preverbal focus. Avoid mechanical English SVO word-order calques.\n"
-                "2. CASE CONCORD: Series II Aorist transitive and medial verbs require Ergative subjects (-მა / -მ: კაცობრიობამ გაუშვა, მეფემ თქვა, ქარმა დაუბერა). Experiencer verbs require Dative subjects (მას უნდა/უყვარს/ახსოვს).\n"
-                "3. NUMERAL-NOUN AGREEMENT: Cardinal numerals and quantifiers strictly require SINGULAR nouns (სამი წიგნი, NOT *სამი წიგნები).\n"
-                "4. PROHIBITIVE NEGATION: Negative commands strictly require prohibitive 'ნუ' (ნუ წახვალ, NOT *არ წახვიდე).\n"
-                "5. PROPER NAMES: Transliterate proper names phonetically (Constant -> კონსტანტი, Rumfoord -> რამფორდი, Kazak -> კაზაკი).\n"
-                "6. ADJECTIVE CONCORD: Oblique consonant-stem adjectives drop -ი before nouns (უცნობ სივრცეში, დიდ სამყაროში).\n"
-                "7. LITERARY METAPHORS: Translate idioms naturally ('looked outward' -> 'მზერას გარეთ აპყრობდა', 'outward push' -> 'გარეგანი სწრაფვა', 'gimcrack' -> 'იაფფასიანი', 'puzzle boxes' -> 'შინაგანი თავსატეხები', 'tasteless sea' -> 'უგემური ოკეანე').\n"
-                "Output ONLY the final translation without commentary."
-                if target_lang == "ka" else
-                "You are an expert bilingual literary translator specializing in Georgian and English. "
-                "Translate into natural, fluent literary English prose. Preserve all names and numbers. "
-                "Output ONLY the final translation without commentary."
+            sys_inst = _COMPACT_KA_SYSTEM_PROMPT if (compact_prompt and target_lang == "ka") else (
+                _COMPACT_EN_SYSTEM_PROMPT if compact_prompt else (
+                    "You are an expert bilingual literary translator specializing in English and Georgian. "
+                    "Translate into natural, authentic, elegant literary Georgian (ქართული სამწერლო ენა).\n"
+                    "Strict Literary Rules:\n"
+                    "1. TOPIC-FOCUS ARCHITECTURE: Arrange sentence constituents naturally with preverbal focus. Avoid mechanical English SVO word-order calques.\n"
+                    "2. CASE CONCORD: Series II Aorist transitive and medial verbs require Ergative subjects (-მა / -მ: კაცობრიობამ გაუშვა, მეფემ თქვა, ქარმა დაუბერა). Experiencer verbs require Dative subjects (მას უნდა/უყვარს/ახსოვს).\n"
+                    "3. NUMERAL-NOUN AGREEMENT: Cardinal numerals and quantifiers strictly require SINGULAR nouns (სამი წიგნი, NOT *სამი წიგნები).\n"
+                    "4. PROHIBITIVE NEGATION: Negative commands strictly require prohibitive 'ნუ' (ნუ წახვალ, NOT *არ წახვიდე).\n"
+                    "5. PROPER NAMES: Transliterate proper names phonetically (Constant -> კონსტანტი, Rumfoord -> რამფორდი, Kazak -> კაზაკი).\n"
+                    "6. ADJECTIVE CONCORD: Oblique consonant-stem adjectives drop -ი before nouns (უცნობ სივრცეში, დიდ სამყაროში).\n"
+                    "7. LITERARY METAPHORS: Translate idioms naturally ('looked outward' -> 'მზერას გარეთ აპყრობდა', 'outward push' -> 'გარეგანი სწრაფვა', 'gimcrack' -> 'იაფფასიანი', 'puzzle boxes' -> 'შინაგანი თავსატეხები', 'tasteless sea' -> 'უგემური ოკეანე').\n"
+                    "Output ONLY the final translation without commentary."
+                    if target_lang == "ka" else
+                    _COMPACT_EN_SYSTEM_PROMPT
+                )
             )
             user_parts = []
             if context_before:
@@ -1160,7 +1288,10 @@ def translate_with_gemini(
             }
             if sys_inst:
                 payload["systemInstruction"] = {"parts": [{"text": sys_inst}]}
-            resp = httpx.post(url, json=payload, timeout=15.0)
+            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                if not acquired:
+                    return None
+                resp = _http_post(url, json=payload, timeout=15.0)
             if resp.status_code == 200:
                 data = resp.json()
                 cands = data.get("candidates", [])
@@ -1180,19 +1311,24 @@ def translate_with_local_llm(
     endpoint_url: str,
     model: str = "default",
     context_before: str = "",
-    context_after: str = ""
+    context_after: str = "",
+    compact_prompt: bool = False,
 ) -> Optional[str]:
     """
     Translates text using a local OpenAI-compatible endpoint (LM Studio or local Ollama).
+    Automatically selects a compact prompt for small/routine segments so small local models
+    keep context budget focused on source prose rather than prompt overhead.
     """
     if not text or not text.strip() or not endpoint_url:
         return None
     try:
-        import httpx
         url = endpoint_url.rstrip("/")
         if not url.endswith("/chat/completions"):
             url = f"{url}/v1/chat/completions" if not url.endswith("/v1") else f"{url}/chat/completions"
-        sys_inst = (
+        if compact_prompt:
+            sys_inst = _COMPACT_KA_SYSTEM_PROMPT if target_lang == "ka" else _COMPACT_EN_SYSTEM_PROMPT
+        else:
+            sys_inst = (
             "You are an expert bilingual literary translator specializing in English and Georgian. "
             "Translate into natural, authentic, elegant literary Georgian (ქართული სამწერლო ენა).\n"
             "Strict Literary Rules:\n"
@@ -1239,7 +1375,7 @@ def translate_with_local_llm(
             "41. Output ONLY the direct literary translation without any commentary, preamble, or markdown formatting."
             if target_lang == "ka" else
             "You are an expert bilingual literary translator into English. Output ONLY the translation."
-        )
+            )
         user_parts = []
         if context_before:
             user_parts.append(f"[Preceding Context]: {context_before}")
@@ -1256,7 +1392,7 @@ def translate_with_local_llm(
             "max_tokens": max(512, len(text) * 3),
             "stream": False
         }
-        resp = httpx.post(url, json=payload, timeout=25.0)
+        resp = _http_post(url, json=payload, timeout=25.0)
         if resp.status_code == 200:
             data = resp.json()
             choice = data.get("choices", [{}])[0]
@@ -1274,104 +1410,105 @@ def translate_with_kona(
     target_lang: str,
     context_before: str = "",
     context_after: str = "",
-    force: bool = False
+    force: bool = False,
+    wait_timeout: float = 1.2,
 ) -> Optional[str]:
     """
     Translates text between English and Georgian using native server-side tbilisi-ai-lab/kona2-small-3.8B.
-    Runs 100% locally on the OCI VM with zero API keys and zero cost ($0.00/mo).
-    Enforces natural Georgian syntax (flexible SOV/OVS order, topic-comment focus),
-    transitive aorist ergative concord (-მა), experiencer dative inversion (მას უნდა/უყვარს/ახსოვს/აქვს),
-    Series III evidential inversion (ავტორს დაუწერია), participial clauses,
-    anti-calques, and complete clause closures without truncation.
-    Equipped with an adaptive circuit breaker to avoid serial stalling under extreme conditions.
+    Protected by LOCAL_LLM_BULKHEAD so concurrent multi-user load never piles up behind slow CPU queues
+    (spills over cleanly to fast cloud/Google tiers instead of cascading into timeouts).
     """
     if not text or not text.strip():
         return None
     now = time.time()
-    if not force and _kona_circuit["degraded_until"] > now:
-        return None
+    with _kona_circuit_lock:
+        if not force and _kona_circuit["degraded_until"] > now:
+            return None
     try:
-        import httpx
-        t0 = time.time()
-        url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
-        if target_lang == "ka":
-            sys_msg = (
-                "You are an expert bilingual literary translator specializing in English and Georgian. "
-                "Translate into fluent, vivid, expressive literary Georgian (ქართული სამწერლო ენა) built for audiobook narration.\n"
-                "Rules:\n"
-                "1. NATURAL SYNTAX: Use organic Georgian SOV/topic-focus cadence; omit redundant pronouns (მან/ის) when clear from the verb.\n"
-                "2. CASE & AGREEMENT: Series II Aorist transitive subjects take Ergative (-მა/-მ: 'ავტორმა თქვა', 'მეფემ ბრძანა'). Modifiers keep -ი before genitives ('ძველი სადგურისკენ', not '*ძველ სადგურისკენ'). Reflexives require 'თავისი'.\n"
-                "3. PRECISION & PROPER NAMES: Transliterate names phonetically (Rumfoord -> რამფორდი, Constant -> კონსტანტი). Preserve exact lexical meanings ('arrived at' -> 'ჩავიდა', 'rails' -> 'ლიანდაგებზე' not 'რკალებზე', 'mist settled' -> 'ნისლი ჩამოწვა').\n"
-                "4. ANTI-CALQUES: Never translate idioms literally or use Sovietisms ('განხორციელება', 'ადგილი ჰქონდა').\n"
-                "5. PUNCTUATION & NUMERALS: Commas before მაგრამ, თუმცა, ხოლო, რადგან, როდესაც, რომელიც; use „...“ and —; singular nouns after numbers (სამი წიგნი).\n"
-                "Example: \"The train arrived at the old station as mist settled over the rails.\" -> \"მატარებელი ძველ სადგურში ჩამოდგა, სანამ ლიანდაგებზე ნისლი ჩამოწვა.\"\n"
-                "Output ONLY the Georgian translation."
-            )
-            user_parts = []
-            if context_before:
-                user_parts.append(f"[Preceding Context]: {context_before}")
-            if context_after:
-                user_parts.append(f"[Following Context]: {context_after}")
-            user_parts.append(f"Text to translate into Georgian:\n{text}\n\nTranslation:")
-            messages = [
-                {"role": "system", "content": sys_msg},
-                {"role": "user", "content": "\n\n".join(user_parts)}
-            ]
-        else:
-            sys_msg = (
-                "You are an expert bilingual literary translator specializing in Georgian and English. "
-                "Translate into fluent, natural, literary English with authentic phrasing and complete sentence closures. "
-                "Preserve all names, numbers, and meaning accurately. Output ONLY the English translation."
-            )
-            user_parts = []
-            if context_before:
-                user_parts.append(f"[Preceding Context]: {context_before}")
-            if context_after:
-                user_parts.append(f"[Following Context]: {context_after}")
-            user_parts.append(f"Text to translate into English:\n{text}\n\nTranslation:")
-            messages = [
-                {"role": "system", "content": sys_msg},
-                {"role": "user", "content": "\n\n".join(user_parts)}
-            ]
-        timeout_val = float(os.environ.get("KONA_TIMEOUT", "45.0"))
-        resp = httpx.post(
-            url,
-            json={
-                "model": "kona2-small-3.8B:latest",
-                "messages": messages,
-                "temperature": 0.1,
-                "frequency_penalty": 0.2,
-                "presence_penalty": 0.1,
-                "max_tokens": min(768, max(96, int(len(text) * 2.2))),
-                "options": {
-                    "num_ctx": 2048,
-                    "num_predict": min(768, max(96, int(len(text) * 2.2))),
+        acquire_timeout = 8.0 if force else max(0.2, float(wait_timeout))
+        with LOCAL_LLM_BULKHEAD.acquire(timeout=acquire_timeout) as acquired:
+            if not acquired:
+                # Server Ollama is already saturated by other users — spill over immediately!
+                return None
+            url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
+            model_name = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
+            if target_lang == "ka":
+                sys_msg = (
+                    "You are an expert bilingual literary translator specializing in English and Georgian. "
+                    "Translate into fluent, vivid, expressive literary Georgian (ქართული სამწერლო ენა) built for audiobook narration.\n"
+                    "Rules:\n"
+                    "1. NATURAL SYNTAX: Use organic Georgian SOV/topic-focus cadence; omit redundant pronouns (მან/ის) when clear from the verb.\n"
+                    "2. CASE & AGREEMENT: Series II Aorist transitive subjects take Ergative (-მა/-მ: 'ავტორმა თქვა', 'მეფემ ბრძანა'). Modifiers keep -ი before genitives ('ძველი სადგურისკენ', not '*ძველ სადგურისკენ'). Reflexives require 'თავისი'.\n"
+                    "3. PRECISION & PROPER NAMES: Transliterate names phonetically (Rumfoord -> რამფორდი, Constant -> კონსტანტი). Preserve exact lexical meanings ('arrived at' -> 'ჩავიდა', 'rails' -> 'ლიანდაგებზე' not 'რკალებზე', 'mist settled' -> 'ნისლი ჩამოწვა').\n"
+                    "4. ANTI-CALQUES: Never translate idioms literally or use Sovietisms ('განხორციელება', 'ადგილი ჰქონდა').\n"
+                    "5. PUNCTUATION & NUMERALS: Commas before მაგრამ, თუმცა, ხოლო, რადგან, როდესაც, რომელიც; use „...“ and —; singular nouns after numbers (სამი წიგნი).\n"
+                    "Example: \"The train arrived at the old station as mist settled over the rails.\" -> \"მატარებელი ძველ სადგურში ჩამოდგა, სანამ ლიანდაგებზე ნისლი ჩამოწვა.\"\n"
+                    "Output ONLY the Georgian translation."
+                )
+                user_parts = []
+                if context_before:
+                    user_parts.append(f"[Preceding Context]: {context_before[-300:]}")
+                if context_after:
+                    user_parts.append(f"[Following Context]: {context_after[:300]}")
+                user_parts.append(f"Text to translate into Georgian:\n{text}\n\nTranslation:")
+                messages = [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": "\n\n".join(user_parts)}
+                ]
+            else:
+                sys_msg = _COMPACT_EN_SYSTEM_PROMPT
+                user_parts = []
+                if context_before:
+                    user_parts.append(f"[Preceding Context]: {context_before[-300:]}")
+                if context_after:
+                    user_parts.append(f"[Following Context]: {context_after[:300]}")
+                user_parts.append(f"Text to translate into English:\n{text}\n\nTranslation:")
+                messages = [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": "\n\n".join(user_parts)}
+                ]
+            timeout_val = float(os.environ.get("KONA_TIMEOUT", "45.0"))
+            resp = _http_post(
+                url,
+                json={
+                    "model": model_name,
+                    "messages": messages,
                     "temperature": 0.1,
-                    "repeat_penalty": 1.08,
+                    "frequency_penalty": 0.2,
+                    "presence_penalty": 0.1,
+                    "max_tokens": min(768, max(96, int(len(text) * 2.2))),
+                    "options": {
+                        "num_ctx": 2048,
+                        "num_predict": min(768, max(96, int(len(text) * 2.2))),
+                        "temperature": 0.1,
+                        "repeat_penalty": 1.08,
+                    },
+                    "keep_alive": "24h"
                 },
-                "keep_alive": "24h"
-            },
-            timeout=timeout_val
-        )
-        if resp.status_code == 200:
-            _kona_circuit["consecutive_slow"] = 0
-            _kona_circuit["degraded_until"] = 0.0
-            cand = resp.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-            cand = re.sub(r'^```[a-z]*\s*', '', cand, flags=re.IGNORECASE)
-            cand = re.sub(r'\s*```$', '', cand).strip()
-            if cand and translation_is_valid(text, cand, target_lang):
-                return cand
-        else:
+                timeout=timeout_val
+            )
+            if resp.status_code == 200:
+                with _kona_circuit_lock:
+                    _kona_circuit["consecutive_slow"] = 0
+                    _kona_circuit["degraded_until"] = 0.0
+                cand = resp.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                cand = re.sub(r'^```[a-z]*\s*', '', cand, flags=re.IGNORECASE)
+                cand = re.sub(r'\s*```$', '', cand).strip()
+                if cand and translation_is_valid(text, cand, target_lang):
+                    return cand
+            else:
+                with _kona_circuit_lock:
+                    _kona_circuit["consecutive_slow"] += 1
+                    if _kona_circuit["consecutive_slow"] >= 3:
+                        _kona_circuit["degraded_until"] = time.time() + 30.0
+                        _kona_circuit["consecutive_slow"] = 0
+    except Exception as e:
+        print(f"[translation_engine] kona2 translation skipped: {e}")
+        with _kona_circuit_lock:
             _kona_circuit["consecutive_slow"] += 1
             if _kona_circuit["consecutive_slow"] >= 3:
                 _kona_circuit["degraded_until"] = time.time() + 30.0
                 _kona_circuit["consecutive_slow"] = 0
-    except Exception as e:
-        print(f"[translation_engine] kona2 translation skipped: {e}")
-        _kona_circuit["consecutive_slow"] += 1
-        if _kona_circuit["consecutive_slow"] >= 3:
-            _kona_circuit["degraded_until"] = time.time() + 30.0
-            _kona_circuit["consecutive_slow"] = 0
     return None
 
 
@@ -1403,7 +1540,7 @@ def audit_with_final_checker(
                 "If the draft is already accurate, return it unchanged. Output ONLY the verified translation."
             )
             user_msg = f"SOURCE ({src}):\n{source_text}\n\nDRAFT TRANSLATION ({tgt}):\n{draft_text}\n\nFINAL AUDITED TRANSLATION:"
-            resp = httpx.post(
+            resp = _http_post(
                 endpoint,
                 json={
                     "model": checker_model or "default",
@@ -1426,29 +1563,32 @@ def audit_with_final_checker(
     # 2. Paid Gemini API Key Checker
     if api_key and genai is not None:
         try:
-            client = genai.Client(api_key=api_key, http_options={"timeout": 12000})
-            correction_instruction = (
-                "You are a Georgian literary copy editor and translation auditor. "
-                "Audit this translation against the source text. Correct demonstrated omissions, "
-                "unnatural calques, or case/verb mistakes while preserving every name, number, paragraph, and sentence. "
-                "Use natural literary Mkhedruli prose and Georgian quotation marks. Output only the final translation."
-                if tgt == "ka" else
-                "You are an English literary copy editor and translation auditor. "
-                "Audit this translation against the source text. Correct demonstrated omissions, "
-                "unnatural phrasing, or agreement mistakes while preserving every name, number, paragraph, and sentence. "
-                "Output only the final translation."
-            )
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=(
-                    f"SOURCE ({src}):\n{source_text}\n\nDRAFT TRANSLATION ({tgt}):\n{draft_text}\n\n"
-                    "Return the final audited translation only. If it is already correct, repeat it unchanged."
-                ),
-                config=dict(system_instruction=correction_instruction, temperature=0.1)
-            )
-            candidate = response.text.strip() if response and getattr(response, "text", None) else ""
-            if candidate and translation_is_valid(source_text, candidate, tgt):
-                return candidate
+            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                if not acquired:
+                    return None
+                client = get_genai_client(genai, api_key, timeout_ms=12000)
+                correction_instruction = (
+                    "You are a Georgian literary copy editor and translation auditor. "
+                    "Audit this translation against the source text. Correct demonstrated omissions, "
+                    "unnatural calques, or case/verb mistakes while preserving every name, number, paragraph, and sentence. "
+                    "Use natural literary Mkhedruli prose and Georgian quotation marks. Output only the final translation."
+                    if tgt == "ka" else
+                    "You are an English literary copy editor and translation auditor. "
+                    "Audit this translation against the source text. Correct demonstrated omissions, "
+                    "unnatural phrasing, or agreement mistakes while preserving every name, number, paragraph, and sentence. "
+                    "Output only the final translation."
+                )
+                response = client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents=(
+                        f"SOURCE ({src}):\n{source_text}\n\nDRAFT TRANSLATION ({tgt}):\n{draft_text}\n\n"
+                        "Return the final audited translation only. If it is already correct, repeat it unchanged."
+                    ),
+                    config=dict(system_instruction=correction_instruction, temperature=0.1)
+                )
+                candidate = response.text.strip() if response and getattr(response, "text", None) else ""
+                if candidate and translation_is_valid(source_text, candidate, tgt):
+                    return candidate
         except Exception as e:
             print(f"[translation_engine] Gemini checker audit skipped: {e}")
 
@@ -1463,20 +1603,40 @@ def get_active_translations_count() -> int:
     with _ACTIVE_TRANSLATIONS_LOCK:
         return _ACTIVE_TRANSLATIONS_COUNT
 
-def translate_text(text: str, source_lang: str = "auto", target_lang: str = "ka", api_key: Optional[str] = None) -> dict:
+def translate_text(
+    text: str,
+    source_lang: str = "auto",
+    target_lang: str = "ka",
+    api_key: Optional[str] = None,
+    request_context: Optional[Dict[str, Any]] = None,
+) -> dict:
     global _ACTIVE_TRANSLATIONS_COUNT
     with _ACTIVE_TRANSLATIONS_LOCK:
         _ACTIVE_TRANSLATIONS_COUNT += 1
     try:
-        return _translate_text_impl(text, source_lang=source_lang, target_lang=target_lang, api_key=api_key)
+        return _translate_text_impl(
+            text,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            api_key=api_key,
+            request_context=request_context,
+        )
     finally:
         with _ACTIVE_TRANSLATIONS_LOCK:
             _ACTIVE_TRANSLATIONS_COUNT = max(0, _ACTIVE_TRANSLATIONS_COUNT - 1)
 
-def _translate_text_impl(text: str, source_lang: str = "auto", target_lang: str = "ka", api_key: Optional[str] = None) -> dict:
+def _translate_text_impl(
+    text: str,
+    source_lang: str = "auto",
+    target_lang: str = "ka",
+    api_key: Optional[str] = None,
+    request_context: Optional[Dict[str, Any]] = None,
+) -> dict:
 
     if not text or not text.strip():
         return {"translated": "", "engine": "none", "success": True}
+
+    req_ctx = dict(request_context) if isinstance(request_context, dict) else dict(_TRANSLATION_REQUEST_CTX.get() or {})
 
     src = normalize_language(source_lang)
     tgt = normalize_language(target_lang)
@@ -1506,23 +1666,45 @@ def _translate_text_impl(text: str, source_lang: str = "auto", target_lang: str 
 
     chunk_groups = [split_bounded(paragraph, 4000) for paragraph in paragraphs]
     chunks = [chunk for group in chunk_groups for chunk in group]
-    def _translate_single_chunk(chunk_index: int, p: str):
-        before_ctx = chunks[chunk_index - 1] if chunk_index > 0 else _translation_request_context.get("before", "")
-        after_ctx = chunks[chunk_index + 1] if chunk_index + 1 < len(chunks) else _translation_request_context.get("after", "")
-        
-        # EmbeddingGemma 2 RAG Context Retrieval: Maintain character & terminology consistency
-        # when custom user documents/books have been indexed beyond the static demo stubs.
-        try:
-            from app.embeddinggemma_engine import get_embeddinggemma_engine, DEFAULT_CORPUS
-            eg = get_embeddinggemma_engine()
-            default_ids = {item.get("doc_id") for item in DEFAULT_CORPUS}
-            has_user_docs = any(r.get("doc_id") not in default_ids for r in (eg.index_records or []))
-            if has_user_docs:
-                sem_ctx = eg.get_semantic_context_for_translation(p)
-                if sem_ctx and sem_ctx.get("prompt_hint"):
-                    before_ctx = (sem_ctx["prompt_hint"] + "\n" + before_ctx).strip()
-        except Exception:
-            pass
+
+    # Bypass server cache/parallelism when unit tests monkeypatch httpx.get so mocks remain 100% deterministic
+    use_server_cache = (httpx.get is _ORIG_HTTPX_GET) and (httpx.post is _ORIG_HTTPX_POST) and not is_testing_env()
+    prefer_engine = str(req_ctx.get("prefer_engine") or os.environ.get("PREFER_TRANSLATION_ENGINE", "")).lower()
+    requested_tier = str(req_ctx.get("task_tier") or "auto").lower()
+    checker_url_cfg = req_ctx.get("checker_url") or os.environ.get("PC_LM_STUDIO_URL")
+    checker_model_cfg = req_ctx.get("checker_model") or os.environ.get("PC_LM_STUDIO_MODEL", "default")
+
+    def _compute_single_chunk(chunk_index: int, p: str):
+        before_ctx = chunks[chunk_index - 1] if chunk_index > 0 else req_ctx.get("before", "")
+        after_ctx = chunks[chunk_index + 1] if chunk_index + 1 < len(chunks) else req_ctx.get("after", "")
+
+        complexity_info = classify_translation_complexity(p, src, tgt)
+        if requested_tier in ("big", "quality"):
+            effective_tier = "big"
+        elif requested_tier in ("small", "fast"):
+            effective_tier = "small"
+        else:
+            effective_tier = complexity_info["tier"]
+        use_compact_prompt = (effective_tier == "small")
+
+        # EmbeddingGemma 2 RAG Context Retrieval (strictly scoped to the requesting book_id
+        # so multi-user books and static demo stubs like invoices NEVER leak across users/books).
+        target_doc_id = req_ctx.get("book_id") or req_ctx.get("doc_id")
+        if target_doc_id:
+            try:
+                from app.embeddinggemma_engine import get_embeddinggemma_engine, DEFAULT_CORPUS
+                eg = get_embeddinggemma_engine()
+                default_ids = {item.get("doc_id") for item in DEFAULT_CORPUS}
+                scoped_records = [
+                    r for r in (eg.index_records or [])
+                    if str(r.get("doc_id")) == str(target_doc_id) and r.get("doc_id") not in default_ids
+                ]
+                if scoped_records:
+                    sem_ctx = eg.get_semantic_context_for_translation(p)
+                    if sem_ctx and sem_ctx.get("prompt_hint") and "COMMERCIAL TAX INVOICE" not in sem_ctx["prompt_hint"]:
+                        before_ctx = (sem_ctx["prompt_hint"] + "\n" + before_ctx).strip()
+            except Exception:
+                pass
 
         p_trans = None
         engine = "server_neural_translate"
@@ -1540,42 +1722,54 @@ def _translate_text_impl(text: str, source_lang: str = "auto", target_lang: str 
             except Exception as e_pack:
                 print(f"[translation_engine] active_pack pre-check error: {e_pack}")
 
-        prefer_engine = str(_translation_request_context.get("prefer_engine") or os.environ.get("PREFER_TRANSLATION_ENGINE", "")).lower()
         force_kona = prefer_engine in ("kona", "kona2", "server_kona")
 
-        # Explicit Kona Priority: If client preferred Kona or translating to Georgian by default
+        # Smart Small-vs-Big Orchestration:
+        # 1. Explicit Kona preference -> run Kona first (with bounded bulkhead)
         if force_kona:
             p_trans = translate_with_kona(p, src, tgt, context_before=before_ctx, context_after=after_ctx, force=True)
             if p_trans:
                 engine = "kona2-small-3.8B"
 
-        # Tier 0A: Frontier Gemini API if key is present (0.3s-0.6s instant execution)
-        if not p_trans and correction_key and not force_kona:
-            p_trans = translate_with_gemini(p, src, tgt, correction_key, context_before=before_ctx, context_after=after_ctx)
+        # 2. Small-tier fast-path (routine/simple segments when no explicit big-tier override & no Gemini key):
+        #    Try lightweight local Kona2 ONLY if a bulkhead slot is immediately free (<= 0.6s), else spill over fast.
+        if not p_trans and not force_kona and effective_tier == "small" and not correction_key and not checker_url_cfg:
+            p_trans = translate_with_kona(p, src, tgt, context_before=before_ctx, context_after=after_ctx, force=False, wait_timeout=0.6)
             if p_trans:
-                engine = "gemini-2.5-flash"
+                engine = "kona2-small-3.8B"
+
+        # Tier 0A: Frontier Gemini API (adapts prompt size to complexity tier: compact for small, full literary for big)
+        if not p_trans and correction_key and not force_kona:
+            p_trans = translate_with_gemini(
+                p, src, tgt, correction_key,
+                context_before=before_ctx, context_after=after_ctx,
+                compact_prompt=use_compact_prompt,
+            )
+            if p_trans:
+                engine = "gemini-2.5-flash" if not use_compact_prompt else "gemini-2.5-flash-fast"
 
         # Tier 0B: Local / PC LM Studio endpoint if configured
-        checker_url = _translation_request_context.get("checker_url") or os.environ.get("PC_LM_STUDIO_URL")
-        checker_model = _translation_request_context.get("checker_model") or os.environ.get("PC_LM_STUDIO_MODEL", "default")
-        if not p_trans and checker_url and not force_kona:
-            p_trans = translate_with_local_llm(p, src, tgt, checker_url, checker_model, context_before=before_ctx, context_after=after_ctx)
+        if not p_trans and checker_url_cfg and not force_kona:
+            p_trans = translate_with_local_llm(
+                p, src, tgt, checker_url_cfg, checker_model_cfg,
+                context_before=before_ctx, context_after=after_ctx,
+                compact_prompt=use_compact_prompt,
+            )
             if p_trans:
                 engine = "local_llm"
 
-        # Tier 0C: Native server LLM translation via tbilisi-ai-lab/kona2-small-3.8B (Primary Native Model)
+        # Tier 0C: Native server LLM translation via tbilisi-ai-lab/kona2-small-3.8B
         if not p_trans:
             p_trans = translate_with_kona(p, src, tgt, context_before=before_ctx, context_after=after_ctx, force=force_kona)
             if p_trans:
                 engine = "kona2-small-3.8B"
 
-        # Tier 1: Direct Google Neural translation fallback (0.1s ultra-fast)
+        # Tier 1: Direct Google Neural translation fallback (0.1s ultra-fast, pooled connection)
         if not p_trans:
             try:
-                import httpx
                 from urllib.parse import quote
                 url = f"https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl={src}&tl={tgt}&dt=t&q={quote(p)}"
-                resp = httpx.get(url, timeout=5.0)
+                resp = _http_get(url, timeout=5.0)
                 if resp.status_code == 200:
                     data = resp.json()
                     if data and data[0] and isinstance(data[0], list):
@@ -1656,19 +1850,22 @@ def _translate_text_impl(text: str, source_lang: str = "auto", target_lang: str 
             except Exception as e_pack:
                 print(f"[translation_engine] active_pack post-editing error: {e_pack}")
 
-        # 2. Final Quality Checker Tier
-        # If local PC LM Studio or custom external endpoint is connected
-        active_checker_url = _translation_request_context.get("checker_url") or os.environ.get("PC_LM_STUDIO_URL")
-        active_checker_model = _translation_request_context.get("checker_model") or os.environ.get("PC_LM_STUDIO_MODEL")
-        if p_trans and active_checker_url:
+        # 2. Final Quality Checker Tier (Smart Escalation: run heavy checker on complex 'big' chunks
+        #    or when draft came from basic machine/fallback tier, skipping redundant audit on simple headings)
+        should_audit = bool(
+            p_trans
+            and checker_url_cfg
+            and (effective_tier == "big" or engine in ("server_neural_google", "deep_translator_google", "opus-en-ka"))
+        )
+        if should_audit:
             audited = audit_with_final_checker(
                 source_text=p,
                 draft_text=p_trans,
                 src=src,
                 tgt=tgt,
                 api_key=correction_key,
-                checker_url=active_checker_url,
-                checker_model=active_checker_model
+                checker_url=checker_url_cfg,
+                checker_model=checker_model_cfg
             )
             if audited and translation_is_valid(p, audited, tgt):
                 p_trans = audited
@@ -1688,9 +1885,35 @@ def _translate_text_impl(text: str, source_lang: str = "auto", target_lang: str 
                         pass
                 engine = f"{engine}+final_checker"
 
+        return p_trans, engine
+
+    def _translate_single_chunk(chunk_index: int, p: str):
+        if use_server_cache and not checker_url_cfg:
+            tier_tag = f"{prefer_engine or 'auto'}:{requested_tier}:{'key' if correction_key else 'nokey'}"
+            ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
+            p_trans, engine = TRANSLATION_CACHE.get_or_compute(
+                ckey,
+                lambda: _compute_single_chunk(chunk_index, p),
+            )
+            return chunk_index, p_trans, engine
+        p_trans, engine = _compute_single_chunk(chunk_index, p)
         return chunk_index, p_trans, engine
 
-    chunk_results = [_translate_single_chunk(idx, chunk) for idx, chunk in enumerate(chunks)]
+    # Bounded parallel chunk execution for multi-paragraph cloud requests (keeps local CPU sequential to avoid contention)
+    can_parallelize = (
+        len(chunks) >= 3
+        and httpx.get is _ORIG_HTTPX_GET
+        and httpx.post is _ORIG_HTTPX_POST
+        and prefer_engine not in ("kona", "kona2", "server_kona")
+        and (bool(correction_key) or not get_kona_circuit_status()["active"])
+    )
+    if can_parallelize:
+        max_workers = min(3, len(chunks))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(_translate_single_chunk, idx, chunk) for idx, chunk in enumerate(chunks)]
+            chunk_results = [f.result() for f in futures]
+    else:
+        chunk_results = [_translate_single_chunk(idx, chunk) for idx, chunk in enumerate(chunks)]
 
     for chunk_index, p_trans, eng in chunk_results:
         p = chunks[chunk_index]

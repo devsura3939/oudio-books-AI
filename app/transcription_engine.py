@@ -28,9 +28,10 @@ except ImportError:
 
 from PIL import Image
 from app.text_integrity import clean_verbatim, normalize_language, detect_language, vision_prompt
-from app.image_processor import enhance_page_image, image_to_jpeg_bytes, score_image_sharpness
+from app.image_processor import enhance_page_image, image_to_jpeg_bytes, score_image_sharpness, is_blank_page_image
 from app.training_engine import load_active_pack, apply_pack
 from app.english_linguistics import clean_english_ocr, refine_english_with_small_model, score_english_text
+from app.runtime_guard import get_sync_http_client, get_genai_client, LOCAL_LLM_BULKHEAD, CLOUD_API_BULKHEAD
 
 
 def refine_georgian_with_kona(text: str, task: str = "audio_punctuation") -> str:
@@ -58,21 +59,23 @@ def refine_georgian_with_kona(text: str, task: str = "audio_punctuation") -> str
     }
     sys_prompt = system_prompts.get(task, system_prompts["audio_punctuation"])
     try:
-        import httpx
         url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
-        resp = httpx.post(
-            url,
-            json={
-                "model": "kona2-small-3.8B:latest",
-                "messages": [
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": text}
-                ],
-                "temperature": 0.1,
-                "max_tokens": min(2048, max(256, len(text) * 2))
-            },
-            timeout=6.0
-        )
+        with LOCAL_LLM_BULKHEAD.acquire(timeout=1.5) as acquired:
+            if not acquired:
+                return text
+            resp = get_sync_http_client().post(
+                url,
+                json={
+                    "model": os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest"),
+                    "messages": [
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": text}
+                    ],
+                    "temperature": 0.1,
+                    "max_tokens": min(2048, max(256, len(text) * 2))
+                },
+                timeout=6.0
+            )
         if resp.status_code == 200:
             cand = resp.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
             if cand and re.search(r'[\u10A0-\u10FF]', cand):
@@ -268,9 +271,18 @@ def transcribe_image_bytes(
     processed_mime = mime_type
     try:
         pil_img = Image.open(io.BytesIO(image_bytes))
-        sharpness = score_image_sharpness(pil_img)
         w, h = pil_img.size
-        # If image is soft, small, or has camera phone characteristics, enhance it
+        # Early blank-page short-circuit for real full-page scans (>= 200px) — saves Vision quota & CPU
+        if min(w, h) >= 200 and is_blank_page_image(pil_img):
+            return {
+                "text": "",
+                "language": language,
+                "engine": "blank-page",
+                "success": True,
+                "needs_review": False,
+            }
+        sharpness = score_image_sharpness(pil_img)
+        # If image is soft, small, or has camera phone characteristics, deskew + enhance it
         if sharpness < 180 or max(w, h) < 2000:
             enhanced_img = enhance_page_image(pil_img)
             processed_bytes = image_to_jpeg_bytes(enhanced_img, quality=92)
@@ -285,28 +297,29 @@ def transcribe_image_bytes(
     engine_name = "gemini-2.5-flash"
     if genai is not None and effective_key:
         try:
-            client = genai.Client(api_key=effective_key, http_options={"timeout": 12000})
-            clean_mime = processed_mime.split(";")[0].strip() if processed_mime else "image/jpeg"
-            if clean_mime not in ("image/jpeg", "image/jpg", "image/png", "image/webp"):
-                clean_mime = "image/jpeg"
+            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                if acquired:
+                    client = get_genai_client(genai, effective_key, timeout_ms=15000)
+                    clean_mime = processed_mime.split(";")[0].strip() if processed_mime else "image/jpeg"
+                    if clean_mime not in ("image/jpeg", "image/jpg", "image/png", "image/webp"):
+                        clean_mime = "image/jpeg"
 
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=[
-                    types.Part.from_bytes(data=processed_bytes, mime_type=clean_mime),
-                    instruction
-                ],
-                config=dict(temperature=0.0)
-            )
-            if response and response.text and str(getattr(response.candidates[0], "finish_reason", "")).split(".")[-1] == "STOP":
-                result_text = response.text.strip()
+                    response = client.models.generate_content(
+                        model="gemini-2.5-flash",
+                        contents=[
+                            types.Part.from_bytes(data=processed_bytes, mime_type=clean_mime),
+                            instruction
+                        ],
+                        config=dict(temperature=0.0)
+                    )
+                    if response and response.text and str(getattr(response.candidates[0], "finish_reason", "")).split(".")[-1] == "STOP":
+                        result_text = response.text.strip()
         except Exception as e:
             print(f"[transcription_engine] Tier 1 Gemini vision failed: {e}")
 
     # HTTP Fallback if SDK failed or not initialized but effective_key exists
     if not result_text and effective_key:
         try:
-            import httpx
             import base64
             clean_mime = processed_mime.split(";")[0].strip() if processed_mime else "image/jpeg"
             b64_img = base64.b64encode(processed_bytes).decode("utf-8")
@@ -322,12 +335,14 @@ def transcribe_image_bytes(
                 ],
                 "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192}
             }
-            resp = httpx.post(url, json=payload, timeout=12.0)
-            if resp.status_code == 200:
-                data = resp.json()
-                cand = data.get("candidates", [])
-                if cand and cand[0].get("finishReason") == "STOP" and cand[0].get("content", {}).get("parts", []):
-                    result_text = cand[0]["content"]["parts"][0].get("text", "").strip()
+            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                if acquired:
+                    resp = get_sync_http_client().post(url, json=payload, timeout=15.0)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        cand = data.get("candidates", [])
+                        if cand and cand[0].get("finishReason") == "STOP" and cand[0].get("content", {}).get("parts", []):
+                            result_text = cand[0]["content"]["parts"][0].get("text", "").strip()
         except Exception as e:
             print(f"[transcription_engine] HTTP Gemini vision fallback failed: {e}")
 

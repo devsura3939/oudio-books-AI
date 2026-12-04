@@ -274,4 +274,45 @@ test('AI-first cloud drafting engages directly when local AI is disconnected', a
     assert.equal(machineCalls, 0);
 });
 
+test('EngbotTranslationPhases.complexityScore distinguishes simple vs complex literary prose', () => {
+    const simpleScore = phases.complexityScore('Chapter 2. The sun rose over the quiet hills.');
+    const complexScore = phases.complexityScore(
+        '"Never surrender," he whispered softly; although 12 ships had vanished across the endless dark horizon, ' +
+        'they would not turn back unless the storm subsided completely before morning arrived.'
+    );
+    assert.ok(simpleScore < 22, `Expected simple score < 22, got ${simpleScore}`);
+    assert.ok(complexScore >= 28, `Expected complex score >= 28, got ${complexScore}`);
+});
+
+test('EngbotTranslationMachine deduplicates simultaneous identical chunk requests and sends task_tier hint', async () => {
+    let fetchCalls = 0;
+    let lastBody = null;
+    const tm = machine.create({
+        server: '/api/server-translate',
+        assess: () => ({ ok: true }),
+        fetchImpl: async (_url, init) => {
+            fetchCalls++;
+            lastBody = JSON.parse(init.body);
+            await new Promise(r => setTimeout(r, 25));
+            return new Response(JSON.stringify({
+                success: true,
+                translated: 'გამარჯობა სამყარო.',
+                engine: 'gemini-2.5-flash-fast'
+            }));
+        }
+    });
+
+    const [a, b, c] = await Promise.all([
+        tm.translate('Hello world.', 'en', 'ka'),
+        tm.translate('Hello world.', 'en', 'ka'),
+        tm.translate('Hello world.', 'en', 'ka'),
+    ]);
+
+    assert.equal(a, 'გამარჯობა სამყარო.');
+    assert.equal(b, 'გამარჯობა სამყარო.');
+    assert.equal(c, 'გამარჯობა სამყარო.');
+    assert.equal(fetchCalls, 1, 'Simultaneous identical translation chunks must coalesce into 1 server request');
+    assert.ok(['small', 'big', 'auto'].includes(lastBody.task_tier), 'Server payload must include task_tier hint');
+});
+
 

@@ -7,6 +7,24 @@
     const VERSION = 'source-aware-phases-v1';
     const estimate = text => Math.ceil(new TextEncoder().encode(String(text || '')).length / 2);
     function segmentLimit(context = 4096) { return Math.max(300, Math.min(1400, Math.floor((context - 2000) / 5))); }
+    function complexityScore(source) {
+        const s = String(source || '').trim();
+        if (!s) return 0;
+        const words = s.split(/\s+/u).filter(Boolean);
+        const wordCount = words.length;
+        const sentences = s.split(/[.!?…]+/u).filter(x => x.trim());
+        const avgSentenceWords = wordCount / Math.max(1, sentences.length);
+        let score = 0;
+        if (wordCount >= 120) score += 22;
+        else if (wordCount >= 55) score += 12;
+        if (avgSentenceWords >= 20) score += 14;
+        if (/[„“”"']|^\s*[-—–]\s+/mu.test(s)) score += 16;
+        if (/\b(?:not|never|neither|nor|barely|scarcely|hardly|unless|without|although|meanwhile|nonetheless|cannot)\b|(?:არასოდეს|ვერ|ნუ|აღარ|ვეღარ|არც|არ\s|თუ\s|როდესაც|რადგან|თუმცა)/iu.test(s)) score += 14;
+        if (/\d/.test(s)) score += 6;
+        if (/[;:]/.test(s)) score += 6;
+        if (wordCount <= 14 && !/[„“”"']/.test(s)) score = Math.max(0, score - 12);
+        return Math.max(0, Math.min(100, score));
+    }
     function risk(source, complexity = 0) {
         return complexity >= 22 || /\d|[„“”"']|^\s*[-—]\s+|\b(?:not|never|neither|nor|barely|scarcely|hardly|unless|without|although|meanwhile|nonetheless|cannot)\b|(?:არასოდეს|ვერ|ნუ|აღარ|ვეღარ|არც|არ\s|თუ\s|როდესაც|რადგან|თუმცა)/iu.test(source);
     }
@@ -218,5 +236,5 @@
         }
         return {translate,reset,snapshot:()=>({...state})};
     }
-    return {VERSION,create,segmentLimit,risk,reviewResult,promptFor,normalizeOutput,bounded};
+    return {VERSION,create,segmentLimit,complexityScore,risk,reviewResult,promptFor,normalizeOutput,bounded};
 });
