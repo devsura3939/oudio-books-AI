@@ -185,6 +185,19 @@ def select_local_model(
     return ka_default
 
 
+def _parse_keep_alive(raw: Optional[str] = None) -> Any:
+    """
+    Normalize OLLAMA_KEEP_ALIVE for Ollama's native `/api/chat` JSON parser:
+    Go's Duration parser rejects string "-1" with HTTP 400 (expects integer -1 or "24h").
+    """
+    val = str(raw if raw is not None else os.environ.get("OLLAMA_KEEP_ALIVE", "24h")).strip()
+    if not val:
+        return "24h"
+    if re.fullmatch(r"-?\d+", val):
+        return int(val)
+    return val
+
+
 def ollama_chat(
     messages: List[Dict[str, Any]],
     *,
@@ -196,7 +209,7 @@ def ollama_chat(
     max_tokens: int = 380,
     num_ctx: int = 2048,
     think: bool = False,
-    timeout: float = 55.0,
+    timeout: float = 75.0,
     wait_timeout: Optional[float] = None,
 ) -> Tuple[Optional[str], str]:
     """
@@ -210,7 +223,7 @@ def ollama_chat(
 
     slot_wait = wait_timeout if wait_timeout is not None else (8.0 if priority == "express" else 0.5)
     base_url = get_ollama_base_url()
-    keep_alive = os.environ.get("OLLAMA_KEEP_ALIVE", "24h")
+    keep_alive = _parse_keep_alive()
     num_thread = int(os.environ.get("OLLAMA_NUM_THREAD", str(os.cpu_count() or 4)))
 
     with acquire_llm_slot(priority=priority, timeout=slot_wait) as acquired:
@@ -302,7 +315,7 @@ def ollama_chat_stream(
         return
     short_name = chosen_model.split(":")[0]
     base_url = get_ollama_base_url()
-    keep_alive = os.environ.get("OLLAMA_KEEP_ALIVE", "24h")
+    keep_alive = _parse_keep_alive()
     num_thread = int(os.environ.get("OLLAMA_NUM_THREAD", str(os.cpu_count() or 4)))
 
     slot_wait = 8.0 if priority == "express" else 0.5

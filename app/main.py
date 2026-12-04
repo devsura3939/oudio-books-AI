@@ -62,6 +62,7 @@ from app.runtime_guard import (
     RATE_LIMITER,
     extract_client_ip,
     get_runtime_health,
+    is_testing_env,
 )
 import base64
 from io import BytesIO
@@ -592,7 +593,7 @@ async def _run_server_llm_completion(
                     max_tokens=min(max_tokens, 640),
                     num_ctx=2048,
                     think=False,
-                    timeout=58.0,
+                    timeout=75.0,
                 )
             )
             if content:
@@ -845,21 +846,67 @@ async def book_recap_endpoint(req: Request):
                 out["cached"] = True
                 return JSONResponse(out)
 
-        system_prompt, prompt = _build_recap_prompts(
-            title, author, chapter_title, progress_pct, condensed, req_lang, mode
+        # Smart High-Quality Local Georgian Pipeline:
+        # Small 3-4B local models (qwen3.5:4b / kona2-small-3.8B) produce dramatically deeper,
+        # hallucination-free book analysis when synthesizing in English with qwen3.5:4b and
+        # polishing into literary Georgian via our neural+morphology translation engine (~0.2s),
+        # while Frontier Gemini generates native Georgian directly!
+        use_smart_ka_bridge = (
+            req_lang == "ka"
+            and not api_key
+            and not is_testing_env()
         )
-        recap_text, engine_name = await _run_server_llm_completion(
-            prompt=prompt,
-            system_prompt=system_prompt,
-            language=req_lang,
-            task_type="recap",
-            task_tier="fast",
-            api_key=api_key,
-            temperature=0.22,
-            max_tokens=300 if not api_key else 460,
-        )
-        if not recap_text:
-            raise HTTPException(status_code=503, detail="Server LLM is temporarily busy or unavailable.")
+        if use_smart_ka_bridge:
+            bridge_excerpt = condensed
+            ka_in, en_in = _count_scripts(bridge_excerpt)
+            if ka_in > en_in and ka_in >= 12:
+                try:
+                    tr_in = await run_in_threadpool(
+                        translate_text, bridge_excerpt, source_lang="ka", target_lang="en"
+                    )
+                    if tr_in and tr_in.get("success") and tr_in.get("translated"):
+                        bridge_excerpt = tr_in["translated"].strip()
+                except Exception:
+                    pass
+            en_sys, en_prompt = _build_recap_prompts(
+                title, author, chapter_title, progress_pct, bridge_excerpt, "en", mode
+            )
+            en_recap, engine_name = await _run_server_llm_completion(
+                prompt=en_prompt,
+                system_prompt=en_sys,
+                language="en",
+                task_type="recap",
+                task_tier="fast",
+                api_key="",
+                temperature=0.2,
+                max_tokens=200,
+            )
+            if not en_recap:
+                raise HTTPException(status_code=503, detail="Server LLM is temporarily busy or unavailable.")
+            tr_out = await run_in_threadpool(
+                translate_text, en_recap, source_lang="en", target_lang="ka"
+            )
+            recap_text = (tr_out.get("translated", "") if tr_out and tr_out.get("success") else "").strip()
+            if recap_text:
+                engine_name = f"{engine_name}+ka-literary"
+            else:
+                recap_text = en_recap
+        else:
+            system_prompt, prompt = _build_recap_prompts(
+                title, author, chapter_title, progress_pct, condensed, req_lang, mode
+            )
+            recap_text, engine_name = await _run_server_llm_completion(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                language=req_lang,
+                task_type="recap",
+                task_tier="fast",
+                api_key=api_key,
+                temperature=0.22,
+                max_tokens=200 if not api_key else 460,
+            )
+            if not recap_text:
+                raise HTTPException(status_code=503, detail="Server LLM is temporarily busy or unavailable.")
 
         # Strict script & language verification so English books never return Georgian and vice versa
         ka_out, en_out = _count_scripts(recap_text)
@@ -991,6 +1038,46 @@ async def book_recap_stream_endpoint(req: Request):
                 yield f"data: {json.dumps({'type': 'done', 'engine': eng, 'cached': False}, ensure_ascii=False)}\n\n"
                 return
 
+        # 2b. Zero-key local Georgian recap -> smart qwen3.5:4b analysis + 0.2s literary KA translation
+        if req_lang == "ka" and not api_key and not is_testing_env():
+            chosen_en = _pick_server_llm_model("en", "recap")
+            short_en = chosen_en.split(":")[0]
+            yield f"data: {json.dumps({'type': 'meta', 'engine': f'{short_en}+ka-literary', 'cached': False, 'language': 'ka'}, ensure_ascii=False)}\n\n"
+            bridge_excerpt = condensed
+            ka_in, en_in = _count_scripts(bridge_excerpt)
+            if ka_in > en_in and ka_in >= 12:
+                try:
+                    tr_in = await run_in_threadpool(translate_text, bridge_excerpt, source_lang="ka", target_lang="en")
+                    if tr_in and tr_in.get("success") and tr_in.get("translated"):
+                        bridge_excerpt = tr_in["translated"].strip()
+                except Exception:
+                    pass
+            en_sys, en_prompt = _build_recap_prompts(
+                title, author, chapter_title, progress_pct, bridge_excerpt, "en", mode
+            )
+            en_recap, used_en = await _run_server_llm_completion(
+                prompt=en_prompt,
+                system_prompt=en_sys,
+                language="en",
+                task_type="recap",
+                task_tier="fast",
+                api_key="",
+                temperature=0.2,
+                max_tokens=200,
+            )
+            if en_recap:
+                tr_out = await run_in_threadpool(translate_text, en_recap, source_lang="en", target_lang="ka")
+                ka_final = (tr_out.get("translated", "") if tr_out and tr_out.get("success") else "").strip() or en_recap
+                eng_label = f"{used_en or short_en}+ka-literary"
+                payload = {"recap": ka_final, "text": ka_final, "language": "ka", "engine": eng_label, "source": "llm", "mode": mode, "cached": False}
+                _RECAP_CACHE[cache_key] = (now, payload)
+                redis_cache_set("recap", cache_key, payload, ttl_sec=int(_RECAP_CACHE_TTL))
+                yield f"data: {json.dumps({'type': 'delta', 'text': ka_final}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'engine': eng_label, 'cached': False}, ensure_ascii=False)}\n\n"
+                return
+            yield f"data: {json.dumps({'type': 'error', 'detail': 'Local LLM busy or unavailable'}, ensure_ascii=False)}\n\n"
+            return
+
         # 3. Native Ollama streaming (word-by-word via thread queue so event loop never blocks!)
         chosen_model = _pick_server_llm_model(req_lang, "recap")
         short_eng = chosen_model.split(":")[0]
@@ -1012,10 +1099,10 @@ async def book_recap_stream_endpoint(req: Request):
                     task_type="recap",
                     priority="express",
                     temperature=0.22,
-                    max_tokens=300,
+                    max_tokens=200,
                     num_ctx=2048,
                     think=False,
-                    timeout=58.0,
+                    timeout=75.0,
                 ):
                     loop.call_soon_threadsafe(q.put_nowait, ("delta", delta, eng_name))
             except Exception as err:

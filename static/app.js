@@ -16686,7 +16686,7 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
                 mode,
                 force_refresh: Boolean(options.forceRefresh),
             }),
-            signal: AbortSignal.timeout(58000),
+            signal: AbortSignal.timeout(85000),
         });
         if (streamRes.ok && streamRes.body) {
             const reader = streamRes.body.getReader();
@@ -16746,7 +16746,7 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
                     mode,
                     force_refresh: Boolean(options.forceRefresh),
                 }),
-                signal: AbortSignal.timeout(58000),
+                signal: AbortSignal.timeout(85000),
             });
             if (res.ok) {
                 const data = await res.json();
