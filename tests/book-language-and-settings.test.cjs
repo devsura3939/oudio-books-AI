@@ -149,3 +149,120 @@ test('per-book settings isolate voice, language, speed, pitch, and reader appear
     assert.equal(snap.readerMode, 'scroll');
     assert.equal(snap.readerEyeComfort, true);
 });
+
+test('British English narrator stays locked to EN across chapter transitions even on bilingual books', async () => {
+    const store = new Map();
+    const localStorageMock = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+    };
+
+    const helperBlock = extractSlice('let readerTheme =', 'window.applyBookSettings = applyBookSettings;');
+    const bookHasKaBlock = extractSlice('function bookHasGeorgian(book)', 'function notifyNeedsTranslation()');
+    const steppersBlock = extractSlice('function playPrevChapter(', '// ── Player Rewind & Forward Helpers');
+    const playChapterBlock = extractSlice('async function playChapterAudio(', 'let _lastPlayPauseToggle = 0;');
+
+    const spokenLog = [];
+    const ctx = vm.createContext({
+        localStorage: localStorageMock,
+        window: { speechSynthesis: { getVoices: () => [] } },
+        document: { getElementById: () => null },
+        CSS: { escape: (s) => s },
+        EngbotCore: core,
+        DOM: {
+            playerDock: { classList: { remove: () => {}, add: () => {} } },
+            dockCover: { classList: { remove: () => {}, add: () => {} }, src: '' },
+            dockTitle: { textContent: '' },
+            dockSubtitle: { textContent: '' },
+            playerTotalTime: { textContent: '' },
+            playerCurrentTime: { textContent: '' },
+            playerProgressBar: { style: { width: '' } },
+        },
+        currentLang: 'en',
+        readerLang: 'en',
+        readerMode: 'dual',
+        readerFontSize: 19,
+        readerActive: false,
+        readerBook: null,
+        currentBook: null,
+        currentPlayingChapterId: null,
+        selectedVoiceURI: '',
+        currentGlobalSpeed: 1.0,
+        currentPitch: 1.0,
+        isPlaying: false,
+        isPaused: false,
+        isUserManuallyNavigating: false,
+        sentenceQueue: [],
+        currentSentenceIndex: 0,
+        secondsElapsed: 0,
+        getCurrentUserId: () => 'user-1',
+        engbotVoice: (id) => ({
+            'en-gb-male': { id: 'en-gb-male', lang: 'en', edgeVoice: 'en-GB-RyanNeural' },
+            'ka-male': { id: 'ka-male', lang: 'ka', edgeVoice: 'ka-GE-GiorgiNeural' },
+        }[id] || null),
+        updateLangToggleUI: () => {},
+        updateReaderLangUI: () => {},
+        stopSpeech: () => {},
+        stopCurrentSpeechAudio: () => {},
+        stopTimer: () => {},
+        startTimer: () => {},
+        startBackgroundKeepAlive: () => {},
+        requestScreenWakeLock: () => {},
+        updateMediaSession: () => {},
+        renderChaptersList: () => {},
+        saveActiveSession: () => {},
+        formatTime: (s) => String(s),
+        prepareChapterSentences: (raw, lang) => [{ text: `${lang}:${raw}`, globalIndex: 0, isParaBreak: true }],
+        speakCurrentSentence: () => {
+            spokenLog.push({
+                chapterId: ctx.currentPlayingChapterId,
+                lang: ctx.currentLang,
+                text: ctx.sentenceQueue[0],
+                voice: ctx.getCurrentVoiceChoice(),
+            });
+        },
+    });
+
+    vm.runInContext(
+        helperBlock +
+        '\nwindow.applyBookSettings = applyBookSettings;\n' +
+        bookHasKaBlock + '\n' +
+        steppersBlock + '\n' +
+        playChapterBlock + '\n',
+        ctx
+    );
+
+    // Bilingual book: English source + full Georgian translation attached
+    const bilingualBook = {
+        id: 'book_bilingual_1',
+        lang: 'en',
+        translatedLangs: ['ka'],
+        chapters: [
+            { id: 1, title: 'Chapter 1', text: 'The train departed London at dawn.', text_ka: 'მატარებელი ლონდონიდან გამთენიისას გავიდა.' },
+            { id: 2, title: 'Chapter 2', text: 'Rain tapped gently against the glass.', text_ka: 'წვიმა ნაზად აკაკუნებდა მინაზე.' },
+        ],
+    };
+
+    ctx.currentBook = bilingualBook;
+    ctx.applyBookSettings(bilingualBook);
+    ctx.saveBookSettings(bilingualBook, { lang: 'en', voiceChoice: 'preset:en-gb-male', voicePresetEn: 'en-gb-male' });
+    ctx.applyBookSettings(bilingualBook);
+
+    // Play Chapter 1 in English British narrator
+    await ctx.playChapterAudio(1, 0, true);
+    assert.equal(spokenLog.length, 1);
+    assert.equal(spokenLog[0].chapterId, 1);
+    assert.equal(spokenLog[0].lang, 'en');
+    assert.equal(spokenLog[0].voice, 'preset:en-gb-male');
+    assert.ok(spokenLog[0].text.startsWith('en:The train departed London'));
+
+    // Chapter 1 ends -> seamlessly advances to Chapter 2: MUST stay English + British narrator!
+    ctx.playNextChapter(true);
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(spokenLog.length, 2);
+    assert.equal(spokenLog[1].chapterId, 2);
+    assert.equal(spokenLog[1].lang, 'en');
+    assert.equal(spokenLog[1].voice, 'preset:en-gb-male');
+    assert.ok(spokenLog[1].text.startsWith('en:Rain tapped gently'));
+});

@@ -222,10 +222,6 @@ async def server_translate(req: Request):
         context_before = body.get("context_before") or body.get("before") or ""
         context_after = body.get("context_after") or body.get("after") or ""
         prefer_engine = body.get("prefer_engine") or body.get("engine") or req.headers.get("x-prefer-engine")
-        if checker_url:
-            os.environ["PC_LM_STUDIO_URL"] = str(checker_url)
-        if checker_model:
-            os.environ["PC_LM_STUDIO_MODEL"] = str(checker_model)
         from app.translation_engine import set_translation_request_context
         set_translation_request_context(
             before=context_before,

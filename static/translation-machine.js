@@ -5,21 +5,34 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
     'use strict';
     const encoder = new TextEncoder();
+    function utf8CharBytes(cp) {
+        if (cp <= 0x7F) return 1;
+        if (cp <= 0x7FF) return 2;
+        if (cp <= 0xFFFF) return 3;
+        return 4;
+    }
     // Exact UTF-8 partitions: provider limits count bytes, not Georgian letters.
     function partition(text, maxBytes) {
         if (!Number.isInteger(maxBytes) || maxBytes < 4) throw new Error('Invalid translation byte limit');
-        let rest = String(text || '');
+        const str = String(text || '');
         const parts = [];
-        while (rest) {
-            let bytes = 0, end = 0, boundary = 0;
-            for (const char of rest) {
-                const size = encoder.encode(char).length;
+        let offset = 0;
+        const len = str.length;
+        while (offset < len) {
+            let bytes = 0, end = offset, boundary = offset;
+            while (end < len) {
+                const cp = str.codePointAt(end);
+                const charLen = cp > 0xFFFF ? 2 : 1;
+                const size = utf8CharBytes(cp);
                 if (bytes + size > maxBytes) break;
-                bytes += size; end += char.length;
-                if (/\s/u.test(char)) boundary = end;
+                bytes += size;
+                const ch = str.slice(end, end + charLen);
+                end += charLen;
+                if (/\s/u.test(ch)) boundary = end;
             }
-            if (end < rest.length && boundary > end / 2) end = boundary;
-            parts.push(rest.slice(0, end)); rest = rest.slice(end);
+            if (end < len && boundary > offset + (end - offset) / 2) end = boundary;
+            parts.push(str.slice(offset, end));
+            offset = end;
         }
         return parts;
     }

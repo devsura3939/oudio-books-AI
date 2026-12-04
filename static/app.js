@@ -2821,20 +2821,33 @@ function saveActiveSession(trigger = '') {
         const activeLang = isReader ? (readerLang || 'en') : (currentLang || 'en');
 
         let anchor = '';
-        const activeChapter = activeBook.chapters?.find(c => String(c.id) === String(activeChapterId)) || activeBook.chapters?.[0];
-        if (activeChapter && typeof prepareChapterSentences === 'function') {
-            try {
-                let rawText = '';
-                if (activeLang === 'ka') {
-                    rawText = (activeChapter.text_ka && activeChapter.text_ka.trim().length > 0) ? activeChapter.text_ka : (activeChapter.text || '');
-                } else {
-                    rawText = activeChapter.text_en || activeChapter.text || '';
-                }
-                const sentences = prepareChapterSentences(rawText);
-                if (sentences && sentences[activeSentenceIndex]) {
-                    anchor = (sentences[activeSentenceIndex].text || sentences[activeSentenceIndex] || '').slice(0, 180);
-                }
-            } catch (_) {}
+        if (!isReader && typeof sentenceQueue !== 'undefined' && Array.isArray(sentenceQueue) && sentenceQueue[activeSentenceIndex]) {
+            const curS = sentenceQueue[activeSentenceIndex];
+            anchor = String((curS && curS.text) || curS || '').slice(0, 180);
+        } else if (isReader && typeof readerPages !== 'undefined' && Array.isArray(readerPages) && readerPages.length > 0) {
+            const pIdx = (typeof readerSentenceToPageMap !== 'undefined' && readerSentenceToPageMap)
+                ? readerSentenceToPageMap[activeSentenceIndex]
+                : undefined;
+            const pageItems = typeof pIdx === 'number' ? readerPages[pIdx] : readerPages[(typeof readerCurrentPage === 'number' ? readerCurrentPage : 1) - 1];
+            const found = Array.isArray(pageItems) ? pageItems.find(s => s && s.globalIndex === activeSentenceIndex) || pageItems[0] : null;
+            if (found && found.text) anchor = String(found.text).slice(0, 180);
+        }
+        if (!anchor) {
+            const activeChapter = activeBook.chapters?.find(c => String(c.id) === String(activeChapterId)) || activeBook.chapters?.[0];
+            if (activeChapter && typeof prepareChapterSentences === 'function') {
+                try {
+                    let rawText = '';
+                    if (activeLang === 'ka') {
+                        rawText = (activeChapter.text_ka && activeChapter.text_ka.trim().length > 0) ? activeChapter.text_ka : (activeChapter.text || '');
+                    } else {
+                        rawText = activeChapter.text_en || activeChapter.text || '';
+                    }
+                    const sentences = prepareChapterSentences(rawText, activeLang);
+                    if (sentences && sentences[activeSentenceIndex]) {
+                        anchor = (sentences[activeSentenceIndex].text || sentences[activeSentenceIndex] || '').slice(0, 180);
+                    }
+                } catch (_) {}
+            }
         }
 
         const session = {
@@ -6996,6 +7009,22 @@ function applyVoiceChoice(value, opts = {}) {
                 bookPatch.voicePresetEn = id;
                 bookPatch.voicePresetKa = id;
             }
+            // If user explicitly picked a language-specific voice on a book that has that language,
+            // keep the book's active language aligned with the chosen narrator so chapter transitions never revert.
+            if (!opts.silent && activeBook && v.lang !== 'multi' && v.lang !== currentLang) {
+                const primaryLang = getBookPrimaryLanguage(activeBook);
+                const canUseEn = primaryLang === 'en' || (Array.isArray(activeBook.chapters) && activeBook.chapters.some(c => c && typeof c.text_en === 'string' && c.text_en.trim().length > 0));
+                const canUseKa = bookHasGeorgian(activeBook);
+                if (v.lang === 'en' && canUseEn) {
+                    currentLang = 'en';
+                    bookPatch.lang = 'en';
+                    if (readerActive) readerLang = 'en';
+                } else if (v.lang === 'ka' && canUseKa) {
+                    currentLang = 'ka';
+                    bookPatch.lang = 'ka';
+                    if (readerActive) readerLang = 'ka';
+                }
+            }
             if (!activeBook) {
                 if (v.lang === 'ka') localStorage.setItem('lumina_voice_preset_ka', id);
                 else if (v.lang === 'en') localStorage.setItem('lumina_voice_preset_en', id);
@@ -7025,7 +7054,12 @@ function applyVoiceChoice(value, opts = {}) {
     }
     // Clear buffered audio so the new narrator is heard immediately
     clearNarrationBuffers();
-    updateTopVoiceBadge();
+    if (!opts.silent && bookPatch.lang) {
+        updateLangToggleUI();
+        if (readerActive) updateReaderLangUI();
+    } else {
+        updateTopVoiceBadge();
+    }
 
     // LIVE VOICE SWITCHING: If audio is currently playing and user changed voice in UI,
     // immediately re-speak the current sentence with the newly selected voice!
@@ -7353,7 +7387,7 @@ function onReaderChapterChange(targetChapId) {
     renderCurrentPage();
 
     if (isPlaying) {
-        playChapterAudio(readerChapterId, 0, true);
+        playChapterAudio(readerChapterId, 0, true, { lockedLang: readerLang });
     }
 }
 
@@ -7414,12 +7448,25 @@ function cleanReaderTypography(text) {
     return EngbotCore.readingText(text);
 }
 
-function prepareChapterSentences(rawText) {
-    const cleaned = cleanReaderTypography(rawText);
+const _preparedChapterCache = new Map();
+function prepareChapterSentences(rawText, explicitLang) {
+    const lang = explicitLang || (typeof readerLang !== 'undefined' ? readerLang : 'en');
+    const textStr = String(rawText || '');
+    const cacheKey = `${lang}|${textStr.length}|${textStr.slice(0, 64)}|${textStr.slice(-64)}`;
+    if (_preparedChapterCache.has(cacheKey)) {
+        const hit = _preparedChapterCache.get(cacheKey);
+        if (hit.raw === textStr) {
+            _preparedChapterCache.delete(cacheKey);
+            _preparedChapterCache.set(cacheKey, hit);
+            return hit.sentences;
+        }
+    }
+
+    const cleaned = cleanReaderTypography(textStr);
     let reflowed = (typeof EngbotCore !== 'undefined' && EngbotCore.reflowNarrativeParagraphs)
         ? EngbotCore.reflowNarrativeParagraphs(cleaned)
         : cleaned;
-    if (readerLang === 'ka' && typeof synthesizeGeorgianMorphology === 'function') {
+    if (lang === 'ka' && typeof synthesizeGeorgianMorphology === 'function') {
         try { reflowed = synthesizeGeorgianMorphology(reflowed); } catch (e) { /* ignore */ }
     }
     const rawParas = reflowed.split(/\n\s*\n+/).map(p => p.trim()).filter(Boolean);
@@ -7445,6 +7492,11 @@ function prepareChapterSentences(rawText) {
 
     if (allSentences.length === 0 && reflowed.length > 0) {
         allSentences.push({ text: reflowed, globalIndex: 0, isParaBreak: true });
+    }
+
+    _preparedChapterCache.set(cacheKey, { raw: textStr, sentences: allSentences });
+    if (_preparedChapterCache.size > 12) {
+        _preparedChapterCache.delete(_preparedChapterCache.keys().next().value);
     }
     return allSentences;
 }
@@ -7601,57 +7653,63 @@ function measurePages(sentences) {
         document.body.appendChild(probe);
 
         const pages = [];
-        let curPageSentences = [];
-        let curP = null;
+        const headingOrQuoteRe = /^(?:თავი|chapter|part|კარი|წიგნი|ნაწილი)\b|^[„“"'\-—]|^\S{1,20}$/i;
+        const renderSliceIntoProbe = (startIdx, count, isFirstPage) => {
+            probe.innerHTML = '';
+            let curP = null;
+            for (let k = 0; k < count; k++) {
+                const item = sentences[startIdx + k];
+                if (!curP) {
+                    const isVeryFirstPara = isFirstPage && k === 0 && !headingOrQuoteRe.test(item.text.trim());
+                    curP = document.createElement('p');
+                    curP.className = `book-prose indent-6 ${isVeryFirstPara ? 'book-drop-cap' : ''}`;
+                    probe.appendChild(curP);
+                }
+                const span = document.createElement('span');
+                span.textContent = (curP.childNodes.length > 0 ? ' ' : '') + item.text;
+                curP.appendChild(span);
+                if (item.isParaBreak) curP = null;
+            }
+            return probe.scrollHeight;
+        };
 
-        for (let i = 0; i < sentences.length; i++) {
-            const item = sentences[i];
+        // Exponential + binary search per page: identical pixel-accurate breaks in ~10-20x fewer reflows.
+        let pos = 0;
+        let lastPageCount = 12;
+        while (pos < sentences.length) {
             const isFirstPage = (pages.length === 0);
             const targetMaxH = isFirstPage ? page1MaxH : pageOtherMaxH;
+            const remaining = sentences.length - pos;
+            let lo = 1;
+            let hi = Math.min(remaining, Math.max(2, lastPageCount));
 
-            // Ensure paragraph container exists
-            if (!curP) {
-                const isHeadingOrQuote = /^(?:თავი|chapter|part|კარი|წიგნი|ნაწილი)\b|^[„“"'\-—]|^\S{1,20}$/i.test(item.text.trim());
-                const isVeryFirstPara = isFirstPage && curPageSentences.length === 0 && !isHeadingOrQuote;
-                curP = document.createElement('p');
-                curP.className = `book-prose indent-6 ${isVeryFirstPara ? 'book-drop-cap' : ''}`;
-                probe.appendChild(curP);
+            if (renderSliceIntoProbe(pos, hi, isFirstPage) <= targetMaxH) {
+                lo = hi;
+                while (lo < remaining) {
+                    const nextHi = Math.min(remaining, lo * 2);
+                    if (renderSliceIntoProbe(pos, nextHi, isFirstPage) <= targetMaxH) {
+                        lo = nextHi;
+                    } else {
+                        hi = nextHi;
+                        break;
+                    }
+                }
+                if (lo === remaining) hi = remaining;
             }
 
-            const testSpan = document.createElement('span');
-            testSpan.textContent = (curP.childNodes.length > 0 ? ' ' : '') + item.text;
-            curP.appendChild(testSpan);
-
-            const overflows = probe.scrollHeight > targetMaxH;
-
-            if (overflows && curPageSentences.length > 0) {
-                // Pop the sentence that caused the overflow
-                curP.removeChild(testSpan);
-
-                // Commit current page
-                pages.push(curPageSentences);
-                curPageSentences = [];
-                probe.innerHTML = '';
-                curP = null;
-
-                // Start new page with this sentence
-                curP = document.createElement('p');
-                curP.className = 'book-prose indent-6';
-                curP.textContent = item.text;
-                probe.appendChild(curP);
-                curPageSentences.push(item);
-            } else {
-                curPageSentences.push(item);
+            while (lo + 1 < hi) {
+                const mid = (lo + hi) >> 1;
+                if (renderSliceIntoProbe(pos, mid, isFirstPage) <= targetMaxH) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
             }
 
-            // If this sentence marks the end of a paragraph, next sentence starts in a fresh <p>
-            if (item.isParaBreak) {
-                curP = null;
-            }
-        }
-
-        if (curPageSentences.length > 0) {
-            pages.push(curPageSentences);
+            const take = (hi <= remaining && hi > lo && renderSliceIntoProbe(pos, hi, isFirstPage) <= targetMaxH) ? hi : lo;
+            pages.push(sentences.slice(pos, pos + take));
+            lastPageCount = take;
+            pos += take;
         }
 
         probe.remove();
@@ -8064,18 +8122,23 @@ function getChapterWordRatio(chap, sentenceIdx, queue = null) {
     if (safeIdx === 0) return 0;
     if (safeIdx >= q.length) return 1;
 
-    let wordsBefore = 0;
-    let totalQueueWords = 0;
-    for (let i = 0; i < q.length; i++) {
-        const w = countWordsInText(q[i]) || 1;
-        if (i < safeIdx) {
-            wordsBefore += w;
+    let prefix = null;
+    if (typeof WeakMap === 'function') {
+        if (!getChapterWordRatio._cache) getChapterWordRatio._cache = new WeakMap();
+        const cached = getChapterWordRatio._cache.get(q);
+        if (cached && cached.length === q.length + 1) {
+            prefix = cached;
+        } else {
+            prefix = new Uint32Array(q.length + 1);
+            for (let i = 0; i < q.length; i++) {
+                prefix[i + 1] = prefix[i] + (countWordsInText(q[i]) || 1);
+            }
+            getChapterWordRatio._cache.set(q, prefix);
         }
-        totalQueueWords += w;
     }
-
+    const totalQueueWords = prefix ? prefix[q.length] : 0;
     if (totalQueueWords > 0) {
-        return Math.max(0, Math.min(1, wordsBefore / totalQueueWords));
+        return Math.max(0, Math.min(1, prefix[safeIdx] / totalQueueWords));
     }
     return Math.max(0, Math.min(1, safeIdx / q.length));
 }
@@ -8087,27 +8150,33 @@ function findSentenceIndexByRatio(queue, targetRatio) {
     if (ratio <= 0) return 0;
     if (ratio >= 1) return queue.length - 1;
 
-    let totalQueueWords = 0;
-    const wordCounts = new Array(queue.length);
-    for (let i = 0; i < queue.length; i++) {
-        const w = countWordsInText(queue[i]) || 1;
-        wordCounts[i] = w;
-        totalQueueWords += w;
+    let prefix = null;
+    const cache = typeof getChapterWordRatio === 'function' ? getChapterWordRatio._cache : null;
+    if (cache) {
+        const cached = cache.get(queue);
+        if (cached && cached.length === queue.length + 1) prefix = cached;
+    }
+    if (!prefix) {
+        prefix = new Uint32Array(queue.length + 1);
+        for (let i = 0; i < queue.length; i++) {
+            prefix[i + 1] = prefix[i] + (countWordsInText(queue[i]) || 1);
+        }
+        if (cache) cache.set(queue, prefix);
     }
 
+    const totalQueueWords = prefix[queue.length];
     if (totalQueueWords === 0) {
         return Math.min(queue.length - 1, Math.floor(ratio * queue.length));
     }
 
     const targetWords = ratio * totalQueueWords;
-    let accumulated = 0;
-    for (let i = 0; i < queue.length; i++) {
-        accumulated += wordCounts[i];
-        if (accumulated >= targetWords) {
-            return i;
-        }
+    let lo = 0, hi = queue.length - 1;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (prefix[mid + 1] >= targetWords) hi = mid;
+        else lo = mid + 1;
     }
-    return queue.length - 1;
+    return lo;
 }
 window.findSentenceIndexByRatio = findSentenceIndexByRatio;
 
@@ -8617,7 +8686,7 @@ function readerPrevChapter() {
         }
         renderCurrentPage();
         if (isPlaying) {
-            playChapterAudio(readerChapterId, 0, true);
+            playChapterAudio(readerChapterId, 0, true, { lockedLang: readerLang });
         }
         showReaderToast(`📖 ${prevChap.title}`);
     } else {
@@ -8640,7 +8709,7 @@ function readerNextChapter() {
         paginateChapter();
         renderCurrentPage();
         if (isPlaying) {
-            playChapterAudio(readerChapterId, 0, true);
+            playChapterAudio(readerChapterId, 0, true, { lockedLang: readerLang });
         }
         showReaderToast(`📖 ${nextChap.title}`);
     } else {
@@ -8648,12 +8717,17 @@ function readerNextChapter() {
     }
 }
 
-function onReaderSentenceClick(sentenceIdx) {
+async function onReaderSentenceClick(sentenceIdx) {
     if (!readerBook) return;
     isUserManuallyNavigating = false;
-    if (String(currentBook?.id) !== String(readerBook.id) || String(currentPlayingChapterId) !== String(readerChapterId)) {
-        selectBook(readerBook.id, false);
-        playChapterAudio(readerChapterId, sentenceIdx, true);
+    const lockedLang = readerLang || currentLang || 'en';
+    if (String(currentBook?.id) !== String(readerBook.id)) {
+        await selectBook(readerBook.id, false);
+        playChapterAudio(readerChapterId, sentenceIdx, true, { lockedLang });
+        return;
+    }
+    if (String(currentPlayingChapterId) !== String(readerChapterId) || !isPlaying) {
+        playChapterAudio(readerChapterId, sentenceIdx, true, { lockedLang });
         return;
     }
     currentSentenceIndex = sentenceIdx;
@@ -9069,19 +9143,25 @@ function handleTouchSwipe() {
 }
 
 // ── Dock Chapter Steppers ──────────────────────────────────────────────────
-function playPrevChapter() {
+function playPrevChapter(seamless = false) {
     if (!currentBook) return;
     const curIdx = currentBook.chapters.findIndex(c => String(c.id) === String(currentPlayingChapterId));
     if (curIdx > 0) {
-        playChapterAudio(currentBook.chapters[curIdx - 1].id, 0, true);
+        playChapterAudio(currentBook.chapters[curIdx - 1].id, 0, true, {
+            lockedLang: currentLang,
+            seamlessTransition: Boolean(seamless),
+        });
     }
 }
 
-function playNextChapter() {
+function playNextChapter(seamless = false) {
     if (!currentBook) return;
     const curIdx = currentBook.chapters.findIndex(c => String(c.id) === String(currentPlayingChapterId));
     if (curIdx >= 0 && curIdx < currentBook.chapters.length - 1) {
-        playChapterAudio(currentBook.chapters[curIdx + 1].id, 0, true);
+        playChapterAudio(currentBook.chapters[curIdx + 1].id, 0, true, {
+            lockedLang: currentLang,
+            seamlessTransition: Boolean(seamless),
+        });
     }
 }
 
@@ -12490,9 +12570,16 @@ async function speakCurrentSentence() {
     saveActiveSession('speakSentence');
 
     if (currentSentenceIndex >= sentenceQueue.length) {
-        stopSpeech();
         if (DOM.playerProgressBar) DOM.playerProgressBar.style.width = '100%';
-        playNextChapter();
+        const curIdx = currentBook?.chapters?.findIndex(c => String(c.id) === String(currentPlayingChapterId)) ?? -1;
+        const hasNextChapter = currentBook && curIdx >= 0 && curIdx < currentBook.chapters.length - 1;
+        if (hasNextChapter) {
+            // Seamless chapter transition: preserve chosen language/voice, wake lock & mobile background audio session.
+            playNextChapter(true);
+        } else {
+            stopSpeech();
+            if (typeof showToast === 'function') showToast('Finished listening to this book.', 'success');
+        }
         return;
     }
 
@@ -13012,11 +13099,34 @@ function prefetchNextGatewaySentence(index, lang, retryCount = 0) {
     });
 }
 
-/** Keeps the adaptive prefetch window warm, in reading order. */
+/** Keeps the adaptive prefetch window warm, in reading order — including the opening of the next chapter. */
+let _prefetchedNextChapterKey = '';
 function primeGatewayPrefetchWindow(fromIndex, lang) {
     const ahead = getAdaptivePrefetchCount();
     for (let i = 1; i <= ahead; i++) {
         prefetchNextGatewaySentence(fromIndex + i, lang);
+    }
+    // Near end of chapter: pre-warm the first 2 sentences of Chapter N+1 in the exact same language & voice
+    // so the chapter boundary is instant and gapless with zero buffering pause.
+    if (fromIndex + ahead >= sentenceQueue.length && currentBook && Array.isArray(currentBook.chapters)) {
+        const curIdx = currentBook.chapters.findIndex(c => String(c.id) === String(currentPlayingChapterId));
+        if (curIdx >= 0 && curIdx < currentBook.chapters.length - 1) {
+            const nextChap = currentBook.chapters[curIdx + 1];
+            const warmKey = `${currentBook.id}:${nextChap.id}:${lang}:${selectedEngbotPreset(lang)}`;
+            if (_prefetchedNextChapterKey !== warmKey) {
+                _prefetchedNextChapterKey = warmKey;
+                const nextRaw = lang === 'ka'
+                    ? ((nextChap.text_ka && nextChap.text_ka.trim()) ? nextChap.text_ka : (nextChap.text || ''))
+                    : (nextChap.text_en || nextChap.text || '');
+                if (nextRaw && nextRaw.trim()) {
+                    const nextSents = prepareChapterSentences(nextRaw, lang).slice(0, 2);
+                    nextSents.forEach(s => {
+                        const t = String(s?.text || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+                        if (t) fetchGatewaySpeechUrl(t, lang, null, 'low').catch(() => {});
+                    });
+                }
+            }
+        }
     }
 }
 window.primeGatewayPrefetchWindow = primeGatewayPrefetchWindow;
@@ -13499,9 +13609,15 @@ function stopCurrentSpeechAudio(keepBuffers = false) {
 }
 
 // ── Playback Controls ───────────────────────────────────────────────────────
-async function playChapterAudio(chapId, startSentenceIdx, forceReload = false) {
+async function playChapterAudio(chapId, startSentenceIdx, forceReload = false, transitionOpts = null) {
     if (typeof ensureAudioUnlocked === 'function') ensureAudioUnlocked();
     if (!currentBook) return;
+    const lockedLang = (transitionOpts && (transitionOpts.lockedLang === 'en' || transitionOpts.lockedLang === 'ka'))
+        ? transitionOpts.lockedLang
+        : null;
+    const seamlessTransition = Boolean(transitionOpts && transitionOpts.seamlessTransition);
+    if (lockedLang) currentLang = lockedLang;
+
     if (startSentenceIdx === undefined && !forceReload && !isPlaying && window.EngbotReadingUI) {
         const book = currentBook;
         const owner = getCurrentUserId();
@@ -13510,7 +13626,7 @@ async function playChapterAudio(chapId, startSentenceIdx, forceReload = false) {
         chapId = saved.chapterId;
         const chapter = currentBook.chapters.find(c => String(c.id) === String(chapId));
         if (!chapter) return;
-        startSentenceIdx = window.EngbotReading.resolve(saved, chapter, currentLang, prepareChapterSentences(chapter['text_' + currentLang] || chapter.text || ''));
+        startSentenceIdx = window.EngbotReading.resolve(saved, chapter, currentLang, prepareChapterSentences(chapter['text_' + currentLang] || chapter.text || '', currentLang));
     }
     if (startSentenceIdx === undefined) {
         let savedSentence = null;
@@ -13547,21 +13663,34 @@ async function playChapterAudio(chapId, startSentenceIdx, forceReload = false) {
         return;
     }
 
-    stopSpeech();
+    if (seamlessTransition) {
+        // Keep wake lock, background keep-alive & mobile <audio> privilege uninterrupted across chapter boundary.
+        stopCurrentSpeechAudio(false);
+        stopTimer();
+    } else {
+        stopSpeech();
+    }
 
     currentPlayingChapterId = chap.id;
+    if (lockedLang) currentLang = lockedLang;
 
     const primaryLang = getBookPrimaryLanguage(currentBook);
+    const chapHasExplicitEn = Boolean(chap.text_en && chap.text_en.trim());
+    const chapTextLang = (typeof EngbotCore !== 'undefined' && typeof EngbotCore.detectLanguage === 'function' && chap.text)
+        ? EngbotCore.detectLanguage(chap.text.slice(0, 2000))
+        : primaryLang;
     if (currentLang === 'ka' && !bookHasGeorgian(currentBook)) {
         currentLang = 'en';
-    } else if (currentLang === 'en' && primaryLang === 'ka' && !(chap.text_en && chap.text_en.trim())) {
+    } else if (currentLang === 'en' && primaryLang === 'ka' && !chapHasExplicitEn && chapTextLang === 'ka') {
         currentLang = 'ka';
     }
 
-    let textToRead = chap['text_' + currentLang] || chap.text;
+    let textToRead = currentLang === 'ka'
+        ? ((chap.text_ka && chap.text_ka.trim()) ? chap.text_ka : (chap.text || ''))
+        : (chap.text_en || chap.text || '');
     if (!textToRead && chap.text) textToRead = chap.text;
 
-    const preparedAudioSentences = prepareChapterSentences(textToRead);
+    const preparedAudioSentences = prepareChapterSentences(textToRead, currentLang);
     sentenceQueue = preparedAudioSentences.map(x => x.text);
     currentSentenceIndex = Math.min(startSentenceIdx, Math.max(0, sentenceQueue.length - 1));
     const chapTotalSeconds = (typeof getChapterTotalSeconds === 'function')
@@ -13698,6 +13827,7 @@ function togglePlayPause() {
     }
 }
 
+let _lastRenderedChaptersUiKey = '';
 function updatePlayerUIState(speaking) {
     if (DOM.dockPlayIcon) DOM.dockPlayIcon.textContent = speaking ? 'pause' : 'play_arrow';
     if (DOM.btnPlayerPlayPause) {
@@ -13721,7 +13851,11 @@ function updatePlayerUIState(speaking) {
         if (speaking) DOM.dockVisualizer.classList.remove('hidden');
         else DOM.dockVisualizer.classList.add('hidden');
     }
-    renderChaptersList();
+    const uiKey = `${currentBook?.id || ''}:${currentPlayingChapterId || ''}:${speaking ? 1 : 0}`;
+    if (uiKey !== _lastRenderedChaptersUiKey) {
+        _lastRenderedChaptersUiKey = uiKey;
+        renderChaptersList();
+    }
     updateMediaSession();
 }
 
@@ -15370,26 +15504,34 @@ async function deleteBook(e, bookId) {
 
 function renderChaptersList() {
     if (!currentBook || !DOM.chaptersList) return;
+    _lastRenderedChaptersUiKey = `${currentBook.id || ''}:${currentPlayingChapterId || ''}:${(isPlaying && !isPaused) ? 1 : 0}`;
     const fragment = document.createDocumentFragment();
 
     const activeBookmarks = (typeof window.EngbotReadingUI?.getBookmarks === 'function')
         ? window.EngbotReadingUI.getBookmarks(currentBook)
         : [];
+    const bookmarksByChapter = new Map();
+    for (let i = 0; i < activeBookmarks.length; i++) {
+        const bm = activeBookmarks[i];
+        const key = String(bm.chapterId);
+        bookmarksByChapter.set(key, (bookmarksByChapter.get(key) || 0) + 1);
+    }
+    const resumableJob = typeof findResumableTranslationJob === 'function' ? findResumableTranslationJob() : null;
+    const resumableMatchesBook = Boolean(resumableJob && String(resumableJob.bookId) === String(currentBook.id) && !isTranslatingWholeBook);
 
     currentBook.chapters.forEach((chap, idx) => {
         const isCurrent = String(currentPlayingChapterId) === String(chap.id);
         const isSpeaking = isCurrent && isPlaying && !isPaused;
         const chapHasKa = !!chap.text_ka;
         const isCurrentlyTranslating = isTranslatingWholeBook && !chapHasKa;
-        const resumableJob = typeof findResumableTranslationJob === 'function' ? findResumableTranslationJob() : null;
-        const isNextToTranslate = resumableJob && String(resumableJob.bookId) === String(currentBook.id) && resumableJob.chapterIdx === idx && !isTranslatingWholeBook;
-        const chapBms = activeBookmarks.filter(b => String(b.chapterId) === String(chap.id));
+        const isNextToTranslate = resumableMatchesBook && resumableJob.chapterIdx === idx;
+        const chapBmCount = bookmarksByChapter.get(String(chap.id)) || 0;
 
         const div = document.createElement('div');
         div.className = `glass-panel rounded-xl p-3 sm:p-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 transition-all ${isSpeaking ? 'border-primary-container/50 bg-primary-container/[0.08]' : 'hover:bg-white/[0.04]'}`;
 
-        const bmBadge = chapBms.length > 0
-            ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-georgian-gold/15 text-georgian-gold border border-georgian-gold/30 font-semibold flex items-center gap-0.5" title="${chapBms.length} bookmark${chapBms.length === 1 ? '' : 's'} in this chapter"><span class="material-symbols-outlined text-[11px]">bookmark</span>${chapBms.length}</span>`
+        const bmBadge = chapBmCount > 0
+            ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-georgian-gold/15 text-georgian-gold border border-georgian-gold/30 font-semibold flex items-center gap-0.5" title="${chapBmCount} bookmark${chapBmCount === 1 ? '' : 's'} in this chapter"><span class="material-symbols-outlined text-[11px]">bookmark</span>${chapBmCount}</span>`
             : '';
 
         div.innerHTML = `

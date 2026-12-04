@@ -75,5 +75,16 @@ def test_js_no_single_char_georgian_poisoning_or_100_char_threshold():
 
 def test_studio_mirror_parity_for_modified_files():
     mirror = ROOT / "lovable-app" / "public" / "studio"
-    for rel in ("index.html", "sw.js", "static/app.js", "static/engine-core.js", "static/scanner.js"):
+    for rel in ("index.html", "sw.js", "static/app.js", "static/engine-core.js", "static/scanner.js", "static/translation-machine.js"):
         assert (ROOT / rel).read_bytes() == (mirror / rel).read_bytes(), f"{rel} drifted from studio mirror"
+
+
+def test_tts_resolve_voice_respects_explicit_english_even_with_stray_georgian_char():
+    from app.tts_engine import resolve_tts_voice
+
+    # Explicit lang='en' with a stray Georgian character must stay English British narrator
+    assert resolve_tts_voice(preset="", voice="", text="He quoted the Georgian letter ა in his lecture.", lang="en") == "en-GB-RyanNeural"
+    assert resolve_tts_voice(preset="en-gb-male", voice="", text="London chapter with ა symbol.", lang="en") == "en-GB-RyanNeural"
+    # Genuine Georgian text with no lang resolves to Georgian
+    assert resolve_tts_voice(preset="", voice="", text="გამარჯობა, ეს არის ქართული წიგნი.", lang="") == "ka-GE-GiorgiNeural"
+

@@ -1,6 +1,7 @@
 import asyncio
 import re
 import os
+import shutil
 import hashlib
 from typing import List, Dict, Callable, Optional, AsyncGenerator, Union
 from pathlib import Path
@@ -11,6 +12,36 @@ from app.models import TTSVoice
 from app.georgian_phonetics import verbalize_georgian_for_tts, prepare_ka_tts_utterance
 
 KA_SCRIPT_RE = re.compile(r"[\u10A0-\u10FF\u1C90-\u1CBF]")
+EN_SCRIPT_RE = re.compile(r"[A-Za-z]")
+_FFMPEG_BIN: Optional[str] = shutil.which("ffmpeg")
+_IN_FLIGHT_TTS: Dict[str, asyncio.Future] = {}
+_TTS_CACHE_WRITES = 0
+_TTS_CACHE_MAX_FILES = 4000
+
+
+def _text_is_majority_georgian(text: str) -> bool:
+    if not text:
+        return False
+    ka = len(KA_SCRIPT_RE.findall(text))
+    if ka == 0:
+        return False
+    en = len(EN_SCRIPT_RE.findall(text))
+    return ka > en
+
+
+def _prune_tts_cache_if_needed(cache_dir: Path, max_files: int = _TTS_CACHE_MAX_FILES) -> None:
+    try:
+        files = list(cache_dir.glob("*.mp3"))
+        if len(files) <= max_files:
+            return
+        files.sort(key=lambda p: p.stat().st_mtime)
+        for old in files[: len(files) - int(max_files * 0.8)]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    except Exception:
+        pass
 
 PREVIEW_DIR = AUDIO_DIR / "previews"
 PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
@@ -222,27 +253,28 @@ def trim_speech_silence(
         "areverse"
     )
 
-    try:
-        import subprocess
-        proc = subprocess.run(
-            [
-                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-f", "mp3", "-i", "pipe:0",
-                "-af", af,
-                "-ar", "44100", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "160k",
-                "-f", "mp3", "pipe:1",
-            ],
-            input=audio_bytes,
-            capture_output=True,
-            timeout=15,
-            check=True,
-        )
-        out_bytes = proc.stdout
-        return out_bytes if len(out_bytes) > 200 else audio_bytes
-    except FileNotFoundError:
-        pass
-    except Exception:
-        return audio_bytes
+    if _FFMPEG_BIN:
+        try:
+            import subprocess
+            proc = subprocess.run(
+                [
+                    _FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "mp3", "-i", "pipe:0",
+                    "-af", af,
+                    "-ar", "44100", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "160k",
+                    "-f", "mp3", "pipe:1",
+                ],
+                input=audio_bytes,
+                capture_output=True,
+                timeout=15,
+                check=True,
+            )
+            out_bytes = proc.stdout
+            return out_bytes if len(out_bytes) > 200 else audio_bytes
+        except FileNotFoundError:
+            pass
+        except Exception:
+            return audio_bytes
 
     # Fallback: pydub when ffmpeg binary is resolved via pydub configuration
     try:
@@ -455,9 +487,13 @@ def resolve_tts_voice(preset: Optional[str] = None, voice: Optional[str] = None,
     if clean_preset and clean_preset in PRESET_TO_EDGE_VOICE:
         return PRESET_TO_EDGE_VOICE[clean_preset]
 
-    # Inspect language or text characters
-    is_ka = (lang and str(lang).lower().startswith("ka")) or bool(KA_SCRIPT_RE.search(text))
-    if is_ka:
+    # Inspect explicit language first; only fall back to majority script when lang is absent/auto
+    lang_code = str(lang or "").strip().lower()
+    if lang_code.startswith("en"):
+        return "en-GB-RyanNeural"
+    if lang_code.startswith("ka"):
+        return "ka-GE-GiorgiNeural"
+    if _text_is_majority_georgian(text):
         return "ka-GE-GiorgiNeural"
     return "en-GB-RyanNeural"
 
@@ -517,9 +553,18 @@ async def synthesize_single_speech(
     pitch: Optional[Union[str, float, int]] = None,
     lang: Optional[str] = None
 ) -> bytes:
-    """Synthesizes a single sentence or paragraph directly to mastered MP3 audio bytes with LRU disk caching."""
+    """Synthesizes a single sentence or paragraph directly to mastered MP3 audio bytes with LRU disk caching and in-flight coalescing."""
+    global _TTS_CACHE_WRITES
     chosen_voice = resolve_tts_voice(preset=preset, voice=voice, text=text, lang=lang)
-    is_ka = chosen_voice.startswith("ka-") or (lang and str(lang).lower().startswith("ka")) or bool(KA_SCRIPT_RE.search(text))
+    lang_code = str(lang or "").strip().lower()
+    if chosen_voice.startswith("ka-"):
+        is_ka = True
+    elif chosen_voice.startswith("en-") or lang_code.startswith("en"):
+        is_ka = False
+    elif lang_code.startswith("ka"):
+        is_ka = True
+    else:
+        is_ka = _text_is_majority_georgian(text)
 
     clean_preset = _normalize_preset_key(preset)
     default_rate, default_pitch = PRESET_DEFAULT_PROSODY.get(
@@ -540,27 +585,48 @@ async def synthesize_single_speech(
     if cache_path.exists() and cache_path.stat().st_size > 0:
         return cache_path.read_bytes()
 
-    communicate = edge_tts.Communicate(
-        text=spoken_text,
-        voice=chosen_voice,
-        rate=rate_str,
-        pitch=pitch_str
-    )
+    # Coalesce concurrent requests (e.g. foreground + prefetch) for the exact same utterance
+    existing = _IN_FLIGHT_TTS.get(hash_key)
+    if existing is not None and not existing.done():
+        return await asyncio.shield(existing)
 
-    audio_data = bytearray()
-    async for chunk_data in communicate.stream():
-        if chunk_data["type"] == "audio":
-            audio_data.extend(chunk_data["data"])
-
-    if not audio_data:
-        raise RuntimeError(f"Edge-TTS returned no audio for voice '{chosen_voice}'")
-
-    raw_bytes = bytes(audio_data)
-    audio_bytes = await asyncio.to_thread(trim_speech_silence, raw_bytes, 25, 145 if is_ka else 160, is_ka, is_female)
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future = loop.create_future()
+    _IN_FLIGHT_TTS[hash_key] = fut
     try:
-        cache_path.write_bytes(audio_bytes)
-    except Exception as err:
-        print(f"[tts_engine] Disk cache write failed: {err}")
+        communicate = edge_tts.Communicate(
+            text=spoken_text,
+            voice=chosen_voice,
+            rate=rate_str,
+            pitch=pitch_str
+        )
 
-    return audio_bytes
+        audio_data = bytearray()
+        async for chunk_data in communicate.stream():
+            if chunk_data["type"] == "audio":
+                audio_data.extend(chunk_data["data"])
+
+        if not audio_data:
+            raise RuntimeError(f"Edge-TTS returned no audio for voice '{chosen_voice}'")
+
+        raw_bytes = bytes(audio_data)
+        audio_bytes = await asyncio.to_thread(trim_speech_silence, raw_bytes, 25, 145 if is_ka else 160, is_ka, is_female)
+        try:
+            cache_path.write_bytes(audio_bytes)
+            _TTS_CACHE_WRITES += 1
+            if _TTS_CACHE_WRITES % 100 == 0:
+                await asyncio.to_thread(_prune_tts_cache_if_needed, TTS_CACHE_DIR)
+        except Exception as err:
+            print(f"[tts_engine] Disk cache write failed: {err}")
+
+        if not fut.done():
+            fut.set_result(audio_bytes)
+        return audio_bytes
+    except Exception as exc:
+        if not fut.done():
+            fut.set_exception(exc)
+        raise
+    finally:
+        if _IN_FLIGHT_TTS.get(hash_key) is fut:
+            _IN_FLIGHT_TTS.pop(hash_key, None)
 
