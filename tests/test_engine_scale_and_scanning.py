@@ -413,3 +413,75 @@ def test_server_llm_model_selection_and_book_recap_language_matching(monkeypatch
         assert d_ka["engine"] == "kona2-small-3.8B"
 
 
+def test_ollama_native_think_false_strip_and_vision_ocr_quality_gate():
+    from app.ollama_client import strip_thinking_tags, select_local_model
+    from app.transcription_engine import _estimate_ocr_quality
+    from app.main import _condense_excerpt_for_llm
+
+    # Think tags are cleanly stripped defensively
+    assert strip_thinking_tags("<think>hidden chain of thought</think>\n**Core Recap** — Clear answer.") == "**Core Recap** — Clear answer."
+    assert strip_thinking_tags("<think>unclosed reasoning") == ""
+
+    # Vision model routing prefers qwen3.5:4b when installed
+    with patch("app.ollama_client.get_loaded_ollama_models", return_value={"kona2-small-3.8B:latest", "qwen3.5:4b"}), \
+         patch("app.ollama_client.get_installed_ollama_models", return_value={"kona2-small-3.8B:latest", "qwen3.5:4b"}):
+        assert select_local_model(language="en", task_type="recap") == "qwen3.5:4b"
+        assert select_local_model(vision=True) == "qwen3.5:4b"
+        assert "kona2" in (select_local_model(language="ka", task_type="recap") or "")
+
+    # OCR confidence gate separates clean print (>= 0.72) from garbled noise (< 0.72)
+    clean_en = "The startup founders focused on building a unique product rather than copying existing competitors."
+    garbled = "### %%^ @@@ 111 ||| ~~~ !!!"
+    assert _estimate_ocr_quality(clean_en, "en") >= 0.72
+    assert _estimate_ocr_quality(garbled, "en") < 0.72
+
+    # Sentence-boundary condensation NEVER chops mid-word
+    long_passage = " ".join([f"Sentence number {i} explains how creative monopolies outlast intense market competition." for i in range(1, 35)])
+    condensed = _condense_excerpt_for_llm(long_passage, max_chars=420)
+    assert condensed.startswith("Sentence number 1")
+    assert condensed.endswith("competition.")
+    assert len(condensed) <= 460
+
+
+def test_recap_stream_sse_and_key_ideas_mode():
+    import app.main as main_mod
+    from unittest.mock import AsyncMock
+
+    main_mod._RECAP_CACHE.clear()
+    client = TestClient(app)
+
+    # Key Ideas mode via non-streaming endpoint
+    ideas_mock = AsyncMock(return_value=("**Central Thesis** — Power laws govern venture returns.\n• Focus on monopolies.", "qwen3.5"))
+    with patch.object(main_mod, "_run_server_llm_completion", ideas_mock):
+        r = client.post("/api/book/recap", json={
+            "title": "Zero to One",
+            "chapter_title": "Follow the Money",
+            "excerpt": "Venture capital returns follow a stark power law where one winner beats the rest of the fund.",
+            "language": "en",
+            "mode": "key_ideas",
+        })
+        assert r.status_code == 200
+        assert r.json()["mode"] == "key_ideas"
+
+    # Streaming SSE endpoint emits meta + delta + done frames
+    def fake_stream(*args, **kwargs):
+        yield "**Core Recap** — ", "qwen3.5"
+        yield "Power laws drive venture outcomes.", "qwen3.5"
+
+    with patch("app.ollama_client.ollama_chat_stream", side_effect=fake_stream), \
+         patch.object(main_mod, "_pick_server_llm_model", return_value="qwen3.5:4b"):
+        r_sse = client.post("/api/book/recap/stream", json={
+            "title": "Zero to One",
+            "chapter_title": "Follow the Money",
+            "excerpt": "A single breakout company can outperform every other investment in a venture portfolio.",
+            "language": "en",
+            "mode": "catch_up",
+            "force_refresh": True,
+        })
+        assert r_sse.status_code == 200
+        assert "text/event-stream" in r_sse.headers.get("content-type", "")
+        assert "Power laws drive venture outcomes." in r_sse.text
+        assert '"type": "done"' in r_sse.text
+
+
+

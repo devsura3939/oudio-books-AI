@@ -68,10 +68,15 @@ test('Home book cards expose always-visible AI Recap button and language-aware S
     assert.match(appSrc, /card\.querySelector\('\[data-action="recap"\]'\)\.onclick/);
     assert.match(cssSrc, /\.studio-book \.studio-recap-btn\s*\{/);
 
-    // Modal controls & strict language helpers
+    // Modal controls & strict language helpers + Cloud-first priority + SSE streaming + Key Ideas
     assert.equal(html.includes('id="btnRecapLangEn"'), true);
     assert.equal(html.includes('id="btnRecapLangKa"'), true);
+    assert.equal(html.includes('id="btnRecapModeStory"'), true);
+    assert.equal(html.includes('id="btnRecapModeIdeas"'), true);
     assert.equal(html.includes('id="btnCatchMeUpRefresh"'), true);
     assert.match(appSrc, /function resolveBookRecapLanguage\(/);
+    assert.match(appSrc, /function callCloudRecapWithPriority\(/);
+    assert.match(appSrc, /function snapExcerptToSentences\(/);
+    assert.match(appSrc, /\/api\/book\/recap\/stream/);
     assert.match(appSrc, /\/api\/book\/recap/);
 });

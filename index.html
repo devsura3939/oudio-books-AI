@@ -727,7 +727,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=20">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=27">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=28">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -3834,7 +3834,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/local-translation.js?v=1.59.0&release=20"></script>
     <script src="static/translation-machine.js?v=1.59.0&release=25"></script>
     <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/app.js?v=1.59.0&release=27"></script>
+    <script src="static/app.js?v=1.59.0&release=28"></script>
     <script src="static/reading-state.js?v=1.59.0&release=24"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=24"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
@@ -3873,9 +3873,13 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 </div>
             </div>
 
-            <!-- Language Switcher (shown for bilingual books or active language indicator) -->
-            <div id="catchMeUpLangBar" class="flex items-center justify-between gap-2 text-[11px]">
-                <span id="catchMeUpScopeText" class="text-on-surface-variant truncate">Analyzing your reading progress…</span>
+            <!-- Mode & Language Switcher Bar -->
+            <div id="catchMeUpLangBar" class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div class="inline-flex items-center rounded-full p-0.5 bg-white/[0.05] border border-white/10 shrink-0">
+                    <button type="button" id="btnRecapModeStory" onclick="switchCatchMeUpMode('catch_up')" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-primary-container text-on-primary-container transition">Recap</button>
+                    <button type="button" id="btnRecapModeIdeas" onclick="switchCatchMeUpMode('key_ideas')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-on-surface-variant hover:text-white transition">Key Ideas</button>
+                </div>
+                <span id="catchMeUpScopeText" class="text-on-surface-variant truncate flex-1 text-center hidden sm:inline">Analyzing your reading progress…</span>
                 <div id="catchMeUpLangToggle" class="inline-flex items-center rounded-full p-0.5 bg-white/[0.05] border border-white/10 shrink-0">
                     <button type="button" id="btnRecapLangEn" onclick="switchCatchMeUpLanguage('en')" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold transition">EN</button>
                     <button type="button" id="btnRecapLangKa" onclick="switchCatchMeUpLanguage('ka')" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold transition">ქარ</button>

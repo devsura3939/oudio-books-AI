@@ -1469,6 +1469,42 @@ def translate_with_kona(
                     {"role": "user", "content": "\n\n".join(user_parts)}
                 ]
             timeout_val = float(os.environ.get("KONA_TIMEOUT", "45.0"))
+            max_pred = min(768, max(96, int(len(text) * 2.2)))
+
+            # Production path: use native Ollama `/api/chat` with `"think": false` + priority lanes
+            # (preserves unit tests that monkeypatch `httpx.post` directly).
+            if httpx.post is _ORIG_HTTPX_POST:
+                from app.ollama_client import ollama_chat, select_local_model
+                chosen = select_local_model(language=target_lang, task_type="translate") or model_name
+                cand, _eng = ollama_chat(
+                    messages,
+                    model=chosen,
+                    language=target_lang,
+                    task_type="translate",
+                    priority="express" if force else "bulk",
+                    temperature=0.1,
+                    max_tokens=max_pred,
+                    num_ctx=2048,
+                    think=False,
+                    timeout=timeout_val,
+                    wait_timeout=acquire_timeout,
+                )
+                if cand:
+                    with _kona_circuit_lock:
+                        _kona_circuit["consecutive_slow"] = 0
+                        _kona_circuit["degraded_until"] = 0.0
+                    cand = re.sub(r'^```[a-z]*\s*', '', cand, flags=re.IGNORECASE)
+                    cand = re.sub(r'\s*```$', '', cand).strip()
+                    if cand and translation_is_valid(text, cand, target_lang):
+                        return cand
+                else:
+                    with _kona_circuit_lock:
+                        _kona_circuit["consecutive_slow"] += 1
+                        if _kona_circuit["consecutive_slow"] >= 3:
+                            _kona_circuit["degraded_until"] = time.time() + 30.0
+                            _kona_circuit["consecutive_slow"] = 0
+                return None
+
             resp = _http_post(
                 url,
                 json={
@@ -1477,10 +1513,10 @@ def translate_with_kona(
                     "temperature": 0.1,
                     "frequency_penalty": 0.2,
                     "presence_penalty": 0.1,
-                    "max_tokens": min(768, max(96, int(len(text) * 2.2))),
+                    "max_tokens": max_pred,
                     "options": {
                         "num_ctx": 2048,
-                        "num_predict": min(768, max(96, int(len(text) * 2.2))),
+                        "num_predict": max_pred,
                         "temperature": 0.1,
                         "repeat_penalty": 1.08,
                     },

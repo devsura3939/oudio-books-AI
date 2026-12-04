@@ -256,7 +256,12 @@ def trim_speech_silence(
     if _FFMPEG_BIN:
         try:
             import subprocess
-            from app.runtime_guard import FFMPEG_BULKHEAD
+            from app.runtime_guard import FFMPEG_BULKHEAD, is_local_llm_busy
+            # CPU-Aware Audio Protection: when local Ollama LLM is crunching a recap/OCR AND
+            # >=2 FFmpeg jobs are already running on 4 ARM cores, serve raw Edge-TTS MP3
+            # immediately so audiobook narration never buffers or stutters.
+            if is_local_llm_busy() and FFMPEG_BULKHEAD.active >= 2:
+                return audio_bytes
             with FFMPEG_BULKHEAD.acquire(timeout=10.0) as acquired:
                 if not acquired:
                     # Under heavy multi-user burst, serve raw MP3 cleanly instead of starving CPU

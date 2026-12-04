@@ -59,30 +59,60 @@ def refine_georgian_with_kona(text: str, task: str = "audio_punctuation") -> str
     }
     sys_prompt = system_prompts.get(task, system_prompts["audio_punctuation"])
     try:
-        url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
-        with LOCAL_LLM_BULKHEAD.acquire(timeout=1.5) as acquired:
-            if not acquired:
-                return text
-            resp = get_sync_http_client().post(
-                url,
-                json={
-                    "model": os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest"),
-                    "messages": [
-                        {"role": "system", "content": sys_prompt},
-                        {"role": "user", "content": text}
-                    ],
-                    "temperature": 0.1,
-                    "max_tokens": min(2048, max(256, len(text) * 2))
-                },
-                timeout=6.0
-            )
-        if resp.status_code == 200:
-            cand = resp.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-            if cand and re.search(r'[\u10A0-\u10FF]', cand):
-                return clean_verbatim(cand)
+        from app.ollama_client import ollama_chat
+        cand, _ = ollama_chat(
+            [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": text},
+            ],
+            language="ka",
+            task_type="ocr_repair",
+            priority="express",
+            temperature=0.1,
+            max_tokens=min(1536, max(256, len(text) * 2)),
+            num_ctx=2048,
+            think=False,
+            timeout=12.0,
+            wait_timeout=1.5,
+        )
+        if cand and re.search(r'[\u10A0-\u10FF]', cand):
+            return clean_verbatim(cand)
     except Exception as e:
         print(f"[transcription_engine] kona2 refinement skipped: {e}")
     return text
+
+
+def _estimate_ocr_quality(text: str, lang: str = "auto") -> float:
+    """
+    Fast heuristic confidence score [0.0..1.0] for Tesseract output so clean printed pages
+    stay on the 0.4s fast path and ONLY blurry/skewed/garbled pages escalate to local Vision LLM.
+    """
+    if not text or len(text.strip()) < 25:
+        return 0.0
+    s = text.strip()
+    total = len(s)
+    ka_chars = len(re.findall(r'[\u10A0-\u10FF\u1C90-\u1CBF]', s))
+    en_chars = len(re.findall(r'[A-Za-z]', s))
+    letters = ka_chars + en_chars
+    digits_punct = len(re.findall(r'[\d\s.,;:!?"\'()\-\u2013\u2014„“«»]', s))
+    garbage = max(0, total - letters - digits_punct)
+    garbage_ratio = garbage / max(1, total)
+    letter_ratio = letters / max(1, total)
+    words = [w for w in re.split(r'\s+', s) if w]
+    avg_word = sum(len(w) for w in words) / max(1, len(words))
+
+    score = 1.0
+    if garbage_ratio > 0.06:
+        score -= min(0.55, garbage_ratio * 3.2)
+    if letter_ratio < 0.55:
+        score -= (0.55 - letter_ratio) * 1.2
+    if avg_word < 2.6 or avg_word > 16.0:
+        score -= 0.25
+    if lang == "ka" and ka_chars < 15:
+        score -= 0.5
+    if lang == "en" and en_chars < 15:
+        score -= 0.5
+    return max(0.0, min(1.0, round(score, 3)))
 
 
 def transcribe_audio_bytes(
@@ -346,27 +376,42 @@ def transcribe_image_bytes(
         except Exception as e:
             print(f"[transcription_engine] HTTP Gemini vision fallback failed: {e}")
 
-    # Tier 2: local Tesseract is an optional zero-key backend fallback. The
-    # browser scanner has the same path; this keeps server-side OCR useful
-    # when a vision token is expired or unavailable.
+    # Tier 2: Fast Local Tesseract first (~0.4s/page), with selective confidence-gated
+    # escalation to local Vision LLM (qwen3.5:4b / gemma4 via native Ollama /api/chat,
+    # think=False) ONLY on low-confidence/curved/shadowed pages so 4-core CPU never stalls!
+    tess_quality = 0.0
     if not result_text and pytesseract is not None:
         try:
             image = Image.open(io.BytesIO(processed_bytes))
             tess_lang = "kat" if lang == "ka" else "eng" if lang == "en" else "eng"
             result_text = pytesseract.image_to_string(image, lang=tess_lang).strip()
             engine_name = "tesseract-local"
-            if result_text and (lang == "ka" or re.search(r'[\u10A0-\u10FF]', result_text)):
-                refined = refine_georgian_with_kona(result_text, task="ocr_repair")
-                if refined:
-                    result_text = refined
-                    engine_name = "tesseract-local+kona2"
-            elif result_text and (lang in ("en", "eng") or re.search(r'[A-Za-z]', result_text)):
-                refined = refine_english_with_small_model(result_text, task="ocr_repair")
-                if refined:
-                    result_text = refined
-                    engine_name = "tesseract-local+english-small-model"
+            tess_quality = _estimate_ocr_quality(result_text, lang)
+            if result_text and tess_quality >= 0.72:
+                if lang == "ka" or re.search(r'[\u10A0-\u10FF]', result_text):
+                    refined = refine_georgian_with_kona(result_text, task="ocr_repair")
+                    if refined:
+                        result_text = refined
+                        engine_name = "tesseract-local+kona2"
+                elif lang in ("en", "eng") or re.search(r'[A-Za-z]', result_text):
+                    refined = refine_english_with_small_model(result_text, task="ocr_repair")
+                    if refined:
+                        result_text = refined
+                        engine_name = "tesseract-local+english-small-model"
         except Exception as e:
             print(f"[transcription_engine] local Tesseract fallback unavailable: {e}")
+
+    # Tier 2.5: Selective Local Vision LLM rescue (qwen3.5:4b / gemma4, think=False)
+    # Triggered ONLY when Cloud Vision wasn't used AND Tesseract was missing or low confidence (< 0.72)
+    if (not result_text or tess_quality < 0.72) and not effective_key:
+        try:
+            from app.ollama_client import ollama_vision_ocr
+            v_text, v_eng = ollama_vision_ocr(processed_bytes, instruction, max_edge=1280, timeout=50.0)
+            if v_text and len(v_text.strip()) >= max(15, int(len(result_text) * 0.5)):
+                result_text = v_text.strip()
+                engine_name = f"ollama-vision:{v_eng}"
+        except Exception as e_vis:
+            print(f"[transcription_engine] local Vision LLM rescue skipped: {e_vis}")
 
     # Blank page check: if image is uniform/blank white, it is a normal book blank leaf
     if not result_text:

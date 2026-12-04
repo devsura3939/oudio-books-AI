@@ -10,14 +10,21 @@ cannot stall the async event loop, thrash CPU/RAM, or cascade into timeouts.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import threading
 import time
+import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Optional, Tuple
 
 import httpx
+
+try:
+    import redis as _redis_mod
+except ImportError:
+    _redis_mod = None
 
 
 def _env_int(name: str, default: int, minimum: int = 1, maximum: int = 256) -> int:
@@ -173,10 +180,180 @@ class _Bulkhead:
 
 
 _CPU_COUNT = os.cpu_count() or 4
-LOCAL_LLM_BULKHEAD = _Bulkhead("local_llm", _env_int("ENGBOT_MAX_LOCAL_LLM", 2, 1, 16))
+LOCAL_LLM_BULKHEAD = _Bulkhead("local_llm", _env_int("ENGBOT_MAX_LOCAL_LLM", 1, 1, 16))
 OCR_CPU_BULKHEAD = _Bulkhead("ocr_cpu", _env_int("ENGBOT_MAX_OCR_CONCURRENCY", min(3, max(2, _CPU_COUNT // 2)), 1, 16))
 FFMPEG_BULKHEAD = _Bulkhead("ffmpeg", _env_int("ENGBOT_MAX_FFMPEG_CONCURRENCY", min(4, max(2, _CPU_COUNT)), 1, 16))
 CLOUD_API_BULKHEAD = _Bulkhead("cloud_api", _env_int("ENGBOT_MAX_CLOUD_CONCURRENCY", 10, 2, 64))
+
+# ── Optional Shared Redis Backing (Cross-Worker Priority Queue & Shared Cache) ──
+_REDIS_LOCK = threading.Lock()
+_REDIS_CLIENT: Any = None
+_REDIS_LAST_FAIL: float = 0.0
+_EXPRESS_WAITERS_LOCK = threading.Lock()
+_LOCAL_EXPRESS_WAITERS = 0
+
+
+def get_redis_client() -> Any:
+    """
+    Lazily connect to local Redis (`REDIS_URL` or `redis://127.0.0.1:6379/0`) for
+    cross-worker bulkhead coordination and shared translation/recap caching.
+    Returns None cleanly (with 60s retry backoff) when Redis is absent (dev/tests).
+    """
+    global _REDIS_CLIENT, _REDIS_LAST_FAIL
+    if is_testing_env() or _redis_mod is None or os.environ.get("ENGBOT_DISABLE_REDIS") == "1":
+        return None
+    if _REDIS_CLIENT is not None:
+        return _REDIS_CLIENT
+    now = time.monotonic()
+    if now - _REDIS_LAST_FAIL < 60.0:
+        return None
+    with _REDIS_LOCK:
+        if _REDIS_CLIENT is not None:
+            return _REDIS_CLIENT
+        if time.monotonic() - _REDIS_LAST_FAIL < 60.0:
+            return None
+        url = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0").strip()
+        try:
+            client = _redis_mod.Redis.from_url(
+                url,
+                socket_connect_timeout=0.35,
+                socket_timeout=0.35,
+                decode_responses=True,
+            )
+            client.ping()
+            _REDIS_CLIENT = client
+            return _REDIS_CLIENT
+        except Exception:
+            _REDIS_LAST_FAIL = time.monotonic()
+            return None
+
+
+def redis_cache_get(namespace: str, key: str) -> Optional[Any]:
+    r = get_redis_client()
+    if r is None:
+        return None
+    try:
+        raw = r.get(f"engbot:cache:{namespace}:{key}")
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
+
+
+def redis_cache_set(namespace: str, key: str, value: Any, ttl_sec: int = 3600) -> bool:
+    r = get_redis_client()
+    if r is None:
+        return False
+    try:
+        r.setex(f"engbot:cache:{namespace}:{key}", max(30, int(ttl_sec)), json.dumps(value, ensure_ascii=False))
+        return True
+    except Exception:
+        return False
+
+
+def is_local_llm_busy() -> bool:
+    """Fast check used by CPU-heavy audio mastering (FFmpeg) to yield CPU during active LLM inference."""
+    if LOCAL_LLM_BULKHEAD.active > 0:
+        return True
+    r = get_redis_client()
+    if r is not None:
+        try:
+            now = time.time()
+            r.zremrangebyscore("engbot:llm:leases", 0, now)
+            return int(r.zcard("engbot:llm:leases") or 0) > 0
+        except Exception:
+            pass
+    return False
+
+
+@contextmanager
+def acquire_llm_slot(priority: str = "express", timeout: float = 6.0):
+    """
+    Two-lane Priority Bulkhead for local Ollama across all Uvicorn workers:
+    - `priority="express"` (AI Recaps, Vision OCR rescue, interactive Q&A): waits up to `timeout`
+      and signals background bulk workers to yield immediately.
+    - `priority="bulk"` (whole-book batch translation): yields immediately whenever an express
+      caller is waiting so interactive users never stall behind a 20-chapter batch job!
+    Uses Redis distributed lease when available so 4 Uvicorn workers obey 1 global concurrency cap.
+    """
+    global _LOCAL_EXPRESS_WAITERS
+    is_express = str(priority or "express").lower() in ("express", "high", "interactive")
+    global_cap = _env_int("ENGBOT_GLOBAL_LOCAL_LLM_CAP", LOCAL_LLM_BULKHEAD.limit, 1, 8)
+    r = get_redis_client()
+
+    if not is_express:
+        if _LOCAL_EXPRESS_WAITERS > 0:
+            yield False
+            return
+        if r is not None:
+            try:
+                if int(r.get("engbot:llm:express_waiters") or 0) > 0:
+                    yield False
+                    return
+            except Exception:
+                pass
+
+    if is_express:
+        with _EXPRESS_WAITERS_LOCK:
+            _LOCAL_EXPRESS_WAITERS += 1
+        if r is not None:
+            try:
+                r.incr("engbot:llm:express_waiters")
+                r.expire("engbot:llm:express_waiters", 30)
+            except Exception:
+                pass
+
+    lease_token = None
+    deadline = time.monotonic() + max(0.05, float(timeout))
+    acquired_redis = False
+    try:
+        if r is not None:
+            lease_token = f"{os.getpid()}:{uuid.uuid4().hex[:10]}"
+            while time.monotonic() < deadline:
+                if not is_express:
+                    try:
+                        if int(r.get("engbot:llm:express_waiters") or 0) > 0:
+                            break
+                    except Exception:
+                        pass
+                try:
+                    now = time.time()
+                    pipe = r.pipeline()
+                    pipe.zremrangebyscore("engbot:llm:leases", 0, now)
+                    pipe.zcard("engbot:llm:leases")
+                    _, active_count = pipe.execute()
+                    if int(active_count or 0) < global_cap:
+                        r.zadd("engbot:llm:leases", {lease_token: now + 90.0})
+                        acquired_redis = True
+                        break
+                except Exception:
+                    break
+                time.sleep(0.08 if is_express else 0.15)
+            if not acquired_redis:
+                yield False
+                return
+
+        rem = max(0.05, deadline - time.monotonic())
+        with LOCAL_LLM_BULKHEAD.acquire(timeout=rem) as local_ok:
+            if not local_ok:
+                yield False
+                return
+            yield True
+    finally:
+        if is_express:
+            with _EXPRESS_WAITERS_LOCK:
+                _LOCAL_EXPRESS_WAITERS = max(0, _LOCAL_EXPRESS_WAITERS - 1)
+            if r is not None:
+                try:
+                    val = r.decr("engbot:llm:express_waiters")
+                    if val < 0:
+                        r.set("engbot:llm:express_waiters", 0, ex=30)
+                except Exception:
+                    pass
+        if acquired_redis and r is not None and lease_token:
+            try:
+                r.zrem("engbot:llm:leases", lease_token)
+            except Exception:
+                pass
 
 
 # ── Bounded LRU Translation Cache + In-Flight Request Coalescing ─────────────
@@ -245,6 +422,11 @@ class TranslationCache:
         if cached is not None:
             return cached[0], f"{cached[1]}+cache"
 
+        shared = redis_cache_get("translation", key)
+        if isinstance(shared, dict) and shared.get("text"):
+            self.put(key, shared["text"], shared.get("engine", "redis"))
+            return shared["text"], f"{shared.get('engine', 'server')}+redis"
+
         with self._lock:
             # Re-check under lock
             item = self._store.get(key)
@@ -276,6 +458,7 @@ class TranslationCache:
             flight["result"] = (translated, engine)
             if translated:
                 self.put(key, translated, engine)
+                redis_cache_set("translation", key, {"text": translated, "engine": engine}, ttl_sec=int(self.ttl_seconds))
             return translated, engine
         finally:
             flight["event"].set()
@@ -382,6 +565,7 @@ def get_runtime_health() -> Dict[str, Any]:
         "status": "ok",
         "pid": os.getpid(),
         "cpu_count": _CPU_COUNT,
+        "redis_connected": get_redis_client() is not None,
         "bulkheads": {
             "local_llm": LOCAL_LLM_BULKHEAD.stats(),
             "ocr_cpu": OCR_CPU_BULKHEAD.stats(),

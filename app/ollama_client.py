@@ -1,0 +1,456 @@
+# -*- coding: utf-8 -*-
+"""
+Native Ollama Client for EngBot Smart Brain (OCI Ampere A1 4-core / 24 GB RAM).
+
+Key capabilities:
+- Uses Ollama's native `/api/chat` endpoint so `"think": false` is reliably honored
+  on thinking-capable models (`qwen3.5:4b`, `gemma4`, etc.) — eliminating 20-40s of
+  wasted hidden reasoning tokens on CPU.
+- Defensively strips any stray `<think>...</think>` tags if a model or proxy emits them.
+- Smart RAM-aware dual-model selection (`select_local_model`) inspecting `/api/ps` and
+  `/api/tags` so hot models are reused with zero cold-swap stalls:
+    * Georgian (`ka`): `ENGBOT_KA_LLM_MODEL` / `KONA_MODEL` (`kona2-small-3.8B:latest`)
+      or `gemma4:e4b-it-qat` when configured.
+    * English (`en`): `ENGBOT_EN_LLM_MODEL` / `qwen3.5:4b` (when installed & hot or
+      dual-model mode enabled) -> `qwen2.5:3b` -> currently resident model.
+    * Vision OCR (`vision=True`): `ENGBOT_VISION_LLM_MODEL` / `qwen3.5:4b` -> `gemma4`.
+- Supports streaming token generation (`ollama_chat_stream`) and selective Vision OCR
+  (`ollama_vision_ocr`) with automatic 1280px downscaling for fast CPU ViT encoding.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import re
+import threading
+import time
+from typing import Any, Dict, Generator, List, Optional, Set, Tuple
+
+from app.runtime_guard import acquire_llm_slot, get_sync_http_client
+
+_THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?</think>\s*", re.IGNORECASE)
+_UNCLOSED_THINK_RE = re.compile(r"<think>[\s\S]*$", re.IGNORECASE)
+
+_META_LOCK = threading.Lock()
+_PS_CACHE: Dict[str, Any] = {"ts": 0.0, "models": set()}
+_TAGS_CACHE: Dict[str, Any] = {"ts": 0.0, "models": set()}
+
+
+def strip_thinking_tags(text: str) -> str:
+    """Remove any `<think>...</think>` reasoning blocks defensively."""
+    if not text:
+        return ""
+    cleaned = _THINK_BLOCK_RE.sub("", text)
+    if "<think>" in cleaned.lower():
+        cleaned = _UNCLOSED_THINK_RE.sub("", cleaned)
+    return cleaned.strip()
+
+
+def get_ollama_base_url() -> str:
+    """Derive Ollama base URL (e.g. http://127.0.0.1:11434) from KONA_OLLAMA_URL or OLLAMA_BASE_URL."""
+    explicit = os.environ.get("OLLAMA_BASE_URL", "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    raw = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions").strip()
+    if "/v1/" in raw:
+        return raw.split("/v1/")[0].rstrip("/")
+    if "/api/" in raw:
+        return raw.split("/api/")[0].rstrip("/")
+    return raw.rstrip("/") or "http://127.0.0.1:11434"
+
+
+def get_loaded_ollama_models(ttl_sec: float = 20.0) -> Set[str]:
+    """Query Ollama `/api/ps` (cached) to see which models are already hot in RAM."""
+    now = time.time()
+    with _META_LOCK:
+        if now - _PS_CACHE["ts"] < ttl_sec:
+            return set(_PS_CACHE["models"])
+    models: Set[str] = set()
+    try:
+        resp = get_sync_http_client().get(f"{get_ollama_base_url()}/api/ps", timeout=1.5)
+        if resp.status_code == 200:
+            data = resp.json()
+            for item in data.get("models", []) or []:
+                name = str(item.get("name") or item.get("model") or "").strip()
+                if name:
+                    models.add(name)
+    except Exception:
+        pass
+    with _META_LOCK:
+        _PS_CACHE["ts"] = now
+        _PS_CACHE["models"] = models
+    return set(models)
+
+
+def get_installed_ollama_models(ttl_sec: float = 60.0) -> Set[str]:
+    """Query Ollama `/api/tags` (cached) to discover installed local models."""
+    now = time.time()
+    with _META_LOCK:
+        if now - _TAGS_CACHE["ts"] < ttl_sec:
+            return set(_TAGS_CACHE["models"])
+    models: Set[str] = set()
+    try:
+        resp = get_sync_http_client().get(f"{get_ollama_base_url()}/api/tags", timeout=1.5)
+        if resp.status_code == 200:
+            data = resp.json()
+            for item in data.get("models", []) or []:
+                name = str(item.get("name") or item.get("model") or "").strip()
+                if name:
+                    models.add(name)
+    except Exception:
+        pass
+    with _META_LOCK:
+        _TAGS_CACHE["ts"] = now
+        _TAGS_CACHE["models"] = models
+    return set(models)
+
+
+def _match_model_prefix(candidates: Set[str], prefixes: List[str]) -> Optional[str]:
+    for pref in prefixes:
+        if not pref:
+            continue
+        for m in candidates:
+            if m == pref or m.startswith(pref):
+                return m
+    return None
+
+
+def select_local_model(
+    language: str = "en",
+    task_type: str = "general",
+    *,
+    vision: bool = False,
+    requested_model: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Pick the optimal local Ollama model for language + task while avoiding unintended
+    cold-swaps when single-model residency is active:
+    - Vision OCR: requires a vision-capable model (`qwen3.5:4b`, `gemma4`, `llava`, etc.).
+    - Georgian (`ka`): prefers `ENGBOT_KA_LLM_MODEL` -> `KONA_MODEL` (`kona2-small-3.8B:latest`)
+      -> `gemma4:e4b-it-qat`.
+    - English (`en`): prefers `ENGBOT_EN_LLM_MODEL` -> `qwen3.5:4b` (when hot in RAM or
+      dual-model mode enabled) -> `qwen2.5:3b` (when hot) -> currently resident model.
+    """
+    if requested_model and str(requested_model).strip():
+        return str(requested_model).strip()
+
+    ka_default = (
+        os.environ.get("ENGBOT_KA_LLM_MODEL")
+        or os.environ.get("KONA_MODEL")
+        or "kona2-small-3.8B:latest"
+    ).strip()
+    en_env = os.environ.get("ENGBOT_EN_LLM_MODEL", "").strip()
+    vision_env = os.environ.get("ENGBOT_VISION_LLM_MODEL", "").strip()
+
+    loaded = get_loaded_ollama_models()
+    installed = get_installed_ollama_models()
+
+    if vision:
+        if vision_env:
+            return vision_env
+        vision_prefs = ["qwen3.5:4b", "qwen3.5", "gemma4:e4b", "gemma4", "qwen2.5vl", "llama3.2-vision"]
+        found = _match_model_prefix(loaded, vision_prefs) or _match_model_prefix(installed, vision_prefs)
+        return found  # None if no vision model is installed locally
+
+    lang = str(language or "en").strip().lower()[:2]
+    if lang == "ka":
+        if os.environ.get("ENGBOT_KA_LLM_MODEL"):
+            return ka_default
+        ka_prefs = [ka_default, "kona2-small-3.8B", "gemma4:e4b", "gemma4"]
+        return _match_model_prefix(loaded, ka_prefs) or _match_model_prefix(installed, ka_prefs) or ka_default
+
+    # English tasks (recaps, analysis, KA->EN translation, glossary)
+    if en_env:
+        return en_env
+
+    en_prefs = ["qwen3.5:4b", "qwen3.5", "qwen2.5:3b", "gemma4:e4b", "gemma4"]
+    # 1. Prefer an English-strong model if ALREADY hot in RAM (zero swap latency!)
+    hot_en = _match_model_prefix(loaded, en_prefs)
+    if hot_en:
+        return hot_en
+
+    # 2. If dual-model residency is enabled or nothing is loaded yet, prefer qwen3.5:4b if installed
+    allow_multi = int(os.environ.get("OLLAMA_MAX_LOADED_MODELS", "1") or "1") >= 2
+    if allow_multi or not loaded:
+        installed_en = _match_model_prefix(installed, ["qwen3.5:4b", "qwen3.5", "gemma4:e4b"])
+        if installed_en:
+            return installed_en
+
+    # 3. Otherwise stay on whichever model is already hot (usually kona2-small-3.8B) to avoid 40s swaps
+    if loaded:
+        return next(iter(loaded))
+    return ka_default
+
+
+def ollama_chat(
+    messages: List[Dict[str, Any]],
+    *,
+    model: Optional[str] = None,
+    language: str = "en",
+    task_type: str = "general",
+    priority: str = "express",
+    temperature: float = 0.2,
+    max_tokens: int = 380,
+    num_ctx: int = 2048,
+    think: bool = False,
+    timeout: float = 55.0,
+    wait_timeout: Optional[float] = None,
+) -> Tuple[Optional[str], str]:
+    """
+    Execute a non-streaming chat completion via Ollama's native `/api/chat` with
+    `"think": false`, priority-aware cross-worker bulkhead, and clean OpenAI fallback.
+    Returns `(content_text, short_model_name)` or `(None, "")`.
+    """
+    chosen_model = model or select_local_model(language=language, task_type=task_type)
+    if not chosen_model:
+        return None, ""
+
+    slot_wait = wait_timeout if wait_timeout is not None else (8.0 if priority == "express" else 0.5)
+    base_url = get_ollama_base_url()
+    keep_alive = os.environ.get("OLLAMA_KEEP_ALIVE", "24h")
+    num_thread = int(os.environ.get("OLLAMA_NUM_THREAD", str(os.cpu_count() or 4)))
+
+    with acquire_llm_slot(priority=priority, timeout=slot_wait) as acquired:
+        if not acquired:
+            return None, ""
+
+        client = get_sync_http_client()
+        # 1. Native Ollama `/api/chat` (reliably honors `"think": false`, `keep_alive`, and `options`)
+        native_payload: Dict[str, Any] = {
+            "model": chosen_model,
+            "messages": messages,
+            "stream": False,
+            "think": bool(think),
+            "keep_alive": keep_alive,
+            "options": {
+                "temperature": float(temperature),
+                "num_predict": int(min(max_tokens, 2048)),
+                "num_ctx": int(num_ctx),
+                "repeat_penalty": 1.08,
+                "num_thread": max(1, min(num_thread, 8)),
+            },
+        }
+        try:
+            resp = client.post(f"{base_url}/api/chat", json=native_payload, timeout=timeout)
+            if resp.status_code == 200:
+                data = resp.json()
+                raw_text = (data.get("message", {}).get("content", "") or "").strip()
+                cleaned = strip_thinking_tags(raw_text)
+                if cleaned:
+                    return cleaned, chosen_model.split(":")[0]
+            elif resp.status_code == 400 and not think:
+                # Older Ollama builds reject unknown `think` field -> retry once without it
+                native_payload.pop("think", None)
+                resp2 = client.post(f"{base_url}/api/chat", json=native_payload, timeout=timeout)
+                if resp2.status_code == 200:
+                    data = resp2.json()
+                    cleaned = strip_thinking_tags((data.get("message", {}).get("content", "") or "").strip())
+                    if cleaned:
+                        return cleaned, chosen_model.split(":")[0]
+        except Exception as e:
+            print(f"[ollama_client] native /api/chat ({chosen_model}) note: {e}")
+
+        # 2. Fallback to OpenAI-compatible `/v1/chat/completions` if custom proxy only exposes v1
+        try:
+            v1_url = os.environ.get("KONA_OLLAMA_URL", f"{base_url}/v1/chat/completions")
+            resp_v1 = client.post(
+                v1_url,
+                json={
+                    "model": chosen_model,
+                    "messages": messages,
+                    "temperature": float(temperature),
+                    "max_tokens": int(min(max_tokens, 2048)),
+                    "keep_alive": keep_alive,
+                    "stream": False,
+                },
+                timeout=timeout,
+            )
+            if resp_v1.status_code == 200:
+                data = resp_v1.json()
+                raw_text = (data.get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
+                cleaned = strip_thinking_tags(raw_text)
+                if cleaned:
+                    return cleaned, chosen_model.split(":")[0]
+        except Exception as e2:
+            print(f"[ollama_client] /v1/chat/completions fallback ({chosen_model}) note: {e2}")
+
+    return None, ""
+
+
+def ollama_chat_stream(
+    messages: List[Dict[str, Any]],
+    *,
+    model: Optional[str] = None,
+    language: str = "en",
+    task_type: str = "recap",
+    priority: str = "express",
+    temperature: float = 0.2,
+    max_tokens: int = 340,
+    num_ctx: int = 2048,
+    think: bool = False,
+    timeout: float = 60.0,
+) -> Generator[Tuple[str, str], None, None]:
+    """
+    Stream text chunks live from Ollama native `/api/chat` (`stream: true`, `think: false`).
+    Yields `(delta_text, short_model_name)` while stripping any `<think>...</think>` blocks.
+    """
+    chosen_model = model or select_local_model(language=language, task_type=task_type)
+    if not chosen_model:
+        return
+    short_name = chosen_model.split(":")[0]
+    base_url = get_ollama_base_url()
+    keep_alive = os.environ.get("OLLAMA_KEEP_ALIVE", "24h")
+    num_thread = int(os.environ.get("OLLAMA_NUM_THREAD", str(os.cpu_count() or 4)))
+
+    slot_wait = 8.0 if priority == "express" else 0.5
+    with acquire_llm_slot(priority=priority, timeout=slot_wait) as acquired:
+        if not acquired:
+            return
+
+        payload: Dict[str, Any] = {
+            "model": chosen_model,
+            "messages": messages,
+            "stream": True,
+            "think": bool(think),
+            "keep_alive": keep_alive,
+            "options": {
+                "temperature": float(temperature),
+                "num_predict": int(min(max_tokens, 2048)),
+                "num_ctx": int(num_ctx),
+                "repeat_penalty": 1.08,
+                "num_thread": max(1, min(num_thread, 8)),
+            },
+        }
+        client = get_sync_http_client()
+        in_think = False
+        pending = ""
+
+        def _filter_chunk(chunk: str) -> str:
+            nonlocal in_think, pending
+            buf = pending + chunk
+            pending = ""
+            out = []
+            while buf:
+                if in_think:
+                    end_idx = buf.lower().find("</think>")
+                    if end_idx == -1:
+                        pending = buf[-10:] if len(buf) > 10 else buf
+                        break
+                    buf = buf[end_idx + len("</think>"):]
+                    in_think = False
+                else:
+                    start_idx = buf.lower().find("<think>")
+                    if start_idx == -1:
+                        # Hold trailing partial `<thin` so we don't leak half a tag
+                        lt = buf.rfind("<")
+                        if lt != -1 and len(buf) - lt < 8:
+                            out.append(buf[:lt])
+                            pending = buf[lt:]
+                        else:
+                            out.append(buf)
+                        break
+                    out.append(buf[:start_idx])
+                    buf = buf[start_idx + len("<think>"):]
+                    in_think = True
+            return "".join(out)
+
+        def _stream_once(req_payload: Dict[str, Any]):
+            with client.stream("POST", f"{base_url}/api/chat", json=req_payload, timeout=timeout) as resp:
+                if resp.status_code == 400 and "think" in req_payload:
+                    return False
+                if resp.status_code != 200:
+                    return True
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        continue
+                    delta = (obj.get("message", {}).get("content") or "")
+                    if delta:
+                        clean_delta = _filter_chunk(delta)
+                        if clean_delta:
+                            yield clean_delta, short_name
+                    if obj.get("done"):
+                        break
+                if pending and not in_think:
+                    yield pending, short_name
+                return True
+
+        try:
+            gen = _stream_once(payload)
+            need_retry = False
+            try:
+                while True:
+                    yield next(gen)
+            except StopIteration as stop:
+                if stop.value is False:
+                    need_retry = True
+            if need_retry:
+                payload.pop("think", None)
+                gen2 = _stream_once(payload)
+                try:
+                    while True:
+                        yield next(gen2)
+                except StopIteration:
+                    pass
+        except Exception as e:
+            print(f"[ollama_client] stream ({chosen_model}) note: {e}")
+
+
+def ollama_vision_ocr(
+    image_bytes: bytes,
+    prompt: str,
+    *,
+    model: Optional[str] = None,
+    max_edge: int = 1280,
+    timeout: float = 55.0,
+) -> Tuple[Optional[str], str]:
+    """
+    Selective Zero-Key Vision OCR using a local vision-capable Ollama model (`qwen3.5:4b`
+    or `gemma4:e4b-it-qat`) with `"think": false` and automatic 1280px downscaling so
+    4-core CPU ViT encoding stays bounded and never starves other users.
+    """
+    chosen_model = model or select_local_model(vision=True)
+    if not chosen_model or not image_bytes:
+        return None, ""
+
+    # Downscale image to <= 1280px JPEG so Vision Transformer tokenization is fast on CPU
+    prepared_bytes = image_bytes
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        w, h = img.size
+        if max(w, h) > max_edge:
+            scale = max_edge / float(max(w, h))
+            img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=88, optimize=True)
+        prepared_bytes = buf.getvalue()
+    except Exception:
+        pass
+
+    b64_img = base64.b64encode(prepared_bytes).decode("ascii")
+    messages = [
+        {
+            "role": "user",
+            "content": prompt,
+            "images": [b64_img],
+        }
+    ]
+    return ollama_chat(
+        messages,
+        model=chosen_model,
+        task_type="vision_ocr",
+        priority="express",
+        temperature=0.0,
+        max_tokens=1400,
+        num_ctx=4096,
+        think=False,
+        timeout=timeout,
+        wait_timeout=4.0,
+    )

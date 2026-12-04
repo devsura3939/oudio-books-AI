@@ -16245,29 +16245,78 @@ document.addEventListener('click', (ev) => {
 });
 
 const _recapMemoryCache = new Map();
-let _activeRecapState = { bookId: null, book: null, lang: 'en', chapterId: null, sentenceIndex: 0, requestId: 0 };
+let _activeRecapState = { bookId: null, book: null, lang: 'en', mode: 'catch_up', chapterId: null, sentenceIndex: 0, requestId: 0 };
 
 function resolveBookRecapLanguage(book, overrideLang = null) {
     if (overrideLang === 'ka' || overrideLang === 'en') return overrideLang;
     if (!book) return 'en';
     const primary = (typeof getBookPrimaryLanguage === 'function') ? getBookPrimaryLanguage(book) : (book.lang === 'ka' ? 'ka' : 'en');
     const hasKa = primary === 'ka' || (typeof bookHasGeorgianTranslation === 'function' && bookHasGeorgianTranslation(book));
-    // If actively reading THIS exact book in the Reader, match the Reader's displayed edition
     if (typeof readerActive !== 'undefined' && readerActive && typeof readerBook !== 'undefined' && readerBook && String(readerBook.id) === String(book.id)) {
         if (readerLang === 'ka' && hasKa) return 'ka';
         if (readerLang === 'en' && primary !== 'ka') return 'en';
     }
-    // Otherwise strictly honor THAT book's own language (never leak another book's global currentLang)
     return primary === 'ka' ? 'ka' : 'en';
 }
 
+function snapExcerptToSentences(rawText, maxChars = 1100, fromEnd = true) {
+    const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    if (clean.length <= maxChars) return clean;
+    const allSents = clean
+        .split(/(?<=[.!?…])\s+/)
+        .map(s => s.trim())
+        .filter(s => s.length >= 18);
+    if (!allSents.length) {
+        const slice = fromEnd ? clean.slice(-maxChars) : clean.slice(0, maxChars);
+        const sp = fromEnd ? slice.indexOf(' ') : slice.lastIndexOf(' ');
+        return (sp > 0 && sp < slice.length - 10)
+            ? (fromEnd ? slice.slice(sp + 1).trim() : slice.slice(0, sp).trim())
+            : slice.trim();
+    }
+    if (!fromEnd) {
+        const picked = [];
+        let len = 0;
+        for (const s of allSents) {
+            if (len > 0 && len + s.length + 1 > maxChars) break;
+            picked.push(s);
+            len += s.length + 1;
+        }
+        return picked.join(' ');
+    }
+    const head = allSents[0];
+    const rest = allSents.slice(1);
+    const tail = [];
+    let used = 0;
+    const tailBudget = Math.max(300, maxChars - Math.min(head.length, 260) - 8);
+    for (let i = rest.length - 1; i >= 0; i--) {
+        const s = rest[i];
+        if (used + s.length + 1 <= tailBudget) {
+            tail.push(s);
+            used += s.length + 1;
+        } else if (!tail.length) {
+            tail.push(s.slice(0, tailBudget).replace(/\s+\S*$/, '').trim());
+            break;
+        } else {
+            break;
+        }
+    }
+    tail.reverse();
+    if (tail.length === rest.length) return [head, ...tail].join(' ');
+    const safeHead = head.length <= 260 ? head : head.slice(0, 255).replace(/\s+\S*$/, '').trim() + '…';
+    return `${safeHead} [...] ${tail.join(' ')}`.trim();
+}
+
 function formatRecapHtml(rawText) {
-    const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+    const cleaned = String(rawText || '')
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .replace(/\r\n/g, '\n')
+        .trim();
+    const lines = cleaned.split('\n');
     const htmlParts = [];
     for (const rawLine of lines) {
         const line = rawLine.trim();
         if (!line) continue;
-        // Bold heading line e.g. "**Core Recap** — ..." or "### Core Recap"
         const cleanHeading = line.replace(/^#{1,4}\s+/, '');
         const escaped = escapeHtml(cleanHeading).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
         if (/^(\*\*[^*]+\*\*|#{1,4}\s)/.test(line) && !/^[-•*]/.test(line)) {
@@ -16283,33 +16332,133 @@ function formatRecapHtml(rawText) {
             htmlParts.push(`<p class="leading-relaxed">${escaped}</p>`);
         }
     }
-    return htmlParts.join('') || `<p>${escapeHtml(String(rawText || ''))}</p>`;
+    return htmlParts.join('') || `<p>${escapeHtml(cleaned)}</p>`;
 }
 
 function _buildExtractiveRecap(excerpt, isKa) {
-    const clean = String(excerpt || '').replace(/\s+/g, ' ').trim();
+    const clean = snapExcerptToSentences(excerpt, 1200, true);
     if (!clean) {
         return isKa
             ? 'წაკითხული ტექსტი ჯერ არ მოიძებნა.'
             : 'No read passage found yet in this chapter.';
     }
-    const sents = clean.split(/(?<=[.!?…])\s+/).filter(s => s.length > 24);
-    if (!sents.length) return clean.slice(0, 400);
-    const picks = [];
-    picks.push(sents[0]);
+    const sents = clean
+        .replace(/\[\.\.\.\]/g, '')
+        .split(/(?<=[.!?…])\s+/)
+        .map(s => s.trim())
+        .filter(s => s.length >= 28 && /^[A-Z“"„'\u10A0-\u10FF0-9]/.test(s));
+    if (!sents.length) return clean.slice(0, 380);
+    const picks = [sents[0]];
     if (sents.length >= 4) picks.push(sents[Math.floor(sents.length / 2)]);
     if (sents.length >= 2) picks.push(sents[sents.length - 1]);
-    return picks.map(s => `• ${s.trim()}`).join('\n\n');
+    return picks.map(s => `• ${s}`).join('\n');
 }
 
-function _updateRecapLangToggleUI(book, activeLang) {
+function _recapScriptMatches(text, lang) {
+    const s = String(text || '');
+    const ka = (s.match(/[\u10A0-\u10FF\u1C90-\u1CBF]/g) || []).length;
+    const en = (s.match(/[A-Za-z]/g) || []).length;
+    if (lang === 'ka') return ka >= 12 && ka >= en * 0.5;
+    return en >= 20 && en >= ka * 2;
+}
+
+/**
+ * Runs the user's existing Cloud & Free Cloud LLM priority chain FIRST (preserving
+ * Custom Provider -> Gemini -> Groq -> OpenRouter free models -> Mistral)
+ * so configured cloud/free-cloud LLMs produce instant ~1-2s Frontier recaps with zero server load.
+ */
+async function callCloudRecapWithPriority(displayTitle, author, chapDisplayTitle, progressPct, excerpt, lang, mode) {
+    const hasCloud = Boolean(
+        (typeof customProviderUrl !== 'undefined' && customProviderUrl) ||
+        (typeof geminiApiKey !== 'undefined' && geminiApiKey) ||
+        (typeof groqApiKey !== 'undefined' && groqApiKey) ||
+        (typeof openRouterApiKey !== 'undefined' && openRouterApiKey) ||
+        (typeof mistralApiKey !== 'undefined' && mistralApiKey)
+    );
+    if (!hasCloud || !window.EngbotProviders?.firstValid) return null;
+
+    const isKa = lang === 'ka';
+    const sys = isKa
+        ? 'შენ ხარ წიგნების ლიტერატურული ანალიტიკოსი. უპასუხე მხოლოდ გამართული ქართულით და დააბრუნე მხოლოდ ვალიდური JSON.'
+        : 'You are a sharp literary and non-fiction book analyst. Reply strictly in clear English and return ONLY valid JSON.';
+    const taskSpec = mode === 'key_ideas'
+        ? (isKa
+            ? 'დააბრუნე JSON: {"summary":"1-2 ზუსტი წინადადება მთავარ თეზისზე","points":["საკვანძო დასკვნა 1","საკვანძო დასკვნა 2","საკვანძო დასკვნა 3"],"closing":"1 მთავარი პრაქტიკული აზრი"}'
+            : 'Return JSON: {"summary":"1-2 crisp sentences on the central thesis","points":["Key takeaway 1","Key takeaway 2","Key takeaway 3"],"closing":"1 memorable closing insight"}')
+        : (isKa
+            ? 'დააბრუნე JSON (სპოილერების გარეშე): {"summary":"2 ლაკონიური წინადადება რა მოხდა ან რას ხსნის ავტორი","points":["მთავარი გმირი/იდეა 1","მთავარი გმირი/იდეა 2","მთავარი გმირი/იდეა 3"],"closing":"1 წინადადება სად გაჩერდა მკითხველი"}'
+            : 'Return JSON (zero spoilers beyond passage): {"summary":"2 concise sentences synthesizing what happened or what the author argues","points":["Key figure/idea 1","Key figure/idea 2","Key figure/idea 3"],"closing":"1 clear sentence anchoring where the reader paused"}');
+
+    const prompt = `Book: ${displayTitle}${author ? ` by ${author}` : ''} | ${chapDisplayTitle}${progressPct > 0 ? ` (${progressPct}%)` : ''}\n`
+        + `${taskSpec}\nSynthesize in your own words; never copy raw sentences verbatim.\n\nPassage:\n${excerpt}`;
+
+    const providers = [];
+    const opts = (attempt) => ({ temperature: 0.25, maxTokens: 700, retries: 0, systemPrompt: sys, signal: attempt });
+    const wrap = (label, fn) => ({
+        name: label,
+        timeoutMs: 18000,
+        run: async (attempt) => {
+            const parsed = await fn(attempt);
+            if (!parsed || typeof parsed !== 'object') return null;
+            return { parsed, provider: label };
+        },
+    });
+
+    if (typeof customProviderUrl !== 'undefined' && customProviderUrl && typeof callCustomProviderText === 'function') {
+        providers.push(wrap('Custom Cloud', async (a) => {
+            const t = await callCustomProviderText(prompt, opts(a));
+            return t && typeof parseModelJSON === 'function' ? parseModelJSON(t) : null;
+        }));
+    }
+    if (typeof geminiApiKey !== 'undefined' && geminiApiKey && typeof callGeminiJSONDirect === 'function') {
+        providers.push(wrap('Gemini', (a) => callGeminiJSONDirect(prompt, opts(a))));
+    }
+    if (typeof groqApiKey !== 'undefined' && groqApiKey && typeof callGroqJSON === 'function') {
+        providers.push(wrap('Groq', (a) => callGroqJSON(prompt, opts(a))));
+    }
+    if (typeof openRouterApiKey !== 'undefined' && openRouterApiKey && typeof callOpenRouterJSON === 'function') {
+        providers.push(wrap('OpenRouter', (a) => callOpenRouterJSON(prompt, opts(a))));
+    }
+    if (typeof mistralApiKey !== 'undefined' && mistralApiKey && typeof callMistralJSON === 'function') {
+        providers.push(wrap('Mistral', (a) => callMistralJSON(prompt, opts(a))));
+    }
+    if (!providers.length) return null;
+
+    const validate = (res) => {
+        if (!res || !res.parsed) return false;
+        const p = res.parsed;
+        const combined = [p.summary, ...(Array.isArray(p.points) ? p.points : []), p.closing].filter(Boolean).join(' ');
+        return combined.length >= 40 && _recapScriptMatches(combined, lang);
+    };
+
+    try {
+        const hit = await window.EngbotProviders.firstValid(providers, { validate, timeoutMs: 20000 });
+        if (!hit || !hit.parsed) return null;
+        const p = hit.parsed;
+        const h1 = mode === 'key_ideas' ? (isKa ? 'მთავარი თეზისი' : 'Central Thesis') : (isKa ? 'მოკლე შეჯამება' : 'Core Recap');
+        const h2 = mode === 'key_ideas' ? (isKa ? 'საკვანძო დასკვნები' : 'Key Takeaways') : (isKa ? 'მთავარი გმირები და იდეები' : 'Key Figures & Ideas');
+        const h3 = mode === 'key_ideas' ? (isKa ? 'მთავარი აზრი' : 'Bottom Line') : (isKa ? 'სად გაჩერდი' : 'Where You Left Off');
+        const lines = [];
+        if (p.summary) lines.push(`**${h1}** — ${String(p.summary).trim()}`);
+        if (Array.isArray(p.points) && p.points.length) {
+            lines.push(`**${h2}**`);
+            p.points.slice(0, 4).forEach(pt => { if (pt) lines.push(`• ${String(pt).trim()}`); });
+        }
+        if (p.closing) lines.push(`**${h3}** — ${String(p.closing).trim()}`);
+        return { text: lines.join('\n'), engineLabel: `Cloud LLM • ${hit.provider}` };
+    } catch (_) {
+        return null;
+    }
+}
+
+function _updateRecapLangToggleUI(book, activeLang, activeMode = 'catch_up') {
     const primary = (typeof getBookPrimaryLanguage === 'function') ? getBookPrimaryLanguage(book) : 'en';
     const hasKa = primary === 'ka' || (typeof bookHasGeorgianTranslation === 'function' && bookHasGeorgianTranslation(book));
     const hasEn = primary !== 'ka';
     const btnEn = document.getElementById('btnRecapLangEn');
     const btnKa = document.getElementById('btnRecapLangKa');
-    const toggleWrap = document.getElementById('catchMeUpLangToggle');
-    if (toggleWrap) toggleWrap.classList.remove('hidden');
+    const btnStory = document.getElementById('btnRecapModeStory');
+    const btnIdeas = document.getElementById('btnRecapModeIdeas');
     if (btnEn) {
         btnEn.className = activeLang === 'en'
             ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-primary-container text-on-primary-container transition'
@@ -16321,6 +16470,19 @@ function _updateRecapLangToggleUI(book, activeLang) {
             ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-georgian-gold text-on-primary-container transition'
             : 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-on-surface-variant hover:text-white transition';
         btnKa.style.display = (hasKa || activeLang === 'ka') ? '' : 'none';
+    }
+    const isIdeas = activeMode === 'key_ideas';
+    if (btnStory) {
+        btnStory.textContent = activeLang === 'ka' ? 'შეჯამება' : 'Recap';
+        btnStory.className = !isIdeas
+            ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-primary-container text-on-primary-container transition'
+            : 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-on-surface-variant hover:text-white transition';
+    }
+    if (btnIdeas) {
+        btnIdeas.textContent = activeLang === 'ka' ? 'მთავარი იდეები' : 'Key Ideas';
+        btnIdeas.className = isIdeas
+            ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-secondary text-white transition'
+            : 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-on-surface-variant hover:text-white transition';
     }
 }
 
@@ -16353,7 +16515,6 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
         (currentBook && String(currentBook.id) === String(book.id) && currentPlayingChapterId)
     );
 
-    // Resolve saved chapter & sentence position specifically for THIS book
     let targetChapId = book.lastPlayedChapterId || book.chapters[0].id;
     let sentIdx = Math.max(0, Number(book.lastPlayedSentenceIndex) || 0);
     if (isCurrentActiveBook) {
@@ -16380,44 +16541,43 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
     const chap = book.chapters[chapIdx] || book.chapters[0];
     const progressPct = Math.max(0, Math.min(100, Math.round(Number(book.progressPct) || 0)));
     const isOverview = chapIdx === 0 && sentIdx < 3 && progressPct < 2;
-    const mode = isOverview ? 'overview' : 'catch_up';
+    const mode = options.mode === 'key_ideas' ? 'key_ideas' : (isOverview ? 'overview' : 'catch_up');
 
-    // Pick text in the target language (strictly falling back to chapter text if no separate text_ka)
     const getChapText = (c) => {
         if (!c) return '';
         if (isKa && c.text_ka && c.text_ka.trim()) return c.text_ka.trim();
         return (c.text || '').trim();
     };
 
-    let excerpt = getChapText(chap);
+    let rawPassage = getChapText(chap);
     if (isOverview) {
-        // Overview of the book's opening (never spoiling later chapters!)
-        excerpt = book.chapters.slice(0, 2).map(getChapText).filter(Boolean).join('\n\n').slice(0, 2400);
+        rawPassage = book.chapters.slice(0, 2).map(getChapText).filter(Boolean).join('\n\n');
     } else {
-        if (sentIdx > 0 && excerpt) {
-            const sents = excerpt.split(/(?<=[.!?…])\s+/);
+        if (sentIdx > 0 && rawPassage) {
+            const sents = rawPassage.split(/(?<=[.!?…])\s+/);
             if (sents.length > sentIdx) {
-                excerpt = sents.slice(0, Math.max(5, sentIdx + 1)).join(' ');
+                rawPassage = sents.slice(0, Math.max(6, sentIdx + 1)).join(' ');
             }
         }
-        if (excerpt.length < 700 && chapIdx > 0) {
+        if (rawPassage.length < 700 && chapIdx > 0) {
             const prevText = getChapText(book.chapters[chapIdx - 1]);
-            if (prevText) excerpt = prevText.slice(-1100) + '\n\n' + excerpt;
+            if (prevText) rawPassage = snapExcerptToSentences(prevText, 900, true) + '\n\n' + rawPassage;
         }
-        excerpt = excerpt.slice(-2400).trim();
     }
+    const cloudExcerpt = snapExcerptToSentences(rawPassage, 2600, !isOverview);
+    const localExcerpt = snapExcerptToSentences(rawPassage, 1050, !isOverview);
 
     const reqId = ++_activeRecapState.requestId;
     _activeRecapState = {
         bookId: String(book.id),
         book,
         lang,
+        mode,
         chapterId: chap.id,
         sentenceIndex: sentIdx,
         requestId: reqId,
     };
 
-    // Populate modal header immediately so opening feels instant
     const displayTitle = (window.EngbotUI && typeof window.EngbotUI.displayTitle === 'function')
         ? window.EngbotUI.displayTitle(book.title)
         : (book.title || 'Book');
@@ -16441,14 +16601,14 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
             : `${chapDisplayTitle}${progressPct > 0 ? ` • ${progressPct}%` : ''}`;
     }
     if (modeEl) {
-        modeEl.textContent = isOverview
-            ? (isKa ? 'მიმოხილვა' : 'Overview')
-            : (isKa ? 'სპოილერების გარეშე' : 'Spoiler-Free');
+        modeEl.textContent = mode === 'key_ideas'
+            ? (isKa ? 'მთავარი იდეები' : 'Key Ideas')
+            : (isOverview ? (isKa ? 'მიმოხილვა' : 'Overview') : (isKa ? 'სპოილერების გარეშე' : 'Spoiler-Free'));
     }
     if (scopeEl) {
         scopeEl.textContent = isKa
-            ? (isOverview ? 'წიგნის დასაწყისის AI ანალიზი' : `სად გაჩერდი: თავი ${chapIdx + 1}/${book.chapters.length}`)
-            : (isOverview ? 'AI analysis of how this book begins' : `Up to Ch. ${chapIdx + 1}/${book.chapters.length} (zero spoilers)`);
+            ? (isOverview ? 'დასაწყისის AI ანალიზი' : `თავი ${chapIdx + 1}/${book.chapters.length}`)
+            : (isOverview ? 'Opening AI analysis' : `Up to Ch. ${chapIdx + 1}/${book.chapters.length}`);
     }
     if (coverImg && coverIcon) {
         if (book.coverUrl && !String(book.coverUrl).includes('undefined')) {
@@ -16460,10 +16620,9 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
             coverIcon.classList.remove('hidden');
         }
     }
-    _updateRecapLangToggleUI(book, lang);
+    _updateRecapLangToggleUI(book, lang, mode);
     openModal('catchMeUpModal');
 
-    // Check instant session cache unless forceRefresh requested
     const cacheKey = `${book.id}:${chap.id}:${Math.floor(sentIdx / 5)}:${lang}:${mode}`;
     if (!options.forceRefresh && _recapMemoryCache.has(cacheKey)) {
         const cached = _recapMemoryCache.get(cacheKey);
@@ -16477,7 +16636,7 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
             <div class="recap-loading">
                 <p class="text-xs text-primary-fixed font-medium flex items-center gap-2">
                     <span class="material-symbols-outlined text-base animate-spin">progress_activity</span>
-                    <span>${isKa ? 'სერვერის AI მოდელი აანალიზებს წიგნს…' : 'Server AI LLM is analyzing your book…'}</span>
+                    <span>${isKa ? 'AI მოდელი აანალიზებს წიგნს…' : 'AI is analyzing your book…'}</span>
                 </p>
                 <div class="recap-skeleton" style="width:92%"></div>
                 <div class="recap-skeleton" style="width:78%"></div>
@@ -16486,7 +16645,19 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
             </div>
         `;
     }
-    if (engineTextEl) engineTextEl.textContent = isKa ? 'სერვერის LLM • მუშავდება…' : 'Server LLM • Analyzing…';
+    if (engineTextEl) engineTextEl.textContent = isKa ? 'AI • მუშავდება…' : 'AI • Analyzing…';
+
+    // 1. Respect user's Cloud & Free Cloud AI priority chain FIRST (Custom -> Gemini -> Groq -> OpenRouter -> Mistral)
+    const cloudHit = await callCloudRecapWithPriority(
+        displayTitle, book.author || '', chapDisplayTitle, progressPct, cloudExcerpt, lang, mode
+    );
+    if (_activeRecapState.requestId !== reqId) return;
+    if (cloudHit && cloudHit.text) {
+        _recapMemoryCache.set(cacheKey, cloudHit);
+        if (bodyEl) bodyEl.innerHTML = formatRecapHtml(cloudHit.text);
+        if (engineTextEl) engineTextEl.textContent = cloudHit.engineLabel;
+        return;
+    }
 
     const apiBase = ((window.LUMINA_RUNTIME_CONFIG && window.LUMINA_RUNTIME_CONFIG.API_URL) || '').replace(/\/$/, '');
     const headers = { 'Content-Type': 'application/json' };
@@ -16498,9 +16669,9 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
     let llmText = '';
     let llmEngine = '';
 
-    // 1. Primary: Dedicated server-side LLM analysis endpoint (/api/book/recap)
+    // 2. Server-Side Streaming LLM (SSE `/api/book/recap/stream` -> first words appear in ~1.5-2.5s!)
     try {
-        const res = await fetch(`${apiBase}/api/book/recap`, {
+        const streamRes = await fetch(`${apiBase}/api/book/recap/stream`, {
             method: 'POST',
             headers,
             body: JSON.stringify({
@@ -16510,29 +16681,94 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
                 chapter_index: chapIdx + 1,
                 total_chapters: book.chapters.length,
                 progress_pct: progressPct,
-                excerpt,
+                excerpt: localExcerpt,
                 language: lang,
                 mode,
                 force_refresh: Boolean(options.forceRefresh),
             }),
-            signal: AbortSignal.timeout(55000),
+            signal: AbortSignal.timeout(58000),
         });
-        if (res.ok) {
-            const data = await res.json();
-            llmText = (data && (data.recap || data.text) || '').trim();
-            llmEngine = (data && data.engine) || 'server-llm';
+        if (streamRes.ok && streamRes.body) {
+            const reader = streamRes.body.getReader();
+            const decoder = new TextDecoder();
+            let buf = '';
+            let streamed = '';
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                if (_activeRecapState.requestId !== reqId) {
+                    try { reader.cancel(); } catch (_) {}
+                    return;
+                }
+                buf += decoder.decode(value, { stream: true });
+                const frames = buf.split('\n\n');
+                buf = frames.pop() || '';
+                for (const frame of frames) {
+                    const dataLine = frame.split('\n').find(l => l.startsWith('data:'));
+                    if (!dataLine) continue;
+                    try {
+                        const evt = JSON.parse(dataLine.slice(5).trim());
+                        if (evt.type === 'meta' && evt.engine) {
+                            llmEngine = evt.engine;
+                            if (engineTextEl) engineTextEl.textContent = `Server LLM • ${llmEngine}`;
+                        } else if (evt.type === 'delta' && evt.text) {
+                            streamed += evt.text;
+                            if (bodyEl) bodyEl.innerHTML = formatRecapHtml(streamed);
+                        } else if (evt.type === 'done' && evt.engine) {
+                            llmEngine = evt.engine;
+                        }
+                    } catch (_) {}
+                }
+            }
+            if (streamed.trim().length >= 30) {
+                llmText = streamed.trim();
+            }
         }
     } catch (_) {}
 
-    // 2. Live-compatibility fallback: Server's /api/ai Ollama/Gemini LLM gateway (55s timeout for CPU LLM!)
+    if (_activeRecapState.requestId !== reqId) return;
+
+    // 3. Non-streaming `/api/book/recap` fallback
+    if (!llmText) {
+        try {
+            const res = await fetch(`${apiBase}/api/book/recap`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    title: displayTitle,
+                    author: book.author || '',
+                    chapter_title: chapDisplayTitle,
+                    chapter_index: chapIdx + 1,
+                    total_chapters: book.chapters.length,
+                    progress_pct: progressPct,
+                    excerpt: localExcerpt,
+                    language: lang,
+                    mode,
+                    force_refresh: Boolean(options.forceRefresh),
+                }),
+                signal: AbortSignal.timeout(58000),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                llmText = (data && (data.recap || data.text) || '').trim();
+                llmEngine = (data && data.engine) || 'server-llm';
+            }
+        } catch (_) {}
+    }
+
+    // 4. Live-compatibility fallback: already-live `/api/ai` with compact sentence-aligned excerpt
     if (!llmText) {
         try {
             const prompt = isKa
-                ? `წიგნი: ${displayTitle}\nგააკეთე მოკლე, ღრმა და სპოილერების გარეშე AI ანალიზი მხოლოდ ქართულად (3 პუნქტით — **მოკლე შეჯამება**, **მთავარი გმირები და იდეები**, **სად გაჩერდი**). ნუ დააკოპირებ წინადადებებს სიტყვასიტყვით:\n\n${excerpt.slice(0, 1900)}`
-                : `Book: ${displayTitle}\nGive a crisp, insightful, spoiler-free AI analysis strictly in English using 3 short sections (**Core Recap**, **Key Figures & Ideas**, **Where You Left Off**). Synthesize meaning rather than copying raw lines:\n\n${excerpt.slice(0, 1900)}`;
+                ? (mode === 'key_ideas'
+                    ? `წიგნი: ${displayTitle}\nგამოყავი მთავარი თეზისი და 3 მოკლე დასკვნა (•) ქართულად, საკუთარი სიტყვებით:\n\n${localExcerpt}`
+                    : `წიგნი: ${displayTitle}\nდაწერე 3 მოკლე პუნქტიანი (•) AI შეჯამება ქართულად (სპოილერების გარეშე, საკუთარი სიტყვებით):\n\n${localExcerpt}`)
+                : (mode === 'key_ideas'
+                    ? `Book: ${displayTitle}\nGive the central thesis and 3 sharp bullet takeaways (•) in clear English in your own words:\n\n${localExcerpt}`
+                    : `Book: ${displayTitle}\nWrite a crisp 3-bullet (•) spoiler-free recap in clear English in your own words (what happened, key ideas, where we paused):\n\n${localExcerpt}`);
             const sys = isKa
-                ? 'შენ ხარ წიგნების გამოცდილი ლიტერატურული ანალიტიკოსი. უპასუხე მხოლოდ გამართული ქართულით, სპოილერების გარეშე.'
-                : 'You are an insightful book analyst. Respond strictly in clear, natural English with zero spoilers.';
+                ? 'შენ ხარ წიგნების ანალიტიკოსი. უპასუხე მხოლოდ გამართული ქართულით.'
+                : 'You are a concise book analyst. Reply strictly in clear English.';
             const res = await fetch(`${apiBase}/api/ai`, {
                 method: 'POST',
                 headers,
@@ -16542,10 +16778,10 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
                     language: lang,
                     task_type: 'recap',
                     task_tier: 'fast',
-                    temperature: 0.25,
-                    max_tokens: 380,
+                    temperature: 0.22,
+                    max_tokens: 240,
                 }),
-                signal: AbortSignal.timeout(55000),
+                signal: AbortSignal.timeout(58000),
             });
             if (res.ok) {
                 const data = await res.json();
@@ -16555,7 +16791,6 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
         } catch (_) {}
     }
 
-    // Ignore stale response if user clicked another book or switched language while waiting
     if (_activeRecapState.requestId !== reqId) return;
 
     if (llmText) {
@@ -16568,20 +16803,27 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
         return;
     }
 
-    // Last resort ONLY when the server is physically unreachable
-    if (bodyEl) bodyEl.innerHTML = formatRecapHtml(_buildExtractiveRecap(excerpt, isKa));
+    // 5. Last resort ONLY when both Cloud & Server are physically offline (sentence-aligned, never chopped!)
+    if (bodyEl) bodyEl.innerHTML = formatRecapHtml(_buildExtractiveRecap(localExcerpt, isKa));
     if (engineTextEl) engineTextEl.textContent = isKa ? 'ოფლაინ რეჟიმი (სერვერი მიუწვდომელია)' : 'Offline fallback (server unreachable)';
+}
+
+function switchCatchMeUpMode(newMode) {
+    if (!_activeRecapState.book) return;
+    const target = newMode === 'key_ideas' ? 'key_ideas' : 'catch_up';
+    if (_activeRecapState.mode === target) return;
+    openCatchMeUpRecap(_activeRecapState.book, { lang: _activeRecapState.lang, mode: target });
 }
 
 function switchCatchMeUpLanguage(newLang) {
     if (!_activeRecapState.book || (newLang !== 'en' && newLang !== 'ka')) return;
     if (_activeRecapState.lang === newLang) return;
-    openCatchMeUpRecap(_activeRecapState.book, { lang: newLang });
+    openCatchMeUpRecap(_activeRecapState.book, { lang: newLang, mode: _activeRecapState.mode });
 }
 
 function refreshCatchMeUpRecap() {
     if (!_activeRecapState.book) return;
-    openCatchMeUpRecap(_activeRecapState.book, { lang: _activeRecapState.lang, forceRefresh: true });
+    openCatchMeUpRecap(_activeRecapState.book, { lang: _activeRecapState.lang, mode: _activeRecapState.mode, forceRefresh: true });
 }
 
 async function openRecapBookInReader() {
@@ -16608,9 +16850,7 @@ function closeCatchMeUpRecap() {
 
 async function ensureBookGlossary(book, targetLang = 'ka') {
     if (!book || !Array.isArray(book.chapters) || !book.chapters.length) return null;
-    if (book.glossary && typeof book.glossary === 'object' && Array.isArray(book.glossary.terms)) {
-        return book.glossary;
-    }
+    if (Array.isArray(book.glossary) && book.glossary.length > 0) return book.glossary;
     try {
         const sample = book.chapters.slice(0, 3).map(c => c.text || '').join('\n\n').slice(0, 32000);
         if (!sample.trim()) return null;
@@ -16624,12 +16864,17 @@ async function ensureBookGlossary(book, targetLang = 'ka') {
         });
         if (!res.ok) return null;
         const glossary = await res.json();
-        if (glossary && typeof glossary === 'object') {
-            book.glossary = glossary;
-            if (window.LuminaStore && window.LuminaStore.isReady() && typeof window.LuminaStore.syncBookGlossary === 'function') {
-                window.LuminaStore.syncBookGlossary(book.id, glossary).catch(() => {});
+        if (glossary && typeof glossary === 'object' && glossary.mappings && typeof glossary.mappings === 'object') {
+            const pairs = Object.entries(glossary.mappings)
+                .filter(([en, ka]) => en && ka)
+                .map(([en, ka]) => ({ en: String(en).trim(), ka: String(ka).trim() }));
+            if (pairs.length) {
+                book.glossary = pairs;
+                if (window.LuminaStore && window.LuminaStore.isReady() && typeof window.LuminaStore.syncBookGlossary === 'function') {
+                    window.LuminaStore.syncBookGlossary(book.id, pairs).catch(() => {});
+                }
+                return pairs;
             }
-            return glossary;
         }
     } catch (_) {}
     return null;
@@ -16644,11 +16889,13 @@ window.toggleReaderOverflowMenu = toggleReaderOverflowMenu;
 window.closeReaderOverflowMenu = closeReaderOverflowMenu;
 window.openCatchMeUpRecap = openCatchMeUpRecap;
 window.closeCatchMeUpRecap = closeCatchMeUpRecap;
+window.switchCatchMeUpMode = switchCatchMeUpMode;
 window.switchCatchMeUpLanguage = switchCatchMeUpLanguage;
 window.refreshCatchMeUpRecap = refreshCatchMeUpRecap;
 window.openRecapBookInReader = openRecapBookInReader;
 window.listenRecapBook = listenRecapBook;
 window.resolveBookRecapLanguage = resolveBookRecapLanguage;
+window.snapExcerptToSentences = snapExcerptToSentences;
 window.ensureBookGlossary = ensureBookGlossary;
 
 // ══════════════════════════════════════════════════════════════════════════

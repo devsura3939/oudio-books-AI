@@ -473,17 +473,15 @@ def _pick_server_llm_model(
     """
     Choose the best local Ollama LLM for the requested language & task without triggering
     unnecessary cold model swaps on a 4-core ARM server:
-    - Georgian ('ka') always prefers kona2-small-3.8B (Georgian specialist).
-    - English ('en') analysis/recap prefers qwen2.5:3b when already hot in RAM (e.g.
-      OLLAMA_MAX_LOADED_MODELS=2) or explicitly configured via ENGBOT_EN_LLM_MODEL,
-      otherwise stays on the already-loaded model for fast zero-swap response.
+    - Georgian ('ka') prefers ENGBOT_KA_LLM_MODEL / kona2-small-3.8B (or gemma4 if configured).
+    - English ('en') analysis/recap prefers qwen3.5:4b -> qwen2.5:3b when already hot in RAM
+      or explicitly configured via ENGBOT_EN_LLM_MODEL, otherwise stays on the hot model.
     """
     if requested_model and str(requested_model).strip():
         return str(requested_model).strip()
 
-    ka_model = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest").strip()
+    ka_model = (os.environ.get("ENGBOT_KA_LLM_MODEL") or os.environ.get("KONA_MODEL") or "kona2-small-3.8B:latest").strip()
     en_env = os.environ.get("ENGBOT_EN_LLM_MODEL", "").strip()
-    en_candidate = en_env or "qwen2.5:3b"
     lang = str(language or "en").strip().lower()[:2]
 
     if lang == "ka":
@@ -493,33 +491,61 @@ def _pick_server_llm_model(
         if en_env:
             return en_env
         loaded = _get_loaded_ollama_models()
-        if any(m == en_candidate or m.startswith("qwen2.5") for m in loaded):
+        for pref in ("qwen3.5:4b", "qwen3.5", "qwen2.5:3b", "qwen2.5", "gemma4:e4b"):
             for m in loaded:
-                if m == en_candidate or m.startswith("qwen2.5"):
+                if m == pref or m.startswith(pref):
                     return m
-        # If no model is loaded yet, qwen2.5:3b is smaller/faster for English analysis
+        # Check installed models if dual-model residency is enabled
+        if int(os.environ.get("OLLAMA_MAX_LOADED_MODELS", "1") or "1") >= 2:
+            from app.ollama_client import get_installed_ollama_models
+            installed = get_installed_ollama_models()
+            for pref in ("qwen3.5:4b", "qwen3.5", "qwen2.5:3b", "gemma4:e4b"):
+                for m in installed:
+                    if m == pref or m.startswith(pref):
+                        return m
         if not loaded:
             return ka_model
 
     return ka_model
 
 
-def _condense_excerpt_for_llm(excerpt: str, max_chars: int = 2100) -> str:
-    """Keep opening, middle anchor, and most recent sentences within an LLM-friendly budget."""
+def _condense_excerpt_for_llm(excerpt: str, max_chars: int = 1200) -> str:
+    """
+    Condense a book passage strictly on COMPLETE sentence boundaries (never slicing mid-word!)
+    keeping the opening hook + recent anchor sentences within a fast 3B-4B CPU token budget.
+    """
     text = re.sub(r'\s+', ' ', (excerpt or "")).strip()
+    if not text:
+        return ""
     if len(text) <= max_chars:
         return text
-    head_len = int(max_chars * 0.30)
-    tail_len = int(max_chars * 0.55)
-    mid_len = max_chars - head_len - tail_len
-    mid_start = max(head_len, (len(text) - mid_len) // 2)
-    return (
-        text[:head_len].rstrip()
-        + " [...] "
-        + text[mid_start:mid_start + mid_len].strip()
-        + " [...] "
-        + text[-tail_len:].lstrip()
-    )
+
+    sentences = [s.strip() for s in re.split(r'(?<=[.!?…])\s+', text) if len(s.strip()) >= 12]
+    if len(sentences) <= 2:
+        # Fallback: word-boundary slice (never mid-word)
+        cut = text[-max_chars:]
+        first_space = cut.find(" ")
+        return cut[first_space + 1:].strip() if 0 < first_space < 40 else cut.strip()
+
+    # Keep first 1-2 sentences for context + as many recent sentences as fit cleanly in budget
+    head_parts = [sentences[0]]
+    head_len = len(sentences[0])
+    tail_budget = max(300, max_chars - head_len - 10)
+    tail_parts: List[str] = []
+    used = 0
+    for s in reversed(sentences[1:]):
+        if used + len(s) + 1 <= tail_budget:
+            tail_parts.append(s)
+            used += len(s) + 1
+        elif not tail_parts:
+            tail_parts.append(s[:tail_budget].rsplit(" ", 1)[0])
+            break
+        else:
+            break
+    tail_parts.reverse()
+    if len(tail_parts) == len(sentences) - 1:
+        return " ".join(head_parts + tail_parts)
+    return " ".join(head_parts) + " [...] " + " ".join(tail_parts)
 
 
 def _count_scripts(text: str) -> Tuple[int, int]:
@@ -548,40 +574,29 @@ async def _run_server_llm_completion(
        genuine LLM comprehension without requiring personal API keys.
     """
     async def _try_ollama(model_override: Optional[str] = None) -> Tuple[Optional[str], str]:
-        ollama_url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
         model_name = model_override or _pick_server_llm_model(language, task_type, requested_model)
-
-        def _run_local():
-            with LOCAL_LLM_BULKHEAD.acquire(timeout=4.0) as acquired:
-                if not acquired:
-                    return None
-                from app.runtime_guard import get_sync_http_client
-                messages = []
-                if system_prompt:
-                    messages.append({"role": "system", "content": system_prompt})
-                messages.append({"role": "user", "content": prompt})
-                resp = get_sync_http_client().post(
-                    ollama_url,
-                    json={
-                        "model": model_name,
-                        "messages": messages,
-                        "temperature": temperature,
-                        "max_tokens": min(max_tokens, 1024),
-                        "keep_alive": "24h",
-                        "stream": False,
-                    },
-                    timeout=60.0,
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    choice = data.get("choices", [{}])[0]
-                    return (choice.get("message", {}).get("content", "") or "").strip()
-            return None
-
+        from app.ollama_client import ollama_chat
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
         try:
-            content = await run_in_threadpool(_run_local)
+            content, short_eng = await run_in_threadpool(
+                lambda: ollama_chat(
+                    messages,
+                    model=model_name,
+                    language=language,
+                    task_type=task_type,
+                    priority="express",
+                    temperature=temperature,
+                    max_tokens=min(max_tokens, 640),
+                    num_ctx=2048,
+                    think=False,
+                    timeout=58.0,
+                )
+            )
             if content:
-                return content, model_name.split(":")[0]
+                return content, short_eng
         except Exception as e:
             print(f"[server_llm] Ollama ({model_name}) attempt note: {e}")
         return None, ""
@@ -714,22 +729,85 @@ async def server_ai_gateway(req: Request):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _build_recap_prompts(
+    title: str,
+    author: str,
+    chapter_title: str,
+    progress_pct: int,
+    condensed: str,
+    req_lang: str,
+    mode: str,
+) -> Tuple[str, str]:
+    """Build crisp, high-signal prompts calibrated for both Frontier and 3B-4B CPU LLMs."""
+    if req_lang == "ka":
+        system_prompt = (
+            "შენ ხარ წიგნების გამოცდილი ანალიტიკოსი. უპასუხე მხოლოდ გამართული, ბუნებრივი ქართულით. "
+            "გააანალიზე და შეაჯამე აზრი — არ გადმოწერო წინადადებები სიტყვასიტყვით. სპოილერების გარეშე."
+        )
+        if mode == "key_ideas":
+            prompt = (
+                f"წიგნი: {title}" + (f" — {author}" if author else "") + f" ({chapter_title or 'თავი'})\n\n"
+                "გამოყავი მთავარი აზრები ქართულად, ზუსტად ამ 2 მოკლე ბლოკით:\n"
+                "**მთავარი თეზისი** — 1-2 ზუსტი წინადადება ავტორის მთავარ იდეაზე.\n"
+                "**საკვანძო დასკვნები** — 3 მოკლე პუნქტი (•) მთავარ არგუმენტებზე ან პრინციპებზე.\n\n"
+                f"ტექსტი:\n{condensed}"
+            )
+        else:
+            scope = "წიგნის დასაწყისი" if mode == "overview" else f"{chapter_title or 'მიმდინარე თავი'} ({progress_pct}%)"
+            prompt = (
+                f"წიგნი: {title}" + (f" — {author}" if author else "") + f" | {scope}\n\n"
+                "დაწერე მოკლე, ღრმა AI შეჯამება ქართულად (სპოილერების გარეშე), ზუსტად ამ 3 ბლოკით:\n"
+                "**მოკლე შეჯამება** — 2 ლაკონიური წინადადება, რა მოხდა ან რას ხსნის ავტორი.\n"
+                "**მთავარი გმირები და იდეები** — 2-3 მოკლე პუნქტი (•).\n"
+                "**სად გაჩერდი** — 1 მკაფიო წინადადება, რა მომენტზე შეჩერდა მკითხველი.\n\n"
+                f"ტექსტი:\n{condensed}"
+            )
+        return system_prompt, prompt
+
+    system_prompt = (
+        "You are a sharp book analyst. Reply strictly in clear, natural English. "
+        "Synthesize meaning in your own words — never copy-paste raw sentences. Zero spoilers."
+    )
+    if mode == "key_ideas":
+        prompt = (
+            f"Book: {title}" + (f" by {author}" if author else "") + f" ({chapter_title or 'Section'})\n\n"
+            "Extract the core intellectual takeaways in English using these 2 concise sections:\n"
+            "**Central Thesis** — 1–2 crisp sentences capturing the author's main argument.\n"
+            "**Key Takeaways** — 3 concise bullet points (•) of the sharpest insights or principles.\n\n"
+            f"Passage:\n{condensed}"
+        )
+    else:
+        scope = "Opening overview" if mode == "overview" else f"{chapter_title or 'Current Chapter'} ({progress_pct}%)"
+        prompt = (
+            f"Book: {title}" + (f" by {author}" if author else "") + f" | {scope}\n\n"
+            "Write a crisp, insightful, spoiler-free recap in English using these 3 short sections:\n"
+            "**Core Recap** — 2 concise sentences synthesizing what happened or what the author argues.\n"
+            "**Key Figures & Ideas** — 2–3 short bullet points (•).\n"
+            "**Where You Left Off** — 1 clear sentence anchoring where the reader paused.\n\n"
+            f"Passage:\n{condensed}"
+        )
+    return system_prompt, prompt
+
+
 @app.post("/api/book/recap")
 async def book_recap_endpoint(req: Request):
     """
     Server-side LLM Book Analysis & Spoiler-Free Recap endpoint.
-    Uses Gemini Flash (when configured) or the server's local Ollama LLMs
-    (kona2-small-3.8B for Georgian, qwen2.5:3b / kona2-small-3.8B for English),
-    enforcing strict language matching and in-memory TTL caching.
+    Supports modes: 'catch_up', 'overview', and 'key_ideas'.
+    Uses Gemini Flash (when configured) or local Ollama LLMs (`qwen3.5:4b` / `kona2-small-3.8B`
+    / `gemma4`) via native `/api/chat` with `think=False`, Redis shared cache, and strict language guard.
     """
     _enforce_rate_limit(req, "book_recap", capacity=40.0, refill_per_sec=0.8)
     try:
+        from app.runtime_guard import redis_cache_get, redis_cache_set
         body = await req.json()
         title = str(body.get("title") or "Untitled Book").strip()[:160]
         author = str(body.get("author") or "").strip()[:120]
         chapter_title = str(body.get("chapter_title") or "").strip()[:160]
         progress_pct = int(body.get("progress_pct") or 0)
         mode = str(body.get("mode") or "catch_up").strip().lower()
+        if mode not in ("catch_up", "overview", "key_ideas"):
+            mode = "catch_up"
         force_refresh = bool(body.get("force_refresh", False))
         raw_excerpt = str(body.get("excerpt") or body.get("text") or "").strip()
         if not raw_excerpt:
@@ -740,19 +818,6 @@ async def book_recap_endpoint(req: Request):
             ka_c, en_c = _count_scripts(raw_excerpt[:1000])
             req_lang = "ka" if (ka_c > en_c and ka_c >= 12) else "en"
 
-        condensed = _condense_excerpt_for_llm(raw_excerpt, max_chars=2100)
-        cache_key = hashlib.sha256(
-            f"{title}|{chapter_title}|{req_lang}|{mode}|{condensed}".encode("utf-8")
-        ).hexdigest()[:24]
-
-        now = time.time()
-        if not force_refresh and cache_key in _RECAP_CACHE:
-            ts, cached_payload = _RECAP_CACHE[cache_key]
-            if now - ts < _RECAP_CACHE_TTL:
-                out = dict(cached_payload)
-                out["cached"] = True
-                return JSONResponse(out)
-
         api_key = (
             req.headers.get("x-gemini-key")
             or req.headers.get("x-goog-api-key")
@@ -760,47 +825,29 @@ async def book_recap_endpoint(req: Request):
             or os.environ.get("GEMINI_API_KEY", "")
         ).strip()
 
-        if req_lang == "ka":
-            system_prompt = (
-                "შენ ხარ წიგნების გამოცდილი ლიტერატურული ანალიტიკოსი. "
-                "უპასუხე მხოლოდ გამართული, ბუნებრივი ქართული ენით. "
-                "ნუ დააკოპირებ წინადადებებს სიტყვასიტყვით — გააანალიზე მთავარი აზრი, გმირები და განვითარება. "
-                "არ დაამატო არაფერი მოცემული ნაწყვეტის მიღმა (სპოილერების გარეშე)."
-            )
-            scope_note = (
-                "წიგნის შესავალი მიმოხილვა (მკითხველი ახლა იწყებს კითხვას)"
-                if mode == "overview"
-                else f"მკითხველი გაჩერებულია თავზე: {chapter_title or 'მიმდინარე თავი'} ({progress_pct}%)"
-            )
-            prompt = (
-                f"წიგნი: {title}" + (f" — {author}" if author else "") + f"\nკონტექსტი: {scope_note}\n\n"
-                "გააკეთე მოკლე, ღრმა და სპოილერების გარეშე AI ანალიზი ქართულად, ზუსტად ამ 3 პუნქტით:\n"
-                "**მოკლე შეჯამება** — 2-3 ლაკონიური წინადადება, რა მოხდა ან რა მთავარ იდეას ავითარებს ავტორი.\n"
-                "**მთავარი გმირები და იდეები** — 2-3 მოკლე პუნქტი (•) მთავარ ფიგურებზე ან კონცეფციებზე.\n"
-                "**სად გაჩერდი** — 1 მკაფიო წინადადება, რა მომენტზე ან კითხვაზეა მკითხველი ახლა.\n\n"
-                f"ნაწყვეტი:\n{condensed}"
-            )
-        else:
-            system_prompt = (
-                "You are an insightful literary and non-fiction book analyst. "
-                "Respond strictly in clear, natural English. "
-                "Never copy-paste raw sentences verbatim; synthesize and analyze the ideas, characters, and progression. "
-                "Never spoil or speculate beyond the provided passage."
-            )
-            scope_note = (
-                "Opening overview (reader is about to begin this book)"
-                if mode == "overview"
-                else f"Reader paused at: {chapter_title or 'Current Chapter'} ({progress_pct}%)"
-            )
-            prompt = (
-                f"Book: {title}" + (f" by {author}" if author else "") + f"\nContext: {scope_note}\n\n"
-                "Provide a crisp, insightful, spoiler-free AI recap in English using exactly these 3 short sections:\n"
-                "**Core Recap** — 2–3 concise sentences synthesizing what happened or what central argument the author developed.\n"
-                "**Key Figures & Ideas** — 2–3 short bullet points (•) covering the main characters, concepts, or tensions.\n"
-                "**Where You Left Off** — 1 clear sentence anchoring the exact scene or takeaway right where the reader paused.\n\n"
-                f"Passage:\n{condensed}"
-            )
+        # Compact sentence-aligned excerpt for 3B-4B CPU speed (~1150 chars), wider for Cloud Gemini (~2800 chars)
+        condensed = _condense_excerpt_for_llm(raw_excerpt, max_chars=2800 if api_key else 1150)
+        cache_key = hashlib.sha256(
+            f"{title}|{chapter_title}|{req_lang}|{mode}|{condensed}".encode("utf-8")
+        ).hexdigest()[:24]
 
+        now = time.time()
+        if not force_refresh:
+            if cache_key in _RECAP_CACHE:
+                ts, cached_payload = _RECAP_CACHE[cache_key]
+                if now - ts < _RECAP_CACHE_TTL:
+                    out = dict(cached_payload)
+                    out["cached"] = True
+                    return JSONResponse(out)
+            shared_hit = redis_cache_get("recap", cache_key)
+            if isinstance(shared_hit, dict) and shared_hit.get("recap"):
+                out = dict(shared_hit)
+                out["cached"] = True
+                return JSONResponse(out)
+
+        system_prompt, prompt = _build_recap_prompts(
+            title, author, chapter_title, progress_pct, condensed, req_lang, mode
+        )
         recap_text, engine_name = await _run_server_llm_completion(
             prompt=prompt,
             system_prompt=system_prompt,
@@ -808,8 +855,8 @@ async def book_recap_endpoint(req: Request):
             task_type="recap",
             task_tier="fast",
             api_key=api_key,
-            temperature=0.25,
-            max_tokens=420,
+            temperature=0.22,
+            max_tokens=300 if not api_key else 460,
         )
         if not recap_text:
             raise HTTPException(status_code=503, detail="Server LLM is temporarily busy or unavailable.")
@@ -826,14 +873,14 @@ async def book_recap_endpoint(req: Request):
                 pass
         elif req_lang == "en" and ka_out > en_out:
             retry_text, retry_eng = await _run_server_llm_completion(
-                prompt=f"Translate and rewrite the following book recap strictly into clear English (keep the 3 short sections):\n\n{recap_text}",
+                prompt=f"Translate and rewrite the following book recap strictly into clear English:\n\n{recap_text}",
                 system_prompt="Output strictly in English. Zero Georgian characters.",
                 language="en",
                 task_type="recap",
                 task_tier="fast",
                 api_key=api_key,
                 temperature=0.1,
-                max_tokens=420,
+                max_tokens=320,
             )
             if retry_text and _count_scripts(retry_text)[1] > _count_scripts(retry_text)[0]:
                 recap_text = retry_text
@@ -852,12 +899,161 @@ async def book_recap_endpoint(req: Request):
             oldest_key = min(_RECAP_CACHE, key=lambda k: _RECAP_CACHE[k][0])
             _RECAP_CACHE.pop(oldest_key, None)
         _RECAP_CACHE[cache_key] = (now, payload)
+        redis_cache_set("recap", cache_key, payload, ttl_sec=int(_RECAP_CACHE_TTL))
         return JSONResponse(payload)
     except HTTPException:
         raise
     except Exception as e:
         print(f"[api/book/recap] Error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/book/recap/stream")
+async def book_recap_stream_endpoint(req: Request):
+    """
+    Streaming Server-Sent Events (SSE) Book Analysis & Recap endpoint.
+    Streams tokens live from local Ollama `/api/chat` (`think=False`) or returns instant
+    cached / Gemini results so users see the first words in ~1.5-2.5s instead of waiting.
+    """
+    _enforce_rate_limit(req, "book_recap", capacity=40.0, refill_per_sec=0.8)
+    from app.runtime_guard import redis_cache_get, redis_cache_set
+    from app.ollama_client import ollama_chat_stream
+
+    body = await req.json()
+    title = str(body.get("title") or "Untitled Book").strip()[:160]
+    author = str(body.get("author") or "").strip()[:120]
+    chapter_title = str(body.get("chapter_title") or "").strip()[:160]
+    progress_pct = int(body.get("progress_pct") or 0)
+    mode = str(body.get("mode") or "catch_up").strip().lower()
+    if mode not in ("catch_up", "overview", "key_ideas"):
+        mode = "catch_up"
+    force_refresh = bool(body.get("force_refresh", False))
+    raw_excerpt = str(body.get("excerpt") or body.get("text") or "").strip()
+    if not raw_excerpt:
+        raise HTTPException(status_code=400, detail="Book excerpt is required for AI recap.")
+
+    req_lang = str(body.get("language") or body.get("lang") or "").strip().lower()[:2]
+    if req_lang not in ("en", "ka"):
+        ka_c, en_c = _count_scripts(raw_excerpt[:1000])
+        req_lang = "ka" if (ka_c > en_c and ka_c >= 12) else "en"
+
+    api_key = (
+        req.headers.get("x-gemini-key")
+        or req.headers.get("x-goog-api-key")
+        or body.get("api_key")
+        or os.environ.get("GEMINI_API_KEY", "")
+    ).strip()
+
+    condensed = _condense_excerpt_for_llm(raw_excerpt, max_chars=2800 if api_key else 1150)
+    cache_key = hashlib.sha256(
+        f"{title}|{chapter_title}|{req_lang}|{mode}|{condensed}".encode("utf-8")
+    ).hexdigest()[:24]
+
+    async def _sse_gen():
+        now = time.time()
+        # 1. Instant cache hit (in-memory or Redis)
+        if not force_refresh:
+            hit = None
+            if cache_key in _RECAP_CACHE and now - _RECAP_CACHE[cache_key][0] < _RECAP_CACHE_TTL:
+                hit = _RECAP_CACHE[cache_key][1]
+            else:
+                shared = redis_cache_get("recap", cache_key)
+                if isinstance(shared, dict) and shared.get("recap"):
+                    hit = shared
+            if hit:
+                yield f"data: {json.dumps({'type': 'meta', 'engine': hit.get('engine', 'cache'), 'cached': True, 'language': req_lang}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'type': 'delta', 'text': hit['recap']}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'engine': hit.get('engine', 'cache'), 'cached': True}, ensure_ascii=False)}\n\n"
+                return
+
+        system_prompt, prompt = _build_recap_prompts(
+            title, author, chapter_title, progress_pct, condensed, req_lang, mode
+        )
+
+        # 2. Fast Cloud Gemini if server/request key is present
+        if api_key:
+            text_out, eng = await _run_server_llm_completion(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                language=req_lang,
+                task_type="recap",
+                task_tier="fast",
+                api_key=api_key,
+                temperature=0.22,
+                max_tokens=460,
+            )
+            if text_out:
+                payload = {"recap": text_out, "text": text_out, "language": req_lang, "engine": eng, "source": "llm", "mode": mode, "cached": False}
+                _RECAP_CACHE[cache_key] = (now, payload)
+                redis_cache_set("recap", cache_key, payload, ttl_sec=int(_RECAP_CACHE_TTL))
+                yield f"data: {json.dumps({'type': 'meta', 'engine': eng, 'cached': False, 'language': req_lang}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'type': 'delta', 'text': text_out}, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'engine': eng, 'cached': False}, ensure_ascii=False)}\n\n"
+                return
+
+        # 3. Native Ollama streaming (word-by-word via thread queue so event loop never blocks!)
+        chosen_model = _pick_server_llm_model(req_lang, "recap")
+        short_eng = chosen_model.split(":")[0]
+        yield f"data: {json.dumps({'type': 'meta', 'engine': short_eng, 'cached': False, 'language': req_lang}, ensure_ascii=False)}\n\n"
+
+        loop = asyncio.get_running_loop()
+        q: asyncio.Queue = asyncio.Queue()
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": prompt},
+        ]
+
+        def _producer():
+            try:
+                for delta, eng_name in ollama_chat_stream(
+                    messages,
+                    model=chosen_model,
+                    language=req_lang,
+                    task_type="recap",
+                    priority="express",
+                    temperature=0.22,
+                    max_tokens=300,
+                    num_ctx=2048,
+                    think=False,
+                    timeout=58.0,
+                ):
+                    loop.call_soon_threadsafe(q.put_nowait, ("delta", delta, eng_name))
+            except Exception as err:
+                loop.call_soon_threadsafe(q.put_nowait, ("error", str(err), short_eng))
+            finally:
+                loop.call_soon_threadsafe(q.put_nowait, ("end", "", short_eng))
+
+        loop.run_in_executor(None, _producer)
+        collected: List[str] = []
+        used_eng = short_eng
+        while True:
+            kind, val, eng_name = await q.get()
+            if kind == "delta":
+                used_eng = eng_name or used_eng
+                collected.append(val)
+                yield f"data: {json.dumps({'type': 'delta', 'text': val}, ensure_ascii=False)}\n\n"
+            elif kind == "error":
+                yield f"data: {json.dumps({'type': 'error', 'detail': val}, ensure_ascii=False)}\n\n"
+            elif kind == "end":
+                break
+
+        full_text = "".join(collected).strip()
+        if full_text:
+            payload = {"recap": full_text, "text": full_text, "language": req_lang, "engine": used_eng, "source": "llm", "mode": mode, "cached": False}
+            _RECAP_CACHE[cache_key] = (now, payload)
+            redis_cache_set("recap", cache_key, payload, ttl_sec=int(_RECAP_CACHE_TTL))
+            yield f"data: {json.dumps({'type': 'done', 'engine': used_eng, 'cached': False}, ensure_ascii=False)}\n\n"
+        else:
+            yield f"data: {json.dumps({'type': 'error', 'detail': 'Local LLM busy or unavailable'}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        _sse_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 
