@@ -1555,3 +1555,94 @@ html.theme-light .home-bookmarks-hub {
     background: linear-gradient(135deg, rgba(212, 155, 39, 0.10), rgba(13, 148, 136, 0.06));
     border-color: rgba(180, 122, 20, 0.28);
 }
+
+/* Always-visible AI Recap Pill directly on Home Book Cards */
+.studio-book .studio-recap-btn {
+    position: absolute;
+    left: 8px;
+    top: 8px;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 9999px;
+    background: rgba(8, 12, 22, 0.80);
+    border: 1px solid rgba(62, 244, 200, 0.45);
+    color: #a5f3fc;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 12px rgba(62, 244, 200, 0.16);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    cursor: pointer;
+    transition: transform 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.studio-book .studio-recap-btn .material-symbols-outlined {
+    font-size: 14px;
+    color: #3ef4c8;
+}
+.studio-book .studio-recap-btn:hover {
+    background: rgba(12, 24, 38, 0.94);
+    border-color: rgba(62, 244, 200, 0.85);
+    color: #ffffff;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 18px rgba(62, 244, 200, 0.34);
+}
+.studio-book .studio-recap-btn:active {
+    transform: scale(0.95);
+}
+@media (max-width: 420px) {
+    .studio-book .studio-recap-btn {
+        height: 28px;
+        padding: 0 8px;
+        font-size: 10.5px;
+    }
+}
+
+/* AI Recap Modal Rich Formatting */
+.catch-me-up-body .recap-section-heading {
+    color: #a5f3fc;
+    font-weight: 700;
+    font-size: 13px;
+    margin-top: 8px;
+    margin-bottom: 2px;
+}
+.catch-me-up-body .recap-section-heading:first-child { margin-top: 0; }
+.catch-me-up-body .recap-bullet {
+    position: relative;
+    padding-left: 14px;
+    margin: 4px 0;
+}
+.catch-me-up-body .recap-bullet::before {
+    content: "•";
+    position: absolute;
+    left: 2px;
+    color: #3ef4c8;
+    font-weight: 800;
+}
+.catch-me-up-body .recap-loading {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 4px;
+}
+.catch-me-up-body .recap-skeleton {
+    height: 12px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, rgba(255,255,255,0.06) 25%, rgba(62,244,200,0.16) 50%, rgba(255,255,255,0.06) 75%);
+    background-size: 200% 100%;
+    animation: recap-shimmer 1.4s infinite linear;
+}
+@keyframes recap-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+html.theme-light .catch-me-up-body .recap-section-heading {
+    color: #0f766e;
+}
+html.theme-light .catch-me-up-body .recap-bullet::before {
+    color: #0d9488;
+}

@@ -1,10 +1,12 @@
 from starlette.concurrency import run_in_threadpool
 import asyncio
+import hashlib
 import httpx
 import json
 import os
 import shutil
-from typing import Dict, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Tuple
 from pathlib import Path
 import re
 
@@ -433,12 +435,234 @@ async def save_ai_key(req: Request):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+_OLLAMA_PS_CACHE: Dict[str, Any] = {"ts": 0.0, "models": set()}
+_RECAP_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_RECAP_CACHE_MAX = 128
+_RECAP_CACHE_TTL = 3600.0
+
+
+def _get_loaded_ollama_models() -> set:
+    """Inspect which Ollama models are currently hot in RAM (cached 30s) to avoid cold-swap stalls."""
+    now = time.time()
+    if now - _OLLAMA_PS_CACHE["ts"] < 30.0:
+        return set(_OLLAMA_PS_CACHE["models"])
+    ollama_base = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
+    ps_url = ollama_base.split("/v1/")[0].rstrip("/") + "/api/ps"
+    models = set()
+    try:
+        from app.runtime_guard import get_sync_http_client
+        resp = get_sync_http_client().get(ps_url, timeout=1.5)
+        if resp.status_code == 200:
+            data = resp.json()
+            for item in data.get("models", []) or []:
+                name = str(item.get("name") or item.get("model") or "").strip()
+                if name:
+                    models.add(name)
+    except Exception:
+        pass
+    _OLLAMA_PS_CACHE["ts"] = now
+    _OLLAMA_PS_CACHE["models"] = models
+    return set(models)
+
+
+def _pick_server_llm_model(
+    language: str = "en",
+    task_type: str = "general",
+    requested_model: Optional[str] = None,
+) -> str:
+    """
+    Choose the best local Ollama LLM for the requested language & task without triggering
+    unnecessary cold model swaps on a 4-core ARM server:
+    - Georgian ('ka') always prefers kona2-small-3.8B (Georgian specialist).
+    - English ('en') analysis/recap prefers qwen2.5:3b when already hot in RAM (e.g.
+      OLLAMA_MAX_LOADED_MODELS=2) or explicitly configured via ENGBOT_EN_LLM_MODEL,
+      otherwise stays on the already-loaded model for fast zero-swap response.
+    """
+    if requested_model and str(requested_model).strip():
+        return str(requested_model).strip()
+
+    ka_model = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest").strip()
+    en_env = os.environ.get("ENGBOT_EN_LLM_MODEL", "").strip()
+    en_candidate = en_env or "qwen2.5:3b"
+    lang = str(language or "en").strip().lower()[:2]
+
+    if lang == "ka":
+        return ka_model
+
+    if task_type in ("recap", "analysis", "summary"):
+        if en_env:
+            return en_env
+        loaded = _get_loaded_ollama_models()
+        if any(m == en_candidate or m.startswith("qwen2.5") for m in loaded):
+            for m in loaded:
+                if m == en_candidate or m.startswith("qwen2.5"):
+                    return m
+        # If no model is loaded yet, qwen2.5:3b is smaller/faster for English analysis
+        if not loaded:
+            return ka_model
+
+    return ka_model
+
+
+def _condense_excerpt_for_llm(excerpt: str, max_chars: int = 2100) -> str:
+    """Keep opening, middle anchor, and most recent sentences within an LLM-friendly budget."""
+    text = re.sub(r'\s+', ' ', (excerpt or "")).strip()
+    if len(text) <= max_chars:
+        return text
+    head_len = int(max_chars * 0.30)
+    tail_len = int(max_chars * 0.55)
+    mid_len = max_chars - head_len - tail_len
+    mid_start = max(head_len, (len(text) - mid_len) // 2)
+    return (
+        text[:head_len].rstrip()
+        + " [...] "
+        + text[mid_start:mid_start + mid_len].strip()
+        + " [...] "
+        + text[-tail_len:].lstrip()
+    )
+
+
+def _count_scripts(text: str) -> Tuple[int, int]:
+    ka = len(re.findall(r'[\u10A0-\u10FF\u1C90-\u1CBF]', text or ""))
+    en = len(re.findall(r'[A-Za-z]', text or ""))
+    return ka, en
+
+
+async def _run_server_llm_completion(
+    prompt: str,
+    system_prompt: str = "",
+    *,
+    language: str = "en",
+    task_type: str = "general",
+    task_tier: str = "auto",
+    api_key: str = "",
+    temperature: float = 0.25,
+    max_tokens: int = 600,
+    requested_model: Optional[str] = None,
+) -> Tuple[Optional[str], str]:
+    """
+    Unified non-blocking LLM execution layer for AI actions (recaps, analysis, smart Q&A):
+    1. Cloud Gemini Flash when an API key is configured/provided (fastest ~1.5-3s).
+    2. Local server-side Ollama small LLMs (kona2-small-3.8B for Georgian, qwen2.5:3b /
+       kona2-small-3.8B for English) protected by LOCAL_LLM_BULKHEAD so every user gets
+       genuine LLM comprehension without requiring personal API keys.
+    """
+    async def _try_ollama(model_override: Optional[str] = None) -> Tuple[Optional[str], str]:
+        ollama_url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
+        model_name = model_override or _pick_server_llm_model(language, task_type, requested_model)
+
+        def _run_local():
+            with LOCAL_LLM_BULKHEAD.acquire(timeout=4.0) as acquired:
+                if not acquired:
+                    return None
+                from app.runtime_guard import get_sync_http_client
+                messages = []
+                if system_prompt:
+                    messages.append({"role": "system", "content": system_prompt})
+                messages.append({"role": "user", "content": prompt})
+                resp = get_sync_http_client().post(
+                    ollama_url,
+                    json={
+                        "model": model_name,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "max_tokens": min(max_tokens, 1024),
+                        "keep_alive": "24h",
+                        "stream": False,
+                    },
+                    timeout=60.0,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    choice = data.get("choices", [{}])[0]
+                    return (choice.get("message", {}).get("content", "") or "").strip()
+            return None
+
+        try:
+            content = await run_in_threadpool(_run_local)
+            if content:
+                return content, model_name.split(":")[0]
+        except Exception as e:
+            print(f"[server_llm] Ollama ({model_name}) attempt note: {e}")
+        return None, ""
+
+    # Tier 1: Gemini Frontier / Flash when API key is available
+    if api_key:
+        gemini_model = (
+            os.environ.get("GEMINI_FAST_MODEL", "gemini-2.5-flash")
+            if task_tier in ("small", "fast")
+            else os.environ.get("GEMINI_QUALITY_MODEL", "gemini-2.5-flash")
+        )
+
+        def _run_genai_sdk():
+            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                if not acquired:
+                    return None
+                from google import genai
+                client = get_genai_client(genai, api_key, timeout_ms=20000)
+                if client is None:
+                    return None
+                config = {"temperature": temperature, "max_output_tokens": max_tokens}
+                if system_prompt:
+                    config["system_instruction"] = system_prompt
+                resp = client.models.generate_content(
+                    model=gemini_model,
+                    contents=prompt,
+                    config=config,
+                )
+                return resp.text.strip() if resp and getattr(resp, "text", None) else None
+
+        try:
+            text_out = await run_in_threadpool(_run_genai_sdk)
+            if text_out:
+                return text_out, gemini_model
+        except Exception as sdk_err:
+            print(f"[server_llm] Genai SDK attempt: {sdk_err}, trying REST fallback...")
+
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": temperature,
+                    "maxOutputTokens": max_tokens,
+                },
+            }
+            if system_prompt:
+                payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+            resp = await get_async_http_client().post(url, json=payload, timeout=20.0)
+            if resp.status_code == 200:
+                data = resp.json()
+                cands = data.get("candidates", [])
+                if cands and cands[0].get("content", {}).get("parts", []):
+                    cand_text = cands[0]["content"]["parts"][0].get("text", "").strip()
+                    if cand_text:
+                        return cand_text, gemini_model
+        except Exception as rest_err:
+            print(f"[server_llm] Gemini REST attempt failed: {rest_err}")
+
+    # Tier 2: Local server-side Ollama LLM (zero-swap language-aware selection)
+    primary_model = _pick_server_llm_model(language, task_type, requested_model)
+    text_out, eng = await _try_ollama(primary_model)
+    if text_out:
+        return text_out, eng
+
+    # Fallback to secondary local model if primary wasn't available
+    ka_model = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest").strip()
+    if primary_model != ka_model:
+        text_out, eng = await _try_ollama(ka_model)
+        if text_out:
+            return text_out, eng
+
+    return None, ""
+
+
 @app.post("/api/ai")
 async def server_ai_gateway(req: Request):
     """
-    Non-blocking server AI gateway with smart small-vs-big model routing,
+    Non-blocking server AI gateway with smart language-aware local/cloud LLM routing,
     shared HTTP connection pooling, and concurrency bulkheads.
-    Supports optional `task_tier` ("fast"/"small", "quality"/"big", or "auto").
+    Supports optional `task_tier`, `language` ('en'/'ka'), `task_type`, and `model`.
     """
     _enforce_rate_limit(req, "ai", capacity=45.0, refill_per_sec=1.0)
     try:
@@ -448,6 +672,12 @@ async def server_ai_gateway(req: Request):
         temperature = float(body.get("temperature", 0.2))
         max_tokens = int(body.get("maxTokens") or body.get("max_tokens", 8192))
         task_tier = str(body.get("task_tier") or body.get("tier") or "auto").strip().lower()
+        language = str(body.get("language") or body.get("lang") or "").strip().lower()[:2]
+        if language not in ("en", "ka"):
+            ka_c, en_c = _count_scripts(prompt[:600])
+            language = "ka" if ka_c > en_c and ka_c >= 8 else "en"
+        task_type = str(body.get("task_type") or "general").strip().lower()
+        requested_model = body.get("model")
         api_key = (
             req.headers.get("x-gemini-key")
             or req.headers.get("x-goog-api-key")
@@ -455,7 +685,18 @@ async def server_ai_gateway(req: Request):
             or os.environ.get("GEMINI_API_KEY", "")
         ).strip()
 
-        def _format_ai_response(text_out: str, engine_name: str):
+        text_out, engine_name = await _run_server_llm_completion(
+            prompt=prompt,
+            system_prompt=system_prompt,
+            language=language,
+            task_type=task_type,
+            task_tier=task_tier,
+            api_key=api_key,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            requested_model=requested_model,
+        )
+        if text_out:
             return JSONResponse({
                 "text": text_out,
                 "status": "ok",
@@ -463,114 +704,159 @@ async def server_ai_gateway(req: Request):
                 "choices": [{"finish_reason": "stop", "message": {"content": text_out}}],
                 "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text_out}]}}],
                 "engine": engine_name,
+                "language": language,
             })
-
-        async def _try_ollama() -> Optional[JSONResponse]:
-            ollama_url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
-            model_name = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
-            # Non-blocking bulkhead check: avoid piling requests onto 4-core local Ollama
-            def _run_local():
-                with LOCAL_LLM_BULKHEAD.acquire(timeout=2.0) as acquired:
-                    if not acquired:
-                        return None
-                    from app.runtime_guard import get_sync_http_client
-                    messages = []
-                    if system_prompt:
-                        messages.append({"role": "system", "content": system_prompt})
-                    messages.append({"role": "user", "content": prompt})
-                    resp = get_sync_http_client().post(ollama_url, json={
-                        "model": model_name,
-                        "messages": messages,
-                        "temperature": temperature,
-                        "max_tokens": min(max_tokens, 2048),
-                        "keep_alive": "24h",
-                        "stream": False,
-                    }, timeout=45.0)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        choice = data.get("choices", [{}])[0]
-                        return (choice.get("message", {}).get("content", "") or "").strip()
-                return None
-            try:
-                content = await run_in_threadpool(_run_local)
-                if content:
-                    return _format_ai_response(content, model_name.split(":")[0])
-            except Exception:
-                pass
-            return None
-
-        # Fast/small local tier for short low-complexity tasks when explicitly requested
-        if task_tier in ("small", "fast") and len(prompt) < 1200 and not api_key:
-            local_res = await _try_ollama()
-            if local_res is not None:
-                return local_res
-
-        # Tier 1: Gemini Frontier / Flash (fully non-blocking)
-        if api_key:
-            gemini_model = (
-                os.environ.get("GEMINI_FAST_MODEL", "gemini-2.5-flash")
-                if task_tier in ("small", "fast")
-                else os.environ.get("GEMINI_QUALITY_MODEL", "gemini-2.5-flash")
-            )
-
-            # 1a. Pooled Google genai SDK executed off the event loop
-            def _run_genai_sdk():
-                with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
-                    if not acquired:
-                        return None
-                    from google import genai
-                    client = get_genai_client(genai, api_key, timeout_ms=20000)
-                    if client is None:
-                        return None
-                    config = {"temperature": temperature, "max_output_tokens": max_tokens}
-                    if system_prompt:
-                        config["system_instruction"] = system_prompt
-                    resp = client.models.generate_content(
-                        model=gemini_model,
-                        contents=prompt,
-                        config=config,
-                    )
-                    return resp.text.strip() if resp and getattr(resp, "text", None) else None
-
-            try:
-                text_out = await run_in_threadpool(_run_genai_sdk)
-                if text_out:
-                    return _format_ai_response(text_out, gemini_model)
-            except Exception as sdk_err:
-                print(f"[api/ai] Genai SDK attempt: {sdk_err}, trying REST fallback...")
-
-            # 1b. Non-blocking HTTP REST fallback via shared AsyncClient
-            try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
-                payload = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": temperature,
-                        "maxOutputTokens": max_tokens,
-                    },
-                }
-                if system_prompt:
-                    payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-                resp = await get_async_http_client().post(url, json=payload, timeout=20.0)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    cands = data.get("candidates", [])
-                    if cands and cands[0].get("content", {}).get("parts", []):
-                        cand_text = cands[0]["content"]["parts"][0].get("text", "").strip()
-                        if cand_text:
-                            return _format_ai_response(cand_text, gemini_model)
-            except Exception as rest_err:
-                print(f"[api/ai] Gemini REST attempt failed: {rest_err}")
-
-        # Tier 2: Local server Ollama / Kona proxy (protected by bulkhead)
-        local_res = await _try_ollama()
-        if local_res is not None:
-            return local_res
 
         raise HTTPException(status_code=503, detail="No AI engine currently available on server. Set GEMINI_API_KEY in settings.")
     except HTTPException:
         raise
     except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/book/recap")
+async def book_recap_endpoint(req: Request):
+    """
+    Server-side LLM Book Analysis & Spoiler-Free Recap endpoint.
+    Uses Gemini Flash (when configured) or the server's local Ollama LLMs
+    (kona2-small-3.8B for Georgian, qwen2.5:3b / kona2-small-3.8B for English),
+    enforcing strict language matching and in-memory TTL caching.
+    """
+    _enforce_rate_limit(req, "book_recap", capacity=40.0, refill_per_sec=0.8)
+    try:
+        body = await req.json()
+        title = str(body.get("title") or "Untitled Book").strip()[:160]
+        author = str(body.get("author") or "").strip()[:120]
+        chapter_title = str(body.get("chapter_title") or "").strip()[:160]
+        progress_pct = int(body.get("progress_pct") or 0)
+        mode = str(body.get("mode") or "catch_up").strip().lower()
+        force_refresh = bool(body.get("force_refresh", False))
+        raw_excerpt = str(body.get("excerpt") or body.get("text") or "").strip()
+        if not raw_excerpt:
+            raise HTTPException(status_code=400, detail="Book excerpt is required for AI recap.")
+
+        req_lang = str(body.get("language") or body.get("lang") or "").strip().lower()[:2]
+        if req_lang not in ("en", "ka"):
+            ka_c, en_c = _count_scripts(raw_excerpt[:1000])
+            req_lang = "ka" if (ka_c > en_c and ka_c >= 12) else "en"
+
+        condensed = _condense_excerpt_for_llm(raw_excerpt, max_chars=2100)
+        cache_key = hashlib.sha256(
+            f"{title}|{chapter_title}|{req_lang}|{mode}|{condensed}".encode("utf-8")
+        ).hexdigest()[:24]
+
+        now = time.time()
+        if not force_refresh and cache_key in _RECAP_CACHE:
+            ts, cached_payload = _RECAP_CACHE[cache_key]
+            if now - ts < _RECAP_CACHE_TTL:
+                out = dict(cached_payload)
+                out["cached"] = True
+                return JSONResponse(out)
+
+        api_key = (
+            req.headers.get("x-gemini-key")
+            or req.headers.get("x-goog-api-key")
+            or body.get("api_key")
+            or os.environ.get("GEMINI_API_KEY", "")
+        ).strip()
+
+        if req_lang == "ka":
+            system_prompt = (
+                "შენ ხარ წიგნების გამოცდილი ლიტერატურული ანალიტიკოსი. "
+                "უპასუხე მხოლოდ გამართული, ბუნებრივი ქართული ენით. "
+                "ნუ დააკოპირებ წინადადებებს სიტყვასიტყვით — გააანალიზე მთავარი აზრი, გმირები და განვითარება. "
+                "არ დაამატო არაფერი მოცემული ნაწყვეტის მიღმა (სპოილერების გარეშე)."
+            )
+            scope_note = (
+                "წიგნის შესავალი მიმოხილვა (მკითხველი ახლა იწყებს კითხვას)"
+                if mode == "overview"
+                else f"მკითხველი გაჩერებულია თავზე: {chapter_title or 'მიმდინარე თავი'} ({progress_pct}%)"
+            )
+            prompt = (
+                f"წიგნი: {title}" + (f" — {author}" if author else "") + f"\nკონტექსტი: {scope_note}\n\n"
+                "გააკეთე მოკლე, ღრმა და სპოილერების გარეშე AI ანალიზი ქართულად, ზუსტად ამ 3 პუნქტით:\n"
+                "**მოკლე შეჯამება** — 2-3 ლაკონიური წინადადება, რა მოხდა ან რა მთავარ იდეას ავითარებს ავტორი.\n"
+                "**მთავარი გმირები და იდეები** — 2-3 მოკლე პუნქტი (•) მთავარ ფიგურებზე ან კონცეფციებზე.\n"
+                "**სად გაჩერდი** — 1 მკაფიო წინადადება, რა მომენტზე ან კითხვაზეა მკითხველი ახლა.\n\n"
+                f"ნაწყვეტი:\n{condensed}"
+            )
+        else:
+            system_prompt = (
+                "You are an insightful literary and non-fiction book analyst. "
+                "Respond strictly in clear, natural English. "
+                "Never copy-paste raw sentences verbatim; synthesize and analyze the ideas, characters, and progression. "
+                "Never spoil or speculate beyond the provided passage."
+            )
+            scope_note = (
+                "Opening overview (reader is about to begin this book)"
+                if mode == "overview"
+                else f"Reader paused at: {chapter_title or 'Current Chapter'} ({progress_pct}%)"
+            )
+            prompt = (
+                f"Book: {title}" + (f" by {author}" if author else "") + f"\nContext: {scope_note}\n\n"
+                "Provide a crisp, insightful, spoiler-free AI recap in English using exactly these 3 short sections:\n"
+                "**Core Recap** — 2–3 concise sentences synthesizing what happened or what central argument the author developed.\n"
+                "**Key Figures & Ideas** — 2–3 short bullet points (•) covering the main characters, concepts, or tensions.\n"
+                "**Where You Left Off** — 1 clear sentence anchoring the exact scene or takeaway right where the reader paused.\n\n"
+                f"Passage:\n{condensed}"
+            )
+
+        recap_text, engine_name = await _run_server_llm_completion(
+            prompt=prompt,
+            system_prompt=system_prompt,
+            language=req_lang,
+            task_type="recap",
+            task_tier="fast",
+            api_key=api_key,
+            temperature=0.25,
+            max_tokens=420,
+        )
+        if not recap_text:
+            raise HTTPException(status_code=503, detail="Server LLM is temporarily busy or unavailable.")
+
+        # Strict script & language verification so English books never return Georgian and vice versa
+        ka_out, en_out = _count_scripts(recap_text)
+        if req_lang == "ka" and (ka_out < 15 or en_out > ka_out * 1.4):
+            try:
+                tr = await run_in_threadpool(translate_text, recap_text, source_lang="en", target_lang="ka", api_key=api_key or None)
+                if tr and tr.get("success") and tr.get("translated"):
+                    recap_text = tr["translated"].strip()
+                    engine_name = f"{engine_name}+ka-guard"
+            except Exception:
+                pass
+        elif req_lang == "en" and ka_out > en_out:
+            retry_text, retry_eng = await _run_server_llm_completion(
+                prompt=f"Translate and rewrite the following book recap strictly into clear English (keep the 3 short sections):\n\n{recap_text}",
+                system_prompt="Output strictly in English. Zero Georgian characters.",
+                language="en",
+                task_type="recap",
+                task_tier="fast",
+                api_key=api_key,
+                temperature=0.1,
+                max_tokens=420,
+            )
+            if retry_text and _count_scripts(retry_text)[1] > _count_scripts(retry_text)[0]:
+                recap_text = retry_text
+                engine_name = retry_eng or engine_name
+
+        payload = {
+            "recap": recap_text,
+            "text": recap_text,
+            "language": req_lang,
+            "engine": engine_name,
+            "source": "llm",
+            "mode": mode,
+            "cached": False,
+        }
+        if len(_RECAP_CACHE) >= _RECAP_CACHE_MAX:
+            oldest_key = min(_RECAP_CACHE, key=lambda k: _RECAP_CACHE[k][0])
+            _RECAP_CACHE.pop(oldest_key, None)
+        _RECAP_CACHE[cache_key] = (now, payload)
+        return JSONResponse(payload)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[api/book/recap] Error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

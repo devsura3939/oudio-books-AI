@@ -15392,6 +15392,7 @@ async function renderDigitalShelf(filterText = document.getElementById('searchIn
                 <img src="${escapeHtml(cover)}" alt="${escapeHtml(title)} cover" loading="lazy" decoding="async">
                 ${bookPct > 0 ? `<div class="studio-book-progress" aria-label="${bookPct}% completed"><span style="width:${bookPct}%"></span></div>` : ''}
                 <button type="button" class="studio-book-open" aria-label="Open ${escapeHtml(title)}"></button>
+                <button type="button" class="studio-recap-btn" data-action="recap" aria-label="AI Recap for ${escapeHtml(title)}" title="AI Recap — Spoiler-free summary"><span class="material-symbols-outlined" aria-hidden="true">auto_awesome</span><span>Recap</span></button>
                 <button type="button" class="studio-delete" aria-label="Delete ${escapeHtml(title)}" title="Delete book"><span class="material-symbols-outlined" aria-hidden="true">delete</span></button>
                 <div class="studio-book-actions">
                     <button type="button" data-action="listen" aria-label="Listen to ${escapeHtml(title)}"><span class="material-symbols-outlined" aria-hidden="true">play_arrow</span>Listen</button>
@@ -15414,6 +15415,10 @@ async function renderDigitalShelf(filterText = document.getElementById('searchIn
         }, { once: true });
         card.querySelector('[data-action="listen"]').onclick = e => open(e.currentTarget, true);
         card.querySelector('[data-action="read"]').onclick = e => open(e.currentTarget, false, true);
+        card.querySelector('[data-action="recap"]').onclick = e => {
+            e.stopPropagation();
+            openCatchMeUpRecap(book.id);
+        };
         card.querySelector('.studio-delete').onclick = e => deleteBook(e, book.id);
         fragment.appendChild(card);
     }
@@ -15653,10 +15658,12 @@ function renderChaptersList() {
             const chapTitle = chapObj
                 ? EngbotCore.chapterTitle(chapObj, readerActive ? readerLang : currentLang)
                 : (bm.chapterTitle || `Chapter ${bm.chapterId}`);
-            const excerpt = bm.excerpt ? escapeHtml(String(bm.excerpt).slice(0, 88)) : `Sentence ${(Number(bm.sentenceIndex) || 0) + 1}`;
+            const sentIdx = Math.max(0, Number(bm.sentence ?? bm.sentenceIndex) || 0);
+            const excerpt = (bm.label || bm.anchor || bm.excerpt)
+                ? escapeHtml(String(bm.label || bm.anchor || bm.excerpt).slice(0, 88))
+                : `Sentence ${sentIdx + 1}`;
             const safeBookId = escapeHtml(String(currentBook.id)).replace(/'/g, "\\'");
             const safeChapArg = typeof bm.chapterId === 'number' ? bm.chapterId : `'${escapeHtml(String(bm.chapterId)).replace(/'/g, "\\'")}'`;
-            const sentIdx = Math.max(0, Number(bm.sentenceIndex) || 0);
             return `
                 <div class="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl bg-black/20 border border-white/[0.06]">
                     <div class="min-w-0 flex-1">
@@ -16191,22 +16198,23 @@ function getSleepTimerState() {
     };
 }
 
-function jumpToBookBookmark(bookId, chapterId, sentenceIndex, autoPlay = false) {
+async function jumpToBookBookmark(bookId, chapterId, sentenceIndex, autoPlay = false) {
     const idx = Math.max(0, Number(sentenceIndex) || 0);
+    if (bookId && (!currentBook || String(currentBook.id) !== String(bookId)) && typeof selectBook === 'function') {
+        try { await selectBook(bookId, false); } catch (_) {}
+    }
     if (autoPlay) {
-        if (typeof playChapterAudio === 'function') {
+        if (typeof playBookmarkAudio === 'function') {
+            playBookmarkAudio(chapterId, idx);
+        } else if (typeof playChapterAudio === 'function') {
             playChapterAudio(chapterId, idx, true);
         }
         return;
     }
-    if (typeof openReader === 'function') {
-        Promise.resolve(openReader(bookId, chapterId, typeof currentLang !== 'undefined' ? currentLang : 'en')).then(() => {
-            if (typeof jumpToReaderSentence === 'function') {
-                try { jumpToReaderSentence(idx); } catch (_) {}
-            } else if (typeof readerHighlightSentence === 'function') {
-                try { readerHighlightSentence(idx, true); } catch (_) {}
-            }
-        }).catch(() => {});
+    if (typeof jumpToBookmark === 'function') {
+        await jumpToBookmark(chapterId, idx);
+    } else if (typeof openReader === 'function') {
+        await openReader(bookId, chapterId, typeof currentLang !== 'undefined' ? currentLang : 'en');
     }
 }
 
@@ -16236,6 +16244,48 @@ document.addEventListener('click', (ev) => {
     if (!menu.contains(ev.target)) closeReaderOverflowMenu();
 });
 
+const _recapMemoryCache = new Map();
+let _activeRecapState = { bookId: null, book: null, lang: 'en', chapterId: null, sentenceIndex: 0, requestId: 0 };
+
+function resolveBookRecapLanguage(book, overrideLang = null) {
+    if (overrideLang === 'ka' || overrideLang === 'en') return overrideLang;
+    if (!book) return 'en';
+    const primary = (typeof getBookPrimaryLanguage === 'function') ? getBookPrimaryLanguage(book) : (book.lang === 'ka' ? 'ka' : 'en');
+    const hasKa = primary === 'ka' || (typeof bookHasGeorgianTranslation === 'function' && bookHasGeorgianTranslation(book));
+    // If actively reading THIS exact book in the Reader, match the Reader's displayed edition
+    if (typeof readerActive !== 'undefined' && readerActive && typeof readerBook !== 'undefined' && readerBook && String(readerBook.id) === String(book.id)) {
+        if (readerLang === 'ka' && hasKa) return 'ka';
+        if (readerLang === 'en' && primary !== 'ka') return 'en';
+    }
+    // Otherwise strictly honor THAT book's own language (never leak another book's global currentLang)
+    return primary === 'ka' ? 'ka' : 'en';
+}
+
+function formatRecapHtml(rawText) {
+    const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+    const htmlParts = [];
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        // Bold heading line e.g. "**Core Recap** — ..." or "### Core Recap"
+        const cleanHeading = line.replace(/^#{1,4}\s+/, '');
+        const escaped = escapeHtml(cleanHeading).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        if (/^(\*\*[^*]+\*\*|#{1,4}\s)/.test(line) && !/^[-•*]/.test(line)) {
+            if (escaped.includes('—') || escaped.includes(':')) {
+                htmlParts.push(`<p class="leading-relaxed">${escaped}</p>`);
+            } else {
+                htmlParts.push(`<h4 class="recap-section-heading">${escaped.replace(/<\/?strong>/g, '')}</h4>`);
+            }
+        } else if (/^[-•*]\s+/.test(line)) {
+            const bulletBody = escapeHtml(line.replace(/^[-•*]\s+/, '')).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+            htmlParts.push(`<div class="recap-bullet">${bulletBody}</div>`);
+        } else {
+            htmlParts.push(`<p class="leading-relaxed">${escaped}</p>`);
+        }
+    }
+    return htmlParts.join('') || `<p>${escapeHtml(String(rawText || ''))}</p>`;
+}
+
 function _buildExtractiveRecap(excerpt, isKa) {
     const clean = String(excerpt || '').replace(/\s+/g, ' ').trim();
     if (!clean) {
@@ -16252,79 +16302,304 @@ function _buildExtractiveRecap(excerpt, isKa) {
     return picks.map(s => `• ${s.trim()}`).join('\n\n');
 }
 
-async function openCatchMeUpRecap() {
-    const book = (typeof readerBook !== 'undefined' && readerBook) || currentBook;
+function _updateRecapLangToggleUI(book, activeLang) {
+    const primary = (typeof getBookPrimaryLanguage === 'function') ? getBookPrimaryLanguage(book) : 'en';
+    const hasKa = primary === 'ka' || (typeof bookHasGeorgianTranslation === 'function' && bookHasGeorgianTranslation(book));
+    const hasEn = primary !== 'ka';
+    const btnEn = document.getElementById('btnRecapLangEn');
+    const btnKa = document.getElementById('btnRecapLangKa');
+    const toggleWrap = document.getElementById('catchMeUpLangToggle');
+    if (toggleWrap) toggleWrap.classList.remove('hidden');
+    if (btnEn) {
+        btnEn.className = activeLang === 'en'
+            ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-primary-container text-on-primary-container transition'
+            : 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-on-surface-variant hover:text-white transition';
+        btnEn.style.display = (hasEn || activeLang === 'en') ? '' : 'none';
+    }
+    if (btnKa) {
+        btnKa.className = activeLang === 'ka'
+            ? 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-georgian-gold text-on-primary-container transition'
+            : 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-on-surface-variant hover:text-white transition';
+        btnKa.style.display = (hasKa || activeLang === 'ka') ? '' : 'none';
+    }
+}
+
+async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
+    let book = null;
+    if (bookIdOrObj && typeof bookIdOrObj === 'object' && Array.isArray(bookIdOrObj.chapters)) {
+        book = bookIdOrObj;
+    } else if (bookIdOrObj !== null && bookIdOrObj !== undefined && bookIdOrObj !== '') {
+        if (currentBook && String(currentBook.id) === String(bookIdOrObj)) {
+            book = currentBook;
+        } else if (typeof getAllBooks === 'function') {
+            try {
+                const all = await getAllBooks();
+                book = (all || []).find(b => String(b.id) === String(bookIdOrObj)) || null;
+            } catch (_) {}
+        }
+    } else {
+        book = (typeof readerBook !== 'undefined' && readerBook) || currentBook;
+    }
+
     if (!book || !Array.isArray(book.chapters) || !book.chapters.length) {
-        if (typeof showToast === 'function') showToast('Open a book first to generate a recap.', 'info');
+        if (typeof showToast === 'function') showToast('Open or upload a book first to generate an AI recap.', 'info');
         return;
     }
-    const activeChapId = (typeof readerActive !== 'undefined' && readerActive && readerChapterId)
-        ? readerChapterId
-        : (currentPlayingChapterId || book.lastPlayedChapterId || book.chapters[0].id);
-    const chapIdx = Math.max(0, book.chapters.findIndex(c => String(c.id) === String(activeChapId)));
-    const chap = book.chapters[chapIdx] || book.chapters[0];
-    const lang = (typeof readerActive !== 'undefined' && readerActive) ? (readerLang || 'en') : (currentLang || 'en');
-    const isKa = lang === 'ka';
-    const rawText = (isKa && chap.text_ka && chap.text_ka.trim()) ? chap.text_ka : (chap.text || '');
 
-    // Strictly slice up to current sentence index so recap NEVER spoils later events
-    let excerpt = rawText;
-    const sentIdx = Math.max(0, Number(
-        (typeof window.EngbotReadingUI?.readIndex === 'function' ? window.EngbotReadingUI.readIndex() : null)
-        ?? (typeof currentSentenceIndex !== 'undefined' ? currentSentenceIndex : 0)
-    ) || 0);
-    if (sentIdx > 0 && rawText) {
-        const sents = rawText.split(/(?<=[.!?…])\s+/);
-        if (sents.length > sentIdx) {
-            excerpt = sents.slice(0, Math.max(4, sentIdx + 1)).join(' ');
+    const lang = resolveBookRecapLanguage(book, options.lang || null);
+    const isKa = lang === 'ka';
+    const isCurrentActiveBook = Boolean(
+        (typeof readerActive !== 'undefined' && readerActive && readerBook && String(readerBook.id) === String(book.id)) ||
+        (currentBook && String(currentBook.id) === String(book.id) && currentPlayingChapterId)
+    );
+
+    // Resolve saved chapter & sentence position specifically for THIS book
+    let targetChapId = book.lastPlayedChapterId || book.chapters[0].id;
+    let sentIdx = Math.max(0, Number(book.lastPlayedSentenceIndex) || 0);
+    if (isCurrentActiveBook) {
+        if (typeof readerActive !== 'undefined' && readerActive && readerChapterId) {
+            targetChapId = readerChapterId;
+            const liveRead = typeof window.EngbotReadingUI?.readIndex === 'function' ? window.EngbotReadingUI.readIndex() : null;
+            if (typeof liveRead === 'number' && liveRead >= 0) sentIdx = liveRead;
+        } else if (currentPlayingChapterId) {
+            targetChapId = currentPlayingChapterId;
+            if (typeof currentSentenceIndex === 'number' && currentSentenceIndex >= 0) sentIdx = currentSentenceIndex;
+        }
+    } else if (window.EngbotReadingUI?.store) {
+        try {
+            const entries = await window.EngbotReadingUI.store.load(book);
+            const cloudPos = entries?.['position:' + lang]?.value || entries?.['position:en']?.value || entries?.['position:ka']?.value;
+            if (cloudPos && cloudPos.chapterId) {
+                targetChapId = cloudPos.chapterId;
+                sentIdx = Math.max(0, Number(cloudPos.sentence) || 0);
+            }
+        } catch (_) {}
+    }
+
+    const chapIdx = Math.max(0, book.chapters.findIndex(c => String(c.id) === String(targetChapId)));
+    const chap = book.chapters[chapIdx] || book.chapters[0];
+    const progressPct = Math.max(0, Math.min(100, Math.round(Number(book.progressPct) || 0)));
+    const isOverview = chapIdx === 0 && sentIdx < 3 && progressPct < 2;
+    const mode = isOverview ? 'overview' : 'catch_up';
+
+    // Pick text in the target language (strictly falling back to chapter text if no separate text_ka)
+    const getChapText = (c) => {
+        if (!c) return '';
+        if (isKa && c.text_ka && c.text_ka.trim()) return c.text_ka.trim();
+        return (c.text || '').trim();
+    };
+
+    let excerpt = getChapText(chap);
+    if (isOverview) {
+        // Overview of the book's opening (never spoiling later chapters!)
+        excerpt = book.chapters.slice(0, 2).map(getChapText).filter(Boolean).join('\n\n').slice(0, 2400);
+    } else {
+        if (sentIdx > 0 && excerpt) {
+            const sents = excerpt.split(/(?<=[.!?…])\s+/);
+            if (sents.length > sentIdx) {
+                excerpt = sents.slice(0, Math.max(5, sentIdx + 1)).join(' ');
+            }
+        }
+        if (excerpt.length < 700 && chapIdx > 0) {
+            const prevText = getChapText(book.chapters[chapIdx - 1]);
+            if (prevText) excerpt = prevText.slice(-1100) + '\n\n' + excerpt;
+        }
+        excerpt = excerpt.slice(-2400).trim();
+    }
+
+    const reqId = ++_activeRecapState.requestId;
+    _activeRecapState = {
+        bookId: String(book.id),
+        book,
+        lang,
+        chapterId: chap.id,
+        sentenceIndex: sentIdx,
+        requestId: reqId,
+    };
+
+    // Populate modal header immediately so opening feels instant
+    const displayTitle = (window.EngbotUI && typeof window.EngbotUI.displayTitle === 'function')
+        ? window.EngbotUI.displayTitle(book.title)
+        : (book.title || 'Book');
+    const chapDisplayTitle = (typeof EngbotCore !== 'undefined' && typeof EngbotCore.chapterTitle === 'function')
+        ? EngbotCore.chapterTitle(chap, lang)
+        : (chap.title || `Chapter ${chapIdx + 1}`);
+
+    const titleEl = document.getElementById('catchMeUpTitle');
+    const subEl = document.getElementById('catchMeUpSubtitle');
+    const modeEl = document.getElementById('catchMeUpModeBadge');
+    const scopeEl = document.getElementById('catchMeUpScopeText');
+    const coverImg = document.getElementById('catchMeUpCover');
+    const coverIcon = document.getElementById('catchMeUpCoverIcon');
+    const bodyEl = document.getElementById('catchMeUpBody');
+    const engineTextEl = document.getElementById('catchMeUpEngineText');
+
+    if (titleEl) titleEl.textContent = displayTitle;
+    if (subEl) {
+        subEl.textContent = isOverview
+            ? (isKa ? `შესავალი მიმოხილვა • ${book.chapters.length} თავი` : `Book Overview • ${book.chapters.length} chapters`)
+            : `${chapDisplayTitle}${progressPct > 0 ? ` • ${progressPct}%` : ''}`;
+    }
+    if (modeEl) {
+        modeEl.textContent = isOverview
+            ? (isKa ? 'მიმოხილვა' : 'Overview')
+            : (isKa ? 'სპოილერების გარეშე' : 'Spoiler-Free');
+    }
+    if (scopeEl) {
+        scopeEl.textContent = isKa
+            ? (isOverview ? 'წიგნის დასაწყისის AI ანალიზი' : `სად გაჩერდი: თავი ${chapIdx + 1}/${book.chapters.length}`)
+            : (isOverview ? 'AI analysis of how this book begins' : `Up to Ch. ${chapIdx + 1}/${book.chapters.length} (zero spoilers)`);
+    }
+    if (coverImg && coverIcon) {
+        if (book.coverUrl && !String(book.coverUrl).includes('undefined')) {
+            coverImg.src = book.coverUrl;
+            coverImg.classList.remove('hidden');
+            coverIcon.classList.add('hidden');
+        } else {
+            coverImg.classList.add('hidden');
+            coverIcon.classList.remove('hidden');
         }
     }
-    if (excerpt.length < 400 && chapIdx > 0) {
-        const prev = book.chapters[chapIdx - 1];
-        const prevRaw = (isKa && prev?.text_ka) ? prev.text_ka : (prev?.text || '');
-        if (prevRaw) excerpt = prevRaw.slice(-1600) + '\n\n' + excerpt;
-    }
-    excerpt = excerpt.slice(-3600).trim();
-
-    const sub = document.getElementById('catchMeUpSubtitle');
-    const body = document.getElementById('catchMeUpBody');
-    const badge = document.getElementById('catchMeUpEngineBadge');
-    if (sub) sub.textContent = `${book.title || 'Book'} • ${chap.title || `Chapter ${chapIdx + 1}`}`;
-    if (body) body.textContent = isKa ? 'ვამზადებ მოკლე შეჯამებას სპოილერების გარეშე…' : 'Preparing your spoiler-free recap…';
-    if (badge) badge.textContent = 'Smart Brain • Fast Tier';
+    _updateRecapLangToggleUI(book, lang);
     openModal('catchMeUpModal');
 
+    // Check instant session cache unless forceRefresh requested
+    const cacheKey = `${book.id}:${chap.id}:${Math.floor(sentIdx / 5)}:${lang}:${mode}`;
+    if (!options.forceRefresh && _recapMemoryCache.has(cacheKey)) {
+        const cached = _recapMemoryCache.get(cacheKey);
+        if (bodyEl) bodyEl.innerHTML = formatRecapHtml(cached.text);
+        if (engineTextEl) engineTextEl.textContent = `${cached.engineLabel} (cached)`;
+        return;
+    }
+
+    if (bodyEl) {
+        bodyEl.innerHTML = `
+            <div class="recap-loading">
+                <p class="text-xs text-primary-fixed font-medium flex items-center gap-2">
+                    <span class="material-symbols-outlined text-base animate-spin">progress_activity</span>
+                    <span>${isKa ? 'სერვერის AI მოდელი აანალიზებს წიგნს…' : 'Server AI LLM is analyzing your book…'}</span>
+                </p>
+                <div class="recap-skeleton" style="width:92%"></div>
+                <div class="recap-skeleton" style="width:78%"></div>
+                <div class="recap-skeleton" style="width:86%"></div>
+                <div class="recap-skeleton" style="width:64%"></div>
+            </div>
+        `;
+    }
+    if (engineTextEl) engineTextEl.textContent = isKa ? 'სერვერის LLM • მუშავდება…' : 'Server LLM • Analyzing…';
+
+    const apiBase = ((window.LUMINA_RUNTIME_CONFIG && window.LUMINA_RUNTIME_CONFIG.API_URL) || '').replace(/\/$/, '');
+    const headers = { 'Content-Type': 'application/json' };
+    const savedGeminiKey = (typeof geminiApiKey === 'string' && geminiApiKey.trim())
+        ? geminiApiKey.trim()
+        : (localStorage.getItem('lumina_gemini_key') || '').trim();
+    if (savedGeminiKey) headers['x-gemini-key'] = savedGeminiKey;
+
+    let llmText = '';
+    let llmEngine = '';
+
+    // 1. Primary: Dedicated server-side LLM analysis endpoint (/api/book/recap)
     try {
-        const apiBase = (window.LUMINA_RUNTIME_CONFIG && window.LUMINA_RUNTIME_CONFIG.API_URL) || '';
-        const endpoint = (apiBase ? apiBase.replace(/\/$/, '') : '') + '/api/ai';
-        const prompt = isKa
-            ? `შეაჯამე ქვემოთ მოცემული წიგნის ნაწყვეტი 3 მოკლე, მკაფიო პუნქტად ქართულად (რა მოხდა, ვინ არიან მთავარი ფიგურები და რაზე შეჩერდა მკითხველი). არაფერი დაამატო ნაწყვეტის მიღმა (სპოილერების გარეშე):\n\n${excerpt}`
-            : `Summarize this book passage up to where the reader paused in 3 concise bullet points (what just happened, key characters/ideas, and where the scene stands). Do NOT speculate or spoil anything beyond this excerpt:\n\n${excerpt}`;
-        const res = await fetch(endpoint, {
+        const res = await fetch(`${apiBase}/api/book/recap`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
-                prompt,
-                system_prompt: 'You are a concise literary reading assistant. Output 3 clean bullet points, zero spoilers.',
-                task_tier: 'fast',
-                temperature: 0.2,
-                max_tokens: 450,
+                title: displayTitle,
+                author: book.author || '',
+                chapter_title: chapDisplayTitle,
+                chapter_index: chapIdx + 1,
+                total_chapters: book.chapters.length,
+                progress_pct: progressPct,
+                excerpt,
+                language: lang,
+                mode,
+                force_refresh: Boolean(options.forceRefresh),
             }),
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(55000),
         });
         if (res.ok) {
             const data = await res.json();
-            const txt = (data && (data.text || data.response || data.content) || '').trim();
-            if (txt) {
-                if (body) body.textContent = txt;
-                if (badge) badge.textContent = `Smart Brain • ${data.engine || 'AI Recap'}`;
-                return;
-            }
+            llmText = (data && (data.recap || data.text) || '').trim();
+            llmEngine = (data && data.engine) || 'server-llm';
         }
     } catch (_) {}
 
-    if (body) body.textContent = _buildExtractiveRecap(excerpt, isKa);
-    if (badge) badge.textContent = 'Offline Instant Summary';
+    // 2. Live-compatibility fallback: Server's /api/ai Ollama/Gemini LLM gateway (55s timeout for CPU LLM!)
+    if (!llmText) {
+        try {
+            const prompt = isKa
+                ? `წიგნი: ${displayTitle}\nგააკეთე მოკლე, ღრმა და სპოილერების გარეშე AI ანალიზი მხოლოდ ქართულად (3 პუნქტით — **მოკლე შეჯამება**, **მთავარი გმირები და იდეები**, **სად გაჩერდი**). ნუ დააკოპირებ წინადადებებს სიტყვასიტყვით:\n\n${excerpt.slice(0, 1900)}`
+                : `Book: ${displayTitle}\nGive a crisp, insightful, spoiler-free AI analysis strictly in English using 3 short sections (**Core Recap**, **Key Figures & Ideas**, **Where You Left Off**). Synthesize meaning rather than copying raw lines:\n\n${excerpt.slice(0, 1900)}`;
+            const sys = isKa
+                ? 'შენ ხარ წიგნების გამოცდილი ლიტერატურული ანალიტიკოსი. უპასუხე მხოლოდ გამართული ქართულით, სპოილერების გარეშე.'
+                : 'You are an insightful book analyst. Respond strictly in clear, natural English with zero spoilers.';
+            const res = await fetch(`${apiBase}/api/ai`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    prompt,
+                    system_prompt: sys,
+                    language: lang,
+                    task_type: 'recap',
+                    task_tier: 'fast',
+                    temperature: 0.25,
+                    max_tokens: 380,
+                }),
+                signal: AbortSignal.timeout(55000),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                llmText = (data && (data.text || data.response || data.content || data.choices?.[0]?.message?.content) || '').trim();
+                llmEngine = (data && data.engine) || 'kona2-small-3.8B';
+            }
+        } catch (_) {}
+    }
+
+    // Ignore stale response if user clicked another book or switched language while waiting
+    if (_activeRecapState.requestId !== reqId) return;
+
+    if (llmText) {
+        const engineLabel = llmEngine.includes('gemini')
+            ? `Cloud LLM • ${llmEngine}`
+            : `Server LLM • ${llmEngine}`;
+        _recapMemoryCache.set(cacheKey, { text: llmText, engineLabel });
+        if (bodyEl) bodyEl.innerHTML = formatRecapHtml(llmText);
+        if (engineTextEl) engineTextEl.textContent = engineLabel;
+        return;
+    }
+
+    // Last resort ONLY when the server is physically unreachable
+    if (bodyEl) bodyEl.innerHTML = formatRecapHtml(_buildExtractiveRecap(excerpt, isKa));
+    if (engineTextEl) engineTextEl.textContent = isKa ? 'ოფლაინ რეჟიმი (სერვერი მიუწვდომელია)' : 'Offline fallback (server unreachable)';
+}
+
+function switchCatchMeUpLanguage(newLang) {
+    if (!_activeRecapState.book || (newLang !== 'en' && newLang !== 'ka')) return;
+    if (_activeRecapState.lang === newLang) return;
+    openCatchMeUpRecap(_activeRecapState.book, { lang: newLang });
+}
+
+function refreshCatchMeUpRecap() {
+    if (!_activeRecapState.book) return;
+    openCatchMeUpRecap(_activeRecapState.book, { lang: _activeRecapState.lang, forceRefresh: true });
+}
+
+async function openRecapBookInReader() {
+    const { bookId, chapterId, lang } = _activeRecapState;
+    closeCatchMeUpRecap();
+    if (!bookId) return;
+    if (typeof selectBook === 'function') await selectBook(bookId, false);
+    if (typeof openReader === 'function') await openReader(bookId, chapterId || 1, lang || 'en');
+}
+
+async function listenRecapBook() {
+    const { bookId, chapterId, sentenceIndex } = _activeRecapState;
+    closeCatchMeUpRecap();
+    if (!bookId) return;
+    if (typeof selectBook === 'function') await selectBook(bookId, false);
+    if (typeof playChapterAudio === 'function') {
+        playChapterAudio(chapterId || 1, Math.max(0, Number(sentenceIndex) || 0), true);
+    }
 }
 
 function closeCatchMeUpRecap() {
@@ -16369,6 +16644,11 @@ window.toggleReaderOverflowMenu = toggleReaderOverflowMenu;
 window.closeReaderOverflowMenu = closeReaderOverflowMenu;
 window.openCatchMeUpRecap = openCatchMeUpRecap;
 window.closeCatchMeUpRecap = closeCatchMeUpRecap;
+window.switchCatchMeUpLanguage = switchCatchMeUpLanguage;
+window.refreshCatchMeUpRecap = refreshCatchMeUpRecap;
+window.openRecapBookInReader = openRecapBookInReader;
+window.listenRecapBook = listenRecapBook;
+window.resolveBookRecapLanguage = resolveBookRecapLanguage;
 window.ensureBookGlossary = ensureBookGlossary;
 
 // ══════════════════════════════════════════════════════════════════════════

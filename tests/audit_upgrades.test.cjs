@@ -57,3 +57,21 @@ test('supabase-store exports paginated chapter fetchers and book glossary sync',
     assert.match(src, /fetchChaptersPaginated:\s*fetchChaptersPaginated/);
     assert.match(src, /syncBookGlossary:\s*syncBookGlossary/);
 });
+
+test('Home book cards expose always-visible AI Recap button and language-aware Server LLM popup', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'static', 'app.js'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'static', 'studio-ui.css'), 'utf8');
+
+    // Book card recap button
+    assert.match(appSrc, /class="studio-recap-btn" data-action="recap"/);
+    assert.match(appSrc, /card\.querySelector\('\[data-action="recap"\]'\)\.onclick/);
+    assert.match(cssSrc, /\.studio-book \.studio-recap-btn\s*\{/);
+
+    // Modal controls & strict language helpers
+    assert.equal(html.includes('id="btnRecapLangEn"'), true);
+    assert.equal(html.includes('id="btnRecapLangKa"'), true);
+    assert.equal(html.includes('id="btnCatchMeUpRefresh"'), true);
+    assert.match(appSrc, /function resolveBookRecapLanguage\(/);
+    assert.match(appSrc, /\/api\/book\/recap/);
+});

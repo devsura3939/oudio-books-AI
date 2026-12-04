@@ -727,7 +727,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=20">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=26">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=27">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -3834,7 +3834,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/local-translation.js?v=1.59.0&release=20"></script>
     <script src="static/translation-machine.js?v=1.59.0&release=25"></script>
     <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/app.js?v=1.59.0&release=26"></script>
+    <script src="static/app.js?v=1.59.0&release=27"></script>
     <script src="static/reading-state.js?v=1.59.0&release=24"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=24"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
@@ -3845,31 +3845,62 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/embeddinggemma-studio.js?v=2.0.0"></script>
     <script src="static/pwa-install.js?v=1.59.0&release=23" defer></script>
 
-    <!-- ════════════════ Catch Me Up (Spoiler-Free AI Recap) Modal ════════════════ -->
-    <div id="catchMeUpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Spoiler-Free Story Recap" onclick="if (event.target === this) closeCatchMeUpRecap()">
+    <!-- ════════════════ Catch Me Up (Server-LLM AI Recap) Modal ════════════════ -->
+    <div id="catchMeUpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="AI Book Recap" onclick="if (event.target === this) closeCatchMeUpRecap()">
         <div class="modal-content glass-panel p-5 sm:p-6 rounded-2xl max-w-lg w-full border border-white/15 shadow-2xl mx-4 space-y-4">
-            <div class="flex items-center justify-between border-b border-white/10 pb-3">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-8 h-8 rounded-xl bg-primary-container/15 text-primary-container flex items-center justify-center shrink-0">
-                        <span class="material-symbols-outlined text-lg">auto_awesome</span>
-                    </span>
+            <div class="flex items-start justify-between gap-3 border-b border-white/10 pb-3.5">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="relative w-11 h-14 rounded-lg overflow-hidden shrink-0 border border-white/15 bg-primary-container/10 flex items-center justify-center shadow-md">
+                        <img id="catchMeUpCover" src="" alt="" class="w-full h-full object-cover hidden">
+                        <span id="catchMeUpCoverIcon" class="material-symbols-outlined text-xl text-primary-container">auto_awesome</span>
+                    </div>
                     <div class="min-w-0">
-                        <h3 class="font-bold text-sm sm:text-base text-white truncate">Catch Me Up</h3>
-                        <p id="catchMeUpSubtitle" class="text-[11px] text-on-surface-variant truncate">Spoiler-free recap up to your current spot</p>
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-[10px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary-container/15 text-primary-fixed border border-primary-container/30">AI Recap</span>
+                            <span id="catchMeUpModeBadge" class="text-[10px] font-mono text-on-surface-variant">Spoiler-Free</span>
+                        </div>
+                        <h3 id="catchMeUpTitle" class="font-bold text-sm sm:text-base text-white truncate mt-1">AI Book Recap</h3>
+                        <p id="catchMeUpSubtitle" class="text-[11px] text-on-surface-variant truncate">Spoiler-free analysis up to your current spot</p>
                     </div>
                 </div>
-                <button type="button" onclick="closeCatchMeUpRecap()" class="p-1.5 rounded-lg hover:bg-white/10 text-on-surface-variant hover:text-white transition" aria-label="Close recap">
-                    <span class="material-symbols-outlined text-lg">close</span>
-                </button>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" id="btnCatchMeUpRefresh" onclick="refreshCatchMeUpRecap()" class="p-1.5 rounded-lg hover:bg-white/10 text-on-surface-variant hover:text-primary-fixed transition" aria-label="Regenerate AI recap" title="Regenerate with Server AI">
+                        <span class="material-symbols-outlined text-[18px]">refresh</span>
+                    </button>
+                    <button type="button" onclick="closeCatchMeUpRecap()" class="p-1.5 rounded-lg hover:bg-white/10 text-on-surface-variant hover:text-white transition" aria-label="Close recap">
+                        <span class="material-symbols-outlined text-lg">close</span>
+                    </button>
+                </div>
             </div>
-            <div id="catchMeUpBody" class="text-sm text-on-surface/90 leading-relaxed whitespace-pre-line max-h-[55vh] overflow-y-auto pr-1">
+
+            <!-- Language Switcher (shown for bilingual books or active language indicator) -->
+            <div id="catchMeUpLangBar" class="flex items-center justify-between gap-2 text-[11px]">
+                <span id="catchMeUpScopeText" class="text-on-surface-variant truncate">Analyzing your reading progress…</span>
+                <div id="catchMeUpLangToggle" class="inline-flex items-center rounded-full p-0.5 bg-white/[0.05] border border-white/10 shrink-0">
+                    <button type="button" id="btnRecapLangEn" onclick="switchCatchMeUpLanguage('en')" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold transition">EN</button>
+                    <button type="button" id="btnRecapLangKa" onclick="switchCatchMeUpLanguage('ka')" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold transition">ქარ</button>
+                </div>
+            </div>
+
+            <div id="catchMeUpBody" class="catch-me-up-body text-[13.5px] sm:text-sm text-on-surface/95 leading-relaxed max-h-[52vh] overflow-y-auto pr-1 space-y-2.5">
                 Preparing your spoiler-free recap…
             </div>
-            <div class="flex items-center justify-between pt-2 border-t border-white/10">
-                <span id="catchMeUpEngineBadge" class="text-[11px] font-mono text-on-surface-variant">Smart Brain</span>
-                <button type="button" onclick="closeCatchMeUpRecap()" class="px-4 py-2 rounded-xl bg-primary-container text-on-primary-container font-bold text-xs hover:brightness-110 transition">
-                    Back to Book
-                </button>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10">
+                <span id="catchMeUpEngineBadge" class="inline-flex items-center gap-1.5 text-[11px] font-mono text-primary-fixed/90 bg-primary-container/10 border border-primary-container/25 px-2.5 py-1 rounded-full">
+                    <span class="material-symbols-outlined text-[13px]">psychology</span>
+                    <span id="catchMeUpEngineText">Server LLM</span>
+                </span>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" id="btnRecapRead" onclick="openRecapBookInReader()" class="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/10 font-semibold text-xs flex items-center gap-1 transition">
+                        <span class="material-symbols-outlined text-[15px] text-georgian-gold">menu_book</span>
+                        <span>Read</span>
+                    </button>
+                    <button type="button" id="btnRecapListen" onclick="listenRecapBook()" class="px-3.5 py-2 rounded-xl bg-primary-container text-on-primary-container font-bold text-xs flex items-center gap-1 hover:brightness-110 transition">
+                        <span class="material-symbols-outlined text-[15px]" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+                        <span>Listen</span>
+                    </button>
+                </div>
             </div>
         </div>
     </div>

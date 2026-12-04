@@ -353,3 +353,63 @@ def test_acadnusx_decoder_and_book_glossary_and_timed_tts():
         assert payload["audio_base64"] == "SUQzAw=="
         assert payload["timings"][0]["text"] == "Hello"
 
+
+def test_server_llm_model_selection_and_book_recap_language_matching(monkeypatch):
+    from unittest.mock import AsyncMock
+    import app.main as main_mod
+
+    # 1. Model routing: KA always picks kona2; EN recap picks qwen2.5:3b when hot in RAM
+    monkeypatch.delenv("ENGBOT_EN_LLM_MODEL", raising=False)
+    with patch.object(main_mod, "_get_loaded_ollama_models", return_value={"kona2-small-3.8B:latest", "qwen2.5:3b"}):
+        assert "kona2" in main_mod._pick_server_llm_model("ka", "recap")
+        assert main_mod._pick_server_llm_model("en", "recap") == "qwen2.5:3b"
+    with patch.object(main_mod, "_get_loaded_ollama_models", return_value={"kona2-small-3.8B:latest"}):
+        assert "kona2" in main_mod._pick_server_llm_model("en", "recap")
+
+    # 2. English book recap endpoint + caching
+    main_mod._RECAP_CACHE.clear()
+    client = TestClient(app)
+    en_mock = AsyncMock(return_value=("**Core Recap** — Thiel explains why monopolies outlast fierce competition.", "qwen2.5"))
+    with patch.object(main_mod, "_run_server_llm_completion", en_mock):
+        r1 = client.post("/api/book/recap", json={
+            "title": "Zero to One",
+            "chapter_title": "Party Like It's 1999",
+            "excerpt": "Peter Thiel argues that startups should build unique monopolies rather than competing head-on.",
+            "language": "en",
+            "progress_pct": 18,
+        })
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["language"] == "en"
+        assert d1["source"] == "llm"
+        assert d1["engine"] == "qwen2.5"
+        assert d1["cached"] is False
+
+        # Second identical request hits in-memory TTL cache with 0 LLM calls
+        r2 = client.post("/api/book/recap", json={
+            "title": "Zero to One",
+            "chapter_title": "Party Like It's 1999",
+            "excerpt": "Peter Thiel argues that startups should build unique monopolies rather than competing head-on.",
+            "language": "en",
+            "progress_pct": 18,
+        })
+        assert r2.status_code == 200
+        assert r2.json()["cached"] is True
+        assert en_mock.call_count == 1
+
+    # 3. Georgian book recap strictly produces Georgian
+    ka_mock = AsyncMock(return_value=("**მოკლე შეჯამება** — რუსთაველი აღწერს ტარიელისა და ავთანდილის ძმობას.", "kona2-small-3.8B"))
+    with patch.object(main_mod, "_run_server_llm_completion", ka_mock):
+        r_ka = client.post("/api/book/recap", json={
+            "title": "ვეფხისტყაოსანი",
+            "chapter_title": "პროლოგი",
+            "excerpt": "რომელმან შექმნა სამყარო ძალითა მით ძლიერითა, ჩვენ კაცთა მოგვცა ქვეყანა.",
+            "language": "ka",
+        })
+        assert r_ka.status_code == 200
+        d_ka = r_ka.json()
+        assert d_ka["language"] == "ka"
+        assert "რუსთაველი" in d_ka["recap"]
+        assert d_ka["engine"] == "kona2-small-3.8B"
+
+
