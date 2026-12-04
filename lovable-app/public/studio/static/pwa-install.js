@@ -1,8 +1,9 @@
-/* EngBot PWA bootstrap: service-worker registration + 1-tap install prompt.
- *  - Android / desktop Chromium: captures `beforeinstallprompt`, shows a one-tap "Install" card.
- *  - iOS Safari: shows a 2-tap "Share -> Add to Home Screen" guide (iOS has no install API).
- *  - Hidden when already running as an installed app.
- *  - Exposes window.EngBotPWA.install() so any menu button can trigger the same flow.
+/* EngBot PWA bootstrap: service-worker registration + mobile-only 1-2 tap install prompt.
+ *  - PC / Desktop browsers: NEVER shows an install prompt (phone browsers only).
+ *  - Android phone browsers (Chrome, Edge, Samsung Internet): captures `beforeinstallprompt`,
+ *    shows a one-tap "Install" card that puts the EngBot icon on the phone home screen (no APK).
+ *  - iPhone / iPad Safari: shows a 2-tap "Share -> Add to Home Screen" guide.
+ *  - Hidden when already running as an installed standalone app.
  */
 (function () {
   'use strict';
@@ -30,9 +31,24 @@
     return /iPad|iPhone|iPod/.test(ua) || iPadOS;
   }
 
+  function isPhoneBrowser() {
+    var ua = navigator.userAgent || '';
+    // Explicitly exclude desktop operating systems (Windows / Linux desktop / macOS desktop / ChromeOS).
+    if (/Windows NT|Macintosh|X11|CrOS/i.test(ua) && !isIOS() && !/Android|Mobile|Phone/i.test(ua)) {
+      return false;
+    }
+    var mobileUa = /Android|iPhone|iPod|webOS|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+    var coarse = false;
+    try {
+      coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    } catch (e) {}
+    if (isIOS()) return true;
+    if (/Android/i.test(ua)) return true;
+    return mobileUa && coarse;
+  }
+
   function isIOSSafari() {
     var ua = navigator.userAgent || '';
-    // Chrome/Firefox/Edge on iOS cannot add to home screen from their own UI (they can via Share on newer iOS, but keep it simple).
     return isIOS() && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
   }
 
@@ -53,21 +69,21 @@
 
   var T = {
     en: {
-      title: 'Install EngBot',
-      body: 'Add it to your home screen to open instantly, like a native app — no download needed.',
+      title: 'Install EngBot on Phone',
+      body: 'Add the EngBot icon to your phone home screen for instant 1-tap access — no APK needed.',
       install: 'Install',
       later: 'Not now',
-      iosBody: 'Tap the Share button, then “Add to Home Screen”.',
+      iosBody: 'Tap Share, then “Add to Home Screen” to place the EngBot icon on your home screen.',
       iosStep1: '1. Tap',
       iosStep2: '2. Choose “Add to Home Screen”',
       got: 'Got it',
     },
     ka: {
-      title: 'დააყენეთ EngBot',
-      body: 'დაამატეთ საწყის ეკრანზე და გახსენით მყისიერად, როგორც აპლიკაცია — ჩამოტვირთვის გარეშე.',
+      title: 'დააყენეთ EngBot ტელეფონზე',
+      body: 'დაამატეთ EngBot-ის აიქონი ტელეფონის მთავარ ეკრანზე მყისიერი წვდომისთვის — APK-ის გარეშე.',
       install: 'დაყენება',
       later: 'მოგვიანებით',
-      iosBody: 'დააჭირეთ გაზიარების ღილაკს, შემდეგ „Add to Home Screen“.',
+      iosBody: 'დააჭირეთ გაზიარების ღილაკს, შემდეგ „Add to Home Screen“ — აიქონი დაემატება მთავარ ეკრანზე.',
       iosStep1: '1. დააჭირეთ',
       iosStep2: '2. აირჩიეთ „Add to Home Screen“',
       got: 'გასაგებია',
@@ -88,14 +104,14 @@
       '-webkit-backdrop-filter:blur(18px);font-family:Inter,system-ui,sans-serif;animation:engbotPwaIn .32s ease-out}' +
       'html.theme-light #engbotInstallBanner{background:rgba(255,255,255,.97);color:#1b2233;border-color:rgba(15,23,42,.14)}' +
       '#engbotInstallBanner .ebp-row{display:flex;gap:12px;align-items:center}' +
-      '#engbotInstallBanner img{width:46px;height:46px;border-radius:12px;flex:none}' +
+      '#engbotInstallBanner img{width:48px;height:48px;border-radius:12px;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35)}' +
       '#engbotInstallBanner .ebp-t{font-weight:700;font-size:15px;margin:0 0 2px}' +
       '#engbotInstallBanner .ebp-b{font-size:12.5px;line-height:1.4;opacity:.78;margin:0}' +
       '#engbotInstallBanner .ebp-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}' +
       '#engbotInstallBanner button{min-height:44px;padding:0 18px;border-radius:999px;font-weight:700;font-size:14px;cursor:pointer;border:0}' +
       '#engbotInstallBanner .ebp-go{background:linear-gradient(135deg,#2ee6c5,#38bdf8);color:#04141a}' +
       '#engbotInstallBanner .ebp-no{background:transparent;color:inherit;opacity:.7;border:1px solid rgba(128,128,128,.35)}' +
-      '#engbotInstallBanner .ebp-steps{font-size:13px;line-height:1.7;margin:8px 0 0 58px}' +
+      '#engbotInstallBanner .ebp-steps{font-size:13px;line-height:1.7;margin:8px 0 0 60px}' +
       '#engbotInstallBanner svg{vertical-align:-4px}' +
       '@keyframes engbotPwaIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}' +
       '@media (prefers-reduced-motion:reduce){#engbotInstallBanner{animation:none}}';
@@ -113,7 +129,7 @@
   }
 
   function showBanner(mode) {
-    if (bannerEl || isStandalone()) return;
+    if (!isPhoneBrowser() || bannerEl || isStandalone()) return;
     injectStyles();
     bannerEl = document.createElement('div');
     bannerEl.id = 'engbotInstallBanner';
@@ -121,7 +137,7 @@
     bannerEl.setAttribute('aria-label', t('title'));
 
     var html =
-      '<div class="ebp-row"><img src="static/icons/icon-192.png" alt="" width="46" height="46">' +
+      '<div class="ebp-row"><img src="static/icons/icon-192.png" alt="EngBot" width="48" height="48">' +
       '<div><p class="ebp-t">' + t('title') + '</p><p class="ebp-b">' + (mode === 'ios' ? t('iosBody') : t('body')) + '</p></div></div>';
     if (mode === 'ios') {
       html +=
@@ -145,6 +161,7 @@
   }
 
   function install() {
+    if (!isPhoneBrowser()) return Promise.resolve();
     if (deferredPrompt) {
       var p = deferredPrompt;
       deferredPrompt = null;
@@ -163,11 +180,15 @@
 
   window.addEventListener('beforeinstallprompt', function (e) {
     e.preventDefault();
+    // Never prompt or expose install UI on PC/desktop browsers — phone browsers only.
+    if (!isPhoneBrowser()) {
+      deferredPrompt = null;
+      return;
+    }
     deferredPrompt = e;
     document.documentElement.setAttribute('data-pwa-installable', '1');
     if (!dismissed(DISMISS_KEY) && !isStandalone()) {
-      // Wait a little so the banner does not fight with first paint / auth gate rendering.
-      setTimeout(function () { if (deferredPrompt) showBanner('chromium'); }, 2500);
+      setTimeout(function () { if (deferredPrompt && isPhoneBrowser()) showBanner('chromium'); }, 2200);
     }
   });
 
@@ -181,8 +202,7 @@
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
     var secure = window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-    if (!secure) return; // browsers refuse SW on plain-http LAN addresses
-    // Relative URL + scope: works at "/" (FastAPI) and under a sub-path (GitHub Pages, /studio/ mirror).
+    if (!secure) return;
     navigator.serviceWorker.register('sw.js', { scope: './' }).then(function (reg) {
       reg.addEventListener('updatefound', function () {
         var nw = reg.installing;
@@ -198,14 +218,15 @@
 
   window.addEventListener('load', function () {
     registerServiceWorker();
-    if (isIOSSafari() && !isStandalone() && !dismissed(IOS_DISMISS_KEY)) {
-      setTimeout(function () { showBanner('ios'); }, 4000);
+    if (isPhoneBrowser() && isIOSSafari() && !isStandalone() && !dismissed(IOS_DISMISS_KEY)) {
+      setTimeout(function () { showBanner('ios'); }, 3500);
     }
   });
 
   window.EngBotPWA = {
     install: install,
     isStandalone: isStandalone,
-    canInstall: function () { return !!deferredPrompt || (isIOSSafari() && !isStandalone()); },
+    isPhoneBrowser: isPhoneBrowser,
+    canInstall: function () { return isPhoneBrowser() && (!!deferredPrompt || (isIOSSafari() && !isStandalone())); },
   };
 })();

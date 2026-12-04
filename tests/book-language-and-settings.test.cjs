@@ -266,3 +266,89 @@ test('British English narrator stays locked to EN across chapter transitions eve
     assert.equal(spokenLog[1].voice, 'preset:en-gb-male');
     assert.ok(spokenLog[1].text.startsWith('en:Rain tapped gently'));
 });
+
+test('PWA install prompt is strictly phone-only (never shown on PC browsers)', () => {
+    const pwaSource = fs.readFileSync(path.join(ROOT, 'static', 'pwa-install.js'), 'utf8');
+
+    function bootPwa({ userAgent, platform = 'Win32', maxTouchPoints = 0, coarse = false }) {
+        const listeners = {};
+        const attrs = new Map();
+        let bannerAppended = false;
+        const win = {
+            navigator: { userAgent, platform, maxTouchPoints, standalone: false },
+            location: { hostname: 'devsura3939.github.io' },
+            isSecureContext: true,
+            matchMedia: (q) => ({ matches: q.includes('pointer: coarse') ? coarse : false }),
+            addEventListener: (ev, fn) => { listeners[ev] = fn; },
+        };
+        const ctx = vm.createContext({
+            window: win,
+            navigator: win.navigator,
+            location: win.location,
+            localStorage: { getItem: () => null, setItem: () => {} },
+            document: {
+                documentElement: {
+                    lang: 'en',
+                    setAttribute: (k, v) => attrs.set(k, v),
+                    removeAttribute: (k) => attrs.delete(k),
+                },
+                head: { appendChild: () => {} },
+                body: { appendChild: () => { bannerAppended = true; } },
+                getElementById: () => null,
+                createElement: () => ({ setAttribute: () => {}, addEventListener: () => {}, innerHTML: '' }),
+            },
+            setTimeout: (fn) => { fn(); return 1; },
+        });
+        vm.runInContext(pwaSource, ctx);
+        return { win, listeners, attrs, wasBannerAppended: () => bannerAppended };
+    }
+
+    // 1. Windows PC Chrome: beforeinstallprompt MUST NOT trigger installability or banner
+    const pc = bootPwa({
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+        platform: 'Win32',
+        coarse: false,
+    });
+    assert.equal(pc.win.EngBotPWA.isPhoneBrowser(), false);
+    let prevented = false;
+    pc.listeners.beforeinstallprompt({ preventDefault: () => { prevented = true; }, prompt: () => {} });
+    assert.equal(prevented, true);
+    assert.equal(pc.win.EngBotPWA.canInstall(), false);
+    assert.equal(pc.attrs.has('data-pwa-installable'), false);
+    assert.equal(pc.wasBannerAppended(), false);
+
+    // 2. macOS Desktop Chrome: also blocked
+    const mac = bootPwa({
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36',
+        platform: 'MacIntel',
+        maxTouchPoints: 0,
+        coarse: false,
+    });
+    assert.equal(mac.win.EngBotPWA.isPhoneBrowser(), false);
+    mac.listeners.beforeinstallprompt({ preventDefault: () => {}, prompt: () => {} });
+    assert.equal(mac.win.EngBotPWA.canInstall(), false);
+    assert.equal(mac.wasBannerAppended(), false);
+
+    // 3. Android Phone Chrome: MUST allow 1-tap install and show banner
+    const android = bootPwa({
+        userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36',
+        platform: 'Linux armv8l',
+        maxTouchPoints: 5,
+        coarse: true,
+    });
+    assert.equal(android.win.EngBotPWA.isPhoneBrowser(), true);
+    android.listeners.beforeinstallprompt({ preventDefault: () => {}, prompt: () => {}, userChoice: Promise.resolve({ outcome: 'accepted' }) });
+    assert.equal(android.win.EngBotPWA.canInstall(), true);
+    assert.equal(android.attrs.get('data-pwa-installable'), '1');
+    assert.equal(android.wasBannerAppended(), true);
+
+    // 4. iPhone Safari: MUST allow 2-tap Add to Home Screen guide
+    const iphone = bootPwa({
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+        platform: 'iPhone',
+        maxTouchPoints: 5,
+        coarse: true,
+    });
+    assert.equal(iphone.win.EngBotPWA.isPhoneBrowser(), true);
+    assert.equal(iphone.win.EngBotPWA.canInstall(), true);
+});
