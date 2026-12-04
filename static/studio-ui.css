@@ -584,8 +584,9 @@ body {
 .studio-book h4 {
     font-size: 13.5px;
     font-weight: 600;
-    line-height: 1.4;
-    margin: 10px 0 3px;
+    line-height: 1.38;
+    min-height: 2.76em;
+    margin: 10px 0 4px;
     color: var(--studio-text);
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -660,11 +661,13 @@ body {
     height: 32px;
     display: grid;
     place-items: center;
-    background: rgba(8, 11, 18, 0.78);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(8, 12, 20, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 10px;
-    color: #d6dde5;
-    backdrop-filter: blur(8px);
+    color: #e2e8f0;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     opacity: 0;
 }
 .studio-book .studio-delete .material-symbols-outlined { font-size: 17px; }
@@ -714,12 +717,31 @@ body {
     width: calc(100% - var(--studio-rail) - 52px);
     bottom: 18px;
     max-width: 1020px;
-    background: rgba(10, 14, 23, 0.90) !important;
-    border: 1px solid rgba(255, 255, 255, 0.13) !important;
+    background: rgba(10, 14, 23, 0.92) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
     border-radius: 22px;
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
     backdrop-filter: blur(28px) !important;
     -webkit-backdrop-filter: blur(28px) !important;
+}
+.dock-resume-pill {
+    background: linear-gradient(135deg, #2ee6c5 0%, #38bdf8 100%) !important;
+    color: #031a21 !important;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    box-shadow: 0 6px 18px -4px rgba(46, 230, 197, 0.45);
+    letter-spacing: 0.01em;
+}
+.dock-resume-pill:hover {
+    filter: brightness(1.06);
+}
+#btnClosePlayerDock:hover,
+#btnClosePlayerDockMobile:hover {
+    background: rgba(239, 68, 68, 0.18) !important;
+    border-color: rgba(248, 113, 113, 0.38) !important;
+    color: #fecaca !important;
+}
+#tocDrawerList {
+    padding-bottom: max(22px, env(safe-area-inset-bottom));
 }
 
 /* ── Unified Spatial Modal System ────────────────────────────────────────── */
@@ -809,7 +831,19 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
     #elevenLabsKeySection > div:first-child > div { flex-direction: column; }
     #btnSyncElevenVoices { justify-content: center; min-height: 44px; }
 
-    #studioMain { width: 100%; padding: 76px 14px 220px; margin: 0 !important; }
+    #studioMain { width: 100%; padding: 76px 14px calc(272px + env(safe-area-inset-bottom)); margin: 0 !important; }
+    /* Soft bottom safe-area scrim prevents scrolling cards from bleeding below the floating nav island */
+    body::after {
+        content: "";
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: calc(36px + env(safe-area-inset-bottom));
+        z-index: 25;
+        pointer-events: none;
+        background: linear-gradient(to top, var(--studio-bg) 58%, transparent 100%);
+    }
     #appMainContainer > header.md\:hidden {
         top: 8px !important;
         left: 10px !important;
@@ -1359,8 +1393,8 @@ html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #m
 html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #mobileNavDrawer, #appMainContainer > header, #appMainContainer > nav, .modal-content, #authGateScreen) .text-georgian-gold {
     color: #b45309 !important;
 }
-html.theme-light :is(#btnNavUpload, .hero-btn-listen, #btnPlayerPlayPause, .studio-cta-primary, #authGateScreen button[type="submit"], #mobileNavDrawer .drawer-content > div:last-child button:last-child),
-html.theme-light :is(#btnNavUpload, .hero-btn-listen, #btnPlayerPlayPause, .studio-cta-primary, #authGateScreen button[type="submit"], #mobileNavDrawer .drawer-content > div:last-child button:last-child) * {
+html.theme-light :is(#btnNavUpload, .hero-btn-listen, #btnPlayerPlayPause, .dock-resume-pill, .studio-cta-primary, #authGateScreen button[type="submit"], #mobileNavDrawer .drawer-content > div:last-child button:last-child),
+html.theme-light :is(#btnNavUpload, .hero-btn-listen, #btnPlayerPlayPause, .dock-resume-pill, .studio-cta-primary, #authGateScreen button[type="submit"], #mobileNavDrawer .drawer-content > div:last-child button:last-child) * {
     background: linear-gradient(135deg, #0d9488 0%, #0284c7 52%, #4f46e5 100%) !important;
     color: #ffffff !important;
     box-shadow: 0 10px 24px -8px rgba(79, 70, 229, 0.45) !important;
@@ -1371,12 +1405,45 @@ html.theme-light #btnPlayerPlayPause * {
 }
 html.theme-light #btnNavUpload *,
 html.theme-light .hero-btn-listen *,
+html.theme-light .dock-resume-pill *,
 html.theme-light .studio-cta-primary *,
 html.theme-light #btnPlayerPlayPause *,
 html.theme-light #authGateScreen button[type="submit"] *,
 html.theme-light #mobileNavDrawer .drawer-content > div:last-child button:last-child * {
     background: transparent !important;
     box-shadow: none !important;
+}
+html.theme-light #btnClosePlayerDock,
+html.theme-light #btnClosePlayerDockMobile {
+    background: rgba(15, 23, 42, 0.06) !important;
+    border-color: rgba(15, 23, 42, 0.14) !important;
+    color: #334155 !important;
+}
+html.theme-light #btnClosePlayerDock:hover,
+html.theme-light #btnClosePlayerDockMobile:hover {
+    background: rgba(239, 68, 68, 0.12) !important;
+    border-color: rgba(220, 38, 38, 0.30) !important;
+    color: #b91c1c !important;
+}
+html.theme-light #tocDrawer .drawer-content {
+    background: rgba(250, 251, 255, 0.98) !important;
+    color: #0f172a !important;
+    border-left: 1px solid rgba(15, 23, 42, 0.10) !important;
+}
+html.theme-light #tocDrawer .toc-chapter-item {
+    background: rgba(15, 23, 42, 0.03) !important;
+    border-color: rgba(15, 23, 42, 0.10) !important;
+    color: #0f172a !important;
+}
+html.theme-light #tocDrawer .toc-bookmark-item {
+    background: rgba(245, 158, 11, 0.08) !important;
+    border-color: rgba(217, 119, 6, 0.28) !important;
+}
+html.theme-light #tocDrawer .text-white {
+    color: #0f172a !important;
+}
+html.theme-light #tocDrawer .text-on-surface-variant {
+    color: #475569 !important;
 }
 html.theme-light .studio-book-cover,
 html.theme-light .studio-book-cover :is(.text-white, .text-on-surface, .text-slate-100, .text-slate-200) {

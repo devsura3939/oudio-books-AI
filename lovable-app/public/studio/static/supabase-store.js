@@ -654,6 +654,7 @@
       lastPlayedSentenceIndex: meta.lastPlayedSentenceIndex ?? 0,
       progressPct: meta.progressPct || 0,
       lastPlayedAt: meta.lastPlayedAt || bookRow.updated_at || null,
+      bookmarks: (meta.bookmarks && typeof meta.bookmarks === "object") ? meta.bookmarks : {},
       extra: flattenedExtra,
     });
   }
@@ -713,6 +714,7 @@
           "lastPlayedChapterId",
           "lastPlayedSentenceIndex",
           "progressPct",
+          "bookmarks",
           "updated_at",
           "user_id",
           "extra",
@@ -741,6 +743,7 @@
         lastPlayedSentenceIndex: book.lastPlayedSentenceIndex ?? 0,
         progressPct: book.progressPct || 0,
         lastPlayedAt: book.lastPlayedAt || null,
+        bookmarks: (book.bookmarks && typeof book.bookmarks === "object") ? book.bookmarks : {},
         extra: extra,
       },
     });
@@ -1107,6 +1110,83 @@
     return false;
   }
 
+  function mergeBookmarkMaps(existingMap, incomingMap) {
+    var merged = Object.assign({}, (existingMap && typeof existingMap === "object") ? existingMap : {});
+    var src = (incomingMap && typeof incomingMap === "object") ? incomingMap : {};
+    Object.keys(src).forEach(function (slot) {
+      if (String(slot).indexOf("bookmark:") !== 0) return;
+      var inc = src[slot];
+      if (!inc || typeof inc !== "object" || !inc.value) return;
+      var cur = merged[slot];
+      var incTs = Date.parse(inc.observed_at || "") || 0;
+      var curTs = Date.parse((cur && cur.observed_at) || "") || 0;
+      if (!cur || incTs >= curTs) {
+        merged[slot] = {
+          slot: slot,
+          value: inc.value,
+          observed_at: inc.observed_at || new Date().toISOString(),
+        };
+      }
+    });
+    return merged;
+  }
+
+  /**
+   * Cross-device per-account bookmark sync on books.metadata.bookmarks.
+   * Strictly scoped by user_id; merges by observed_at timestamp so concurrent devices never clobber.
+   */
+  async function syncBookBookmarks(studioId, bookmarksMap) {
+    if (!isReady() || !studioId) return null;
+    var sid = String(studioId);
+    try {
+      var bookRes = await client
+        .from("books")
+        .select("id, metadata")
+        .eq("user_id", userId)
+        .or("slug.eq." + sid + ",id.eq." + sid)
+        .maybeSingle()
+        .abortSignal(AbortSignal.timeout(8000));
+      if (bookRes.error || !bookRes.data) return null;
+      var meta = sanitizeForPostgres(Object.assign({}, bookRes.data.metadata || {}));
+      meta.bookmarks = sanitizeForPostgres(mergeBookmarkMaps(meta.bookmarks, bookmarksMap));
+      var nowIso = new Date().toISOString();
+      var upd = await client
+        .from("books")
+        .update({ metadata: sanitizeForPostgres(meta), updated_at: nowIso })
+        .eq("id", bookRes.data.id)
+        .eq("user_id", userId)
+        .abortSignal(AbortSignal.timeout(8000));
+      if (upd.error) throw upd.error;
+      return meta.bookmarks;
+    } catch (e) {
+      console.warn("[LuminaStore] syncBookBookmarks error:", e);
+      return null;
+    }
+  }
+
+  /**
+   * Fetch per-account cloud bookmarks stored in books.metadata.bookmarks.
+   */
+  async function fetchBookBookmarks(studioId) {
+    if (!isReady() || !studioId) return null;
+    var sid = String(studioId);
+    try {
+      var bookRes = await client
+        .from("books")
+        .select("metadata")
+        .eq("user_id", userId)
+        .or("slug.eq." + sid + ",id.eq." + sid)
+        .maybeSingle()
+        .abortSignal(AbortSignal.timeout(8000));
+      if (bookRes.error || !bookRes.data) return null;
+      var meta = bookRes.data.metadata || {};
+      return (meta.bookmarks && typeof meta.bookmarks === "object") ? meta.bookmarks : {};
+    } catch (e) {
+      console.warn("[LuminaStore] fetchBookBookmarks error:", e);
+      return null;
+    }
+  }
+
   /**
    * Upload scanned page photo to Supabase Storage ('book-pdfs' / <userId>/scans/<bookId>/page_<idx>.jpg)
    * Ensures high-resolution photos are permanently stored in the cloud for re-transcription.
@@ -1239,6 +1319,8 @@
     saveBook: saveBook,
     deleteBook: deleteBook,
     updateProgress: updateProgress,
+    syncBookBookmarks: syncBookBookmarks,
+    fetchBookBookmarks: fetchBookBookmarks,
     uploadScanImage: uploadScanImage,
     uploadChapterAudio: uploadChapterAudio,
     uploadSourceFile: uploadSourceFile,

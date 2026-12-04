@@ -2956,11 +2956,60 @@ function setupPlayerDockForResume(book, chapterId, sentenceIndex = 0, lang = 'en
         DOM.playerProgressBar.style.width = `${(resumeRatio * 100).toFixed(1)}%`;
     }
 
+    const oldBanner = typeof document !== 'undefined' ? document.getElementById('luminaResumeBanner') : null;
+    if (oldBanner) oldBanner.remove();
+    const resumePill = typeof document !== 'undefined' ? document.getElementById('dockResumePill') : null;
+    if (resumePill) {
+        resumePill.classList.remove('hidden');
+        resumePill.setAttribute('title', `Resume from sentence ${currentSentenceIndex + 1}`);
+        if (resumePill.dataset) {
+            resumePill.dataset.chapterId = String(chap.id);
+            resumePill.dataset.sentenceIndex = String(currentSentenceIndex);
+        }
+    }
+
     if (typeof updatePlayerUIState === 'function') updatePlayerUIState(false);
     if (typeof updateLangToggleUI === 'function') updateLangToggleUI();
     if (typeof renderChaptersList === 'function') renderChaptersList();
 }
 window.setupPlayerDockForResume = setupPlayerDockForResume;
+
+function resumeFromPlayerDock() {
+    try {
+        const resumePill = typeof document !== 'undefined' ? document.getElementById('dockResumePill') : null;
+        if (resumePill) resumePill.classList.add('hidden');
+        if (typeof isPlaying !== 'undefined' && isPlaying && typeof isPaused !== 'undefined' && isPaused) {
+            if (typeof togglePlayPause === 'function') togglePlayPause();
+        } else if (typeof playChapterAudio === 'function' && typeof currentPlayingChapterId !== 'undefined' && currentPlayingChapterId != null) {
+            playChapterAudio(currentPlayingChapterId, typeof currentSentenceIndex === 'number' ? currentSentenceIndex : 0);
+        } else if (typeof togglePlayPause === 'function') {
+            togglePlayPause();
+        }
+    } catch (_) {}
+}
+window.resumeFromPlayerDock = resumeFromPlayerDock;
+
+function dismissPlayerDock() {
+    try {
+        const oldBanner = typeof document !== 'undefined' ? document.getElementById('luminaResumeBanner') : null;
+        if (oldBanner) oldBanner.remove();
+        const resumePill = typeof document !== 'undefined' ? document.getElementById('dockResumePill') : null;
+        if (resumePill) resumePill.classList.add('hidden');
+        if (typeof stopSpeech === 'function') {
+            stopSpeech();
+        } else {
+            if (typeof isPlaying !== 'undefined') isPlaying = false;
+            if (typeof isPaused !== 'undefined') isPaused = false;
+        }
+        if (typeof currentPlayingChapterId !== 'undefined') currentPlayingChapterId = null;
+        if (DOM.playerDock) {
+            DOM.playerDock.classList.remove('translate-y-0', 'opacity-100');
+            DOM.playerDock.classList.add('translate-y-12', 'opacity-0', 'pointer-events-none');
+        }
+        if (typeof saveActiveSession === 'function') saveActiveSession('dismissPlayerDock');
+    } catch (_) {}
+}
+window.dismissPlayerDock = dismissPlayerDock;
 
 function showResumeFloatingNotification(book, chapterId, sentenceIndex, isReader) {
     try {
@@ -2968,63 +3017,22 @@ function showResumeFloatingNotification(book, chapterId, sentenceIndex, isReader
         const old = document.getElementById('luminaResumeBanner');
         if (old) old.remove();
 
-        const chap = book?.chapters?.find(c => String(c.id) === String(chapterId)) || book?.chapters?.[0];
-        const chapTitle = chap ? ((typeof EngbotCore !== 'undefined' && EngbotCore.chapterTitle) ? EngbotCore.chapterTitle(chap, currentLang) : chap.title) : 'Chapter';
-        const bookTitle = (typeof window.EngbotUI !== 'undefined' && window.EngbotUI.displayTitle) ? window.EngbotUI.displayTitle(book.title) : (book.title || 'Audiobook');
-        const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-        const banner = document.createElement('div');
-        banner.id = 'luminaResumeBanner';
-        banner.className = 'fixed bottom-24 left-1/2 -translate-x-1/2 z-[100] max-w-[92vw] sm:max-w-md w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-surface-container-high/95 text-white border border-primary/40 shadow-2xl backdrop-blur-2xl transition-all duration-300';
-        banner.setAttribute('role', 'alert');
-        banner.innerHTML = `
-            <div class="flex items-center gap-3 min-w-0 flex-1">
-                <span class="material-symbols-outlined text-primary text-2xl flex-shrink-0 animate-pulse">${isReader ? 'auto_stories' : 'headphones'}</span>
-                <div class="min-w-0 flex-1">
-                    <p class="text-xs font-bold text-white truncate">${esc(bookTitle)}</p>
-                    <p class="text-[11px] text-on-surface-variant truncate">${esc(chapTitle)} · sentence ${sentenceIndex + 1}</p>
-                </div>
-            </div>
-            <div class="flex items-center gap-2 flex-shrink-0">
-                <button id="btnBannerResumePlay" class="px-3 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold flex items-center gap-1 shadow-md hover:scale-105 active:scale-95 transition">
-                    <span class="material-symbols-outlined text-sm">play_arrow</span> Resume
-                </button>
-                <button id="btnBannerResumeDismiss" class="w-7 h-7 rounded-lg flex items-center justify-center text-on-surface-variant hover:text-white hover:bg-white/10 transition" title="Dismiss">
-                    <span class="material-symbols-outlined text-base">close</span>
-                </button>
-            </div>
-        `;
-
-        document.body.appendChild(banner);
-
-        const btnPlay = banner.querySelector('#btnBannerResumePlay');
-        if (btnPlay) {
-            btnPlay.onclick = (e) => {
-                e.stopPropagation();
-                banner.remove();
-                if (typeof isPaused !== 'undefined' && isPaused) {
-                    togglePlayPause();
-                } else if (typeof isPlaying !== 'undefined' && !isPlaying) {
-                    playChapterAudio(chapterId, sentenceIndex);
-                }
-            };
+        // Unified UX: Resume lives directly inside #playerDock (no second overlapping popup).
+        const dock = DOM.playerDock || document.getElementById('playerDock');
+        if (dock) {
+            dock.classList.remove('translate-y-12', 'opacity-0', 'pointer-events-none');
+            dock.classList.add('translate-y-0', 'opacity-100');
         }
-
-        const btnDismiss = banner.querySelector('#btnBannerResumeDismiss');
-        if (btnDismiss) {
-            btnDismiss.onclick = (e) => {
-                e.stopPropagation();
-                banner.remove();
-            };
-        }
-
-        setTimeout(() => {
-            if (banner.parentNode) {
-                banner.style.opacity = '0';
-                banner.style.transform = 'translate(-50%, 10px)';
-                setTimeout(() => banner.remove(), 300);
+        const resumePill = document.getElementById('dockResumePill');
+        if (resumePill) {
+            resumePill.classList.remove('hidden');
+            const sentNum = Math.max(1, (Number(sentenceIndex) || 0) + 1);
+            resumePill.setAttribute('title', `Resume from sentence ${sentNum}`);
+            if (resumePill.dataset) {
+                resumePill.dataset.chapterId = String(chapterId ?? '');
+                resumePill.dataset.sentenceIndex = String(Math.max(0, Number(sentenceIndex) || 0));
             }
-        }, 16000);
+        }
     } catch (_) {}
 }
 window.showResumeFloatingNotification = showResumeFloatingNotification;
@@ -3259,6 +3267,12 @@ function scheduleRealtimeLibraryRefresh(change) {
             // chapter checkpoints; the next event will refresh it when finished.
             if (!isTranslatingWholeBook && currentBook && !isBookDeleted(currentBook)) {
                 await selectBook(currentBook.id, false);
+                if (readerActive && readerBook && currentBook && String(readerBook.id) === String(currentBook.id)) {
+                    readerBook.bookmarks = currentBook.bookmarks || readerBook.bookmarks;
+                    if (typeof window.EngbotReadingUI?.syncBook === 'function') {
+                        void window.EngbotReadingUI.syncBook(readerBook);
+                    }
+                }
             }
         } catch (e) {
             console.warn('[realtime] library refresh failed:', e);
@@ -4854,6 +4868,10 @@ function saveGeminiSettings() {
 function openToCDrawer() {
     renderToCDrawerList();
     if (DOM.tocDrawer) DOM.tocDrawer.classList.add('active');
+    const book = readerBook || currentBook;
+    if (book && typeof window.EngbotReadingUI?.syncBook === 'function') {
+        void window.EngbotReadingUI.syncBook(book, { force: true });
+    }
 }
 
 function closeToCDrawer() {
@@ -4986,20 +5004,24 @@ function renderToCDrawerList() {
         ? window.EngbotReadingUI.getBookmarks(book)
         : [];
 
-    // 1. Dedicated Bookmarks Section at Top if any exist
+    // 1. Dedicated Bookmarks Section at Top (always visible for quick access & sync clarity)
+    const bmSection = document.createElement('div');
+    bmSection.className = 'mb-4 pb-3 border-b border-white/10 space-y-2';
+    bmSection.innerHTML = `
+        <div class="flex items-center justify-between px-1 mb-1.5">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-georgian-gold flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-sm">bookmark</span>
+                <span>Bookmarks (${allBookmarks.length})</span>
+            </span>
+            <button type="button" onclick="EngbotReadingUI.bookmark()" class="px-2 py-1 rounded-lg bg-georgian-gold/15 hover:bg-georgian-gold/25 text-georgian-gold border border-georgian-gold/30 text-[10px] font-bold flex items-center gap-1 transition active:scale-95" title="Bookmark current spot">
+                <span class="material-symbols-outlined text-[13px]">bookmark_add</span>
+                <span>Add</span>
+            </button>
+        </div>
+        <div class="space-y-1.5" id="tocBookmarksContainer"></div>
+    `;
+    const bmContainer = bmSection.querySelector('#tocBookmarksContainer');
     if (allBookmarks.length > 0) {
-        const bmSection = document.createElement('div');
-        bmSection.className = 'mb-4 pb-3 border-b border-white/10 space-y-2';
-        bmSection.innerHTML = `
-            <div class="flex items-center justify-between px-1 mb-1.5">
-                <span class="text-[11px] font-bold uppercase tracking-wider text-georgian-gold flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-sm">bookmark</span>
-                    <span>Bookmarks (${allBookmarks.length})</span>
-                </span>
-            </div>
-            <div class="space-y-1.5" id="tocBookmarksContainer"></div>
-        `;
-        const bmContainer = bmSection.querySelector('#tocBookmarksContainer');
         allBookmarks.forEach(bm => {
             const chap = book.chapters.find(c => String(c.id) === String(bm.chapterId));
             const chapTitle = chap ? EngbotCore.chapterTitle(chap, readerActive ? readerLang : currentLang) : `Chapter ${bm.chapterId}`;
@@ -5051,8 +5073,15 @@ function renderToCDrawerList() {
             `;
             bmContainer.appendChild(item);
         });
-        DOM.tocDrawerList.appendChild(bmSection);
+    } else {
+        bmContainer.innerHTML = `
+            <div class="px-3 py-2.5 rounded-xl bg-white/[0.03] border border-dashed border-white/10 text-[11px] text-on-surface-variant flex items-center gap-2">
+                <span class="material-symbols-outlined text-sm text-georgian-gold/70 shrink-0">cloud_done</span>
+                <span>No bookmarks yet. Tap <strong class="text-white/90">Add</strong> to save your place across all devices.</span>
+            </div>
+        `;
     }
+    DOM.tocDrawerList.appendChild(bmSection);
 
     // 2. Chapters Section Header
     const chHeader = document.createElement('div');
@@ -5062,13 +5091,13 @@ function renderToCDrawerList() {
     `;
     DOM.tocDrawerList.appendChild(chHeader);
 
-    // 3. Chapters List with Bookmark Badges
+    // 3. Chapters List with Clean Index Pill & Bookmark Badges
     book.chapters.forEach((chap, idx) => {
         const isCurrent = String(chap.id) === String(readerChapterId);
         const hasKa = !!(chap.text_ka && chap.text_ka.trim().length > 0) || chap.translation_state?.ka?.status === 'complete';
         const chapBms = allBookmarks.filter(b => String(b.chapterId) === String(chap.id));
         const btn = document.createElement('button');
-        btn.className = `w-full text-left p-3 rounded-xl border transition flex items-center justify-between gap-3 ${isCurrent ? 'bg-primary-container/20 border-primary-container/50 text-white font-bold' : 'bg-white/5 border-white/10 hover:bg-white/10 text-on-surface'}`;
+        btn.className = `toc-chapter-item w-full text-left p-2.5 rounded-xl border transition flex items-center justify-between gap-2.5 ${isCurrent ? 'bg-primary-container/18 border-primary-container/50 text-white font-semibold shadow-[0_0_0_1px_rgba(46,230,197,0.18)]' : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.08] text-on-surface'}`;
         btn.onclick = () => {
             closeToCDrawer();
             onReaderChapterChange(chap.id);
@@ -5087,9 +5116,10 @@ function renderToCDrawerList() {
             : formatTime(stats.seconds);
 
         btn.innerHTML = `
+            <span class="toc-chap-index w-6 h-6 rounded-lg flex items-center justify-center text-[10px] font-mono font-bold flex-shrink-0 ${isCurrent ? 'bg-primary-container/25 text-primary-fixed border border-primary-container/40' : 'bg-white/[0.06] text-on-surface-variant border border-white/[0.08]'}">${idx + 1}</span>
             <div class="overflow-hidden min-w-0 flex-1">
-                <p class="text-xs truncate">${idx + 1}. ${escapeHtml(EngbotCore.chapterTitle(chap, readerActive ? readerLang : currentLang))}</p>
-                <p class="text-[10px] text-on-surface-variant mt-0.5">${pagePrefix}${wordsFormatted} words • ~${durationFormatted}</p>
+                <p class="text-xs truncate leading-snug">${escapeHtml(EngbotCore.chapterTitle(chap, readerActive ? readerLang : currentLang))}</p>
+                <p class="text-[10px] text-on-surface-variant mt-0.5 truncate">${pagePrefix}${wordsFormatted} words • ~${durationFormatted}</p>
             </div>
             <div class="flex items-center gap-1.5 flex-shrink-0">
                 ${bmBadge}
@@ -7327,6 +7357,9 @@ async function openReader(bookId, chapterId, lang, savedPosition = null) {
     DOM.readerBookTitle.textContent = window.EngbotUI?.displayTitle(readerBook.title) || readerBook.title;
     updateReaderLangUI();
     updateLangToggleUI();
+    if (typeof window.EngbotReadingUI?.syncBook === 'function') {
+        void window.EngbotReadingUI.syncBook(readerBook);
+    }
     // Measured pagination needs the reader box to have a real size first.
     requestAnimationFrame(() => {
         paginateChapter();
@@ -7944,10 +7977,10 @@ function refreshBookmarksUI(targetBook) {
     if (readerActive && readerBook && (!targetBook || String(readerBook.id) === String(targetBook.id))) {
         renderCurrentPage();
     }
-    if (DOM.tocDrawerList && readerBook) {
+    if (DOM.tocDrawerList && (readerBook || currentBook)) {
         renderToCDrawerList();
     }
-    if (DOM.chaptersList && currentBook) {
+    if (DOM.chaptersList && currentBook && (!targetBook || String(currentBook.id) === String(targetBook.id))) {
         renderChaptersList();
     }
 }
@@ -8374,10 +8407,14 @@ function renderCurrentPage() {
     const isWidescreen = window.innerWidth >= 900;
     const isDual = readerMode === 'dual' && isWidescreen;
 
+    const isBilingualChapter = Boolean(chap && chap.text_ka && chap.text_ka.trim().length > 0);
     const activeBookmarks = (readerBook && typeof window.EngbotReadingUI?.getBookmarks === 'function')
-        ? window.EngbotReadingUI.getBookmarks(readerBook, readerActive ? readerLang : null)
+        ? window.EngbotReadingUI.getBookmarks(readerBook)
         : [];
-    const chapBookmarks = activeBookmarks.filter(b => String(b.chapterId) === String(readerChapterId));
+    const chapBookmarks = activeBookmarks.filter(b =>
+        String(b.chapterId) === String(readerChapterId) &&
+        (!isBilingualChapter || !b.language || b.language === readerLang)
+    );
     const bookmarkMap = new Map();
     chapBookmarks.forEach(b => bookmarkMap.set(Number(b.sentence), b));
 
@@ -8479,10 +8516,14 @@ function renderCurrentPage() {
 }
 
 function renderSinglePageCard(pageNumber, totalPages, sentences, chap, isFirstPage, spineClass) {
+    const isBilingualChapter = Boolean(chap && chap.text_ka && chap.text_ka.trim().length > 0);
     const activeBookmarks = (readerBook && typeof window.EngbotReadingUI?.getBookmarks === 'function')
-        ? window.EngbotReadingUI.getBookmarks(readerBook, readerActive ? readerLang : null)
+        ? window.EngbotReadingUI.getBookmarks(readerBook)
         : [];
-    const chapBookmarks = activeBookmarks.filter(b => String(b.chapterId) === String(readerChapterId));
+    const chapBookmarks = activeBookmarks.filter(b =>
+        String(b.chapterId) === String(readerChapterId) &&
+        (!isBilingualChapter || !b.language || b.language === readerLang)
+    );
     const bookmarkMap = new Map();
     chapBookmarks.forEach(b => bookmarkMap.set(Number(b.sentence), b));
 
@@ -13851,6 +13892,10 @@ function updatePlayerUIState(speaking) {
         if (speaking) DOM.dockVisualizer.classList.remove('hidden');
         else DOM.dockVisualizer.classList.add('hidden');
     }
+    if (speaking && typeof document !== 'undefined') {
+        const resumePill = document.getElementById('dockResumePill');
+        if (resumePill) resumePill.classList.add('hidden');
+    }
     const uiKey = `${currentBook?.id || ''}:${currentPlayingChapterId || ''}:${speaking ? 1 : 0}`;
     if (uiKey !== _lastRenderedChaptersUiKey) {
         _lastRenderedChaptersUiKey = uiKey;
@@ -15436,6 +15481,9 @@ async function selectBook(bookId, autoPlayFirst = false) {
         DOM.activeBookMetaDetail.textContent = `${stats.chaptersCount} Chapters • ${stats.totalWords.toLocaleString()} Words • ~${stats.totalFormattedTime} listening time`;
     }
     renderChaptersList();
+    if (typeof window.EngbotReadingUI?.syncBook === 'function') {
+        void window.EngbotReadingUI.syncBook(currentBook);
+    }
 
     if (autoPlayFirst && lastChap) {
         playChapterAudio(lastChap.id);

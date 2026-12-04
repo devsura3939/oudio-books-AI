@@ -251,3 +251,158 @@ test('Speech synthesis rate scaling: avoids double-speedup and preserves pitch',
         'applyAudioPlaybackRate must preserve natural pitch'
     );
 });
+
+test('Cross-device per-account bookmark sync: cloud mirror, RPC fallback, deletion tombstone, and strict account isolation', async () => {
+    const readingState = require('../static/reading-state.js');
+
+    // Simulated shared cloud backend partitioned strictly by user_id
+    const cloudBooksMeta = new Map(); // `${userId}:${bookId}` -> { [slot]: entry }
+    const cloudReaderEntries = new Map(); // `${userId}:${bookId}:${slot}` -> row
+
+    function makeStorage() {
+        const map = new Map();
+        return {
+            map,
+            getItem: (k) => (map.has(k) ? map.get(k) : null),
+            setItem: (k, v) => map.set(k, String(v)),
+            removeItem: (k) => map.delete(k)
+        };
+    }
+
+    function makeMockSupabase(activeUser, { failRpc = false } = {}) {
+        return {
+            channel: () => ({ on() { return this; }, subscribe() { return this; } }),
+            removeChannel: () => {},
+            rpc: () => ({
+                abortSignal: async () => failRpc
+                    ? { data: null, error: new Error('RPC unavailable') }
+                    : { data: null, error: new Error('RPC unavailable') }
+            }),
+            from: (table) => {
+                if (table === 'reader_entries') {
+                    return {
+                        select: () => ({
+                            eq: (_c1, bookId) => ({
+                                eq: (_c2, uid) => ({
+                                    abortSignal: async () => {
+                                        const rows = [];
+                                        for (const row of cloudReaderEntries.values()) {
+                                            if (row.book_id === bookId && row.user_id === uid) rows.push(row);
+                                        }
+                                        return { data: rows, error: null };
+                                    }
+                                })
+                            })
+                        }),
+                        upsert: (payload) => ({
+                            select: () => ({
+                                abortSignal: async () => {
+                                    const key = `${payload.user_id}:${payload.book_id}:${payload.slot}`;
+                                    cloudReaderEntries.set(key, payload);
+                                    return { data: [payload], error: null };
+                                }
+                            })
+                        })
+                    };
+                }
+                return {
+                    select: () => ({
+                        eq: () => ({
+                            eq: () => ({
+                                maybeSingle: () => ({ abortSignal: async () => ({ data: { id: 'row-zero-to-one' }, error: null }) })
+                            })
+                        })
+                    })
+                };
+            }
+        };
+    }
+
+    function makeSyncHooks(getUid) {
+        return {
+            syncCloudBookmarks: async (bookId, map) => {
+                const key = `${getUid()}:${bookId}`;
+                const existing = cloudBooksMeta.get(key) || {};
+                const merged = { ...existing };
+                for (const [slot, entry] of Object.entries(map || {})) {
+                    const cur = merged[slot];
+                    if (!cur || Date.parse(entry.observed_at) >= Date.parse(cur.observed_at)) {
+                        merged[slot] = entry;
+                    }
+                }
+                cloudBooksMeta.set(key, merged);
+                return merged;
+            },
+            fetchCloudBookmarks: async (bookId) => {
+                return cloudBooksMeta.get(`${getUid()}:${bookId}`) || {};
+            }
+        };
+    }
+
+    // 1. Laptop (Device A, Account 1) saves a Chapter 4 bookmark while RPC fails
+    const laptopStorage = makeStorage();
+    const laptopUser = 'user-account-1';
+    const laptopBook = { id: 'zero-to-one', row_id: 'row-zero-to-one', user_id: laptopUser, chapters: [{ id: 4, title: "2 Party Like It's 1999" }] };
+    const laptopStore = readingState.create({
+        storage: laptopStorage,
+        user: () => laptopUser,
+        client: () => makeMockSupabase(laptopUser, { failRpc: true }),
+        ...makeSyncHooks(() => laptopUser)
+    });
+
+    laptopStore.save(laptopBook, 'bookmark:ch4-spot', {
+        chapterId: 4,
+        sentence: 12,
+        language: 'en',
+        label: "2 Party Like It's 1999 · Page 19",
+        anchor: 'In 1999 everyone was optimistic about dot-com startups.'
+    }, true);
+
+    await new Promise(r => setTimeout(r, 30));
+
+    assert.ok(cloudBooksMeta.get('user-account-1:zero-to-one')?.['bookmark:ch4-spot'], 'Laptop bookmark must mirror to cloud books.metadata.bookmarks');
+    assert.ok(cloudReaderEntries.get('user-account-1:row-zero-to-one:bookmark:ch4-spot'), 'Laptop bookmark must fall back to reader_entries upsert when RPC fails');
+
+    // 2. Phone (Device B, Account 1, completely empty localStorage) loads the book and sees the bookmark + onChange fires
+    const phoneStorage = makeStorage();
+    const phoneBook = { id: 'zero-to-one', row_id: 'row-zero-to-one', user_id: laptopUser, chapters: [{ id: 4, title: "2 Party Like It's 1999" }] };
+    let phoneChanges = 0;
+    const phoneStore = readingState.create({
+        storage: phoneStorage,
+        user: () => laptopUser,
+        client: () => makeMockSupabase(laptopUser),
+        onChange: () => { phoneChanges++; },
+        ...makeSyncHooks(() => laptopUser)
+    });
+
+    const loaded = await phoneStore.load(phoneBook);
+    assert.equal(loaded['bookmark:ch4-spot']?.value?.chapterId, 4, 'Phone must receive laptop Chapter 4 bookmark from cloud');
+    assert.equal(loaded['bookmark:ch4-spot']?.value?.sentence, 12, 'Phone must preserve exact bookmarked sentence');
+    assert.ok(phoneChanges >= 1, 'Phone must trigger onChange to re-render TOC & reader bookmark pins');
+
+    // 3. Deleting the bookmark on Phone propagates tombstone to Laptop and does NOT resurrect
+    phoneStore.save(phoneBook, 'bookmark:ch4-spot', { deleted: true }, true);
+    await new Promise(r => setTimeout(r, 30));
+    const laptopReloaded = await laptopStore.load(laptopBook);
+    assert.equal(laptopReloaded['bookmark:ch4-spot']?.value?.deleted, true, 'Deletion tombstone must sync back to laptop');
+
+    // 4. Account 2 on the SAME laptop browser (shared localStorage) must NEVER see Account 1's bookmarks
+    laptopStore.save(laptopBook, 'bookmark:private-acc1', { chapterId: 4, sentence: 2, label: 'Private Acc1' }, true);
+    await new Promise(r => setTimeout(r, 30));
+
+    let activeOwner = 'user-account-2';
+    const acc2Store = readingState.create({
+        storage: laptopStorage,
+        user: () => activeOwner,
+        client: () => makeMockSupabase(activeOwner),
+        ...makeSyncHooks(() => activeOwner)
+    });
+    const acc2Book = { id: 'zero-to-one', row_id: 'row-acc2-book', user_id: 'user-account-2', chapters: [{ id: 4, title: 'Ch 4' }] };
+    const acc2Entries = await acc2Store.load(acc2Book);
+    const acc2BookmarkKeys = Object.keys(acc2Entries).filter(k => k.startsWith('bookmark:') && !acc2Entries[k]?.value?.deleted);
+    assert.equal(acc2BookmarkKeys.length, 0, 'Account 2 on the same browser must NEVER see Account 1 bookmarks');
+
+    laptopStore.forget(laptopBook.id);
+    phoneStore.forget(phoneBook.id);
+    acc2Store.forget(acc2Book.id);
+});

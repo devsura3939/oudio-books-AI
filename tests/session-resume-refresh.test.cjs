@@ -24,6 +24,17 @@ test('Session persistence and refresh resumption: Reading & Listening', async (t
                     contains(x) { return this.classes.has(x); }
                 }
             },
+            dockResumePill: {
+                dataset: {},
+                attributes: {},
+                setAttribute(k, v) { this.attributes[k] = v; },
+                classList: {
+                    classes: new Set(['hidden']),
+                    add(...c) { c.forEach(x => this.classes.add(x)); },
+                    remove(...c) { c.forEach(x => this.classes.delete(x)); },
+                    contains(x) { return this.classes.has(x); }
+                }
+            },
             dockTitle: { textContent: '' },
             dockSubtitle: { textContent: '' },
             dockCover: { src: '', classList: { add() {}, remove() {} } },
@@ -340,8 +351,9 @@ test('Session persistence and refresh resumption: Reading & Listening', async (t
         assert.equal(vm.runInContext('isPlaying', ctx), true);
         assert.equal(vm.runInContext('isPaused', ctx), true);
         assert.ok(elements.playerDock.classList.contains('translate-y-0'), 'Player dock must be visible');
-        // Resume floating notification banner added
-        assert.ok(ctx.document.body.children.length > 0, 'Resume floating notification banner must be created in body');
+        // Unified dock UX: Resume pill shown inside playerDock, NO overlapping second popup in body
+        assert.equal(ctx.document.body.children.length, 0, 'Must NOT create overlapping second resume popup in body');
+        assert.equal(elements.dockResumePill.classList.contains('hidden'), false, 'Integrated Resume pill inside playerDock must be visible');
     });
 
     await t.test('Subtest 5: Fallback to books[0] when no saved session exists or book was deleted', async () => {
@@ -440,7 +452,48 @@ test('Session persistence and refresh resumption: Reading & Listening', async (t
         assert.equal(vm.runInContext('isPlaying', ctx), true, 'isPlaying must be set true by setupPlayerDockForResume');
         assert.equal(vm.runInContext('isPaused', ctx), true, 'isPaused must be set true by setupPlayerDockForResume');
         assert.ok(elements.playerDock.classList.contains('translate-y-0'), 'Player dock must be visible for paused session');
-        assert.ok(ctx.document.body.children.length > 0, 'Resume floating notification banner must be added to body');
+        assert.equal(ctx.document.body.children.length, 0, 'Must NOT append overlapping second resume banner to body');
+        assert.equal(elements.dockResumePill.classList.contains('hidden'), false, 'Integrated Resume pill inside playerDock must be visible for paused session');
+    });
+
+    await t.test('Subtest 6b: dismissPlayerDock closes playerDock, hides Resume pill, and clears active chapter', () => {
+        const { ctx, elements } = createMockEnvironment();
+        let stopCalled = 0;
+        ctx.stopSpeech = () => {
+            stopCalled++;
+            vm.runInContext('isPlaying = false; isPaused = false;', ctx);
+        };
+
+        vm.runInContext(`
+            let readerActive = false;
+            let currentBook = { id: 'book-dismiss', title: 'Dismissible Book', chapters: [{ id: 1, title: 'Ch 1', text: 'One. Two.' }] };
+            let readerBook = null;
+            let currentPlayingChapterId = 1;
+            let currentSentenceIndex = 1;
+            let currentLang = 'en';
+            let readerLang = 'en';
+            let readerChapterId = null;
+            let readerMode = 'dual';
+            let readerCurrentPage = 1;
+            let isPlaying = true;
+            let isPaused = true;
+            let isUserManuallyNavigating = false;
+            let secondsElapsed = 5;
+            let sentenceQueue = ['One.', 'Two.'];
+
+            ${source.slice(source.indexOf('const LUMINA_ACTIVE_SESSION_KEY ='), source.indexOf('// ── Initialization'))}
+        `, ctx);
+
+        ctx.setupPlayerDockForResume(ctx.window ? vm.runInContext('currentBook', ctx) : null, 1, 1, 'en');
+        assert.ok(elements.playerDock.classList.contains('translate-y-0'), 'Player dock should open before dismiss');
+        assert.equal(elements.dockResumePill.classList.contains('hidden'), false, 'Resume pill should be visible before dismiss');
+
+        ctx.dismissPlayerDock();
+        assert.equal(stopCalled, 1, 'stopSpeech must be invoked when closing player dock');
+        assert.equal(vm.runInContext('currentPlayingChapterId', ctx), null, 'currentPlayingChapterId must be cleared on dismiss');
+        assert.ok(elements.playerDock.classList.contains('opacity-0'), 'Player dock must hide on dismiss');
+        assert.ok(elements.playerDock.classList.contains('pointer-events-none'), 'Player dock must disable pointer events when hidden');
+        assert.equal(elements.dockResumePill.classList.contains('hidden'), true, 'Resume pill must hide on dismiss');
     });
 
     await t.test('Subtest 7: Language mismatch in openReader restore is corrected before calling EngbotReadingUI.restore()', () => {

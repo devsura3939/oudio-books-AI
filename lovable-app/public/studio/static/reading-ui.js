@@ -1,8 +1,20 @@
 (function () {
     'use strict';
     let activeDialog, closeDialog, restorePending = false, readerAnchor;
-    const store = EngbotReading.create({ storage: localStorage, user: () => getCurrentUserId(), client: () => window.LuminaStore?.getClient?.(),
-        onStatus: text => { const el = document.getElementById('readingSaveStatus'); if (el) el.textContent = text; } });
+    const _lastBookSyncAt = new Map();
+    function bookmarkBackupKey(book) {
+        const owner = (typeof getCurrentUserId === 'function' ? getCurrentUserId() : null) || 'guest';
+        return 'lumina_bookmarks_v2:' + owner + ':' + (book?.id || book?.slug || '');
+    }
+    const store = EngbotReading.create({
+        storage: localStorage,
+        user: () => getCurrentUserId(),
+        client: () => window.LuminaStore?.getClient?.(),
+        onStatus: text => { const el = document.getElementById('readingSaveStatus'); if (el) el.textContent = text; },
+        onChange: book => notifyBookmarksChanged(book),
+        syncCloudBookmarks: (bookId, map) => window.LuminaStore?.syncBookBookmarks?.(bookId, map),
+        fetchCloudBookmarks: bookId => window.LuminaStore?.fetchBookBookmarks?.(bookId)
+    });
     const textFor = (chapter, language) => chapter['text_' + language] || chapter.text || '';
     function followAudio() {
         if (readerActive && isPlaying && !isUserManuallyNavigating && readerBook?.id === currentBook?.id && String(readerChapterId) === String(currentPlayingChapterId)) {
@@ -153,10 +165,11 @@
                     const remove = button(row, 'Remove', () => {
                         store.save(book, slot, { deleted: true }, true);
                         try {
-                            const backupKey = 'lumina_bookmarks_' + (book.id || book.slug);
+                            const backupKey = bookmarkBackupKey(book);
                             const curBackup = JSON.parse(localStorage.getItem(backupKey) || '{}');
                             if (curBackup[slot]) {
                                 curBackup[slot].value = { ...(curBackup[slot].value || {}), deleted: true };
+                                curBackup[slot].observed_at = new Date().toISOString();
                                 localStorage.setItem(backupKey, JSON.stringify(curBackup));
                             }
                         } catch (_) {}
@@ -175,11 +188,29 @@
             }
         } catch (_) {}
     }
+    async function syncBook(book, opts = {}) {
+        if (!book || !book.id) return null;
+        const owner = (typeof getCurrentUserId === 'function' ? getCurrentUserId() : null) || 'guest';
+        if (book.user_id && owner !== 'guest' && book.user_id !== owner) return null;
+        const syncKey = owner + ':' + String(book.id);
+        const now = Date.now();
+        if (!opts.force && (_lastBookSyncAt.get(syncKey) || 0) > now - 3000) {
+            return store.entries(book);
+        }
+        _lastBookSyncAt.set(syncKey, now);
+        try {
+            const entries = await store.load(book);
+            notifyBookmarksChanged(book);
+            return entries;
+        } catch (_) {
+            return null;
+        }
+    }
     function getBookmarks(book, language) {
         if (!book) return [];
         try {
             const entries = store.entries(book);
-            const backupKey = 'lumina_bookmarks_' + (book.id || book.slug);
+            const backupKey = bookmarkBackupKey(book);
             let backupEntries = {};
             try { backupEntries = JSON.parse(localStorage.getItem(backupKey) || '{}'); } catch (_) {}
             const merged = { ...backupEntries, ...(entries || {}) };
@@ -205,11 +236,12 @@
         if (!book || !slot) return false;
         try {
             store.save(book, slot, { deleted: true }, true);
-            const backupKey = 'lumina_bookmarks_' + (book.id || book.slug);
+            const backupKey = bookmarkBackupKey(book);
             try {
                 const curBackup = JSON.parse(localStorage.getItem(backupKey) || '{}');
                 if (curBackup[slot]) {
                     curBackup[slot].value = { ...(curBackup[slot].value || {}), deleted: true };
+                    curBackup[slot].observed_at = new Date().toISOString();
                     localStorage.setItem(backupKey, JSON.stringify(curBackup));
                 }
             } catch (_) {}
@@ -277,13 +309,13 @@
                 };
                 store.save(theBook, bmSlot, bmValue, true);
                 try {
-                    const backupKey = 'lumina_bookmarks_' + (theBook.id || theBook.slug);
+                    const backupKey = bookmarkBackupKey(theBook);
                     const curBackup = JSON.parse(localStorage.getItem(backupKey) || '{}');
                     curBackup[bmSlot] = { slot: bmSlot, value: bmValue, observed_at: new Date().toISOString() };
                     localStorage.setItem(backupKey, JSON.stringify(curBackup));
                 } catch (_) {}
                 closeDialog();
-                if (typeof showToast === 'function') showToast('Bookmark saved.', 'success');
+                if (typeof showToast === 'function') showToast('Bookmark saved & syncing across devices.', 'success');
                 notifyBookmarksChanged(theBook);
             } catch (_) {
                 if (typeof showToast === 'function') showToast('Bookmark could not be saved.', 'error');
@@ -320,7 +352,15 @@
     }, { passive: true });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { capture(undefined, true); store.flush(); } });
     window.addEventListener('pagehide', () => { capture(undefined, true); store.flush(); });
-    window.addEventListener('online', () => store.flush());
-    window.addEventListener('focus', () => store.flush());
-    window.EngbotReadingUI = { choose, capture, bookmark, restore, readIndex, followAudio, releaseScrollAnchor, store, getBookmarks, removeBookmark, notifyBookmarksChanged };
+    window.addEventListener('online', () => {
+        store.flush();
+        const activeBook = (typeof readerBook !== 'undefined' && readerBook) || (typeof currentBook !== 'undefined' && currentBook);
+        if (activeBook) void syncBook(activeBook, { force: true });
+    });
+    window.addEventListener('focus', () => {
+        store.flush();
+        const activeBook = (typeof readerBook !== 'undefined' && readerBook) || (typeof currentBook !== 'undefined' && currentBook);
+        if (activeBook) void syncBook(activeBook);
+    });
+    window.EngbotReadingUI = { choose, capture, bookmark, restore, readIndex, followAudio, releaseScrollAnchor, store, getBookmarks, removeBookmark, notifyBookmarksChanged, syncBook };
 })();

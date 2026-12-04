@@ -689,7 +689,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=20">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=20">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=24">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -2238,8 +2238,8 @@
     <!-- ════════════════ Bottom Floating Player Dock ════════════════ -->
     <div id="playerDock" class="fixed bottom-16 md:bottom-6 left-1/2 -translate-x-1/2 w-[95%] md:w-[88%] max-w-5xl z-30 p-3 md:px-5 md:py-3 bg-[#11161d]/95 border border-white/[0.11] shadow-[0_18px_46px_rgba(0,0,0,0.72)] rounded-2xl opacity-0 translate-y-12 transition-all duration-300 pointer-events-none flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-4">
         
-        <!-- Mobile Top Row (Full Title Breathing Room) / Desktop Left -->
-        <div class="flex items-center justify-between md:justify-start gap-2.5 w-full md:w-[27%] min-w-0">
+        <!-- Mobile Top Row (Full Title Breathing Room + Integrated Resume & Close) / Desktop Left -->
+        <div class="flex items-center justify-between md:justify-start gap-2 w-full md:w-[30%] min-w-0">
             <div class="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden cursor-pointer group" onclick="openCurrentBookInReader()" title="Open in Moon Reader">
                 <div class="w-10 h-10 md:w-11 md:h-11 rounded-xl overflow-hidden flex-shrink-0 relative bg-[#181f28] border border-white/10 shadow-sm">
                     <img id="dockCover" class="w-full h-full object-cover hidden" src="" alt="Cover" onerror="this.classList.add('hidden'); const fb=document.getElementById('dockCoverFallback'); if(fb) fb.classList.remove('hidden');">
@@ -2258,7 +2258,16 @@
                     <p id="dockSubtitle" class="text-[11px] md:text-xs text-on-surface-variant truncate">No Book Selected</p>
                 </div>
             </div>
-            <button type="button" onclick="EngbotReadingUI.bookmark()" class="reading-bookmark-button hidden md:grid shrink-0" aria-label="Bookmark listening position" title="Bookmark this place"><span class="material-symbols-outlined">bookmark_add</span></button>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button id="dockResumePill" type="button" onclick="resumeFromPlayerDock()" class="hidden dock-resume-pill px-2.5 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1 shadow-md active:scale-95 transition shrink-0" title="Resume from saved position">
+                    <span class="material-symbols-outlined text-[15px]" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+                    <span>Resume</span>
+                </button>
+                <button type="button" onclick="EngbotReadingUI.bookmark()" class="reading-bookmark-button hidden md:grid shrink-0" aria-label="Bookmark listening position" title="Bookmark this place"><span class="material-symbols-outlined">bookmark_add</span></button>
+                <button id="btnClosePlayerDockMobile" type="button" onclick="dismissPlayerDock()" class="md:hidden w-8 h-8 rounded-full flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.14] text-on-surface-variant hover:text-white border border-white/10 transition active:scale-90 shrink-0" aria-label="Close player" title="Close player">
+                    <span class="material-symbols-outlined text-[18px]">close</span>
+                </button>
+            </div>
         </div>
 
         <!-- Center: Controls & Progress Bar -->
@@ -2319,7 +2328,7 @@
         </div>
 
         <!-- Desktop Right Actions -->
-        <div class="hidden md:flex items-center justify-end gap-2 w-[27%]">
+        <div class="hidden md:flex items-center justify-end gap-2 w-[30%]">
             <button onclick="toggleMuteAudio()" id="btnDockVolumeToggle" class="p-2 rounded-full bg-white/[0.04] hover:bg-white/[0.08] text-on-surface-variant hover:text-white border border-white/10 transition flex items-center justify-center active:scale-90" title="Mute / Unmute audio">
                 <span class="material-symbols-outlined text-base" id="dockVolumeIcon">volume_up</span>
             </button>
@@ -2336,6 +2345,9 @@
                 </button>
                 <button onclick="nudgeSpeed(0.05)" title="Faster (+0.05x)" class="px-2.5 py-1 text-primary-container text-xs font-bold hover:bg-white/10 rounded-r-full transition active:scale-90">+</button>
             </div>
+            <button id="btnClosePlayerDock" type="button" onclick="dismissPlayerDock()" class="w-8 h-8 rounded-full flex items-center justify-center bg-white/[0.05] hover:bg-white/[0.14] text-on-surface-variant hover:text-white border border-white/10 transition active:scale-90 shrink-0" aria-label="Close player" title="Close player">
+                <span class="material-symbols-outlined text-[18px]">close</span>
+            </button>
         </div>
     </div>
 
@@ -3721,7 +3733,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </script>
 
     <script src="static/library-sync.js?v=1.59.0&release=20"></script>
-    <script src="static/supabase-store.js?v=1.59.0&release=20"></script>
+    <script src="static/supabase-store.js?v=1.59.0&release=24"></script>
     <script src="static/engine-core.js?v=1.59.0&release=21"></script>
     <script src="static/provider-runtime.js?v=1.59.0&release=20"></script>
     <script src="static/studio-ui.js?v=1.59.0&release=20"></script>
@@ -3737,9 +3749,9 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/local-translation.js?v=1.59.0&release=20"></script>
     <script src="static/translation-machine.js?v=1.59.0&release=22"></script>
     <script src="static/book-structure.js?v=1.59.0&release=20"></script>
-    <script src="static/app.js?v=1.59.0&release=22"></script>
-    <script src="static/reading-state.js?v=1.59.0&release=20"></script>
-    <script src="static/reading-ui.js?v=1.59.0&release=20"></script>
+    <script src="static/app.js?v=1.59.0&release=24"></script>
+    <script src="static/reading-state.js?v=1.59.0&release=24"></script>
+    <script src="static/reading-ui.js?v=1.59.0&release=24"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
     <script src="static/georgian-linguistics.js?v=1.59.0&release=20"></script>
     <script src="static/english-linguistics.js?v=1.59.0&release=20"></script>
