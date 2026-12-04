@@ -20,24 +20,62 @@
     <meta http-equiv="Expires" content="0">
     <title>EngBot - AI Audiobook & Moon+ Reader</title>
 
-    <!-- PDF.js -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <script>pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';</script>
+    <!-- Preconnect to font and CDN origins for faster first paint -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 
-    <!-- JSZip & jsPDF & html2pdf -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <!-- On-demand loader for heavy PDF / ZIP / Export libraries (zero boot blocking) -->
+    <script>
+      window.EngbotLazy = (function () {
+        var loaded = {};
+        function loadScript(src) {
+          if (loaded[src]) return loaded[src];
+          loaded[src] = new Promise(function (resolve, reject) {
+            var s = document.createElement('script');
+            s.src = src;
+            s.async = true;
+            s.onload = function () { resolve(true); };
+            s.onerror = function (err) { delete loaded[src]; reject(err); };
+            document.head.appendChild(s);
+          });
+          return loaded[src];
+        }
+        return {
+          ensurePdfJs: function () {
+            if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+            return loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').then(function () {
+              if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
+                window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+              }
+              return window.pdfjsLib;
+            });
+          },
+          ensureJSZip: function () {
+            if (window.JSZip) return Promise.resolve(window.JSZip);
+            return loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').then(function () {
+              return window.JSZip;
+            });
+          },
+          ensureExportLibs: function () {
+            var tasks = [];
+            if (!window.jspdf) tasks.push(loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'));
+            if (!window.html2pdf) tasks.push(loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js'));
+            return Promise.all(tasks).then(function () { return window.html2pdf; });
+          }
+        };
+      })();
+    </script>
 
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
 
-    <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@300;400;500;600;700;800&family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=Merriweather:ital,wght@0,300;0,400;0,700;1,300;1,400&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Cinzel:wght@600;700;800&family=Noto+Sans+Georgian:wght@300;400;500;600;700;800&family=Noto+Serif+Georgian:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <!-- Core UI + Georgian + Icon Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Georgian:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
-
-    <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Deferred Reader Serif Fonts (non-render-blocking) -->
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Cinzel:wght@600;700;800&family=Noto+Serif+Georgian:wght@400;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=EB+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Cinzel:wght@600;700;800&family=Noto+Serif+Georgian:wght@400;600;700&display=swap" rel="stylesheet"></noscript>
 
     <!-- Early Theme Controller (Dark Default, zero FOUC) -->
     <script>
@@ -689,7 +727,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=20">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=24">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=26">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -1258,19 +1296,19 @@
             <a href="https://github.com/devsura3939/oudio-books-AI" target="_blank" rel="noopener noreferrer" data-admin-only hidden class="hidden w-9 h-9 rounded-full text-white/80 hover:text-white hover:bg-white/[0.06] transition flex items-center justify-center" aria-label="GitHub Repository" title="GitHub Repository">
                 <svg class="w-4.5 h-4.5 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
             </a>
-            <button id="btnThemeToggleMobile" onclick="toggleStudioTheme()" class="studio-theme-pill w-9 h-9 rounded-full text-on-surface-variant hover:text-white hover:bg-white/[0.06] flex items-center justify-center transition" aria-label="Switch to light theme" aria-pressed="false" title="Switch theme">
+            <button id="btnThemeToggleMobile" type="button" onclick="toggleStudioTheme()" class="studio-theme-pill w-9 h-9 rounded-full text-on-surface-variant hover:text-white hover:bg-white/[0.06] flex items-center justify-center transition" aria-label="Switch to light theme" aria-pressed="false" title="Switch theme">
                 <span class="material-symbols-outlined text-[20px]">light_mode</span>
             </button>
-            <button onclick="LuminaScanner.open()" class="w-9 h-9 rounded-full text-georgian-gold hover:bg-white/[0.06] flex items-center justify-center transition" aria-label="Scan book pages" title="Scan book pages">
+            <button type="button" onclick="LuminaScanner.open()" class="hidden w-9 h-9 rounded-full text-georgian-gold hover:bg-white/[0.06] items-center justify-center transition" aria-label="Scan book pages" title="Scan book pages">
                 <span class="material-symbols-outlined text-[20px]">document_scanner</span>
             </button>
-            <button onclick="event.stopPropagation(); openModal('uploadModal')" class="w-9 h-9 rounded-full text-primary-container hover:bg-white/[0.06] flex items-center justify-center transition" aria-label="Upload PDF" title="Upload PDF">
+            <button type="button" onclick="event.stopPropagation(); openModal('uploadModal')" class="w-9 h-9 rounded-full text-primary-container hover:bg-white/[0.06] flex items-center justify-center transition" aria-label="Upload PDF" title="Upload PDF">
                 <span class="material-symbols-outlined text-[20px]">upload_file</span>
             </button>
-            <button id="mobileTopServerStatsBtn" onclick="navigate('server-stats')" data-admin-build class="hidden w-9 h-9 rounded-full text-emerald-400 hover:bg-white/[0.06] flex items-center justify-center transition" aria-label="Server Stats" title="Server Stats">
+            <button id="mobileTopServerStatsBtn" type="button" onclick="navigate('server-stats')" data-admin-build class="hidden w-9 h-9 rounded-full text-emerald-400 hover:bg-white/[0.06] flex items-center justify-center transition" aria-label="Server Stats" title="Server Stats">
                 <span class="material-symbols-outlined text-[20px]">dns</span>
             </button>
-            <button id="mobileTopProfileBtn" onclick="openAccountCabinet()" class="w-9 h-9 rounded-full text-on-surface hover:bg-white/[0.06] flex items-center justify-center transition" aria-label="Account & Cabinet" title="Account & Cabinet">
+            <button id="mobileTopProfileBtn" type="button" onclick="openAccountCabinet()" class="hidden w-9 h-9 rounded-full text-on-surface hover:bg-white/[0.06] items-center justify-center transition" aria-label="Account & Cabinet" title="Account & Cabinet">
                 <span class="material-symbols-outlined text-[20px]">account_circle</span>
             </button>
         </div>
@@ -1307,8 +1345,8 @@
                 </div>
                 <p class="text-white text-[10px] truncate mt-0.5 font-sans" id="mobileAdminEmail"></p>
                 <div class="mt-1 pt-1 border-t border-white/10 space-y-0.5">
-                    <p><span class="text-on-surface-variant">App:</span> <span class="text-white font-bold">v1.57.0</span></p>
-                    <p><span class="text-on-surface-variant">Engine:</span> <span class="text-white font-bold">v1.57.0 (Ka-v5 Literary)</span></p>
+                    <p><span class="text-on-surface-variant">App:</span> <span class="text-white font-bold">v1.59.0</span></p>
+                    <p><span class="text-on-surface-variant">Engine:</span> <span class="text-white font-bold">v1.59.0 (Ka-v6 Smart)</span></p>
                 </div>
             </div>
 
@@ -2315,7 +2353,11 @@
                 <button onclick="togglePlaybackLanguage()" id="btnDockLangToggleMobile" class="px-2.5 py-1 rounded-full bg-white/[0.05] text-[11px] font-semibold text-georgian-gold border border-georgian-gold/25 active:scale-90 transition">
                     <span id="dockLangBadgeMobile">🇬🇪 KA</span>
                 </button>
-                <button onclick="openModal('voiceModal')" class="p-1.5 rounded-full bg-white/[0.05] text-primary-container border border-white/10 active:scale-90 transition" title="Voice & EngBot TTS" aria-label="Voice settings">
+                <button type="button" id="btnDockSleepTimerMobile" onclick="cycleSleepTimer()" class="px-2 py-1 rounded-full bg-white/[0.05] text-on-surface-variant border border-white/10 active:scale-90 transition flex items-center gap-1 text-[11px] font-mono" title="Sleep timer (15m / 30m / 45m / End of chapter)" aria-label="Sleep timer">
+                    <span class="material-symbols-outlined text-[16px]">bedtime</span>
+                    <span id="dockSleepLabelMobile" class="hidden"></span>
+                </button>
+                <button type="button" onclick="openModal('voiceModal')" class="p-1.5 rounded-full bg-white/[0.05] text-primary-container border border-white/10 active:scale-90 transition" title="Voice & EngBot TTS" aria-label="Voice settings">
                     <span class="material-symbols-outlined text-[18px]">record_voice_over</span>
                 </button>
                 <button onclick="EngbotReadingUI.bookmark()" class="p-1.5 rounded-full bg-georgian-gold/10 text-georgian-gold border border-georgian-gold/25 active:scale-90 transition" title="Bookmark position" aria-label="Bookmark position">
@@ -2334,6 +2376,10 @@
             </button>
             <button onclick="togglePlaybackLanguage()" id="btnDockLangToggle" class="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.08] text-xs font-semibold border border-white/10 transition flex items-center gap-1 active:scale-90" title="Toggle English / Georgian audio">
                 <span id="dockLangBadge">🇺🇸 EN</span>
+            </button>
+            <button type="button" id="btnDockSleepTimer" onclick="cycleSleepTimer()" class="px-2.5 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.08] text-on-surface-variant hover:text-white border border-white/10 transition flex items-center gap-1 text-xs font-mono active:scale-90" title="Sleep timer (15m / 30m / 45m / End of chapter)" aria-label="Sleep timer">
+                <span class="material-symbols-outlined text-base">bedtime</span>
+                <span id="dockSleepLabel" class="hidden"></span>
             </button>
             <button onclick="openCurrentBookInReader()" class="p-2 rounded-full bg-georgian-gold/12 hover:bg-georgian-gold/20 text-georgian-gold text-xs font-semibold flex items-center gap-1 border border-georgian-gold/25 transition active:scale-90" title="Open Moon Reader">
                 <span class="material-symbols-outlined text-base">menu_book</span>
@@ -2406,6 +2452,37 @@
                 <button onclick="toggleReaderFullscreen()" class="reader-btn hidden sm:block p-1.5 rounded-xl hover:opacity-80 transition" title="Toggle Fullscreen (Key: F)">
                     <span class="material-symbols-outlined text-base" id="readerFullscreenIcon">fullscreen</span>
                 </button>
+
+                <div class="relative">
+                    <button type="button" id="btnReaderOverflow" onclick="toggleReaderOverflowMenu(event)" class="reader-btn p-1.5 rounded-xl hover:opacity-90 transition flex items-center justify-center" aria-label="More reader tools" aria-haspopup="true" aria-expanded="false" title="More tools (Recap, Sleep Timer, Translate, Voice)">
+                        <span class="material-symbols-outlined text-base">more_vert</span>
+                    </button>
+                    <div id="readerOverflowMenu" class="hidden reader-overflow-menu absolute right-0 top-full mt-2 w-56 rounded-2xl p-1.5 shadow-2xl z-50" onclick="event.stopPropagation()">
+                        <button type="button" onclick="closeReaderOverflowMenu(); openCatchMeUpRecap()" class="reader-overflow-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold transition">
+                            <span class="material-symbols-outlined text-base text-primary-container">auto_awesome</span>
+                            <span>Catch Me Up (AI Recap)</span>
+                        </button>
+                        <button type="button" onclick="cycleSleepTimer()" class="reader-overflow-item w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold transition">
+                            <span class="flex items-center gap-2.5">
+                                <span class="material-symbols-outlined text-base text-secondary">bedtime</span>
+                                <span>Sleep Timer</span>
+                            </span>
+                            <span id="readerOverflowSleepStatus" class="text-[11px] font-mono opacity-75">Off</span>
+                        </button>
+                        <button type="button" onclick="closeReaderOverflowMenu(); startWholeBookTranslation()" class="reader-overflow-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold transition">
+                            <span class="material-symbols-outlined text-base text-georgian-gold">g_translate</span>
+                            <span>Translate Whole Book</span>
+                        </button>
+                        <button type="button" onclick="closeReaderOverflowMenu(); openModal('voiceModal')" class="reader-overflow-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold transition">
+                            <span class="material-symbols-outlined text-base text-primary-fixed">record_voice_over</span>
+                            <span>Voice &amp; Narrator</span>
+                        </button>
+                        <button type="button" onclick="closeReaderOverflowMenu(); elevateCurrentChapterProse()" class="reader-overflow-item w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold transition">
+                            <span class="material-symbols-outlined text-base text-georgian-gold">auto_fix_high</span>
+                            <span>Elevate Georgian Prose</span>
+                        </button>
+                    </div>
+                </div>
             </div>
         </header>
 
@@ -2473,15 +2550,23 @@
     <!-- ════════════════ TABLE OF CONTENTS DRAWER ════════════════ -->
     <div id="tocDrawer" class="drawer-overlay" onclick="closeToCDrawer()">
         <div class="drawer-content glass-panel p-5 flex flex-col h-full bg-[#111622] text-white" onclick="event.stopPropagation()">
-            <div class="flex justify-between items-center pb-4 border-b border-white/10 mb-4">
+            <div class="flex justify-between items-center pb-4 border-b border-white/10 mb-3">
                 <div class="flex items-center gap-2">
                     <span class="material-symbols-outlined text-georgian-gold">menu_book</span>
                     <h3 class="font-bold text-base">Table of Contents</h3>
                 </div>
-                <button onclick="closeToCDrawer()" class="p-1.5 rounded-lg hover:bg-white/10 transition">
+                <button type="button" onclick="closeToCDrawer()" class="p-1.5 rounded-lg hover:bg-white/10 transition" aria-label="Close Table of Contents">
                     <span class="material-symbols-outlined text-lg">close</span>
                 </button>
             </div>
+
+            <button type="button" onclick="closeToCDrawer(); openCatchMeUpRecap()" class="mb-3 w-full px-3.5 py-2.5 rounded-xl bg-primary-container/12 hover:bg-primary-container/20 border border-primary-container/30 text-primary-fixed text-xs font-semibold flex items-center justify-between transition active:scale-[0.98]">
+                <span class="flex items-center gap-2">
+                    <span class="material-symbols-outlined text-base text-primary-container">auto_awesome</span>
+                    <span>Catch Me Up (Spoiler-Free Recap)</span>
+                </span>
+                <span class="material-symbols-outlined text-sm opacity-75">chevron_right</span>
+            </button>
 
             <div class="flex-grow overflow-y-auto space-y-2 pr-1" id="tocDrawerList">
                 <!-- Injected dynamically -->
@@ -2515,7 +2600,7 @@
     </div> <!-- /#appMainContainer -->
 
     <!-- ════════════════ ACCOUNT / PROFILE CABINET MODAL ════════════════ -->
-    <div id="accountCabinetModal" class="modal-overlay">
+    <div id="accountCabinetModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Your Account and Cabinet">
         <div class="modal-content glass-panel p-6 rounded-2xl max-w-md w-full border border-white/10 shadow-2xl mx-4 space-y-5 my-auto">
             <div class="flex justify-between items-center border-b border-white/[0.08] pb-3">
                 <div class="flex items-center gap-2">
@@ -2624,7 +2709,7 @@
     </div>
 
     <!-- ════════════════ AI TRAINING LAB & LLM KEYS MODAL ════════════════ -->
-    <div id="trainingLabModal" class="modal-overlay">
+    <div id="trainingLabModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Training Lab">
         <div class="modal-content glass-panel p-6 sm:p-7 rounded-3xl max-w-4xl w-full border border-white/15 shadow-2xl mx-4 space-y-6 my-auto max-h-[90vh] overflow-y-auto custom-scrollbar">
             <!-- Header -->
             <div class="flex justify-between items-center border-b border-white/10 pb-4">
@@ -2884,7 +2969,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </div>
 
     <!-- ════════════════ READER TYPOGRAPHY & THEMES MODAL ════════════════ -->
-    <div id="readerThemeModal" class="modal-overlay">
+    <div id="readerThemeModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Reader Typography and Themes">
         <div class="modal-content glass-panel p-6 rounded-3xl max-w-sm w-full border border-white/15 shadow-2xl mx-4 space-y-5">
             <div class="flex justify-between items-center border-b border-white/10 pb-3">
                 <h3 class="font-bold text-base text-white">Reading Customization</h3>
@@ -2941,7 +3026,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </div>
 
     <!-- ════════════════ WHOLE BOOK TRANSLATION PANEL (dismissible floating panel) ════════════════ -->
-    <div id="wholeBookTranslateModal" class="modal-overlay" onclick="if (event.target === this) minimizeTranslationPanel()">
+    <div id="wholeBookTranslateModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Whole Book Translation" onclick="if (event.target === this) minimizeTranslationPanel()">
         <div class="modal-content glass-panel p-4 md:p-6 rounded-3xl max-w-2xl w-full border border-georgian-gold/30 shadow-2xl mx-4 space-y-3">
             <div class="flex justify-between items-center border-b border-georgian-gold/20 pb-3">
                 <div class="flex items-center gap-3">
@@ -3090,7 +3175,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
 
     <!-- ════════════════ Voice & EngBot TTS Modal ════════════════ -->
     <!-- Gemini AI Settings Modal -->
-    <div id="aiSettingsModal" class="modal-overlay">
+    <div id="aiSettingsModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="AI Settings">
         <div class="modal-content glass-panel p-6 md:p-8 rounded-3xl max-w-3xl w-full border border-white/15 shadow-2xl mx-4 space-y-5">
             <div class="flex justify-between items-center border-b border-white/10 pb-4">
                 <div>
@@ -3379,7 +3464,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
         </div>
     </div>
 
-    <div id="voiceModal" class="modal-overlay">
+    <div id="voiceModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Voice Settings">
         <div class="modal-content glass-panel p-6 md:p-7 rounded-2xl max-w-lg w-full border border-white/10 shadow-2xl mx-4 space-y-5">
             <div class="flex justify-between items-center border-b border-white/[0.08] pb-4">
                 <div>
@@ -3532,7 +3617,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </div>
 
     <!-- ════════════════ Upload PDF Modal ════════════════ -->
-    <div id="uploadModal" class="modal-overlay">
+    <div id="uploadModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Upload Book">
         <div class="modal-content glass-panel p-6 md:p-8 rounded-2xl max-w-lg w-full border border-white/10 shadow-2xl mx-4">
             <div class="flex justify-between items-center mb-6">
                 <div>
@@ -3566,7 +3651,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </div>
 
     <!-- ════════════════ Auth Modal ════════════════ -->
-    <div id="authModal" class="modal-overlay">
+    <div id="authModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Authentication">
         <div class="modal-content glass-panel p-8 rounded-3xl max-w-sm w-full border border-white/15 shadow-2xl mx-4">
             <div class="flex justify-between items-center mb-6">
                 <div>
@@ -3641,7 +3726,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 
     <!-- ════════════════ Re-transcribe & AI Repair Modal ════════════════ -->
-    <div id="retranscribeModal" class="modal-overlay">
+    <div id="retranscribeModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Retranscribe Pages">
         <div class="modal-content glass-panel p-6 rounded-3xl max-w-lg w-full border border-white/15 shadow-2xl mx-4 space-y-4">
             <div class="flex justify-between items-start">
                 <div>
@@ -3715,7 +3800,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </div>
 
     <!-- ════════════════ Scan Book Modal (photos → book) ════════════════ -->
-    <div id="scanModal" class="modal-overlay">
+    <div id="scanModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Book Page Scanner">
         <div id="scanShell" class="modal-content glass-panel p-6 rounded-3xl max-w-lg w-full border border-white/15 shadow-2xl mx-4"></div>
     </div>
 
@@ -3733,7 +3818,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </script>
 
     <script src="static/library-sync.js?v=1.59.0&release=20"></script>
-    <script src="static/supabase-store.js?v=1.59.0&release=24"></script>
+    <script src="static/supabase-store.js?v=1.59.0&release=26"></script>
     <script src="static/engine-core.js?v=1.59.0&release=21"></script>
     <script src="static/provider-runtime.js?v=1.59.0&release=20"></script>
     <script src="static/studio-ui.js?v=1.59.0&release=20"></script>
@@ -3748,8 +3833,8 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/translation-phases.js?v=1.59.0&release=25"></script>
     <script src="static/local-translation.js?v=1.59.0&release=20"></script>
     <script src="static/translation-machine.js?v=1.59.0&release=25"></script>
-    <script src="static/book-structure.js?v=1.59.0&release=20"></script>
-    <script src="static/app.js?v=1.59.0&release=25"></script>
+    <script src="static/book-structure.js?v=1.59.0&release=26"></script>
+    <script src="static/app.js?v=1.59.0&release=26"></script>
     <script src="static/reading-state.js?v=1.59.0&release=24"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=24"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
@@ -3760,8 +3845,37 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/embeddinggemma-studio.js?v=2.0.0"></script>
     <script src="static/pwa-install.js?v=1.59.0&release=23" defer></script>
 
+    <!-- ════════════════ Catch Me Up (Spoiler-Free AI Recap) Modal ════════════════ -->
+    <div id="catchMeUpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Spoiler-Free Story Recap" onclick="if (event.target === this) closeCatchMeUpRecap()">
+        <div class="modal-content glass-panel p-5 sm:p-6 rounded-2xl max-w-lg w-full border border-white/15 shadow-2xl mx-4 space-y-4">
+            <div class="flex items-center justify-between border-b border-white/10 pb-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="w-8 h-8 rounded-xl bg-primary-container/15 text-primary-container flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-lg">auto_awesome</span>
+                    </span>
+                    <div class="min-w-0">
+                        <h3 class="font-bold text-sm sm:text-base text-white truncate">Catch Me Up</h3>
+                        <p id="catchMeUpSubtitle" class="text-[11px] text-on-surface-variant truncate">Spoiler-free recap up to your current spot</p>
+                    </div>
+                </div>
+                <button type="button" onclick="closeCatchMeUpRecap()" class="p-1.5 rounded-lg hover:bg-white/10 text-on-surface-variant hover:text-white transition" aria-label="Close recap">
+                    <span class="material-symbols-outlined text-lg">close</span>
+                </button>
+            </div>
+            <div id="catchMeUpBody" class="text-sm text-on-surface/90 leading-relaxed whitespace-pre-line max-h-[55vh] overflow-y-auto pr-1">
+                Preparing your spoiler-free recap…
+            </div>
+            <div class="flex items-center justify-between pt-2 border-t border-white/10">
+                <span id="catchMeUpEngineBadge" class="text-[11px] font-mono text-on-surface-variant">Smart Brain</span>
+                <button type="button" onclick="closeCatchMeUpRecap()" class="px-4 py-2 rounded-xl bg-primary-container text-on-primary-container font-bold text-xs hover:brightness-110 transition">
+                    Back to Book
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- ════════════════ EmbeddingGemma Document Inspect Modal ════════════════ -->
-    <div id="eg2DocModal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md hidden items-center justify-center p-4">
+    <div id="eg2DocModal" role="dialog" aria-modal="true" aria-label="Document Inspector" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md hidden items-center justify-center p-4">
         <div class="bg-surface-container border border-white/15 rounded-3xl max-w-2xl w-full max-h-[85vh] overflow-hidden flex flex-col shadow-2xl">
             <div class="p-5 border-b border-white/10 flex items-center justify-between">
                 <div>

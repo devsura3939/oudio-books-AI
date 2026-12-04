@@ -1515,3 +1515,43 @@ html.theme-light .studio-book-actions button:first-child {
 .training-workbench details > * { margin-top: 10px; }
 .training-workbench summary { cursor: pointer; min-height: 44px; padding-top: 12px; }
 @media (max-width: 600px) { .training-controls { grid-template-columns: 1fr; } .training-workbench { padding: 14px; } }
+
+/* Sleep Timer active badge, Reader Overflow Popover & Home Bookmarks Hub */
+.sleep-timer-active {
+    background: rgba(129, 140, 248, 0.2) !important;
+    color: #c7d2fe !important;
+    border-color: rgba(129, 140, 248, 0.48) !important;
+}
+html.theme-light .sleep-timer-active {
+    background: rgba(79, 70, 229, 0.14) !important;
+    color: #3730a3 !important;
+    border-color: rgba(79, 70, 229, 0.35) !important;
+}
+.reader-overflow-menu {
+    background: rgba(15, 20, 32, 0.97);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f4f3ef;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+}
+.reader-overflow-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+#readerView.reader-theme-light .reader-overflow-menu,
+#readerView.reader-theme-sepia .reader-overflow-menu {
+    background: rgba(252, 249, 242, 0.98);
+    border: 1px solid rgba(40, 32, 20, 0.14);
+    color: #1f1b16;
+}
+#readerView.reader-theme-light .reader-overflow-item:hover,
+#readerView.reader-theme-sepia .reader-overflow-item:hover {
+    background: rgba(40, 32, 20, 0.07);
+}
+.home-bookmarks-hub {
+    background: linear-gradient(135deg, rgba(245, 196, 81, 0.09), rgba(46, 230, 197, 0.05));
+    border: 1px solid rgba(245, 196, 81, 0.28);
+}
+html.theme-light .home-bookmarks-hub {
+    background: linear-gradient(135deg, rgba(212, 155, 39, 0.10), rgba(13, 148, 136, 0.06));
+    border-color: rgba(180, 122, 20, 0.28);
+}

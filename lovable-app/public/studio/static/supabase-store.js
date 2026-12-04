@@ -655,6 +655,7 @@
       progressPct: meta.progressPct || 0,
       lastPlayedAt: meta.lastPlayedAt || bookRow.updated_at || null,
       bookmarks: (meta.bookmarks && typeof meta.bookmarks === "object") ? meta.bookmarks : {},
+      glossary: (meta.glossary && typeof meta.glossary === "object") ? meta.glossary : null,
       extra: flattenedExtra,
     });
   }
@@ -715,6 +716,7 @@
           "lastPlayedSentenceIndex",
           "progressPct",
           "bookmarks",
+          "glossary",
           "updated_at",
           "user_id",
           "extra",
@@ -744,6 +746,7 @@
         progressPct: book.progressPct || 0,
         lastPlayedAt: book.lastPlayedAt || null,
         bookmarks: (book.bookmarks && typeof book.bookmarks === "object") ? book.bookmarks : {},
+        glossary: (book.glossary && typeof book.glossary === "object") ? book.glossary : null,
         extra: extra,
       },
     });
@@ -780,6 +783,40 @@
         },
       });
     });
+  }
+
+  /**
+   * Paginated chapters loader so PostgREST's row cap (PGRST_MAX_ROWS) can never
+   * silently truncate chapters for users with large libraries or long books.
+   */
+  async function fetchChaptersPaginated(bookIds) {
+    if (!isReady() || !Array.isArray(bookIds) || !bookIds.length) return [];
+    var allRows = [];
+    // Batch book IDs to keep URL query string compact and avoid PostgREST URI limits
+    for (var b = 0; b < bookIds.length; b += 25) {
+      var batch = bookIds.slice(b, b + 25);
+      for (var offset = 0; ; offset += 500) {
+        var page = await client
+          .from("chapters")
+          .select("*")
+          .eq("user_id", userId)
+          .in("book_id", batch)
+          .order("book_id")
+          .order("chapter_index")
+          .range(offset, offset + 499);
+        if (page.error) throw page.error;
+        var chunk = page.data || [];
+        allRows.push.apply(allRows, chunk);
+        if (chunk.length < 500) break;
+      }
+    }
+    return allRows;
+  }
+
+  /** Fetch all chapters for a single book row ID using safe pagination. */
+  async function fetchBookChapters(bookRowId) {
+    if (!isReady() || !bookRowId) return [];
+    return fetchChaptersPaginated([bookRowId]);
   }
 
   /** Every book owned by the signed-in user, in studio shape. */
@@ -822,9 +859,9 @@
             var directFall = await client.from("books").select("*").eq("user_id", userId).order("created_at", { ascending: true });
             if (!directFall.error && directFall.data && directFall.data.length > 0) {
               var fRows = directFall.data;
-              var fChapters = await client.from("chapters").select("*").in("book_id", fRows.map(function (r) { return r.id; }));
+              var fChapters = await fetchChaptersPaginated(fRows.map(function (r) { return r.id; }));
               var fByBook = {};
-              (fChapters.data || []).forEach(function (row) { (fByBook[row.book_id] = fByBook[row.book_id] || []).push(row); });
+              fChapters.forEach(function (row) { (fByBook[row.book_id] = fByBook[row.book_id] || []).push(row); });
               return fRows.map(function (row) { return toStudioBook(row, fByBook[row.id]); });
             }
           } catch (_) {}
@@ -845,9 +882,9 @@
         var directCheck = await client.from("books").select("*").eq("user_id", userId).order("created_at", { ascending: true });
         if (!directCheck.error && directCheck.data && directCheck.data.length > 0) {
           var cRows = directCheck.data;
-          var cChapters = await client.from("chapters").select("*").in("book_id", cRows.map(function (r) { return r.id; }));
+          var cChapters = await fetchChaptersPaginated(cRows.map(function (r) { return r.id; }));
           var cByBook = {};
-          (cChapters.data || []).forEach(function (row) { (cByBook[row.book_id] = cByBook[row.book_id] || []).push(row); });
+          cChapters.forEach(function (row) { (cByBook[row.book_id] = cByBook[row.book_id] || []).push(row); });
           if (incrementalLibrary) incrementalLibrary.invalidate();
           return cRows.map(function (row) { return toStudioBook(row, cByBook[row.id]); });
         }
@@ -863,19 +900,14 @@
     var rows = books.data || [];
     if (!rows.length) return [];
 
-    var chapters = await client
-      .from("chapters")
-      .select("*")
-      .in(
-        "book_id",
-        rows.map(function (r) {
-          return r.id;
-        }),
-      );
-    if (chapters.error) throw chapters.error;
+    var chaptersData = await fetchChaptersPaginated(
+      rows.map(function (r) {
+        return r.id;
+      }),
+    );
 
     var byBook = {};
-    (chapters.data || []).forEach(function (row) {
+    chaptersData.forEach(function (row) {
       (byBook[row.book_id] = byBook[row.book_id] || []).push(row);
     });
     return rows.map(function (row) {
@@ -1188,6 +1220,36 @@
   }
 
   /**
+   * Persist compact per-book Literary Bible / Glossary in books.metadata.glossary
+   * so consistent character names & recurring terms stay synchronized across devices.
+   */
+  async function syncBookGlossary(studioId, glossary) {
+    if (!isReady() || !studioId || !glossary || typeof glossary !== "object") return false;
+    try {
+      var bookRes = await client
+        .from("books")
+        .select("id, metadata")
+        .eq("user_id", userId)
+        .eq("slug", String(studioId))
+        .maybeSingle()
+        .abortSignal(AbortSignal.timeout(8000));
+      if (bookRes.error || !bookRes.data) return false;
+      var meta = Object.assign({}, bookRes.data.metadata || {}, {
+        glossary: sanitizeForPostgres(glossary),
+      });
+      var upd = await client
+        .from("books")
+        .update({ metadata: meta })
+        .eq("id", bookRes.data.id)
+        .eq("user_id", userId);
+      return !upd.error;
+    } catch (e) {
+      console.warn("[LuminaStore] syncBookGlossary error:", e);
+      return false;
+    }
+  }
+
+  /**
    * Upload scanned page photo to Supabase Storage ('book-pdfs' / <userId>/scans/<bookId>/page_<idx>.jpg)
    * Ensures high-resolution photos are permanently stored in the cloud for re-transcription.
    */
@@ -1316,11 +1378,14 @@
     saveAccountSettings: saveAccountSettings,
     fetchAccountSettings: fetchAccountSettings,
     getAllBooks: getAllBooks,
+    fetchChaptersPaginated: fetchChaptersPaginated,
+    fetchBookChapters: fetchBookChapters,
     saveBook: saveBook,
     deleteBook: deleteBook,
     updateProgress: updateProgress,
     syncBookBookmarks: syncBookBookmarks,
     fetchBookBookmarks: fetchBookBookmarks,
+    syncBookGlossary: syncBookGlossary,
     uploadScanImage: uploadScanImage,
     uploadChapterAudio: uploadChapterAudio,
     uploadSourceFile: uploadSourceFile,

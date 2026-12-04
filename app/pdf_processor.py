@@ -25,6 +25,61 @@ PAGE_NUMBER_PATTERN = re.compile(r'^\s*(?:page\s+)?(?:\d+|[ivxlcdm]+)(?:\s+of\s+
 HYPHENATED_LINE_BREAK = re.compile(r'(\b\w+)-\n(\w+\b)')
 TOC_DOTTED_LINE_RE = re.compile(r'\.{3,}\s*\d+\s*$|…\s*\d+\s*$')
 
+ACAD_NUSX_MAP = str.maketrans({
+    "a": "ა", "b": "ბ", "g": "გ", "d": "დ", "e": "ე", "v": "ვ", "z": "ზ",
+    "T": "თ", "i": "ი", "k": "კ", "l": "ლ", "m": "მ", "n": "ნ", "o": "ო",
+    "p": "პ", "J": "ჟ", "r": "რ", "s": "ს", "t": "ტ", "u": "უ", "f": "ფ",
+    "q": "ქ", "R": "ღ", "y": "ყ", "S": "შ", "C": "ჩ", "c": "ც", "Z": "ძ",
+    "w": "წ", "W": "ჭ", "x": "ხ", "j": "ჯ", "h": "ჰ",
+})
+ACAD_NUSX_FONT_RE = re.compile(r'acad|litnusx|acadnusx|acadmtavr|geo[_ -]?(?:times|arial|sylfaen|nusx)|bpg[_ -]?nusx|nusx', re.IGNORECASE)
+_ACAD_MIDWORD_RE = re.compile(r'[a-z][TRSCZWJ][a-z]')
+
+
+def is_acadnusx_font(font_name: Optional[str]) -> bool:
+    return bool(font_name and ACAD_NUSX_FONT_RE.search(str(font_name)))
+
+
+def decode_acadnusx(text: str) -> str:
+    """Deterministically convert legacy 8-bit Georgian AcadNusx / LitNusx ASCII text into UTF-8 Mkhedruli."""
+    if not text:
+        return ""
+    return text.translate(ACAD_NUSX_MAP)
+
+
+def looks_like_acadnusx(text: str) -> bool:
+    """Detect unmistakable AcadNusx text (mid-word Georgian shift-consonants like 'saqarTvelo', 'qarTuli') with zero Unicode Mkhedruli."""
+    if not text or len(text) < 20:
+        return False
+    if re.search(r'[\u10A0-\u10FF]', text):
+        return False
+    hits = _ACAD_MIDWORD_RE.findall(text)
+    if len(hits) >= 4:
+        return True
+    if len(hits) >= 2 and re.search(r'\b(?:saqarTvelo|qarTuli|Tbilisi|Cven|romel|magram|aris|iyos|wigni)\b', text):
+        return True
+    return False
+
+
+def _page_uses_acadnusx_font(page: Any) -> bool:
+    try:
+        resources = page.get("/Resources") or {}
+        if hasattr(resources, "get_object"):
+            resources = resources.get_object()
+        fonts = resources.get("/Font") or {}
+        if hasattr(fonts, "get_object"):
+            fonts = fonts.get_object()
+        if isinstance(fonts, dict):
+            for fref in fonts.values():
+                fobj = fref.get_object() if hasattr(fref, "get_object") else fref
+                if isinstance(fobj, dict):
+                    base_font = str(fobj.get("/BaseFont") or "")
+                    if is_acadnusx_font(base_font):
+                        return True
+    except Exception:
+        pass
+    return False
+
 
 def strip_running_headers_footers(page_texts: List[str]) -> List[str]:
     """
@@ -183,6 +238,9 @@ def extract_pdf_data(pdf_path: Path) -> BookData:
     for page in reader.pages:
         try:
             raw_text = page.extract_text() or ""
+            if raw_text and not re.search(r'[\u10A0-\u10FF]', raw_text):
+                if _page_uses_acadnusx_font(page) or looks_like_acadnusx(raw_text):
+                    raw_text = decode_acadnusx(raw_text)
             page_texts.append(clean_page_text(raw_text))
         except Exception:
             page_texts.append("")

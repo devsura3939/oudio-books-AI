@@ -213,3 +213,143 @@ def test_pdf_running_header_stripping_and_clean_sentence_splitting():
     assert len(parts) >= 4
     for part in parts:
         assert part.endswith("."), "Every subdivided chapter part must end cleanly at a sentence/paragraph boundary"
+
+
+def test_production_admin_auth_requires_cryptographic_jwt_and_rejects_spoofed_header(monkeypatch):
+    import base64
+    import hashlib
+    import hmac
+    import json
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", "unit-test-super-secret-jwt-key-32bytes!")
+    monkeypatch.setenv("ADMIN_EMAIL", "ananiadevsurashvili@gmail.com")
+
+    client = TestClient(app)
+
+    # 1. Spoofed X-Admin-Email header MUST be rejected in production mode
+    r_spoof = client.get("/api/supabase/books", headers={"X-Admin-Email": "ananiadevsurashvili@gmail.com"})
+    assert r_spoof.status_code == 403
+
+    r_key_spoof = client.post(
+        "/api/settings/ai-key",
+        json={"gemini_key": "fake"},
+        headers={"X-Admin-Email": "ananiadevsurashvili@gmail.com"},
+    )
+    assert r_key_spoof.status_code == 403
+
+    # 2. Unsigned or wrong-secret JWT MUST be rejected
+    def _make_jwt(payload, secret):
+        h = base64.urlsafe_b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()).rstrip(b"=").decode()
+        p = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
+        sig = base64.urlsafe_b64encode(
+            hmac.new(secret.encode(), f"{h}.{p}".encode(), hashlib.sha256).digest()
+        ).rstrip(b"=").decode()
+        return f"{h}.{p}.{sig}"
+
+    bad_jwt = _make_jwt({"sub": "u1", "email": "ananiadevsurashvili@gmail.com", "exp": int(time.time()) + 3600}, "wrong-secret")
+    assert client.get("/api/supabase/books", headers={"Authorization": f"Bearer {bad_jwt}"}).status_code == 403
+
+    # 3. Valid HMAC-signed admin JWT is accepted
+    good_jwt = _make_jwt({"sub": "u1", "email": "ananiadevsurashvili@gmail.com", "exp": int(time.time()) + 3600}, "unit-test-super-secret-jwt-key-32bytes!")
+    with patch("app.main.fetch_supabase_books", return_value=[]):
+        ok_resp = client.get("/api/supabase/books", headers={"Authorization": f"Bearer {good_jwt}"})
+        assert ok_resp.status_code == 200
+
+    # 4. Unauthenticated Ollama proxy must return 401 in production mode
+    r_proxy = client.get("/api/v1/models")
+    assert r_proxy.status_code == 401
+
+
+def test_audio_endpoints_block_path_traversal():
+    client = TestClient(app)
+    r1 = client.get("/api/audio/preview/..%2F..%2F.env")
+    assert r1.status_code in (400, 404)
+    r2 = client.get("/api/audio/..%2Fapp/main.py")
+    assert r2.status_code in (400, 404)
+
+
+def test_training_pack_ram_cache_avoids_repeated_disk_reads(tmp_path, monkeypatch):
+    import app.training_engine as te
+
+    ka_file = tmp_path / "active_pack_ka.json"
+    monkeypatch.setattr(te, "ACTIVE_PACK_KA_FILE", ka_file)
+    monkeypatch.setattr(te, "_STORAGE_INITIALIZED", True)
+    te._PACK_FILE_CACHE.clear()
+    te.save_active_pack("ka", {"language": "ka", "version": 3, "enabled": True, "items": [{"type": "autofix", "pattern": "foo", "replacement": "bar"}]})
+
+    first = te.load_active_pack("ka")
+    assert first["version"] == 3
+    with patch("pathlib.Path.read_text", side_effect=AssertionError("Should hit RAM cache when mtime_ns unchanged")):
+        second = te.load_active_pack("ka")
+        assert second["version"] == 3
+    assert te.apply_pack("foo baz", second["items"], kind="translate") == "bar baz"
+
+
+def test_embeddinggemma_thread_safety_and_atomic_save(tmp_path):
+    import numpy as np
+    from app.embeddinggemma_engine import EmbeddingGemmaEngine
+
+    eng = EmbeddingGemmaEngine(target_dim=64)
+    eng.storage_file = str(tmp_path / "eg_test.json")
+
+    # Verify global numpy random state is untouched by encode_text
+    np.random.seed(12345)
+    expected_next = np.random.random()
+    np.random.seed(12345)
+    _ = eng.encode_text("Georgian literature and neural audio synthesis", dim=64)
+    actual_next = np.random.random()
+    assert actual_next == expected_next, "encode_text must use thread-local RNG, never mutate global np.random"
+
+    # Atomic save + anonymous OCR does NOT pollute index
+    before_len = len(eng.index_records)
+    eng.enhance_ocr_with_embeddinggemma("Sample scanned text without book id.")
+    assert len(eng.index_records) == before_len
+    eng.enhance_ocr_with_embeddinggemma("Sample book page text.", book_context_id="book_unit_1")
+    assert any(r["doc_id"] == "book_unit_1" for r in eng.index_records)
+    assert (tmp_path / "eg_test.json").exists()
+
+
+def test_acadnusx_decoder_and_book_glossary_and_timed_tts():
+    from app.pdf_processor import decode_acadnusx, is_acadnusx_font, looks_like_acadnusx
+    from app.translation_engine import extract_book_glossary_hint
+
+    assert is_acadnusx_font("AcadNusx-Bold") is True
+    assert is_acadnusx_font("TimesNewRoman") is False
+    decoded = decode_acadnusx("saqarTvelo da vefxistyaosani — Cemi Jurnali da jvari, Zveli Wuri")
+    assert decoded == "საქართველო და ვეფხისტყაოსანი — ჩემი ჟურნალი და ჯვარი, ძველი ჭური"
+    assert looks_like_acadnusx("saqarTvelo aris Zveli qveyana da qarTuli wigni TbilisSi") is True
+    assert looks_like_acadnusx("This is completely normal English prose from a modern novel.") is False
+
+    sample = (
+        "Winston Churchill met Salvor Hardin in Terminus. Later, Salvor Hardin spoke to Winston Churchill "
+        "about Foundation politics and Terminus energy reactors."
+    )
+    hint = extract_book_glossary_hint(sample)
+    assert "Winston Churchill" in hint["terms"]
+    assert "Salvor Hardin" in hint["terms"]
+
+    client = TestClient(app)
+    r_gl = client.post("/api/book/glossary", json={"title": "Foundation", "sample_text": sample, "target_lang": "ka"})
+    assert r_gl.status_code == 200
+    gl_data = r_gl.json()
+    assert "Salvor Hardin" in gl_data["terms"]
+
+    # Timed TTS endpoint contract (mocked synthesizer so test runs offline)
+    fake_timed = {
+        "audio_base64": "SUQzAw==",
+        "mime_type": "audio/mpeg",
+        "voice": "en-GB-RyanNeural",
+        "rate": "+0%",
+        "pitch": "+0Hz",
+        "boundary_type": "WordBoundary",
+        "timings": [{"text": "Hello", "offset_ms": 50.0, "duration_ms": 220.0}],
+    }
+    with patch("app.tts_engine.synthesize_speech_with_timings", return_value=fake_timed):
+        r_tts = client.post("/api/tts/timed", json={"text": "Hello world", "lang": "en"})
+        assert r_tts.status_code == 200
+        payload = r_tts.json()
+        assert payload["audio_base64"] == "SUQzAw=="
+        assert payload["timings"][0]["text"] == "Hello"
+

@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 import os
 import re
+import json
 import time
 import threading
 import concurrent.futures
 from contextvars import ContextVar
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 import httpx
 from app.text_integrity import normalize_language, detect_language, split_bounded, translation_is_valid, polish_georgian_literary_syntax, reflow_narrative_paragraphs
 from app.runtime_guard import (
@@ -1625,6 +1626,144 @@ def translate_text(
         with _ACTIVE_TRANSLATIONS_LOCK:
             _ACTIVE_TRANSLATIONS_COUNT = max(0, _ACTIVE_TRANSLATIONS_COUNT - 1)
 
+_GLOSSARY_STOPWORDS = {
+    "the", "this", "that", "these", "those", "there", "their", "they", "them", "then",
+    "when", "where", "what", "which", "while", "with", "without", "within", "would",
+    "could", "should", "about", "above", "after", "again", "against", "almost", "along",
+    "already", "also", "although", "always", "among", "another", "because", "before",
+    "behind", "below", "between", "beyond", "chapter", "section", "part", "book",
+    "prologue", "epilogue", "introduction", "preface", "foreword", "conclusion", "page",
+    "however", "therefore", "moreover", "furthermore", "meanwhile", "instead", "perhaps",
+    "every", "everyone", "everything", "nothing", "something", "someone", "anyone",
+    "first", "second", "third", "many", "most", "much", "more", "some", "such", "only",
+    "other", "others", "even", "still", "never", "ever", "just", "very", "here", "from",
+    "into", "onto", "over", "under", "through", "during", "until", "since", "though",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "june", "july", "august", "september",
+    "october", "november", "december",
+}
+
+
+def extract_book_glossary_hint(text: str, max_terms: int = 24) -> Dict[str, Any]:
+    """
+    Deterministically extracts recurring proper nouns (character names, places, organizations,
+    book-specific concepts) and narrative tone cues from a book sample so every chapter
+    translates recurring names consistently.
+    """
+    sample = (text or "")[:36000]
+    if not sample.strip():
+        return {"terms": [], "tone": "neutral", "term_counts": {}}
+
+    counts: Dict[str, int] = {}
+    for m in re.finditer(r'\b([A-Z][a-z]{1,22}(?:\s+(?:of|the|de|van|von|al-)?\s*[A-Z][a-z]{1,22}){1,3})\b', sample):
+        phrase = re.sub(r'\s+', ' ', m.group(1)).strip()
+        first_word = phrase.split()[0].lower()
+        if first_word in _GLOSSARY_STOPWORDS:
+            continue
+        counts[phrase] = counts.get(phrase, 0) + 1
+
+    for m in re.finditer(r'(?<=[a-z,;:]\s)([A-Z][a-z]{2,22})\b', sample):
+        tok = m.group(1)
+        if tok.lower() in _GLOSSARY_STOPWORDS:
+            continue
+        counts[tok] = counts.get(tok, 0) + 1
+
+    ranked = sorted(
+        [(term, cnt) for term, cnt in counts.items() if cnt >= 2],
+        key=lambda kv: (-kv[1], -len(kv[0]), kv[0]),
+    )[:max_terms]
+
+    quote_density = sample.count('"') + sample.count('“') + sample.count('”')
+    if quote_density >= 16:
+        tone = "literary_dialogue"
+    elif re.search(r'\b(?:algorithm|hypothesis|empirical|economic|architecture|capitalism|monopoly|equation)\b', sample, re.IGNORECASE):
+        tone = "analytical_nonfiction"
+    else:
+        tone = "literary_narrative"
+
+    return {
+        "terms": [t for t, _ in ranked],
+        "term_counts": {t: c for t, c in ranked},
+        "tone": tone,
+    }
+
+
+def build_book_glossary(
+    title: str,
+    sample_text: str,
+    target_lang: str = "ka",
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Builds a compact per-book Literary Bible / Glossary mapping recurring character names &
+    domain terms to consistent target-language equivalents. Uses Gemini when an API key is
+    present and falls back cleanly to deterministic extraction without blocking or failing.
+    """
+    hint = extract_book_glossary_hint(sample_text, max_terms=20)
+    terms = hint["terms"]
+    tone = hint["tone"]
+    mappings: Dict[str, str] = {}
+    engine = "deterministic"
+
+    key = api_key or os.environ.get("GEMINI_API_KEY")
+    if key and terms and not is_testing_env() and target_lang == "ka" and genai is not None and types is not None:
+        try:
+            client = get_genai_client(key)
+            prompt = (
+                f"Book title: {title or 'Untitled'}\n"
+                f"Target language: Georgian (ka)\n"
+                f"Recurring names/terms: {', '.join(terms[:18])}\n"
+                "Return ONLY a compact JSON object mapping each source term to its natural, "
+                "standard Georgian literary spelling/transliteration (no prose, no markdown fences)."
+            )
+            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                if acquired:
+                    resp = client.models.generate_content(
+                        model="gemini-2.5-flash",
+                        contents=prompt,
+                        config=types.GenerateContentConfig(temperature=0.1, max_output_tokens=1024),
+                    )
+                    raw = (resp.text or "").strip()
+                    raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw, flags=re.IGNORECASE | re.DOTALL).strip()
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        for k, v in parsed.items():
+                            if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                                mappings[k.strip()] = v.strip()
+                        if mappings:
+                            engine = "gemini-2.5-flash"
+        except Exception as e:
+            print(f"[translation_engine] Glossary AI enrichment fallback: {e}")
+
+    return {
+        "title": title or "",
+        "target_lang": target_lang,
+        "tone": tone,
+        "terms": terms,
+        "mappings": mappings,
+        "engine": engine,
+    }
+
+
+def _format_glossary_prompt_hint(glossary: Any) -> str:
+    """Format an optional book glossary dict/list into a short prompt prefix."""
+    if not glossary:
+        return ""
+    pairs: List[str] = []
+    if isinstance(glossary, dict):
+        source_map = glossary.get("mappings") if isinstance(glossary.get("mappings"), dict) else glossary
+        for k, v in list(source_map.items())[:18]:
+            if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip() and k not in ("title", "tone", "engine", "target_lang"):
+                pairs.append(f"{k.strip()} => {v.strip()}")
+    elif isinstance(glossary, list):
+        for item in glossary[:18]:
+            if isinstance(item, str) and item.strip():
+                pairs.append(item.strip())
+    if not pairs:
+        return ""
+    return "[Book Glossary — keep names & recurring terms consistent]: " + "; ".join(pairs)
+
+
 def _translate_text_impl(
     text: str,
     source_lang: str = "auto",
@@ -1677,6 +1816,10 @@ def _translate_text_impl(
     def _compute_single_chunk(chunk_index: int, p: str):
         before_ctx = chunks[chunk_index - 1] if chunk_index > 0 else req_ctx.get("before", "")
         after_ctx = chunks[chunk_index + 1] if chunk_index + 1 < len(chunks) else req_ctx.get("after", "")
+
+        glossary_hint = _format_glossary_prompt_hint(req_ctx.get("glossary"))
+        if glossary_hint:
+            before_ctx = (glossary_hint + "\n" + before_ctx).strip()
 
         complexity_info = classify_translation_complexity(p, src, tgt)
         if requested_tier in ("big", "quality"):
@@ -1822,9 +1965,15 @@ def _translate_text_impl(
             except (RuntimeError, ValueError, ImportError, BlockingIOError):
                 p_trans = None
 
-        # Morphosyntactic synthesis on native Georgian candidate
+        # Tiered Morphosyntactic Post-Processing Guardrails:
+        # - Frontier LLMs (Gemini / LM Studio) already write natural literary Georgian; apply
+        #   non-destructive typographic cleanup so regex MT-repairs don't overwrite idiomatic prose.
+        # - Machine translation & compact local models (Google MT / Marian / Kona2) benefit from
+        #   full morphosyntactic case/verb/postposition synthesis + cleanup.
+        _is_frontier_llm = engine in ("gemini-2.5-flash", "gemini-2.5-flash-fast", "local_llm")
         if p_trans and tgt == "ka":
-            p_trans = synthesize_georgian_morphology(p_trans)
+            if not _is_frontier_llm:
+                p_trans = synthesize_georgian_morphology(p_trans)
             p_trans = clean_georgian_morphology(p_trans)
 
         # English post-processing and contraction normalization
@@ -1836,7 +1985,7 @@ def _translate_text_impl(
                 pass
 
         # Apply active learned training pack post-editing (autofixes & grammar repairs)
-        if p_trans and load_active_pack and apply_pack:
+        if p_trans and not _is_frontier_llm and load_active_pack and apply_pack:
             try:
                 if not active_pack:
                     active_pack = load_active_pack(tgt)

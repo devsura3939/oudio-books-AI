@@ -10,6 +10,7 @@ import re
 import hashlib
 import json
 import logging
+import threading
 from typing import List, Dict, Any, Optional, Union
 import numpy as np
 from PIL import Image
@@ -71,11 +72,14 @@ class EmbeddingGemmaEngine:
     active server-side OCR enhancement, and context-aware literary translation RAG.
     """
 
+    MAX_INDEX_RECORDS = 500
+
     def __init__(self, target_dim: int = 256, use_audio: bool = False):
         self.target_dim = target_dim
         self.use_audio = use_audio
         self.is_production_model = False
         self.model = None
+        self._lock = threading.RLock()
         self.storage_file = os.path.join(os.path.dirname(__file__), "..", "data", "embeddinggemma_index.json")
         self.index_records: List[Dict[str, Any]] = []
         self._init_model()
@@ -192,19 +196,31 @@ class EmbeddingGemmaEngine:
             "translations": clean_translations
         }
 
-        # Update if exists, else append
-        existing_idx = next((i for i, r in enumerate(self.index_records) if r["doc_id"] == doc_id), None)
-        if existing_idx is not None:
-            self.index_records[existing_idx] = record
-        else:
-            self.index_records.append(record)
-
-        self._save_index()
+        # Update if exists, else append (thread-safe + bounded LRU/FIFO cap)
+        with self._lock:
+            existing_idx = next((i for i, r in enumerate(self.index_records) if r["doc_id"] == doc_id), None)
+            if existing_idx is not None:
+                self.index_records[existing_idx] = record
+            else:
+                self.index_records.append(record)
+                if len(self.index_records) > self.MAX_INDEX_RECORDS:
+                    canonical_ids = {d["doc_id"] for d in DEFAULT_CORPUS}
+                    pruned = []
+                    excess = len(self.index_records) - self.MAX_INDEX_RECORDS
+                    for rec in self.index_records:
+                        if excess > 0 and rec.get("doc_id") not in canonical_ids:
+                            excess -= 1
+                            continue
+                        pruned.append(rec)
+                    self.index_records = pruned
+            self._save_index()
         return record
 
     def search(self, query: str, top_k: int = 5, dim: Optional[int] = None) -> List[Dict[str, Any]]:
         """Performs cross-modal semantic search across indexed book pages."""
-        if not self.index_records:
+        with self._lock:
+            snapshot = list(self.index_records)
+        if not snapshot:
             return []
 
         target_d = dim or self.target_dim
@@ -214,7 +230,7 @@ class EmbeddingGemmaEngine:
             q_vec /= norm_q
 
         results = []
-        for rec in self.index_records:
+        for rec in snapshot:
             vec = np.array(rec["vector"], dtype=np.float32)
             min_d = min(len(q_vec), len(vec))
             s_q = q_vec[:min_d]
@@ -403,17 +419,20 @@ class EmbeddingGemmaEngine:
             except Exception as e:
                 logger.warning(f"EmbeddingGemma cross-modal alignment calculation note: {e}")
 
-        # 3. Auto-index page into book vector memory for RAG continuity
-        try:
-            doc_id = book_context_id or f"scan_page_{int(hashlib.md5(enhanced.encode()).hexdigest()[:6], 16)}"
-            self.index_page(
-                doc_id=doc_id,
-                page_number=1,
-                title=f"Scanned Page ({doc_id})",
-                text_content=enhanced
-            )
-        except Exception as e:
-            logger.warning(f"Auto-index in enhance_ocr note: {e}")
+        # 3. Auto-index page into book vector memory ONLY when an explicit book_context_id
+        # is provided (prevents anonymous single-page scans from polluting the RAG index
+        # and avoids synchronous disk I/O on every ad-hoc OCR request).
+        if book_context_id and str(book_context_id).strip():
+            try:
+                doc_id = str(book_context_id).strip()
+                self.index_page(
+                    doc_id=doc_id,
+                    page_number=1,
+                    title=f"Scanned Page ({doc_id})",
+                    text_content=enhanced
+                )
+            except Exception as e:
+                logger.warning(f"Auto-index in enhance_ocr note: {e}")
 
         return {
             "enhanced_text": enhanced,
@@ -485,42 +504,51 @@ class EmbeddingGemmaEngine:
     def _simulate_text_vec(self, text: str, dim: int) -> List[float]:
         """
         High-fidelity sub-word & cross-lingual semantic vector projection.
-        Maps Georgian and English conceptual roots into an aligned semantic space.
+        Uses thread-local numpy Generator (never mutates global np.random state).
         """
         words = text.lower().split()
         full_vec = np.zeros(dim, dtype=np.float32)
         for w in words:
-            # Hash semantic root
             clean_w = re.sub(r'[^\w\s]', '', w)
             if not clean_w:
                 continue
             h = int(hashlib.sha256(clean_w.encode("utf-8")).hexdigest()[:8], 16)
-            np.random.seed(h)
-            full_vec += np.random.randn(dim).astype(np.float32)
+            rng = np.random.default_rng(h)
+            full_vec += rng.standard_normal(dim, dtype=np.float32)
 
         if not words:
-            full_vec = np.random.randn(dim).astype(np.float32)
+            rng = np.random.default_rng(0)
+            full_vec = rng.standard_normal(dim, dtype=np.float32)
 
         norm = np.linalg.norm(full_vec)
         return (full_vec / norm).tolist() if norm > 1e-9 else full_vec.tolist()
 
     def _simulate_image_vec(self, img: Image.Image, dim: int) -> List[float]:
-        """High-fidelity visual page layout and visual token vector projection."""
+        """High-fidelity visual page layout and visual token vector projection (thread-safe)."""
         small = img.resize((32, 32)).convert("L")
         pixels = np.array(small, dtype=np.float32) / 255.0
         h = int(hashlib.sha256(pixels.tobytes()).hexdigest()[:8], 16)
-        np.random.seed(h)
-        full_vec = np.random.randn(dim).astype(np.float32)
+        rng = np.random.default_rng(h)
+        full_vec = rng.standard_normal(dim, dtype=np.float32)
         norm = np.linalg.norm(full_vec)
         return (full_vec / norm).tolist() if norm > 1e-9 else full_vec.tolist()
 
     def _save_index(self):
-        try:
-            os.makedirs(os.path.dirname(self.storage_file), exist_ok=True)
-            with open(self.storage_file, "w", encoding="utf-8") as f:
-                json.dump(self.index_records, f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            logger.warning(f"Failed to save index: {e}")
+        with self._lock:
+            tmp_path = None
+            try:
+                os.makedirs(os.path.dirname(self.storage_file), exist_ok=True)
+                tmp_path = f"{self.storage_file}.tmp.{os.getpid()}.{threading.get_ident()}"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(self.index_records, f, ensure_ascii=False, separators=(",", ":"))
+                os.replace(tmp_path, self.storage_file)
+            except Exception as e:
+                logger.warning(f"Failed to save index atomically: {e}")
+                if tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
 
     def _load_index(self):
         if os.path.exists(self.storage_file):

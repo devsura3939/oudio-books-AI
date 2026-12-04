@@ -42,21 +42,16 @@ services:
     plugins:
       - name: cors
 
-  - name: meta
-    url: http://meta:8080/
-    routes:
-      - name: meta-all
-        paths:
-          - /pg/
-        strip_path: true
-    plugins:
-      - name: cors
-
 plugins:
   - name: cors
     config:
       origins:
-        - "*"
+        - "https://devsura3939.github.io"
+        - "https://92.5.71.162.sslip.io"
+        - "http://localhost:8000"
+        - "http://localhost:8001"
+        - "http://127.0.0.1:8000"
+        - "http://127.0.0.1:8001"
       methods:
         - GET
         - HEAD

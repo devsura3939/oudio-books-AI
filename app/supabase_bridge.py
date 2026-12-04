@@ -1,8 +1,14 @@
 # -*- coding: utf-8 -*-
-import os
+import base64
+import hashlib
+import hmac
 import json
+import os
+import threading
+import time
 import urllib.request
 from typing import Dict, Any, Optional, List
+
 
 def _load_env():
     env_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env")
@@ -14,13 +20,88 @@ def _load_env():
                     k, v = line.split("=", 1)
                     os.environ.setdefault(k.strip(), v.strip())
 
+
 _load_env()
 
 SUPABASE_URL = os.getenv("EXTERNAL_SUPABASE_URL") or os.getenv("SUPABASE_URL", "http://127.0.0.1:8000")
 SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_qYeXVnqCOngD3NkLzWChmk_wCsIHevt")
-SUPABASE_SECRET_KEY = os.getenv("EXTERNAL_SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_SECRET_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIiwiaXNzIjoic3VwYWJhc2UiLCJpYXQiOjE3ODk0NzE5NjksImV4cCI6MTk0NzE1MTk2OX0.S7Lc0540LcbGriJ982VSAtN81Ht-oBw9L9fbZdvLLH0")
-ADMIN_EMAIL = "ananiadevsurashvili@gmail.com"
-ADMIN_USER_ID = "2b4b9033-8527-4e51-b2c8-9a72f5a47412"
+# Security: NEVER hardcode a live service_role JWT secret in source control.
+# Set SUPABASE_SECRET_KEY / EXTERNAL_SUPABASE_SECRET_KEY in the server's .env.
+SUPABASE_SECRET_KEY = (os.getenv("EXTERNAL_SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_SECRET_KEY") or "").strip()
+SUPABASE_JWT_SECRET = (os.getenv("SUPABASE_JWT_SECRET") or os.getenv("JWT_SECRET") or "").strip()
+ADMIN_EMAIL = (os.getenv("ENGBOT_ADMIN_EMAIL") or "ananiadevsurashvili@gmail.com").strip().lower()
+ADMIN_USER_ID = (os.getenv("ENGBOT_ADMIN_USER_ID") or "2b4b9033-8527-4e51-b2c8-9a72f5a47412").strip()
+
+_TOKEN_VERIFY_LOCK = threading.Lock()
+_TOKEN_VERIFY_CACHE: Dict[str, tuple[float, Optional[Dict[str, Any]]]] = {}
+
+
+def _b64url_decode(segment: str) -> bytes:
+    padding = "=" * ((4 - len(segment) % 4) % 4)
+    return base64.urlsafe_b64decode(segment + padding)
+
+
+def verify_supabase_jwt(token: str) -> Optional[Dict[str, Any]]:
+    """
+    Cryptographically verify a Supabase Bearer JWT.
+    1. If SUPABASE_JWT_SECRET is configured, validates HS256 HMAC signature and `exp` locally (< 0.1ms).
+    2. Otherwise verifies the token live against Supabase GoTrue `/auth/v1/user` (60s TTL cache).
+    Never trusts unsigned or spoofed JWT claims.
+    """
+    if not token or token.count(".") != 2:
+        return None
+    jwt_secret = (os.getenv("SUPABASE_JWT_SECRET") or os.getenv("JWT_SECRET") or SUPABASE_JWT_SECRET).strip()
+    if jwt_secret:
+        try:
+            header_b64, payload_b64, sig_b64 = token.split(".")
+            header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
+            if header.get("alg") != "HS256":
+                return None
+            signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+            expected_sig = hmac.new(jwt_secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
+            actual_sig = _b64url_decode(sig_b64)
+            if not hmac.compare_digest(expected_sig, actual_sig):
+                return None
+            claims = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+            exp = claims.get("exp")
+            if exp is not None and float(exp) < time.time():
+                return None
+            return claims
+        except Exception:
+            return None
+
+    # Fallback: live verification against GoTrue /auth/v1/user (cached 60s)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:24]
+    now = time.monotonic()
+    with _TOKEN_VERIFY_LOCK:
+        cached = _TOKEN_VERIFY_CACHE.get(token_hash)
+        if cached and cached[0] > now:
+            return cached[1]
+    try:
+        headers = {
+            "apikey": SUPABASE_PUBLISHABLE_KEY,
+            "Authorization": f"Bearer {token}",
+        }
+        req = urllib.request.Request(f"{SUPABASE_URL}/auth/v1/user", headers=headers)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            if resp.status == 200:
+                user_data = json.loads(resp.read().decode("utf-8"))
+                claims = {
+                    "sub": user_data.get("id"),
+                    "email": (user_data.get("email") or "").strip().lower(),
+                    "role": user_data.get("role") or "authenticated",
+                }
+                with _TOKEN_VERIFY_LOCK:
+                    _TOKEN_VERIFY_CACHE[token_hash] = (now + 60.0, claims)
+                    if len(_TOKEN_VERIFY_CACHE) > 256:
+                        _TOKEN_VERIFY_CACHE.clear()
+                return claims
+    except Exception:
+        pass
+    with _TOKEN_VERIFY_LOCK:
+        _TOKEN_VERIFY_CACHE[token_hash] = (now + 10.0, None)
+    return None
+
 
 def check_supabase_health() -> Dict[str, Any]:
     if not SUPABASE_SECRET_KEY:
@@ -33,11 +114,13 @@ def check_supabase_health() -> Dict[str, Any]:
     except Exception as e:
         return {"status": "offline", "detail": str(e)}
 
+
 def _admin_headers():
     headers = {"apikey": SUPABASE_SECRET_KEY, "Content-Type": "application/json"}
     if SUPABASE_SECRET_KEY.count(".") == 2:
         headers["Authorization"] = f"Bearer {SUPABASE_SECRET_KEY}"
     return headers
+
 
 def get_admin_session() -> Dict[str, Any]:
     if not SUPABASE_SECRET_KEY:
@@ -54,12 +137,16 @@ def get_admin_session() -> Dict[str, Any]:
     with urllib.request.urlopen(r2, timeout=10) as resp2:
         return json.loads(resp2.read().decode("utf-8"))
 
+
 def fetch_supabase_books() -> List[Dict[str, Any]]:
+    if not SUPABASE_SECRET_KEY:
+        raise RuntimeError("Supabase admin access is not configured")
     headers = _admin_headers()
     url = f"{SUPABASE_URL}/rest/v1/books?select=*,chapters(*)&user_id=eq.{ADMIN_USER_ID}&order=created_at.desc"
     r = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(r, timeout=10) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
 
 def generate_recovery_link(email: str) -> Dict[str, Any]:
     # Triggers recovery email through GoTrue mailer so email is delivered directly to user's inbox

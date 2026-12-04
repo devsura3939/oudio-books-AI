@@ -36,7 +36,10 @@ from app.image_processor import (
 )
 from app.translation_engine import translate_text
 from app.transcription_engine import transcribe_audio_bytes, transcribe_audio_file, transcribe_image_bytes
-from app.supabase_bridge import check_supabase_health, get_admin_session, fetch_supabase_books, generate_recovery_link
+from app.supabase_bridge import (
+    check_supabase_health, get_admin_session, fetch_supabase_books,
+    generate_recovery_link, verify_supabase_jwt, ADMIN_EMAIL, ADMIN_USER_ID
+)
 from app.training_engine import (
     verify_key, open_training_session, get_training_context,
     propose_training_rules, finish_training_session, load_active_pack,
@@ -105,10 +108,19 @@ app = FastAPI(
     lifespan=_lifespan
 )
 
-# Enable CORS for local dev
+# Explicit trusted CORS origins (never combine wildcard "*" with credentials=True)
+_ALLOWED_CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        "ENGBOT_CORS_ORIGINS",
+        "https://devsura3939.github.io,https://92.5.71.162.sslip.io,http://localhost:8000,http://127.0.0.1:8000,http://localhost:8001,http://127.0.0.1:8001,http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_ALLOWED_CORS_ORIGINS,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -234,6 +246,73 @@ async def tts_endpoint(
         print(f"[api/tts] Synthesis failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+
+@app.post("/api/tts/timed")
+async def tts_timed_endpoint(req: Request):
+    """
+    Synthesizes MP3 audio plus Edge-TTS native WordBoundary / SentenceBoundary timestamps
+    (in milliseconds) for karaoke word highlighting and multi-sentence paragraph playback.
+    """
+    _enforce_rate_limit(req, "tts_timed", capacity=60.0, refill_per_sec=1.5)
+    try:
+        from app.tts_engine import synthesize_speech_with_timings
+        body = await req.json()
+        target_text = str(body.get("text") or "").strip()
+        if not target_text:
+            raise HTTPException(status_code=400, detail="Text is required for timed TTS synthesis")
+        if len(target_text) > 4000:
+            raise HTTPException(status_code=400, detail="Text exceeds 4000 character limit for timed TTS")
+
+        result = await synthesize_speech_with_timings(
+            text=target_text,
+            preset=body.get("preset") or "",
+            voice=body.get("voice") or "",
+            rate=body.get("rate"),
+            pitch=body.get("pitch"),
+            lang=body.get("lang") or body.get("language") or "",
+        )
+        return JSONResponse(result)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[api/tts/timed] Synthesis failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/book/glossary")
+async def build_book_glossary_endpoint(req: Request):
+    """
+    Extracts a compact Per-Book Literary Bible / Glossary (recurring character names,
+    places, domain terms, and tone) to keep translation terminology consistent across chapters.
+    """
+    _enforce_rate_limit(req, "glossary", capacity=30.0, refill_per_sec=0.5)
+    try:
+        from app.translation_engine import build_book_glossary
+        body = await req.json()
+        title = str(body.get("title") or "").strip()
+        sample_text = str(body.get("sample_text") or body.get("text") or "").strip()
+        target_lang = str(body.get("target_lang") or "ka").strip().lower()
+        api_key = (
+            body.get("api_key")
+            or req.headers.get("x-goog-api-key")
+            or req.headers.get("x-gemini-key")
+            or os.environ.get("GEMINI_API_KEY")
+        )
+        if not sample_text:
+            raise HTTPException(status_code=400, detail="sample_text is required")
+        result = await run_in_threadpool(
+            build_book_glossary,
+            title=title,
+            sample_text=sample_text[:40000],
+            target_lang=target_lang,
+            api_key=api_key,
+        )
+        return JSONResponse(result)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.post("/api/server-translate")
 @app.post("/api/translate")
 async def server_translate(req: Request):
@@ -263,6 +342,7 @@ async def server_translate(req: Request):
             "task_tier": task_tier,
             "complexity": body.get("complexity"),
             "book_id": body.get("book_id") or body.get("doc_id"),
+            "glossary": body.get("glossary"),
         }
         result = await run_in_threadpool(
             translate_text,
@@ -296,8 +376,10 @@ async def get_ai_status():
 
 @app.post("/api/admin/kona-reset")
 @app.post("/api/settings/kona-reset")
-async def reset_kona_endpoint():
-    """Manually resets the Kona translation circuit breaker."""
+async def reset_kona_endpoint(req: Request):
+    """Manually resets the Kona translation circuit breaker (admin-only in production)."""
+    if not _is_admin_request(req):
+        raise HTTPException(status_code=403, detail="Admin authorization required.")
     from app.translation_engine import reset_kona_circuit
     return JSONResponse(reset_kona_circuit())
 
@@ -306,8 +388,10 @@ async def reset_kona_endpoint():
 async def save_ai_key(req: Request):
     """
     Saves and activates the Gemini API key in memory and persists to .env on the server.
-    Enables instant publication-grade translation and multimodal intelligence.
+    Restricted to verified administrator accounts so anonymous users cannot overwrite server keys.
     """
+    if not _is_admin_request(req):
+        raise HTTPException(status_code=403, detail="Admin authorization required to update server AI key.")
     try:
         body = await req.json()
         key = (body.get("gemini_api_key") or body.get("api_key") or "").strip()
@@ -495,10 +579,12 @@ async def server_ai_gateway(req: Request):
 async def ollama_proxy(path: str, req: Request):
     """
     OpenAI-compatible server proxy for Ollama models on OCI.
-    Uses shared connection-pooled AsyncClient to prevent socket churn.
+    Requires verified authenticated user/admin session in production to prevent open LLM proxy abuse.
     """
     if req.method == "OPTIONS":
         return Response(status_code=204)
+    if not _is_authenticated_request(req):
+        raise HTTPException(status_code=401, detail="Authentication required for server LLM proxy.")
     _enforce_rate_limit(req, "ollama_proxy", capacity=45.0, refill_per_sec=1.0)
     target_url = f"http://127.0.0.1:11434/v1/{path}"
     try:
@@ -811,8 +897,10 @@ async def supabase_status():
     return await run_in_threadpool(check_supabase_health)
 
 @app.post("/api/supabase/admin-session")
-async def supabase_admin_session():
-    """Generates an authentic Supabase Auth session for the admin using the Secret Key."""
+async def supabase_admin_session(req: Request):
+    """Generates an authentic Supabase Auth session for the admin (admin-only)."""
+    if not _is_admin_request(req):
+        raise HTTPException(status_code=403, detail="Admin authorization required.")
     try:
         session = await run_in_threadpool(get_admin_session)
         return session
@@ -820,40 +908,57 @@ async def supabase_admin_session():
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/supabase/books")
-async def supabase_books():
-    """Fetches user books directly from Supabase Postgres."""
+async def supabase_books(req: Request):
+    """Fetches admin books directly from Supabase Postgres (admin-only)."""
+    if not _is_admin_request(req):
+        raise HTTPException(status_code=403, detail="Admin authorization required.")
     try:
         return await run_in_threadpool(fetch_supabase_books)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-def _is_admin_request(req: Request) -> bool:
-    """Verify if request is authorized for admin ananiadevsurashvili@gmail.com."""
-    admin_email = "ananiadevsurashvili@gmail.com"
-    candidate_email = (
-        req.headers.get("X-Admin-Email") or
-        req.headers.get("X-User-Email") or
-        req.query_params.get("admin_email") or
-        req.query_params.get("email") or
-        ""
-    ).strip().lower()
-    if candidate_email == admin_email:
-        return True
 
+def _extract_verified_claims(req: Request) -> Optional[dict]:
     auth_header = req.headers.get("Authorization", "").strip()
     if auth_header.startswith("Bearer "):
         token = auth_header[7:].strip()
-        try:
-            parts = token.split(".")
-            if len(parts) >= 2:
-                padding = "=" * ((4 - len(parts[1]) % 4) % 4)
-                claims = json.loads(base64.urlsafe_b64decode(parts[1] + padding).decode("utf-8"))
-                token_email = (claims.get("email") or "").strip().lower()
-                token_sub = str(claims.get("sub") or claims.get("user_id") or "")
-                if token_email == admin_email or token_sub == "2b4b9033-8527-4e51-b2c8-9a72f5a47412":
-                    return True
-        except Exception:
-            pass
+        if token:
+            return verify_supabase_jwt(token)
+    return None
+
+
+def _is_authenticated_request(req: Request) -> bool:
+    """Verify caller carries a valid signed Supabase Bearer JWT (or runs under local test harness)."""
+    from app.runtime_guard import is_testing_env
+    if is_testing_env():
+        return True
+    return _extract_verified_claims(req) is not None
+
+
+def _is_admin_request(req: Request) -> bool:
+    """
+    Verify caller is the authorized administrator via cryptographically verified Supabase JWT.
+    Never trusts unsigned JWTs or spoofable X-Admin-Email headers in production!
+    """
+    from app.runtime_guard import is_testing_env
+    claims = _extract_verified_claims(req)
+    if claims:
+        token_email = (claims.get("email") or "").strip().lower()
+        token_sub = str(claims.get("sub") or claims.get("user_id") or "")
+        if token_email == ADMIN_EMAIL or token_sub == ADMIN_USER_ID:
+            return True
+        return False
+
+    # Test-harness compatibility ONLY when TESTING/PYTEST_CURRENT_TEST is explicitly active
+    if is_testing_env():
+        candidate_email = (
+            req.headers.get("X-Admin-Email")
+            or req.headers.get("X-User-Email")
+            or req.query_params.get("admin_email")
+            or req.query_params.get("email")
+            or ""
+        ).strip().lower()
+        return candidate_email == ADMIN_EMAIL
 
     return False
 
@@ -1125,19 +1230,25 @@ async def progress_stream(book_id: str, request: Request):
 
 @app.get("/api/audio/preview/{filename}")
 async def stream_preview_audio(filename: str):
-    """Stream voice sample preview MP3."""
-    preview_path = PREVIEW_DIR / filename
-    if not preview_path.exists():
+    """Stream voice sample preview MP3 with strict path-traversal guard."""
+    preview_root = PREVIEW_DIR.resolve()
+    preview_path = (preview_root / filename).resolve()
+    if not preview_path.is_relative_to(preview_root):
+        raise HTTPException(status_code=400, detail="Invalid preview path")
+    if not preview_path.exists() or not preview_path.is_file():
         raise HTTPException(status_code=404, detail="Preview file not found")
     return FileResponse(path=preview_path, media_type="audio/mpeg")
 
 @app.get("/api/audio/{book_id}/{filename}")
 async def stream_audio(book_id: str, filename: str):
-    """Stream generated MP3 audio file with range headers."""
-    audio_path = AUDIO_DIR / book_id / filename
-    if not audio_path.exists():
+    """Stream generated MP3 audio file with range headers and path-traversal guard."""
+    audio_root = AUDIO_DIR.resolve()
+    audio_path = (audio_root / book_id / filename).resolve()
+    if not audio_path.is_relative_to(audio_root):
+        raise HTTPException(status_code=400, detail="Invalid audio path")
+    if not audio_path.exists() or not audio_path.is_file():
         raise HTTPException(status_code=404, detail="Audio file not found")
-    return FileResponse(path=audio_path, media_type="audio/mpeg", filename=filename)
+    return FileResponse(path=audio_path, media_type="audio/mpeg", filename=audio_path.name)
 
 @app.get("/api/download/zip/{book_id}")
 async def download_zip(book_id: str):
@@ -1198,7 +1309,8 @@ async def training_health():
         score_val = eval_res["score"]
         passed_val = eval_res["passed"]
 
-    return {
+    from app.runtime_guard import is_testing_env
+    payload = {
         "status": "healthy",
         "service": "EngBot Autonomous Training Engine",
         "active_pack": {
@@ -1211,7 +1323,6 @@ async def training_health():
             "exact_matches": passed_val
         },
         "supported_item_types": ["glossary", "autofix", "qa_rule", "prompt_block", "ocr_fix"],
-        "default_dev_key": DEFAULT_DEV_KEY,
         "guide_url": "/api/public/train/guide",
         "guide_summary": (
             "Access GET /api/public/train/guide for full architectural documentation, "
@@ -1219,6 +1330,10 @@ async def training_health():
             "and instructions for external LLMs to train the engine safely and effectively."
         )
     }
+    # Never expose default dev training keys in production responses
+    if is_testing_env():
+        payload["default_dev_key"] = DEFAULT_DEV_KEY
+    return payload
 
 @app.post("/api/public/train/session")
 @app.post("/api/train/session")
@@ -1302,7 +1417,10 @@ async def training_finish(req: Request):
 @app.post("/api/public/train/key/generate")
 @app.post("/api/train/key/generate")
 async def training_key_generate(req: Request):
-    """Generate a new autonomous training key for LLMs and register in server storage."""
+    """Generate a new autonomous training key for LLMs (admin-only in production)."""
+    from app.runtime_guard import is_testing_env
+    if not is_testing_env() and not _is_admin_request(req):
+        raise HTTPException(status_code=403, detail="Admin authorization required to generate training keys.")
     try:
         body = await req.json()
     except Exception:

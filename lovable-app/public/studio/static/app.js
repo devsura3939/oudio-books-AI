@@ -4794,13 +4794,21 @@ function saveGeminiSettings() {
         localStorage.setItem('geminiApiKey', key);
         localStorage.setItem('lumina_saved_gemini_key', key);
         geminiApiKey = key;
-        try {
-            fetch('/api/settings/ai-key', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ gemini_api_key: key })
-            }).catch(() => {});
-        } catch (_) {}
+        if (typeof isCurrentUserAdmin === 'function' && isCurrentUserAdmin()) {
+            (async () => {
+                try {
+                    const apiBase = (window.LUMINA_RUNTIME_CONFIG?.API_URL || '').replace(/\/+$/, '');
+                    const headers = { 'Content-Type': 'application/json' };
+                    const tok = await window.LuminaStore?.getClient?.()?.auth?.getSession?.().then(r => r?.data?.session?.access_token).catch(() => null);
+                    if (tok) headers['Authorization'] = `Bearer ${tok}`;
+                    await fetch(`${apiBase}/api/settings/ai-key`, {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({ gemini_api_key: key })
+                    });
+                } catch (_) {}
+            })();
+        }
     }
 
     localStorage.setItem('geminiModel', model);
@@ -10054,21 +10062,28 @@ async function fetchServerAiStatus() {
             serverAiStatus = await res.json();
             if (serverAiStatus?.gemini_configured) {
                 luminaGatewayAvailable = true;
-            } else if (typeof geminiApiKey !== 'undefined' && geminiApiKey) {
-                // Auto-sync client's saved key to server so server AI gateway is active
-                try {
-                    fetch('/api/settings/ai-key', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ gemini_api_key: geminiApiKey })
-                    }).then(r => r.ok && r.json()).then(d => {
+            } else if (typeof geminiApiKey !== 'undefined' && geminiApiKey && typeof isCurrentUserAdmin === 'function' && isCurrentUserAdmin()) {
+                // Auto-sync admin's saved key to server with verified Bearer token
+                (async () => {
+                    try {
+                        const apiBase = (window.LUMINA_RUNTIME_CONFIG?.API_URL || '').replace(/\/+$/, '');
+                        const headers = { 'Content-Type': 'application/json' };
+                        const tok = await window.LuminaStore?.getClient?.()?.auth?.getSession?.().then(r => r?.data?.session?.access_token).catch(() => null);
+                        if (!tok) return;
+                        headers['Authorization'] = `Bearer ${tok}`;
+                        const r = await fetch(`${apiBase}/api/settings/ai-key`, {
+                            method: 'POST',
+                            headers,
+                            body: JSON.stringify({ gemini_api_key: geminiApiKey })
+                        });
+                        const d = r.ok ? await r.json() : null;
                         if (d?.gemini_configured) {
                             if (serverAiStatus) serverAiStatus.gemini_configured = true;
                             luminaGatewayAvailable = true;
                             if (typeof renderAiKeyStatusPanel === 'function') renderAiKeyStatusPanel();
                         }
-                    }).catch(() => {});
-                } catch (_) {}
+                    } catch (_) {}
+                })();
             }
         }
     } catch (_) {}
@@ -12612,6 +12627,9 @@ async function speakCurrentSentence() {
 
     if (currentSentenceIndex >= sentenceQueue.length) {
         if (DOM.playerProgressBar) DOM.playerProgressBar.style.width = '100%';
+        if (typeof consumeEndOfChapterSleepTimer === 'function' && consumeEndOfChapterSleepTimer()) {
+            return;
+        }
         const curIdx = currentBook?.chapters?.findIndex(c => String(c.id) === String(currentPlayingChapterId)) ?? -1;
         const hasNextChapter = currentBook && curIdx >= 0 && curIdx < currentBook.chapters.length - 1;
         if (hasNextChapter) {
@@ -14309,6 +14327,9 @@ async function exportCurrentBookPDF() {
         const safeTitle = (bookTitle.replace(/[^a-zA-Z0-9\u10A0-\u10FF]/g, '_') || 'Book').slice(0, 40);
         const fileName = `${safeTitle}_${isKa ? 'Georgian_Edition' : 'English_Edition'}.pdf`;
 
+        if (window.EngbotLazy && !window.html2pdf) {
+            try { await window.EngbotLazy.ensureExportLibs(); } catch (_) {}
+        }
         if (window.html2pdf) {
             const opt = {
                 margin: [0, 0, 0, 0],
@@ -14589,6 +14610,9 @@ async function handleFileUpload(file) {
         let importSummary = null;
 
         if (isPdf) {
+            if (window.EngbotLazy && !window.pdfjsLib) {
+                await window.EngbotLazy.ensurePdfJs();
+            }
             const arrayBuffer = await file.arrayBuffer();
             const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
             totalPages = pdf.numPages;
@@ -15618,6 +15642,52 @@ function renderChaptersList() {
     const resumableJob = typeof findResumableTranslationJob === 'function' ? findResumableTranslationJob() : null;
     const resumableMatchesBook = Boolean(resumableJob && String(resumableJob.bookId) === String(currentBook.id) && !isTranslatingWholeBook);
 
+    // Home Bookmarks Hub: surface synced per-book bookmarks right above the chapter list
+    if (activeBookmarks.length > 0) {
+        const bmHub = document.createElement('div');
+        bmHub.id = 'homeBookmarksHub';
+        bmHub.className = 'home-bookmarks-hub rounded-2xl p-3 sm:p-4 mb-3 space-y-2.5';
+        const visibleBms = activeBookmarks.slice(0, 6);
+        const rowsHtml = visibleBms.map((bm) => {
+            const chapObj = currentBook.chapters.find(c => String(c.id) === String(bm.chapterId));
+            const chapTitle = chapObj
+                ? EngbotCore.chapterTitle(chapObj, readerActive ? readerLang : currentLang)
+                : (bm.chapterTitle || `Chapter ${bm.chapterId}`);
+            const excerpt = bm.excerpt ? escapeHtml(String(bm.excerpt).slice(0, 88)) : `Sentence ${(Number(bm.sentenceIndex) || 0) + 1}`;
+            const safeBookId = escapeHtml(String(currentBook.id)).replace(/'/g, "\\'");
+            const safeChapArg = typeof bm.chapterId === 'number' ? bm.chapterId : `'${escapeHtml(String(bm.chapterId)).replace(/'/g, "\\'")}'`;
+            const sentIdx = Math.max(0, Number(bm.sentenceIndex) || 0);
+            return `
+                <div class="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl bg-black/20 border border-white/[0.06]">
+                    <div class="min-w-0 flex-1">
+                        <p class="text-xs font-semibold text-white truncate flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-[14px] text-georgian-gold shrink-0" style="font-variation-settings: 'FILL' 1;">bookmark</span>
+                            <span class="truncate">${escapeHtml(chapTitle)}</span>
+                            <span class="text-[10px] font-mono text-on-surface-variant shrink-0">#${sentIdx + 1}</span>
+                        </p>
+                        <p class="text-[11px] text-on-surface-variant truncate mt-0.5">${excerpt}</p>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="jumpToBookBookmark('${safeBookId}', ${safeChapArg}, ${sentIdx}, false)" class="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-white text-[11px] font-medium border border-white/10 transition" title="Open Reader at bookmark">Read</button>
+                        <button type="button" onclick="jumpToBookBookmark('${safeBookId}', ${safeChapArg}, ${sentIdx}, true)" class="px-2.5 py-1 rounded-lg bg-georgian-gold/20 hover:bg-georgian-gold/30 text-georgian-gold text-[11px] font-semibold border border-georgian-gold/30 transition" title="Listen from bookmark">Play</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+        bmHub.innerHTML = `
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="material-symbols-outlined text-georgian-gold text-[18px]" style="font-variation-settings: 'FILL' 1;">bookmarks</span>
+                    <h4 class="text-xs sm:text-sm font-bold text-white">Saved Bookmarks</h4>
+                    <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-georgian-gold/15 text-georgian-gold border border-georgian-gold/30 font-semibold">${activeBookmarks.length}</span>
+                </div>
+                <span class="text-[10px] text-on-surface-variant">Synced across your devices</span>
+            </div>
+            <div class="space-y-1.5">${rowsHtml}</div>
+        `;
+        fragment.appendChild(bmHub);
+    }
+
     currentBook.chapters.forEach((chap, idx) => {
         const isCurrent = String(currentPlayingChapterId) === String(chap.id);
         const isSpeaking = isCurrent && isPlaying && !isPaused;
@@ -15970,6 +16040,9 @@ function setupEventListeners() {
     if (DOM.btnDownloadAllZip) {
         DOM.btnDownloadAllZip.addEventListener('click', async () => {
             if (!currentBook) return;
+            if (window.EngbotLazy && !window.JSZip) {
+                await window.EngbotLazy.ensureJSZip();
+            }
             const zip = new JSZip();
             currentBook.chapters.forEach(c => {
                 const enContent = `--- ${c.title} (English) ---\n\n${c.text}`;
@@ -15993,6 +16066,310 @@ window.addEventListener('load', function() {
     if (typeof resolveAndPreserveAllAiKeys === 'function') resolveAndPreserveAllAiKeys();
     if (typeof syncSettingsToDOMInputs === 'function') syncSettingsToDOMInputs();
 });
+
+// ══════════════════════════════════════════════════════════════════════════
+// ██ SLEEP TIMER, BOOKMARKS JUMP, READER OVERFLOW & CATCH-ME-UP AI RECAP ██
+// ══════════════════════════════════════════════════════════════════════════
+
+const _SLEEP_TIMER_PRESETS = [null, 15, 30, 45, 'eoc'];
+let _sleepTimerMode = null;       // null | 15 | 30 | 45 | 'eoc'
+let _sleepTimerEndsAt = 0;        // epoch ms when timed mode expires
+let _sleepTimerInterval = null;
+
+function _formatSleepRemaining(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+function updateSleepTimerUI() {
+    const active = _sleepTimerMode !== null;
+    let label = '';
+    if (_sleepTimerMode === 'eoc') {
+        label = 'Ch End';
+    } else if (typeof _sleepTimerMode === 'number' && _sleepTimerEndsAt > 0) {
+        label = _formatSleepRemaining(_sleepTimerEndsAt - Date.now());
+    }
+    const pairs = [
+        ['btnDockSleepTimer', 'dockSleepLabel'],
+        ['btnDockSleepTimerMobile', 'dockSleepLabelMobile'],
+    ];
+    for (const [btnId, lblId] of pairs) {
+        const btn = document.getElementById(btnId);
+        const lbl = document.getElementById(lblId);
+        if (btn) btn.classList.toggle('sleep-timer-active', active);
+        if (lbl) {
+            lbl.textContent = label;
+            lbl.classList.toggle('hidden', !active);
+        }
+    }
+    const overflowLbl = document.getElementById('readerOverflowSleepStatus');
+    if (overflowLbl) overflowLbl.textContent = active ? label : 'Off';
+}
+
+function _pausePlaybackForSleepTimer(reasonMsg) {
+    cancelSleepTimer(true);
+    if (typeof isPlaying !== 'undefined' && isPlaying && !isPaused && typeof togglePlayPause === 'function') {
+        togglePlayPause();
+    } else if (typeof stopSpeech === 'function' && typeof isPlaying !== 'undefined' && isPlaying) {
+        stopSpeech();
+    }
+    if (typeof flushBookProgressImmediate === 'function' && currentBook) {
+        flushBookProgressImmediate(currentBook);
+    }
+    if (typeof showToast === 'function' && reasonMsg) {
+        showToast(reasonMsg, 'info');
+    }
+}
+
+function cancelSleepTimer(silent = false) {
+    _sleepTimerMode = null;
+    _sleepTimerEndsAt = 0;
+    if (_sleepTimerInterval) {
+        clearInterval(_sleepTimerInterval);
+        _sleepTimerInterval = null;
+    }
+    updateSleepTimerUI();
+    if (!silent && typeof showToast === 'function') {
+        showToast('Sleep timer off', 'info');
+    }
+}
+
+function cycleSleepTimer() {
+    const idx = _SLEEP_TIMER_PRESETS.indexOf(_sleepTimerMode);
+    const next = _SLEEP_TIMER_PRESETS[(idx + 1) % _SLEEP_TIMER_PRESETS.length];
+    if (_sleepTimerInterval) {
+        clearInterval(_sleepTimerInterval);
+        _sleepTimerInterval = null;
+    }
+    _sleepTimerMode = next;
+    if (next === null) {
+        _sleepTimerEndsAt = 0;
+        updateSleepTimerUI();
+        if (typeof showToast === 'function') showToast('Sleep timer off', 'info');
+        return getSleepTimerState();
+    }
+    if (next === 'eoc') {
+        _sleepTimerEndsAt = 0;
+        updateSleepTimerUI();
+        if (typeof showToast === 'function') showToast('Sleep timer: pause at end of chapter', 'info');
+        return getSleepTimerState();
+    }
+    _sleepTimerEndsAt = Date.now() + next * 60 * 1000;
+    updateSleepTimerUI();
+    _sleepTimerInterval = setInterval(() => {
+        if (_sleepTimerMode === null || _sleepTimerMode === 'eoc') {
+            clearInterval(_sleepTimerInterval);
+            _sleepTimerInterval = null;
+            return;
+        }
+        const rem = _sleepTimerEndsAt - Date.now();
+        if (rem <= 0) {
+            _pausePlaybackForSleepTimer('Sleep timer finished — playback paused.');
+        } else {
+            updateSleepTimerUI();
+        }
+    }, 1000);
+    if (typeof showToast === 'function') showToast(`Sleep timer set for ${next} min`, 'info');
+    return getSleepTimerState();
+}
+
+function consumeEndOfChapterSleepTimer() {
+    if (_sleepTimerMode !== 'eoc') return false;
+    _pausePlaybackForSleepTimer('End of chapter sleep timer — playback paused.');
+    return true;
+}
+
+function getSleepTimerState() {
+    return {
+        mode: _sleepTimerMode,
+        endsAt: _sleepTimerEndsAt,
+        remainingMs: (typeof _sleepTimerMode === 'number' && _sleepTimerEndsAt > 0)
+            ? Math.max(0, _sleepTimerEndsAt - Date.now())
+            : 0,
+    };
+}
+
+function jumpToBookBookmark(bookId, chapterId, sentenceIndex, autoPlay = false) {
+    const idx = Math.max(0, Number(sentenceIndex) || 0);
+    if (autoPlay) {
+        if (typeof playChapterAudio === 'function') {
+            playChapterAudio(chapterId, idx, true);
+        }
+        return;
+    }
+    if (typeof openReader === 'function') {
+        Promise.resolve(openReader(bookId, chapterId, typeof currentLang !== 'undefined' ? currentLang : 'en')).then(() => {
+            if (typeof jumpToReaderSentence === 'function') {
+                try { jumpToReaderSentence(idx); } catch (_) {}
+            } else if (typeof readerHighlightSentence === 'function') {
+                try { readerHighlightSentence(idx, true); } catch (_) {}
+            }
+        }).catch(() => {});
+    }
+}
+
+function toggleReaderOverflowMenu(ev) {
+    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+    const menu = document.getElementById('readerOverflowMenu');
+    const btn = document.getElementById('btnReaderOverflow');
+    if (!menu) return;
+    const willOpen = menu.classList.contains('hidden');
+    menu.classList.toggle('hidden', !willOpen);
+    if (btn) btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    if (willOpen) updateSleepTimerUI();
+}
+
+function closeReaderOverflowMenu() {
+    const menu = document.getElementById('readerOverflowMenu');
+    const btn = document.getElementById('btnReaderOverflow');
+    if (menu && !menu.classList.contains('hidden')) menu.classList.add('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+document.addEventListener('click', (ev) => {
+    const menu = document.getElementById('readerOverflowMenu');
+    const btn = document.getElementById('btnReaderOverflow');
+    if (!menu || menu.classList.contains('hidden')) return;
+    if (btn && btn.contains(ev.target)) return;
+    if (!menu.contains(ev.target)) closeReaderOverflowMenu();
+});
+
+function _buildExtractiveRecap(excerpt, isKa) {
+    const clean = String(excerpt || '').replace(/\s+/g, ' ').trim();
+    if (!clean) {
+        return isKa
+            ? 'წაკითხული ტექსტი ჯერ არ მოიძებნა.'
+            : 'No read passage found yet in this chapter.';
+    }
+    const sents = clean.split(/(?<=[.!?…])\s+/).filter(s => s.length > 24);
+    if (!sents.length) return clean.slice(0, 400);
+    const picks = [];
+    picks.push(sents[0]);
+    if (sents.length >= 4) picks.push(sents[Math.floor(sents.length / 2)]);
+    if (sents.length >= 2) picks.push(sents[sents.length - 1]);
+    return picks.map(s => `• ${s.trim()}`).join('\n\n');
+}
+
+async function openCatchMeUpRecap() {
+    const book = (typeof readerBook !== 'undefined' && readerBook) || currentBook;
+    if (!book || !Array.isArray(book.chapters) || !book.chapters.length) {
+        if (typeof showToast === 'function') showToast('Open a book first to generate a recap.', 'info');
+        return;
+    }
+    const activeChapId = (typeof readerActive !== 'undefined' && readerActive && readerChapterId)
+        ? readerChapterId
+        : (currentPlayingChapterId || book.lastPlayedChapterId || book.chapters[0].id);
+    const chapIdx = Math.max(0, book.chapters.findIndex(c => String(c.id) === String(activeChapId)));
+    const chap = book.chapters[chapIdx] || book.chapters[0];
+    const lang = (typeof readerActive !== 'undefined' && readerActive) ? (readerLang || 'en') : (currentLang || 'en');
+    const isKa = lang === 'ka';
+    const rawText = (isKa && chap.text_ka && chap.text_ka.trim()) ? chap.text_ka : (chap.text || '');
+
+    // Strictly slice up to current sentence index so recap NEVER spoils later events
+    let excerpt = rawText;
+    const sentIdx = Math.max(0, Number(
+        (typeof window.EngbotReadingUI?.readIndex === 'function' ? window.EngbotReadingUI.readIndex() : null)
+        ?? (typeof currentSentenceIndex !== 'undefined' ? currentSentenceIndex : 0)
+    ) || 0);
+    if (sentIdx > 0 && rawText) {
+        const sents = rawText.split(/(?<=[.!?…])\s+/);
+        if (sents.length > sentIdx) {
+            excerpt = sents.slice(0, Math.max(4, sentIdx + 1)).join(' ');
+        }
+    }
+    if (excerpt.length < 400 && chapIdx > 0) {
+        const prev = book.chapters[chapIdx - 1];
+        const prevRaw = (isKa && prev?.text_ka) ? prev.text_ka : (prev?.text || '');
+        if (prevRaw) excerpt = prevRaw.slice(-1600) + '\n\n' + excerpt;
+    }
+    excerpt = excerpt.slice(-3600).trim();
+
+    const sub = document.getElementById('catchMeUpSubtitle');
+    const body = document.getElementById('catchMeUpBody');
+    const badge = document.getElementById('catchMeUpEngineBadge');
+    if (sub) sub.textContent = `${book.title || 'Book'} • ${chap.title || `Chapter ${chapIdx + 1}`}`;
+    if (body) body.textContent = isKa ? 'ვამზადებ მოკლე შეჯამებას სპოილერების გარეშე…' : 'Preparing your spoiler-free recap…';
+    if (badge) badge.textContent = 'Smart Brain • Fast Tier';
+    openModal('catchMeUpModal');
+
+    try {
+        const apiBase = (window.LUMINA_RUNTIME_CONFIG && window.LUMINA_RUNTIME_CONFIG.API_URL) || '';
+        const endpoint = (apiBase ? apiBase.replace(/\/$/, '') : '') + '/api/ai';
+        const prompt = isKa
+            ? `შეაჯამე ქვემოთ მოცემული წიგნის ნაწყვეტი 3 მოკლე, მკაფიო პუნქტად ქართულად (რა მოხდა, ვინ არიან მთავარი ფიგურები და რაზე შეჩერდა მკითხველი). არაფერი დაამატო ნაწყვეტის მიღმა (სპოილერების გარეშე):\n\n${excerpt}`
+            : `Summarize this book passage up to where the reader paused in 3 concise bullet points (what just happened, key characters/ideas, and where the scene stands). Do NOT speculate or spoil anything beyond this excerpt:\n\n${excerpt}`;
+        const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                prompt,
+                system_prompt: 'You are a concise literary reading assistant. Output 3 clean bullet points, zero spoilers.',
+                task_tier: 'fast',
+                temperature: 0.2,
+                max_tokens: 450,
+            }),
+            signal: AbortSignal.timeout(15000),
+        });
+        if (res.ok) {
+            const data = await res.json();
+            const txt = (data && (data.text || data.response || data.content) || '').trim();
+            if (txt) {
+                if (body) body.textContent = txt;
+                if (badge) badge.textContent = `Smart Brain • ${data.engine || 'AI Recap'}`;
+                return;
+            }
+        }
+    } catch (_) {}
+
+    if (body) body.textContent = _buildExtractiveRecap(excerpt, isKa);
+    if (badge) badge.textContent = 'Offline Instant Summary';
+}
+
+function closeCatchMeUpRecap() {
+    closeModal('catchMeUpModal');
+}
+
+async function ensureBookGlossary(book, targetLang = 'ka') {
+    if (!book || !Array.isArray(book.chapters) || !book.chapters.length) return null;
+    if (book.glossary && typeof book.glossary === 'object' && Array.isArray(book.glossary.terms)) {
+        return book.glossary;
+    }
+    try {
+        const sample = book.chapters.slice(0, 3).map(c => c.text || '').join('\n\n').slice(0, 32000);
+        if (!sample.trim()) return null;
+        const apiBase = (window.LUMINA_RUNTIME_CONFIG && window.LUMINA_RUNTIME_CONFIG.API_URL) || '';
+        const endpoint = (apiBase ? apiBase.replace(/\/$/, '') : '') + '/api/book/glossary';
+        const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: book.title || '', sample_text: sample, target_lang: targetLang }),
+            signal: AbortSignal.timeout(12000),
+        });
+        if (!res.ok) return null;
+        const glossary = await res.json();
+        if (glossary && typeof glossary === 'object') {
+            book.glossary = glossary;
+            if (window.LuminaStore && window.LuminaStore.isReady() && typeof window.LuminaStore.syncBookGlossary === 'function') {
+                window.LuminaStore.syncBookGlossary(book.id, glossary).catch(() => {});
+            }
+            return glossary;
+        }
+    } catch (_) {}
+    return null;
+}
+
+window.cycleSleepTimer = cycleSleepTimer;
+window.cancelSleepTimer = cancelSleepTimer;
+window.getSleepTimerState = getSleepTimerState;
+window.consumeEndOfChapterSleepTimer = consumeEndOfChapterSleepTimer;
+window.jumpToBookBookmark = jumpToBookBookmark;
+window.toggleReaderOverflowMenu = toggleReaderOverflowMenu;
+window.closeReaderOverflowMenu = closeReaderOverflowMenu;
+window.openCatchMeUpRecap = openCatchMeUpRecap;
+window.closeCatchMeUpRecap = closeCatchMeUpRecap;
+window.ensureBookGlossary = ensureBookGlossary;
 
 // ══════════════════════════════════════════════════════════════════════════
 // ██ SCANNER LIBRARY VIEW ██
@@ -16445,6 +16822,9 @@ async function engbotScanMp3(bookId) {
     const lang = useKa ? 'ka' : 'en';
 
     try {
+        if (window.EngbotLazy && !window.JSZip) {
+            await window.EngbotLazy.ensureJSZip();
+        }
         const zip = new JSZip();
         let done = 0;
         for (const chap of book.chapters) {

@@ -635,3 +635,87 @@ async def synthesize_single_speech(
         if _IN_FLIGHT_TTS.get(hash_key) is fut:
             _IN_FLIGHT_TTS.pop(hash_key, None)
 
+
+async def synthesize_speech_with_timings(
+    text: str,
+    preset: Optional[str] = None,
+    voice: Optional[str] = None,
+    rate: Optional[Union[str, float, int]] = None,
+    pitch: Optional[Union[str, float, int]] = None,
+    lang: Optional[str] = None,
+) -> Dict[str, object]:
+    """
+    Synthesizes speech via Edge-TTS while capturing native WordBoundary / SentenceBoundary
+    timestamps (in milliseconds) alongside the audio bytes so the Reader can perform
+    frame-accurate karaoke word highlighting and multi-sentence paragraph audio batching.
+    """
+    import base64
+
+    chosen_voice = resolve_tts_voice(preset=preset, voice=voice, text=text, lang=lang)
+    lang_code = str(lang or "").strip().lower()
+    if chosen_voice.startswith("ka-"):
+        is_ka = True
+    elif chosen_voice.startswith("en-") or lang_code.startswith("en"):
+        is_ka = False
+    elif lang_code.startswith("ka"):
+        is_ka = True
+    else:
+        is_ka = _text_is_majority_georgian(text)
+
+    clean_preset = _normalize_preset_key(preset)
+    default_rate, default_pitch = PRESET_DEFAULT_PROSODY.get(
+        clean_preset,
+        ("-5%", "-2Hz") if is_ka else ("+0%", "+0Hz"),
+    )
+    rate_str = format_tts_rate(rate) if rate is not None else default_rate
+    pitch_str = format_tts_pitch(pitch) if pitch is not None else default_pitch
+    spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(text)) if is_ka else text
+
+    try:
+        communicate = edge_tts.Communicate(
+            text=spoken_text,
+            voice=chosen_voice,
+            rate=rate_str,
+            pitch=pitch_str,
+            boundary="WordBoundary",
+        )
+    except TypeError:
+        communicate = edge_tts.Communicate(
+            text=spoken_text,
+            voice=chosen_voice,
+            rate=rate_str,
+            pitch=pitch_str,
+        )
+
+    audio_data = bytearray()
+    timings: List[Dict[str, object]] = []
+    boundary_type = "none"
+
+    async for chunk_data in communicate.stream():
+        ctype = chunk_data.get("type")
+        if ctype == "audio":
+            audio_data.extend(chunk_data["data"])
+        elif ctype in ("WordBoundary", "SentenceBoundary"):
+            boundary_type = ctype
+            timings.append({
+                "text": chunk_data.get("text", ""),
+                "offset_ms": round(float(chunk_data.get("offset", 0)) / 10000.0, 1),
+                "duration_ms": round(float(chunk_data.get("duration", 0)) / 10000.0, 1),
+            })
+
+    if not audio_data:
+        raise RuntimeError(f"Edge-TTS returned no timed audio for voice '{chosen_voice}'")
+
+    # Keep raw Edge-TTS stream untouched so word timestamps stay 100% aligned to playback time
+    raw_bytes = bytes(audio_data)
+    return {
+        "audio_base64": base64.b64encode(raw_bytes).decode("ascii"),
+        "mime_type": "audio/mpeg",
+        "voice": chosen_voice,
+        "rate": rate_str,
+        "pitch": pitch_str,
+        "boundary_type": boundary_type,
+        "timings": timings,
+    }
+
+

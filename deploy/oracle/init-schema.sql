@@ -860,3 +860,12 @@ notify pgrst, 'reload schema';
 
 
 
+-- =========================================================================
+-- Migration: 011_scale_indexes.sql
+-- =========================================================================
+-- Composite indexes to accelerate per-user book slug lookups, paginated chapter
+-- sweeps, and background job dashboards under concurrent multi-user traffic.
+create index if not exists books_user_slug_idx on public.books(user_id, slug);
+create index if not exists chapters_user_book_idx on public.chapters(user_id, book_id, chapter_index);
+create index if not exists jobs_user_status_idx on public.jobs(user_id, status, created_at desc);
+notify pgrst, 'reload schema';

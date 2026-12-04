@@ -15,6 +15,24 @@
             || /^(პირველი|მეორე|მესამე|მეოთხე|მეხუთე|მეექვსე|მეშვიდე|მერვე|მეცხრე|მეათე)\s+თავი/u.test(lower)
             || /^(შესავალი|წინასიტყვაობა|ბოლოსიტყვაობა|დასკვნა|დანართი|პროლოგი|ეპილოგი|სარჩევი|მიძღვნა)\s*[:—–-]?\s*$/u.test(lower);
     }
+    const ACAD_NUSX_MAP = {
+        a:'ა', b:'ბ', g:'გ', d:'დ', e:'ე', v:'ვ', z:'ზ', T:'თ', i:'ი', k:'კ', l:'ლ',
+        m:'მ', n:'ნ', o:'ო', p:'პ', J:'ჟ', r:'რ', s:'ს', t:'ტ', u:'უ', f:'ფ', q:'ქ',
+        R:'ღ', y:'ყ', S:'შ', C:'ჩ', c:'ც', Z:'ძ', w:'წ', W:'ჭ', x:'ხ', j:'ჯ', h:'ჰ'
+    };
+    const ACAD_NUSX_FONT_RE = /acad|litnusx|acadnusx|acadmtavr|geo[_ -]?(?:times|arial|sylfaen|nusx)|bpg[_ -]?nusx|nusx/i;
+    function isAcadNusxFont(fontName) {
+        return !!(fontName && ACAD_NUSX_FONT_RE.test(String(fontName)));
+    }
+    function decodeAcadNusx(text) {
+        if (!text || typeof text !== 'string') return '';
+        let out = '';
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            out += ACAD_NUSX_MAP[ch] || ch;
+        }
+        return out;
+    }
     function sanitizeText(str) {
         if (!str || typeof str !== 'string') return '';
         var s = typeof str.toWellFormed === 'function' ? str.toWellFormed() : str.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
@@ -22,10 +40,16 @@
     }
     function pageLines(content) {
         const rows = [];
+        const styles = (content && content.styles && typeof content.styles === 'object') ? content.styles : {};
         for (const item of content.items || []) {
             if (typeof item.str !== 'string' || !item.str) continue;
-            const text = sanitizeText(item.str);
+            let text = sanitizeText(item.str);
             if (!text) continue;
+            const styleInfo = item.fontName ? styles[item.fontName] : null;
+            const fontLabel = (styleInfo && styleInfo.fontFamily ? styleInfo.fontFamily : '') + ' ' + (item.fontName || '');
+            if (isAcadNusxFont(fontLabel) && /[a-zTRSCZWJ]/.test(text) && !/[\u10A0-\u10FF]/.test(text)) {
+                text = decodeAcadNusx(text);
+            }
             const x = item.transform?.[4] || 0, y = item.transform?.[5] || 0;
             const size = Math.abs(item.transform?.[3] || item.height || 10);
             let row = rows.find(r => Math.abs(r.y - y) < Math.max(2, size * 0.25));
@@ -148,5 +172,5 @@
         if (/^(?:the\s+end|finis|fin|end|contents|dedication)\b/i.test(trimmed)) return false;
         return true;
     }
-    return { heading, pageLines, outline, structure, needsOcr, sanitizeText };
+    return { heading, pageLines, outline, structure, needsOcr, sanitizeText, isAcadNusxFont, decodeAcadNusx };
 });

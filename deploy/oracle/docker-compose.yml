@@ -74,7 +74,7 @@ services:
       PGRST_DB_ANON_ROLE: anon
       PGRST_JWT_SECRET: \
       PGRST_DB_USE_BUILTIN_AUTH: "false"
-      PGRST_MAX_ROWS: 1000
+      PGRST_MAX_ROWS: 5000
     depends_on:
       db:
         condition: service_healthy
@@ -95,7 +95,7 @@ services:
       API_JWT_SECRET: \
       METRICS_JWT_SECRET: \
       REPLICATION_MODE: RLS
-      REPLICATION_POLL_INTERVAL: 100
+      REPLICATION_POLL_INTERVAL: 500
       SECURE_CHANNELS: "true"
       SLOT_NAME: supabase_realtime_rls
       TEMPORARY_SLOT: "true"
@@ -141,6 +141,19 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    container_name: engbot-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
 volumes:
   db-data:
