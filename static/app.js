@@ -138,7 +138,283 @@ let readerSentenceToPageMap = {}; // Map: sentenceGlobalIndex -> pageIndex (0-ba
 let readerFontSize = parseInt(localStorage.getItem('lumina_reader_fontsize'), 10) || 19; // in px
 let readerTheme = localStorage.getItem('lumina_reader_theme') || 'sepia'; // 'sepia', 'mocha', 'dark', 'light', 'forest', 'oled'
 let readerFontFamily = localStorage.getItem('lumina_reader_fontfamily') || 'font-serif-book';
+let readerEyeComfort = localStorage.getItem('lumina_reader_comfort') === 'true';
 let readerToolbarsVisible = true;
+let activeBookVoiceChoice = '';
+let _isApplyingBookSettings = false;
+
+function getBookPrimaryLanguage(book) {
+    if (!book) return 'en';
+    if (typeof EngbotCore !== 'undefined' && typeof EngbotCore.bookSourceLanguage === 'function') {
+        const src = EngbotCore.bookSourceLanguage(book);
+        if (src === 'ka' || src === 'en') return src;
+    }
+    const raw = String(book.originalLang || book.lang || book.language || 'en').toLowerCase().split(/[-_]/)[0];
+    return ['ka', 'kat', 'geo', 'georgian'].includes(raw) ? 'ka' : 'en';
+}
+
+function bookHasGeorgianTranslation(book) {
+    if (!book) return false;
+    if (Array.isArray(book.chapters) && book.chapters.length > 0) {
+        return book.chapters.some(c => {
+            if (!c || typeof c.text_ka !== 'string') return false;
+            const trimmed = c.text_ka.trim();
+            if (!trimmed) return false;
+            if (typeof EngbotCore !== 'undefined' && typeof EngbotCore.detectLanguage === 'function') {
+                return EngbotCore.detectLanguage(trimmed) === 'ka';
+            }
+            const ka = (trimmed.match(/[\u10A0-\u10FF\u1C90-\u1CBF]/g) || []).length;
+            const en = (trimmed.match(/[A-Za-z]/g) || []).length;
+            return ka > en && ka > 0;
+        });
+    }
+    return Array.isArray(book.translatedLangs) && book.translatedLangs.includes('ka');
+}
+
+function healBookLanguageMetadata(book) {
+    if (!book || !Array.isArray(book.chapters) || book.chapters.length === 0) return false;
+    const detected = (typeof EngbotCore !== 'undefined' && typeof EngbotCore.bookSourceLanguage === 'function')
+        ? EngbotCore.bookSourceLanguage(book)
+        : 'auto';
+    if (detected !== 'en' && detected !== 'ka') return false;
+
+    let changed = false;
+    if (detected === 'en') {
+        if (book.lang === 'ka') { book.lang = 'en'; changed = true; }
+        if (book.language === 'ka') { book.language = 'en'; changed = true; }
+        if (book.originalLang === 'ka' && !book.isTranslatedEdition) { book.originalLang = 'en'; changed = true; }
+        if (book.extra && book.extra.detected_lang === 'ka') { book.extra.detected_lang = 'en'; changed = true; }
+        book.chapters.forEach(c => {
+            if (c && typeof c.text_ka === 'string' && c.text_ka.trim()) {
+                const kaTextLang = (typeof EngbotCore !== 'undefined' && typeof EngbotCore.detectLanguage === 'function')
+                    ? EngbotCore.detectLanguage(c.text_ka)
+                    : 'auto';
+                if (kaTextLang === 'en') {
+                    delete c.text_ka;
+                    changed = true;
+                }
+            }
+        });
+        if (!bookHasGeorgianTranslation(book) && Array.isArray(book.translatedLangs) && book.translatedLangs.includes('ka')) {
+            book.translatedLangs = book.translatedLangs.filter(l => l !== 'ka');
+            changed = true;
+        }
+    } else if (detected === 'ka') {
+        if (book.lang !== 'ka') { book.lang = 'ka'; changed = true; }
+        if (book.language !== 'ka') { book.language = 'ka'; changed = true; }
+        if (!book.originalLang) { book.originalLang = 'ka'; changed = true; }
+        if (!Array.isArray(book.translatedLangs)) book.translatedLangs = [];
+        if (!book.translatedLangs.includes('ka')) { book.translatedLangs.push('ka'); changed = true; }
+        book.chapters.forEach(c => {
+            if (c && (!c.text_ka || !c.text_ka.trim()) && typeof c.text === 'string' && /[\u10A0-\u10FF\u1C90-\u1CBF]/.test(c.text)) {
+                c.text_ka = c.text;
+                changed = true;
+            }
+        });
+    }
+    return changed;
+}
+
+function getBookSettingsStorageKey(bookId) {
+    let owner = 'guest';
+    try {
+        if (typeof getCurrentUserId === 'function') owner = getCurrentUserId() || 'guest';
+    } catch (_) {}
+    return `engbot_book_settings_v1:${owner}:${String(bookId)}`;
+}
+
+function getDefaultBookSettings(book) {
+    const sourceLang = getBookPrimaryLanguage(book);
+    return {
+        lang: sourceLang,
+        voiceChoice: sourceLang === 'ka' ? 'preset:ka-male' : 'preset:en-gb-male',
+        voicePresetEn: 'en-gb-male',
+        voicePresetKa: 'ka-male',
+        speed: 1.0,
+        pitch: 1.0,
+        readerTheme: 'sepia',
+        readerFontSize: 19,
+        readerFontFamily: sourceLang === 'ka' ? 'font-georgian-serif' : 'font-serif-book',
+        readerMode: 'dual',
+        eyeComfort: false,
+    };
+}
+
+function resolveVoiceChoiceForLang(settings, lang) {
+    const targetLang = lang === 'ka' ? 'ka' : 'en';
+    const fallbackPreset = targetLang === 'ka'
+        ? (settings?.voicePresetKa || 'ka-male')
+        : (settings?.voicePresetEn || 'en-gb-male');
+    const raw = String(settings?.voiceChoice || '');
+    if (raw.startsWith('preset:')) {
+        const id = raw.slice(7);
+        const v = typeof engbotVoice === 'function' ? engbotVoice(id) : null;
+        if (v && (v.lang === targetLang || v.lang === 'multi')) return raw;
+        return 'preset:' + fallbackPreset;
+    }
+    if (raw.startsWith('device:')) {
+        const uri = raw.slice(7);
+        try {
+            const voices = (typeof window !== 'undefined' && window.speechSynthesis) ? (window.speechSynthesis.getVoices() || []) : [];
+            const matched = voices.find(v => (v.voiceURI && v.voiceURI === uri) || v.name === uri);
+            if (matched && matched.lang) {
+                const vLang = String(matched.lang).toLowerCase();
+                if (targetLang === 'ka' && !vLang.startsWith('ka') && !String(matched.name || '').toLowerCase().includes('georgian')) {
+                    return 'preset:' + fallbackPreset;
+                }
+                if (targetLang === 'en' && vLang.startsWith('ka')) {
+                    return 'preset:' + fallbackPreset;
+                }
+            }
+        } catch (_) {}
+        return raw;
+    }
+    return 'preset:' + fallbackPreset;
+}
+
+function loadBookSettings(book) {
+    const defaults = getDefaultBookSettings(book);
+    if (!book || !book.id) return defaults;
+    let stored = null;
+    try {
+        const raw = localStorage.getItem(getBookSettingsStorageKey(book.id));
+        if (raw) stored = JSON.parse(raw);
+    } catch (_) {}
+    if (!stored && book.extra && book.extra.bookSettings && typeof book.extra.bookSettings === 'object') {
+        stored = book.extra.bookSettings;
+    }
+    const merged = Object.assign({}, defaults, stored || {});
+
+    // Validate language against what this book actually contains
+    const primaryLang = getBookPrimaryLanguage(book);
+    const hasKa = typeof bookHasGeorgian === 'function' ? bookHasGeorgian(book) : (primaryLang === 'ka');
+    if (merged.lang !== 'ka' && merged.lang !== 'en') merged.lang = primaryLang;
+    if (merged.lang === 'ka' && !hasKa) merged.lang = 'en';
+    if (merged.lang === 'en' && primaryLang === 'ka') {
+        const hasEn = Array.isArray(book.chapters) && book.chapters.some(c => c && typeof c.text_en === 'string' && c.text_en.trim().length > 0);
+        if (!hasEn) merged.lang = 'ka';
+    }
+
+    // Validate numeric/enum fields
+    const spd = parseFloat(merged.speed);
+    merged.speed = Number.isFinite(spd) ? Math.min(2, Math.max(0.5, Math.round(spd * 20) / 20)) : 1.0;
+    const pch = parseFloat(merged.pitch);
+    merged.pitch = Number.isFinite(pch) ? Math.min(1.8, Math.max(0.5, pch)) : 1.0;
+    const fsz = parseInt(merged.readerFontSize, 10);
+    merged.readerFontSize = Number.isFinite(fsz) ? Math.max(14, Math.min(32, fsz)) : 19;
+    if (!['sepia', 'mocha', 'dark', 'light', 'forest', 'oled'].includes(merged.readerTheme)) merged.readerTheme = 'sepia';
+    if (!['font-serif-book', 'font-georgian-serif', 'font-georgian-sans', 'font-body-md'].includes(merged.readerFontFamily)) {
+        merged.readerFontFamily = merged.lang === 'ka' ? 'font-georgian-serif' : 'font-serif-book';
+    }
+    if (!['single', 'dual', 'scroll'].includes(merged.readerMode)) merged.readerMode = 'dual';
+    merged.eyeComfort = Boolean(merged.eyeComfort);
+    merged.voiceChoice = resolveVoiceChoiceForLang(merged, merged.lang);
+    return merged;
+}
+
+function saveBookSettings(book, patch) {
+    if (_isApplyingBookSettings || !book || !book.id || !patch || typeof patch !== 'object') return;
+    try {
+        const key = getBookSettingsStorageKey(book.id);
+        let existing = {};
+        try {
+            const raw = localStorage.getItem(key);
+            if (raw) existing = JSON.parse(raw) || {};
+        } catch (_) {}
+        const next = Object.assign({}, getDefaultBookSettings(book), existing, patch, { updatedAt: Date.now() });
+        localStorage.setItem(key, JSON.stringify(next));
+        book.extra = Object.assign({}, book.extra || {}, { bookSettings: next });
+    } catch (_) {}
+}
+
+function forgetBookSettings(bookId) {
+    if (!bookId) return;
+    try { localStorage.removeItem(getBookSettingsStorageKey(bookId)); } catch (_) {}
+}
+
+function getCurrentVoiceChoice() {
+    const activeBook = (typeof readerActive !== 'undefined' && readerActive && readerBook) ? readerBook : currentBook;
+    if (activeBook && activeBook.id) {
+        if (activeBookVoiceChoice) return activeBookVoiceChoice;
+        return loadBookSettings(activeBook).voiceChoice;
+    }
+    try { return localStorage.getItem('lumina_voice_choice') || ''; } catch (_) { return ''; }
+}
+
+function applyBookSettings(book, opts = {}) {
+    if (!book) return;
+    _isApplyingBookSettings = true;
+    try {
+        const settings = loadBookSettings(book);
+        const primaryLang = getBookPrimaryLanguage(book);
+        const hasKa = typeof bookHasGeorgian === 'function' ? bookHasGeorgian(book) : (primaryLang === 'ka');
+        let resolvedLang = settings.lang;
+        if (opts.overrideLang === 'ka' && hasKa) {
+            resolvedLang = 'ka';
+        } else if (opts.overrideLang === 'en') {
+            const hasEn = primaryLang === 'en' || (Array.isArray(book.chapters) && book.chapters.some(c => c && typeof c.text_en === 'string' && c.text_en.trim().length > 0));
+            if (hasEn) resolvedLang = 'en';
+        }
+
+        currentLang = resolvedLang;
+        readerLang = resolvedLang;
+
+        const voiceChoice = resolveVoiceChoiceForLang(settings, resolvedLang);
+        activeBookVoiceChoice = voiceChoice;
+        selectedVoiceURI = voiceChoice.startsWith('device:') ? voiceChoice.slice(7) : '';
+
+        if (DOM.voiceModalSelect && DOM.voiceModalSelect.querySelector) {
+            try {
+                if (DOM.voiceModalSelect.querySelector(`option[value="${CSS.escape(voiceChoice)}"]`)) {
+                    DOM.voiceModalSelect.value = voiceChoice;
+                }
+            } catch (_) {}
+        }
+
+        currentGlobalSpeed = settings.speed;
+        try { window.currentGlobalSpeed = currentGlobalSpeed; } catch (_) {}
+        const speedText = `${currentGlobalSpeed.toFixed(2)}x`;
+        if (DOM.btnDockSpeed) DOM.btnDockSpeed.textContent = speedText;
+        if (DOM.btnDockSpeedMobile) DOM.btnDockSpeedMobile.textContent = speedText;
+        if (DOM.modalSpeedSlider) DOM.modalSpeedSlider.value = currentGlobalSpeed;
+        if (DOM.modalSpeedVal) DOM.modalSpeedVal.textContent = speedText;
+        const badgeDesktop = document.getElementById('playerSpeedBadgeDesktop');
+        if (badgeDesktop) badgeDesktop.textContent = speedText;
+        const badgeMobile = document.getElementById('btnPlayerSpeedMobile');
+        if (badgeMobile) badgeMobile.textContent = speedText;
+
+        currentPitch = settings.pitch;
+        const pitchStep = Math.round((currentPitch - 1.0) * 20);
+        if (DOM.modalPitchSlider) DOM.modalPitchSlider.value = pitchStep;
+        if (DOM.modalPitchVal) DOM.modalPitchVal.textContent = String(pitchStep);
+
+        readerTheme = settings.readerTheme;
+        readerFontSize = settings.readerFontSize;
+        readerFontFamily = settings.readerFontFamily;
+        readerMode = settings.readerMode;
+        readerEyeComfort = settings.eyeComfort;
+
+        if (DOM.readerView) {
+            DOM.readerView.className = `reader-theme-${readerTheme}${readerActive ? ' active' : ''}`;
+            DOM.readerView.dataset.readerLang = readerLang;
+            DOM.readerView.dataset.eyeComfort = readerEyeComfort ? 'true' : 'false';
+        }
+        if (DOM.readerModalFontSizeText) DOM.readerModalFontSizeText.textContent = `${readerFontSize}px`;
+        const fontSelectEl = document.getElementById('readerFontFamilySelect');
+        if (fontSelectEl) fontSelectEl.value = readerFontFamily;
+        const comfortToggleEl = document.getElementById('readerComfortToggle');
+        if (comfortToggleEl) comfortToggleEl.checked = readerEyeComfort;
+
+        if (typeof updateLangToggleUI === 'function') updateLangToggleUI();
+        if (typeof updateReaderLangUI === 'function') updateReaderLangUI();
+    } finally {
+        _isApplyingBookSettings = false;
+    }
+}
+window.getBookPrimaryLanguage = getBookPrimaryLanguage;
+window.loadBookSettings = loadBookSettings;
+window.saveBookSettings = saveBookSettings;
+window.applyBookSettings = applyBookSettings;
 
 // Touch Gesture Detection
 let touchStartX = 0;
@@ -2601,10 +2877,11 @@ function setupPlayerDockForResume(book, chapterId, sentenceIndex = 0, lang = 'en
 
     currentPlayingChapterId = chap.id;
 
-    if (currentBook.lang === 'ka' || currentBook.isTranslatedEdition || (typeof bookHasGeorgian === 'function' && bookHasGeorgian(currentBook))) {
-        currentLang = 'ka';
+    if (typeof applyBookSettings === 'function') {
+        applyBookSettings(currentBook, { overrideLang: lang });
     } else {
-        currentLang = lang || 'en';
+        const primaryLang = typeof getBookPrimaryLanguage === 'function' ? getBookPrimaryLanguage(currentBook) : (currentBook.lang || 'en');
+        currentLang = primaryLang === 'ka' ? 'ka' : (lang === 'ka' && typeof bookHasGeorgian === 'function' && bookHasGeorgian(currentBook) ? 'ka' : 'en');
     }
 
     let textToRead = chap['text_' + currentLang] || chap.text;
@@ -4350,7 +4627,7 @@ function openModal(modalId) {
         modal.setAttribute('aria-modal', 'true');
         if (modalId === 'readerThemeModal') {
             document.getElementById('readerFontFamilySelect').value = readerFontFamily;
-            document.getElementById('readerComfortToggle').checked = localStorage.getItem('lumina_reader_comfort') === 'true';
+            document.getElementById('readerComfortToggle').checked = Boolean(readerEyeComfort);
             const domObj = typeof DOM !== 'undefined' ? DOM : (typeof window !== 'undefined' ? window.DOM : null);
             if (domObj?.readerModalFontSizeText) domObj.readerModalFontSizeText.textContent = `${readerFontSize}px`;
         }
@@ -6632,8 +6909,14 @@ function engbotVoice(id) {
     return ENGBOT_VOICES.find(v => v.id === id) || null;
 }
 
-/** Currently selected EngBot preset for a language ('en' | 'ka'). */
+/** Currently selected EngBot preset for a language ('en' | 'ka'), isolated per open book. */
 function selectedEngbotPreset(lang) {
+    const activeBook = (typeof readerActive !== 'undefined' && readerActive && readerBook) ? readerBook : currentBook;
+    if (activeBook && activeBook.id && typeof loadBookSettings === 'function') {
+        const bs = loadBookSettings(activeBook);
+        if (lang === 'ka') return bs.voicePresetKa || 'ka-male';
+        return bs.voicePresetEn || 'en-gb-male';
+    }
     const savedEn = localStorage.getItem('lumina_voice_preset_en') || 'en-gb-male';
     const savedKa = localStorage.getItem('lumina_voice_preset_ka') || 'ka-male';
     return lang === 'ka' ? savedKa : savedEn;
@@ -6675,9 +6958,9 @@ function populateVoiceList() {
         select.appendChild(og);
     });
 
-    // Restore the selection: whichever narrator matches the language currently
-    // being read, so the picker always shows what you will actually hear.
-    const stored = localStorage.getItem('lumina_voice_choice');
+    // Restore the selection for the current book and its active language,
+    // so the picker always shows what this book will actually speak.
+    const stored = getCurrentVoiceChoice();
     let value = stored;
     if (value && value.startsWith('preset:')) {
         const pId = value.slice(7);
@@ -6696,29 +6979,44 @@ function populateVoiceList() {
 
 /**
  * Applies a picker value. `preset:<id>` selects a neural EngBot narrator and is
- * remembered per language; `device:<uri>` selects a browser voice.
+ * remembered per book; `device:<uri>` selects a browser voice for this book.
  */
 function applyVoiceChoice(value, opts = {}) {
     if (!value) return;
-    localStorage.setItem('lumina_voice_choice', value);
+    activeBookVoiceChoice = value;
+    const activeBook = (typeof readerActive !== 'undefined' && readerActive && readerBook) ? readerBook : currentBook;
+    const bookPatch = { voiceChoice: value };
     if (value.startsWith('preset:')) {
         const id = value.slice(7);
         const v = engbotVoice(id);
         if (v) {
-            if (v.lang === 'ka') localStorage.setItem('lumina_voice_preset_ka', id);
-            else if (v.lang === 'en') localStorage.setItem('lumina_voice_preset_en', id);
+            if (v.lang === 'ka') bookPatch.voicePresetKa = id;
+            else if (v.lang === 'en') bookPatch.voicePresetEn = id;
             else {
-                localStorage.setItem('lumina_voice_preset_en', id);
-                localStorage.setItem('lumina_voice_preset_ka', id);
+                bookPatch.voicePresetEn = id;
+                bookPatch.voicePresetKa = id;
             }
-            localStorage.setItem('lumina_voice_preset', id);
+            if (!activeBook) {
+                if (v.lang === 'ka') localStorage.setItem('lumina_voice_preset_ka', id);
+                else if (v.lang === 'en') localStorage.setItem('lumina_voice_preset_en', id);
+                else {
+                    localStorage.setItem('lumina_voice_preset_en', id);
+                    localStorage.setItem('lumina_voice_preset_ka', id);
+                }
+                localStorage.setItem('lumina_voice_preset', id);
+            }
         }
         // Neural narration is the active engine: clear any device voice pin.
         selectedVoiceURI = '';
-        localStorage.removeItem('lumina_selected_voice_uri');
+        if (!activeBook) localStorage.removeItem('lumina_selected_voice_uri');
     } else if (value.startsWith('device:')) {
         selectedVoiceURI = value.slice(7);
-        localStorage.setItem('lumina_selected_voice_uri', selectedVoiceURI);
+        if (!activeBook) localStorage.setItem('lumina_selected_voice_uri', selectedVoiceURI);
+    }
+    if (!activeBook) {
+        localStorage.setItem('lumina_voice_choice', value);
+    } else if (!opts.silent) {
+        saveBookSettings(activeBook, bookPatch);
     }
     if (DOM.voiceModalHint) {
         DOM.voiceModalHint.textContent = value.startsWith('preset:')
@@ -6746,7 +7044,7 @@ function updateTopVoiceBadge() {
         DOM.topVoiceBadge.textContent = `✨ ElevenLabs Studio`;
         return;
     }
-    const choice = localStorage.getItem('lumina_voice_choice') || '';
+    const choice = getCurrentVoiceChoice();
     if (choice.startsWith('device:')) {
         const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
         const matched = voices.find(v => (v.voiceURI && v.voiceURI === selectedVoiceURI) || v.name === selectedVoiceURI);
@@ -6875,14 +7173,21 @@ function openCurrentBookInReader() {
         alert('Please select an audiobook from your shelf first.');
         return;
     }
-    const chapId = currentPlayingChapterId || (currentBook.chapters[0] ? currentBook.chapters[0].id : 1);
-    const isKa = currentBook.lang === 'ka' || currentBook.isTranslatedEdition || bookHasGeorgian(currentBook);
-    // If audio is currently playing, ALWAYS open the reader in the audio's active language!
-    const targetLang = isPlaying ? currentLang : (isKa ? 'ka' : currentLang);
+    const chapters = Array.isArray(currentBook.chapters) ? currentBook.chapters : [];
+    const hasPlayingChapInBook = currentPlayingChapterId != null &&
+        chapters.some(c => String(c.id) === String(currentPlayingChapterId));
+    const chapId = (isPlaying && hasPlayingChapInBook)
+        ? currentPlayingChapterId
+        : (currentBook.lastPlayedChapterId && chapters.some(c => String(c.id) === String(currentBook.lastPlayedChapterId))
+            ? currentBook.lastPlayedChapterId
+            : (chapters[0] ? chapters[0].id : 1));
+    const bookSettings = loadBookSettings(currentBook);
+    // If audio is currently playing this book, match audio's active language; otherwise use this book's own language.
+    const targetLang = (isPlaying && hasPlayingChapInBook) ? currentLang : bookSettings.lang;
     openReader(currentBook.id, chapId, targetLang);
 }
 
-async function openReader(bookId, chapterId, lang = 'en', savedPosition = null) {
+async function openReader(bookId, chapterId, lang, savedPosition = null) {
     isUserManuallyNavigating = false;
     let books = null;
     if (currentBook && String(currentBook.id) === String(bookId)) {
@@ -6904,8 +7209,19 @@ async function openReader(bookId, chapterId, lang = 'en', savedPosition = null) 
             return;
         }
     }
-    if (currentBook && String(currentBook.id) !== String(readerBook.id)) stopSpeech();
+    const isSwitchingBook = !currentBook || String(currentBook.id) !== String(readerBook.id);
+    if (isSwitchingBook) {
+        if (currentBook) stopSpeech();
+        currentPlayingChapterId = null;
+        clearNarrationBuffers();
+    }
     currentBook = readerBook;
+    if (healBookLanguageMetadata(readerBook)) {
+        saveBookToDB(readerBook).catch(() => {});
+    }
+    const explicitLang = (lang === 'en' || lang === 'ka') ? lang : null;
+    applyBookSettings(readerBook, explicitLang ? { overrideLang: explicitLang } : {});
+    const resolvedInitialLang = currentLang;
     const openingBook = readerBook;
     const openingOwner = getCurrentUserId();
     if (chapterId === undefined) {
@@ -6923,39 +7239,43 @@ async function openReader(bookId, chapterId, lang = 'en', savedPosition = null) 
         }
     }
     if (!savedPosition && window.EngbotReadingUI && !(isPlaying && String(currentPlayingChapterId) === String(chapterId))) {
-        savedPosition = await window.EngbotReadingUI.choose(readerBook, 'read', chapterId, lang);
+        savedPosition = await window.EngbotReadingUI.choose(readerBook, 'read', chapterId, resolvedInitialLang);
         if (!savedPosition || String(readerBook?.id) !== String(openingBook.id) || getCurrentUserId() !== openingOwner) return;
         chapterId = savedPosition.chapterId;
     }
 
     readerChapterId = chapterId !== undefined ? chapterId : (readerBook.chapters[0] ? readerBook.chapters[0].id : 1);
-    readerLang = lang;
+    readerLang = explicitLang || resolvedInitialLang;
     readerCurrentPage = 1;
 
-    // Check if the book is an explicit Georgian edition or already has Georgian text
-    const isGeorgianEdition = readerBook.lang === 'ka' || readerBook.isTranslatedEdition || bookHasGeorgian(readerBook);
-    if (readerBook.lang === 'ka' || (isGeorgianEdition && (lang === 'ka' || !isPlaying))) {
-        readerLang = 'ka';
-        currentLang = 'ka';
-    } else if (isGeorgianEdition && lang !== 'en') {
-        readerLang = 'ka';
-        currentLang = 'ka';
-    } else if (readerLang === 'ka' && !isGeorgianEdition) {
-        // If Georgian was requested for an untranslated English book, check if a separate translated sibling exists
+    const primaryLang = getBookPrimaryLanguage(readerBook);
+    const hasKa = bookHasGeorgian(readerBook);
+    if (primaryLang === 'ka') {
+        const hasEn = Array.isArray(readerBook.chapters) && readerBook.chapters.some(c => c && typeof c.text_en === 'string' && c.text_en.trim().length > 0);
+        if (readerLang !== 'en' || !hasEn) {
+            readerLang = 'ka';
+            currentLang = 'ka';
+        }
+    } else if (readerLang === 'ka' && !hasKa) {
+        // If Georgian was explicitly requested for an untranslated English book, check if a separate translated sibling exists
         if (!books) books = await getAllBooks();
         const translatedSibling = books.find(b => String(b.id) === `${readerBook.id}_ka` || (b.originalBookId && String(b.originalBookId) === String(readerBook.id)));
         if (translatedSibling) {
             readerBook = translatedSibling;
             currentBook = translatedSibling;
+            applyBookSettings(readerBook, { overrideLang: 'ka' });
             readerChapterId = chapterId !== undefined ? chapterId : (readerBook.chapters[0] ? readerBook.chapters[0].id : 1);
             readerLang = 'ka';
             currentLang = 'ka';
         } else {
             readerLang = 'en';
+            currentLang = 'en';
             if (typeof showToast === 'function') {
                 showToast('Book is in English. Click Translate to create a Georgian edition.', 'info');
             }
         }
+    } else {
+        currentLang = readerLang;
     }
 
     // If audio is currently playing this book and chapter, ensure language matches audio 100%
@@ -6966,12 +7286,13 @@ async function openReader(bookId, chapterId, lang = 'en', savedPosition = null) 
     readerActive = true;
     DOM.readerView.className = `reader-theme-${readerTheme} active`;
     DOM.readerView.dataset.readerLang = readerLang;
-    DOM.readerView.dataset.eyeComfort = localStorage.getItem('lumina_reader_comfort') === 'true' ? 'true' : 'false';
+    DOM.readerView.dataset.eyeComfort = readerEyeComfort ? 'true' : 'false';
     document.body.style.overflow = 'hidden';
     saveActiveSession('openReader');
 
     DOM.readerBookTitle.textContent = window.EngbotUI?.displayTitle(readerBook.title) || readerBook.title;
     updateReaderLangUI();
+    updateLangToggleUI();
     // Measured pagination needs the reader box to have a real size first.
     requestAnimationFrame(() => {
         paginateChapter();
@@ -7059,6 +7380,10 @@ function toggleReaderLanguage() {
 
     readerLang = newLang;
     currentLang = newLang;
+    const nextVoice = resolveVoiceChoiceForLang(loadBookSettings(readerBook), newLang);
+    activeBookVoiceChoice = nextVoice;
+    selectedVoiceURI = nextVoice.startsWith('device:') ? nextVoice.slice(7) : '';
+    saveBookSettings(readerBook, { lang: newLang, voiceChoice: nextVoice });
     if (DOM.readerView) DOM.readerView.dataset.readerLang = readerLang;
     updateReaderLangUI();
     updateLangToggleUI();
@@ -8416,18 +8741,25 @@ function highlightReaderSentence(sentenceIdx, forceSync = false) {
 function setReaderTheme(theme) {
     if (!['sepia', 'mocha', 'dark', 'light', 'forest', 'oled'].includes(theme)) return;
     readerTheme = theme;
-    localStorage.setItem('lumina_reader_theme', theme);
+    const activeBook = readerBook || currentBook;
+    if (activeBook) saveBookSettings(activeBook, { readerTheme: theme });
+    else localStorage.setItem('lumina_reader_theme', theme);
     DOM.readerView.className = `reader-theme-${theme}${readerActive ? ' active' : ''}`;
     DOM.readerView.dataset.readerLang = readerLang;
 }
 function setReaderEyeComfort(enabled) {
-    localStorage.setItem('lumina_reader_comfort', String(!!enabled));
-    DOM.readerView.dataset.eyeComfort = enabled ? 'true' : 'false';
+    readerEyeComfort = !!enabled;
+    const activeBook = readerBook || currentBook;
+    if (activeBook) saveBookSettings(activeBook, { eyeComfort: readerEyeComfort });
+    else localStorage.setItem('lumina_reader_comfort', String(readerEyeComfort));
+    DOM.readerView.dataset.eyeComfort = readerEyeComfort ? 'true' : 'false';
 }
 
 function changeReaderFontSize(delta) {
     readerFontSize = Math.max(14, Math.min(32, readerFontSize + delta));
-    localStorage.setItem('lumina_reader_fontsize', readerFontSize);
+    const activeBook = readerBook || currentBook;
+    if (activeBook) saveBookSettings(activeBook, { readerFontSize });
+    else localStorage.setItem('lumina_reader_fontsize', readerFontSize);
     if (DOM.readerModalFontSizeText) DOM.readerModalFontSizeText.textContent = `${readerFontSize}px`;
     // Keep the reader on the same sentence after re-flowing.
     repaginateKeepingPosition();
@@ -8436,7 +8768,9 @@ function changeReaderFontSize(delta) {
 function changeReaderFontFamily(fontClass) {
     if (!['font-serif-book', 'font-georgian-serif', 'font-georgian-sans', 'font-body-md'].includes(fontClass)) return;
     readerFontFamily = fontClass;
-    localStorage.setItem('lumina_reader_fontfamily', fontClass);
+    const activeBook = readerBook || currentBook;
+    if (activeBook) saveBookSettings(activeBook, { readerFontFamily: fontClass });
+    else localStorage.setItem('lumina_reader_fontfamily', fontClass);
     repaginateKeepingPosition();
 }
 
@@ -8444,7 +8778,9 @@ function setReaderMode(mode) {
     if (!['single', 'dual', 'scroll'].includes(mode)) return;
     const anchor = window.EngbotReadingUI?.readIndex();
     readerMode = mode;
-    localStorage.setItem('lumina_reader_mode', mode);
+    const activeBook = readerBook || currentBook;
+    if (activeBook) saveBookSettings(activeBook, { readerMode: mode });
+    else localStorage.setItem('lumina_reader_mode', mode);
     repaginateKeepingPosition(anchor);
     closeModal('readerThemeModal');
 }
@@ -12211,7 +12547,7 @@ async function speakCurrentSentence() {
         highlightReaderSentence(currentSentenceIndex);
     }
 
-    const choice = localStorage.getItem('lumina_voice_choice') || '';
+    const choice = getCurrentVoiceChoice();
     const isDeviceVoice = choice.startsWith('device:');
 
     startBackgroundKeepAlive();
@@ -13215,7 +13551,10 @@ async function playChapterAudio(chapId, startSentenceIdx, forceReload = false) {
 
     currentPlayingChapterId = chap.id;
 
-    if (currentBook.lang === 'ka' || currentBook.isTranslatedEdition || bookHasGeorgian(currentBook)) {
+    const primaryLang = getBookPrimaryLanguage(currentBook);
+    if (currentLang === 'ka' && !bookHasGeorgian(currentBook)) {
+        currentLang = 'en';
+    } else if (currentLang === 'en' && primaryLang === 'ka' && !(chap.text_en && chap.text_en.trim())) {
         currentLang = 'ka';
     }
 
@@ -13445,18 +13784,9 @@ function stopTimer() {
 // `text_ka` on its chapters even if `translatedLangs` was lost, so ask the data.
 function bookHasGeorgian(book) {
     if (!book) return false;
-    if (book.lang === 'ka' || book.originalLang === 'ka' || book.isTranslatedEdition) return true;
-    if (book.translatedLangs && book.translatedLangs.includes('ka')) return true;
-    const has = Array.isArray(book.chapters) &&
-        book.chapters.some(c => c && (
-            (typeof c.text_ka === 'string' && c.text_ka.trim().length > 0) ||
-            (typeof c.text === 'string' && /[\u10A0-\u10FF\u1C90-\u1CBF]/.test(c.text))
-        ));
-    if (has) {
-        if (!book.translatedLangs) book.translatedLangs = [];
-        if (!book.translatedLangs.includes('ka')) book.translatedLangs.push('ka');
-    }
-    return has;
+    const primaryLang = getBookPrimaryLanguage(book);
+    if (primaryLang === 'ka') return true;
+    return bookHasGeorgianTranslation(book);
 }
 
 function notifyNeedsTranslation() {
@@ -13580,6 +13910,9 @@ function setGlobalSpeed(value) {
     try {
         localStorage.setItem('lumina_playback_speed', clamped.toFixed(2));
     } catch (_) {}
+    if (typeof saveBookSettings === 'function' && typeof currentBook !== 'undefined' && currentBook) {
+        saveBookSettings(currentBook, { speed: clamped });
+    }
 
     const text = `${clamped.toFixed(2)}x`;
     if (DOM.btnDockSpeed) DOM.btnDockSpeed.textContent = text;
@@ -13639,6 +13972,10 @@ function togglePlaybackLanguage() {
     }
 
     currentLang = newLang;
+    const nextVoice = resolveVoiceChoiceForLang(loadBookSettings(currentBook), newLang);
+    activeBookVoiceChoice = nextVoice;
+    selectedVoiceURI = nextVoice.startsWith('device:') ? nextVoice.slice(7) : '';
+    saveBookSettings(currentBook, { lang: newLang, voiceChoice: nextVoice });
     updateLangToggleUI();
 
     const currentProg = sentenceQueue.length > 0 ? (currentSentenceIndex / sentenceQueue.length) : 0;
@@ -14076,89 +14413,104 @@ async function handleFileUpload(file) {
             const arrayBuffer = await file.arrayBuffer();
             const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
             totalPages = pdf.numPages;
-            const pageTexts = [];
+            const rawPages = [];
+            const ocrIndices = [];
 
+            // Pass 1: Fast text-layer extraction across all pages so we detect book language
+            // BEFORE running OCR on any image/cover pages (prevents eng+kat OCR from injecting
+            // stray Georgian glyphs into an English book's cover or illustrations).
             for (let i = 1; i <= totalPages; i++) {
-                if (i % 4 === 0) await window.EngbotUI.nextPaint();
+                if (i % 8 === 0) await window.EngbotUI.nextPaint();
                 const page = await pdf.getPage(i);
                 const content = await page.getTextContent();
-                let pageText = pdfPageLines(content);
-                let ocr = null;
-                if (window.EngbotBookStructure.needsOcr(pageText)) {
-                    updateUploadProgress(null, `Recognizing printed text · page ${i} of ${totalPages}…`);
-                    const base = page.getViewport({ scale: 1 });
-                    const viewport = page.getViewport({ scale: Math.min(3, 2400 / Math.max(base.width, base.height)) });
-                    const canvas = document.createElement('canvas'); canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
-                    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-                    
-                    let parsedText = '';
-                    let engineUsed = null;
-
-                    // Tier 1: Try server-side AI model first (Ollama/LM Studio small models, or server vision OCR)
-                    try {
-                        const reader = new FileReader();
-                        const b64Promise = new Promise(resolve => {
-                            reader.onloadend = () => resolve(reader.result);
-                            reader.onerror = () => resolve(null);
-                            reader.readAsDataURL(blob);
-                        });
-                        const b64 = await b64Promise;
-                        if (b64) {
-                            const resp = await fetch('/api/parse-page', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                    raw_text: pageText,
-                                    image_base64: b64,
-                                    lang: 'auto',
-                                    page_number: i
-                                }),
-                                signal: AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined
-                            });
-                            if (resp.ok) {
-                                const data = await resp.json();
-                                if (data && data.success && data.text && data.text.trim()) {
-                                    parsedText = data.text.trim();
-                                    engineUsed = data.engine || 'server-ai';
-                                }
-                            }
-                        }
-                    } catch (serverErr) {
-                        // Server offline/timeout; fallback to local
-                    }
-
-                    // Tier 2: In-browser local OCR (LuminaScanner)
-                    if (!parsedText && window.LuminaScanner) {
-                        try {
-                            ocr = await window.LuminaScanner.transcribeBlob(blob, 'auto');
-                            if (ocr && ocr.text && ocr.text.trim()) {
-                                parsedText = ocr.text.trim();
-                                engineUsed = ocr.engine || 'local-ocr';
-                            }
-                        } catch (scannerErr) {
-                            console.warn(`[upload] Page ${i} local OCR notice:`, scannerErr.message);
-                        }
-                    }
-
-                    if (parsedText) {
-                        pageText = parsedText;
-                        ocr = { engine: engineUsed };
-                    }
-                    canvas.width = canvas.height = 0;
-                }
-
-                // Tier 3: English linguistic cleanup pass
-                if (window.EngbotEnglishLinguistics && pageText && !/[\u10A0-\u10FF]/.test(pageText)) {
-                    pageText = window.EngbotEnglishLinguistics.cleanEnglishOcr(pageText);
-                }
-
-                pageTexts.push({ index: i, text: pageText, ocr: ocr?.engine || null });
+                const rawText = pdfPageLines(content);
+                const needs = window.EngbotBookStructure.needsOcr(rawText);
+                rawPages.push({ index: i, text: rawText, needsOcr: needs, ocr: null });
+                if (needs) ocrIndices.push(i);
                 page.cleanup();
-
-                const pct = 15 + Math.round((i / totalPages) * 45);
+                const pct = 15 + Math.round((i / totalPages) * (ocrIndices.length ? 15 : 45));
                 updateUploadProgress(pct, null);
             }
+
+            const textLayerPages = rawPages.filter(p => !p.needsOcr && p.text.trim());
+            const preliminaryLang = textLayerPages.length
+                ? EngbotCore.detectBookLanguageFromPages(textLayerPages)
+                : 'auto';
+            const ocrHintLang = preliminaryLang === 'en' ? 'eng' : preliminaryLang === 'ka' ? 'kat' : 'auto';
+
+            // Pass 2: Run OCR only on pages that actually need it, using the book's detected language hint
+            for (let idx = 0; idx < ocrIndices.length; idx++) {
+                const i = ocrIndices[idx];
+                const entry = rawPages[i - 1];
+                updateUploadProgress(
+                    30 + Math.round(((idx + 1) / Math.max(1, ocrIndices.length)) * 30),
+                    `Recognizing printed text · page ${i} of ${totalPages}…`
+                );
+                const page = await pdf.getPage(i);
+                const base = page.getViewport({ scale: 1 });
+                const viewport = page.getViewport({ scale: Math.min(3, 2400 / Math.max(base.width, base.height)) });
+                const canvas = document.createElement('canvas'); canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+                await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+                const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+
+                let parsedText = '';
+                let engineUsed = null;
+
+                // Tier 1: Try server-side AI model first (Ollama/LM Studio small models, or server vision OCR)
+                try {
+                    const reader = new FileReader();
+                    const b64Promise = new Promise(resolve => {
+                        reader.onloadend = () => resolve(reader.result);
+                        reader.onerror = () => resolve(null);
+                        reader.readAsDataURL(blob);
+                    });
+                    const b64 = await b64Promise;
+                    if (b64) {
+                        const resp = await fetch('/api/parse-page', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                raw_text: entry.text,
+                                image_base64: b64,
+                                lang: ocrHintLang,
+                                page_number: i
+                            }),
+                            signal: AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined
+                        });
+                        if (resp.ok) {
+                            const data = await resp.json();
+                            if (data && data.success && data.text && data.text.trim()) {
+                                parsedText = data.text.trim();
+                                engineUsed = data.engine || 'server-ai';
+                            }
+                        }
+                    }
+                } catch (serverErr) {
+                    // Server offline/timeout; fallback to local
+                }
+
+                // Tier 2: In-browser local OCR (LuminaScanner)
+                if (!parsedText && window.LuminaScanner) {
+                    try {
+                        const ocr = await window.LuminaScanner.transcribeBlob(blob, ocrHintLang);
+                        if (ocr && ocr.text && ocr.text.trim()) {
+                            parsedText = ocr.text.trim();
+                            engineUsed = ocr.engine || 'local-ocr';
+                        }
+                    } catch (scannerErr) {
+                        console.warn(`[upload] Page ${i} local OCR notice:`, scannerErr.message);
+                    }
+                }
+
+                if (parsedText) {
+                    entry.text = parsedText;
+                    entry.ocr = engineUsed;
+                }
+                canvas.width = canvas.height = 0;
+                page.cleanup();
+            }
+
+            const pageTexts = rawPages.map(p => ({ index: p.index, text: p.text, ocr: p.ocr }));
 
             updateUploadProgress(70, "Detecting cover, title and chapters...");
 
@@ -14170,11 +14522,9 @@ async function handleFileUpload(file) {
                 return t.length > 1 && !/^\(?(anonymous|unknown|untitled|none|n\/a|microsoft word.*)\)?$/i.test(t) ? t : null;
             };
 
-            const sampleText = pageTexts.slice(0, 30).map(p => p.text).join(' ');
-            const kaCount = (sampleText.match(/[\u10A0-\u10FF\u1C90-\u1CBF]/g) || []).length;
-            const enCount = (sampleText.match(/[A-Za-z]/g) || []).length;
-            isGeorgianBook = kaCount > 25 && (kaCount >= enCount * 0.25 || kaCount > 100);
-            detectedLang = isGeorgianBook ? 'ka' : 'en';
+            const detectedFromPages = EngbotCore.detectBookLanguageFromPages(pageTexts);
+            detectedLang = detectedFromPages === 'ka' ? 'ka' : 'en';
+            isGeorgianBook = detectedLang === 'ka';
 
             if (!isGeorgianBook && window.EngbotEnglishLinguistics) {
                 for (const p of pageTexts) {
@@ -14205,10 +14555,8 @@ async function handleFileUpload(file) {
             const fullText = await file.text();
             updateUploadProgress(50, "Formatting document chapters...");
 
-            const kaCount = (fullText.match(/[\u10A0-\u10FF\u1C90-\u1CBF]/g) || []).length;
-            const enCount = (fullText.match(/[A-Za-z]/g) || []).length;
-            isGeorgianBook = kaCount > 25 && (kaCount >= enCount * 0.25 || kaCount > 100);
-            detectedLang = isGeorgianBook ? 'ka' : 'en';
+            detectedLang = EngbotCore.detectLanguage(fullText) === 'ka' ? 'ka' : 'en';
+            isGeorgianBook = detectedLang === 'ka';
             author = isGeorgianBook ? 'ქართული ტექსტი' : 'Text Document';
 
             chapters = detectBookStructure([{ index: 1, text: fullText }], { isKa: isGeorgianBook, skipCover: true }).chapters;
@@ -14381,8 +14729,10 @@ async function createBookFromScannedPages(pages, meta) {
     const list = (pages || []).filter(p => p && typeof p.text === 'string');
     if (!list.some(p => p.text.trim())) throw new Error('No recognised page text');
 
-    const sampleKa = (list.slice(0, 15).map(p => p.text).join(' ').match(/[\u10A0-\u10FF\u1C90-\u1CBF]/g) || []).length;
-    const isKa = (meta && meta.lang) === 'ka' || sampleKa > 25;
+    const detectedFromPages = EngbotCore.detectBookLanguageFromPages(list);
+    const isKa = detectedFromPages !== 'auto'
+        ? detectedFromPages === 'ka'
+        : ((meta && (meta.lang === 'ka' || meta.lang === 'kat')) || false);
     const structure = detectBookStructure(list, { isKa });
     const chapters = structure.chapters;
     if (isKa) {
@@ -14628,9 +14978,8 @@ function splitIntoChapters(text, isKa = false) {
     const MAX_WORDS = 600;
     const words = text.split(/\s+/).filter(w => w.trim().length > 0);
 
-    const sample = text.slice(0, 4000);
-    const ka = (sample.match(/[\u10A0-\u10FF\u1C90-\u1CBF]/g) || []).length;
-    const isGeorgian = isKa || (ka > 25);
+    const sample = text.slice(0, 6000);
+    const isGeorgian = Boolean(isKa) || EngbotCore.detectLanguage(sample) === 'ka';
 
     let currentChunk = [];
     let chapIndex = 1;
@@ -14767,8 +15116,9 @@ async function renderDigitalShelf(filterText = document.getElementById('searchIn
     const query = filterText.trim().toLocaleLowerCase();
     const language = document.querySelector('[data-shelf-language][aria-pressed="true"]')?.dataset.shelfLanguage || 'all';
     const filtered = books.filter(book => {
-        const lang = book.lang || book.language || 'en';
-        return (language === 'all' || lang === language || (language === 'ka' && bookHasGeorgian(book)))
+        const primaryLang = getBookPrimaryLanguage(book);
+        const hasKaTranslation = primaryLang !== 'ka' && bookHasGeorgianTranslation(book);
+        return (language === 'all' || primaryLang === language || (language === 'ka' && hasKaTranslation))
             && (!query || `${window.EngbotUI.displayTitle(book.title)} ${book.author || ''}`.toLocaleLowerCase().includes(query));
     });
     if (DOM.shelfMetaText) DOM.shelfMetaText.textContent = query || language !== 'all' ? `${filtered.length} of ${books.length} books` : `${books.length} books in your library`;
@@ -14779,7 +15129,9 @@ async function renderDigitalShelf(filterText = document.getElementById('searchIn
         const card = document.createElement('article');
         card.className = 'studio-book' + (String(currentBook?.id) === String(book.id) ? ' is-selected' : '');
         const cover = book.coverUrl && !book.coverUrl.includes('undefined') ? book.coverUrl : generateDynamicStudioCover(title, book.author || '');
-        const lang = book.lang === 'ka' || bookHasGeorgian(book) ? 'KA' : 'EN';
+        const primaryLang = getBookPrimaryLanguage(book);
+        const hasKaTranslation = primaryLang !== 'ka' && bookHasGeorgianTranslation(book);
+        const lang = primaryLang === 'ka' ? 'KA' : (hasKaTranslation ? 'EN · KA' : 'EN');
         const bookPct = Math.max(0, Math.min(100, Math.round(Number(book.progressPct) || 0)));
         card.innerHTML = `
             <div class="studio-book-cover">
@@ -14833,41 +15185,33 @@ function renderDiscoverClassics() {
 
 let bookSelectionRevision = 0;
 async function selectBook(bookId, autoPlayFirst = false) {
-    if (currentBook && String(currentBook.id) !== String(bookId)) { window.EngbotReadingUI?.capture(undefined, true); stopSpeech(); }
+    const isSwitchingBook = Boolean(currentBook && String(currentBook.id) !== String(bookId));
+    if (isSwitchingBook) {
+        window.EngbotReadingUI?.capture(undefined, true);
+        stopSpeech();
+        currentPlayingChapterId = null;
+        readerChapterId = null;
+        secondsElapsed = 0;
+        clearNarrationBuffers();
+    }
     const selection = ++bookSelectionRevision;
     const books = await getAllBooks();
     if (selection !== bookSelectionRevision) return;
     currentBook = books.find(b => String(b.id) === String(bookId));
     if (!currentBook) return;
-    saveActiveSession('selectBook');
 
     if (!currentBook.translatedLangs) currentBook.translatedLangs = [];
-    const hasGeorgianText = (currentBook.chapters || []).some(c =>
-        (c && typeof c.text_ka === 'string' && /[\u10A0-\u10FF\u1C90-\u1CBF]/.test(c.text_ka)) ||
-        (c && typeof c.text === 'string' && /[\u10A0-\u10FF\u1C90-\u1CBF]/.test(c.text))
-    );
-    const sourceLang = EngbotCore.bookSourceLanguage(currentBook);
-    const isGeorgian = sourceLang === 'ka';
-
-    if (isGeorgian) {
-        currentLang = 'ka';
-        if (!currentBook.translatedLangs.includes('ka')) currentBook.translatedLangs.push('ka');
-        // Heal chapters missing text_ka
-        let healed = false;
-        (currentBook.chapters || []).forEach(c => {
-            if ((!c.text_ka || !c.text_ka.trim()) && c.text && /[\u10A0-\u10FF\u1C90-\u1CBF]/.test(c.text)) {
-                c.text_ka = c.text;
-                healed = true;
-            }
-        });
-        if (healed) {
-            try { await saveBookToDB(currentBook); } catch (e) { /* background heal */ }
-        }
-    } else {
-        currentLang = 'en';
+    const healed = healBookLanguageMetadata(currentBook);
+    if (healed) {
+        try { await saveBookToDB(currentBook); } catch (e) { /* background heal */ }
     }
     if (selection !== bookSelectionRevision) return;
-    updateLangToggleUI();
+
+    const sourceLang = getBookPrimaryLanguage(currentBook);
+    // Apply ONLY this book's saved settings (or clean defaults matching its language for a new book).
+    // Never carry over voice, speed, pitch, language, or reader appearance from the previous book.
+    applyBookSettings(currentBook);
+    saveActiveSession('selectBook');
 
     const stats = getBookStats(currentBook);
 
@@ -15013,6 +15357,7 @@ async function deleteBook(e, bookId) {
 
     // 3. Purge across all databases and Supabase
     await deleteBookFromDB(bookId, bookTitle, bookSlug);
+    forgetBookSettings(bookId);
     window.EngbotReadingUI?.store.forget(bookId);
 
     // 4. Update digital shelf immediately
@@ -15323,6 +15668,8 @@ function setupEventListeners() {
         DOM.modalPitchSlider.addEventListener('input', (e) => {
             currentPitch = Math.max(0.5, Math.min(1.8, 1 + parseInt(e.target.value) / 20));
             if (DOM.modalPitchVal) DOM.modalPitchVal.textContent = e.target.value;
+            const activeBook = (typeof readerActive !== 'undefined' && readerActive && readerBook) ? readerBook : currentBook;
+            if (activeBook) saveBookSettings(activeBook, { pitch: currentPitch });
         });
     }
 

@@ -1267,7 +1267,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
 
   async function contextualLinguisticPass(text, lang) {
     if (!text || text.trim().length < 15) return text;
-    const isKa = lang === "kat" || lang === "ka" || (text.match(/[\u10A0-\u10FF]/g) || []).length > 20;
+    const isKa = lang === "kat" || lang === "ka" || (lang !== "eng" && lang !== "en" && detectLang(text) === "kat");
     const geminiKey = (typeof window.sanitizeApiKey === 'function' ? window.sanitizeApiKey(localStorage.getItem("geminiApiKey") || "") : (localStorage.getItem("geminiApiKey") || "").trim());
 
     function validateRewrite(orig, rewrite) {
@@ -1567,7 +1567,7 @@ ${text.slice(0, 10000)}`;
   // and harmonize cases and grammar using the offline rule engine.
   function offlineLinguisticPass(text, lang) {
     if (!text || typeof text !== "string") return text || "";
-    const isKa = lang === "kat" || lang === "ka" || (text.match(/[\u10A0-\u10FF]/g) || []).length > 8;
+    const isKa = lang === "kat" || lang === "ka" || (lang !== "eng" && lang !== "en" && detectLang(text) === "kat");
     if (!isKa) {
       let cleaned = text;
       const engModule = (typeof window !== 'undefined' && window.EngbotEnglishLinguistics) ||
@@ -2177,7 +2177,7 @@ ${text.slice(0, 10000)}`;
     if (!text) return "eng";
     const ka = (text.match(/[\u10A0-\u10FF\u1C90-\u1CBF]/g) || []).length;
     const en = (text.match(/[A-Za-z]/g) || []).length;
-    return (ka > 25 && (ka >= en * 0.25 || ka > 100)) || ka > text.length * 0.15 ? "kat" : "eng";
+    return ka > en && ka > 0 ? "kat" : "eng";
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────

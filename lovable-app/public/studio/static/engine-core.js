@@ -224,8 +224,29 @@
         const retired = /^gemini-(?:1\.5|2\.0)(?:-|$)/.test(preferred);
         return [...new Set([!preferred || retired ? 'gemini-2.5-flash' : preferred, 'gemini-2.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-pro'])];
     }
+    function sampleDistributedTexts(items, maxItems = 40, maxChars = 12000) {
+        const list = (Array.isArray(items) ? items : [])
+            .map(item => (typeof item === 'string' ? item : (item && typeof item.text === 'string' ? item.text : '')))
+            .map(t => t.trim())
+            .filter(Boolean);
+        if (!list.length) return '';
+        let chosen = list;
+        if (list.length > maxItems) {
+            chosen = [];
+            const step = (list.length - 1) / (maxItems - 1);
+            for (let i = 0; i < maxItems; i++) {
+                chosen.push(list[Math.round(i * step)]);
+            }
+        }
+        const perItemBudget = Math.max(200, Math.floor(maxChars / chosen.length));
+        return chosen.map(t => t.slice(0, perItemBudget)).join(' ').slice(0, maxChars);
+    }
+    function detectBookLanguageFromPages(pages) {
+        const sample = sampleDistributedTexts(pages, 40, 12000);
+        return detectLanguage(sample);
+    }
     function bookSourceLanguage(book) {
-        const sample = (book?.chapters || []).map(c => c.text || '').join(' ').slice(0, 6000);
+        const sample = sampleDistributedTexts(book?.chapters || [], 30, 12000);
         const detected = detectLanguage(sample);
         return detected === 'auto' ? normalizeLanguage(book?.originalLang || book?.lang || book?.language) : detected;
     }
@@ -317,5 +338,5 @@
 
         return paragraphs.join('\n\n');
     }
-    return { transliterationLeak, normalizeLanguage, scriptCounts, detectLanguage, assessTranslation, splitText, naturalSentences, cleanVerbatim, readingText, headingSource, localizedHeading, chapterTitle, repairIsAcceptable, geminiModels, providerOutputComplete, chapterStats, reviewDecision, bookSourceLanguage, reflowNarrativeParagraphs };
+    return { transliterationLeak, normalizeLanguage, scriptCounts, detectLanguage, detectBookLanguageFromPages, assessTranslation, splitText, naturalSentences, cleanVerbatim, readingText, headingSource, localizedHeading, chapterTitle, repairIsAcceptable, geminiModels, providerOutputComplete, chapterStats, reviewDecision, bookSourceLanguage, reflowNarrativeParagraphs };
 });

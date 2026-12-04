@@ -89,11 +89,17 @@ def extract_pdf_data(pdf_path: Path) -> BookData:
         except Exception:
             page_texts.append("")
             
-    # Auto-detect language from extracted PDF text
-    sample_text = " ".join(page_texts[:25])
+    # Auto-detect language from extracted PDF text distributed across non-empty pages
+    non_empty_pages = [p for p in page_texts if p and p.strip()]
+    if len(non_empty_pages) > 40:
+        step = (len(non_empty_pages) - 1) / 39.0
+        sampled_pages = [non_empty_pages[round(i * step)] for i in range(40)]
+    else:
+        sampled_pages = non_empty_pages
+    sample_text = " ".join(p[:400] for p in sampled_pages)
     ka_chars = len(re.findall(r'[\u10A0-\u10FF\u1C90-\u1CBF]', sample_text))
     en_chars = len(re.findall(r'[A-Za-z]', sample_text))
-    is_ka = ka_chars > 25 and (ka_chars >= en_chars * 0.25 or ka_chars > 100)
+    is_ka = ka_chars > en_chars and ka_chars >= 10
     book_lang = "ka" if is_ka else "en"
     if is_ka and (not author or author == "Unknown Author"):
         author = "ქართული გამოცემა"
