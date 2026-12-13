@@ -5,7 +5,9 @@
 [![Edge-TTS](https://img.shields.io/badge/TTS-Microsoft%20Edge%20Neural-blue)](#-embedded-audio--tts-engine)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> Transform PDF eBooks into studio-grade audiobooks and translate literature into elegant Georgian with guaranteed linguistic integrity, Unicode fidelity, and natural neural voice narration.
+AudioRead Studio (Lumina Audio) helps readers and developers turn PDFs and scanned pages into Georgian text and audio. It combines OCR, Georgian text normalization, translation, and narration. The narration engine handles names, years, and date ranges so they read more naturally in Georgian.
+
+Some workflows use external AI or speech providers. See the [engine regression checks](https://github.com/devsura3939/oudio-books-AI/actions/runs/47360324470) for what the project tests.
 
 ---
 
@@ -44,7 +46,7 @@
   - Detects and rejects untranslated English leakage or hallucinated noise before writing to the database.
 
 ### 3. 🎙️ Embedded Audio & TTS Engine
-- **Edge-TTS Neural Voices**: 100% free, unlimited, studio-grade voices across 40+ languages and regional accents (US, UK, Georgian, etc.).
+- Edge-TTS neural voices: Supports Georgian and other languages. Voice availability depends on the provider.
 - **Phonetic Transliteration (`transliterateLatinInGeorgian`)**:
   - Automatically transliterates Latin character names and terms into phonetic Georgian Mkhedruli (e.g., *Harry Potter* → *ჰარი პოტერი*, *Sherlock Holmes* → *შერლოკ ჰოლმსი*) so Georgian TTS voices pronounce names naturally without skipping or spelling them out.
 - **Historical Year Range Verbalization**:
