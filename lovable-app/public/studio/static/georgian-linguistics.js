@@ -10031,6 +10031,35 @@ function synthesizeGeorgianMorphology(text) {
         [/(?<![\u10A0-\u10FF])საჩივარი\s+გააკეთა(?![ა-ჰ])/g, 'საჩივარი შეიტანა'],
         [/(?<![\u10A0-\u10FF])სარგებლის\s+გაკეთება(?![ა-ჰ])/g, 'სარგებლის მიღება'],
         [/(?<![\u10A0-\u10FF])წინსვლის\s+გაკეთება(?![ა-ჰ])/g, 'წინსვლის მიღწევა'],
+        // 16b. Deep Georgian orthographic, passive-იქნა, verbal de-calquing & -ოის genitive repairs
+        [/(?<![\u10A0-\u10FF])რათქმაუნდა(?![ა-ჰ])/g, 'რა თქმა უნდა'],
+        [/(?<![\u10A0-\u10FF])სხვათაშორის(?![ა-ჰ])/g, 'სხვათა შორის'],
+        [/(?<![\u10A0-\u10FF])ყოველშემთხვევაში(?![ა-ჰ])/g, 'ყოველ შემთხვევაში'],
+        [/(?<![\u10A0-\u10FF])უპირველესყოვლისა(?![ა-ჰ])/g, 'უპირველეს ყოვლისა'],
+        [/(?<![\u10A0-\u10FF])დღითიდღე(?![ა-ჰ])/g, 'დღითი დღე'],
+        [/(?<![\u10A0-\u10FF])თან\s+და\s+თან(?![ა-ჰ])/g, 'თანდათან'],
+        [/(?<![\u10A0-\u10FF])მაინც\s+და\s+მაინც(?![ა-ჰ])/g, 'მაინცდამაინც'],
+        [/(?<![\u10A0-\u10FF])იმის\s+გამო\s+რომ(?![ა-ჰ])/g, 'იმის გამო, რომ'],
+        [/(?<![\u10A0-\u10FF])შეიძლება\s+ითქვას\s+რომ(?![ა-ჰ])/g, 'შეიძლება ითქვას, რომ'],
+        [/(?<![\u10A0-\u10FF])(?:არ\s+ვერ|ვერ\s+არ)(?![ა-ჰ])/g, 'ვერ'],
+        [/(?<![\u10A0-\u10FF])(?![ა-ჰ]*დროის)([ა-ჰ]{2,})ოის(?![ა-ჰ])/g, '$1ოს'],
+        [/(?<![\u10A0-\u10FF])გადაწყვეტილი\s+იქნა(?![ა-ჰ])/g, 'გადაწყდა'],
+        [/(?<![\u10A0-\u10FF])დაწერილი\s+იქნა(?![ა-ჰ])/g, 'დაიწერა'],
+        [/(?<![\u10A0-\u10FF])შექმნილი\s+იქნა(?![ა-ჰ])/g, 'შეიქმნა'],
+        [/(?<![\u10A0-\u10FF])აშენებული\s+იქნა(?![ა-ჰ])/g, 'აშენდა'],
+        [/(?<![\u10A0-\u10FF])გახსნილი\s+იქნა(?![ა-ჰ])/g, 'გაიხსნა'],
+        [/(?<![\u10A0-\u10FF])დაკეტილი\s+იქნა(?![ა-ჰ])/g, 'დაიკეტა'],
+        [/(?<![\u10A0-\u10FF])მიღებული\s+იქნა(?![ა-ჰ])/g, 'მიიღეს'],
+        [/(?<![\u10A0-\u10FF])ნათქვამი\s+იქნა(?![ა-ჰ])/g, 'ითქვა'],
+        [/(?<![\u10A0-\u10FF])დასრულებული\s+იქნა(?![ა-ჰ])/g, 'დასრულდა'],
+        [/(?<![\u10A0-\u10FF])გაგზავნილი\s+იქნა(?![ა-ჰ])/g, 'გაიგზავნა'],
+        [/(?<![\u10A0-\u10FF])მისცა\s+პასუხი(?![ა-ჰ])/g, 'უპასუხა'],
+        [/(?<![\u10A0-\u10FF])მისცა\s+პირობა(?![ა-ჰ])/g, 'დაჰპირდა'],
+        [/(?<![\u10A0-\u10FF])მისცა\s+რჩევა(?![ა-ჰ])/g, 'ურჩია'],
+        [/(?<![\u10A0-\u10FF])გააკეთა\s+დასკვნა(?![ა-ჰ])/g, 'დაასკვნა'],
+        [/(?<![\u10A0-\u10FF])გააკეთა\s+ცვლილება(?![ა-ჰ])/g, 'შეცვალა'],
+        [/(?<![\u10A0-\u10FF])მისი\s+საკუთარი(?![ა-ჰ])/g, 'საკუთარი'],
+        [/(?<=[\u10D0-\u10FA])\s+-\s*ც(?![ა-ჰ])/g, 'ც'],
     ];
     for (const [re, repl] of lightVerbs) {
         out = out.replace(re, repl);
@@ -11456,13 +11485,15 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
     // 6. Core Georgian grammar & morphosyntactic checks (high precision)
     const grammarChecks = [
         ['major', 'ergative_intransitive', /(?<![\u10A0-\u10FF])მან\s+(?:[ა-ჰ]+\s+)?(?:გაფრინდა|წავიდა|მოვიდა|დაჯდა|დადგა|გაიქცა|ჩამოვიდა|ჩავარდა|გაღვიძა|გაიღვიძა|მოკვდა|დაიღუპა|გაჩნდა)(?![\u10A0-\u10FF])/, "Ergative 'მან' used with an intransitive verb.", "Use Nominative 'ის' (or pro-drop) with intransitive verbs."],
+        ['major', 'nominative_transitive_aorist', /(?<![\u10A0-\u10FF])ის\s+(?:გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა)(?![\u10A0-\u10FF])/, "Nominative 'ის' used as subject of a Series II transitive aorist verb.", "Transitive aorist verbs require Ergative 'მან' (or pro-drop)."],
         ['major', 'ergative_series_iii', /(?<![\u10A0-\u10FF])(?:მან|[ა-ჰ]{3,}მა)\s+(?:დაუწერია|აუშენებია|უბრძანებია|შეუმჩნევია|გაუგია|უსწავლია|უნახავს|გაუკეთებია|უპოვია|შეუქმნია|მოუსმენია|დაუვიწყებია|უთქვამს)(?![\u10A0-\u10FF])/, 'Ergative subject used with Series III perfect/evidential verb.', 'Series III requires Dative subject (-ს / მას).'],
         ['major', 'nominative_experiencer', /(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])/, "Nominative 'ის' used with experiencer verb.", "Experiencer verbs require Dative 'მას'."],
         ['major', 'numeral_plural', /(?<![\u10A0-\u10FF])(?:ორი|სამი|ოთხი|ხუთი|ექვსი|შვიდი|რვა|ცხრა|ათი|ოცი|ასი|ათასი|ბევრი|მრავალი|რამდენიმე|უამრავი)\s+[ა-ჰ]{2,}ები(?![\u10A0-\u10FF])/, 'Plural noun used after cardinal numeral or quantifier.', 'Keep nouns singular after numerals/quantifiers (e.g. სამი წიგნი).'],
         ['major', 'prohibitive_ar', /(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])/, "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი)."],
         ['major', 'animacy_possession', /(?<![\u10A0-\u10FF])(?:(?:აქვს|ჰქონდა|ექნება)\s+(?:ძაღლი|კატა|ცხენი|შვილი|მეგობარი|ძმა|და|ვაჟი|ქალიშვილი|ბავშვი|მასწავლებელი)|(?:ჰყავს|ჰყავდა)\s+(?:წიგნი|სახლი|მანქანა|ფული|დრო|იდეა|აზრი|პრობლემა))(?![\u10A0-\u10FF])/, "Animacy mismatch between 'აქვს' and 'ჰყავს'.", 'Use ჰყავს for people/animals and აქვს for inanimate objects.'],
-        ['major', 'impossible_genitive_ois', /[ა-ჰ]+ოის(?![\u10A0-\u10FF])/, "Impossible genitive '-ოის' on an -o stem.", 'Use plain -ს genitive (საქართველოს, სამყაროს).'],
+        ['major', 'impossible_genitive_ois', /(?<![\u10A0-\u10FF])(?![ა-ჰ]*დროის)[ა-ჰ]{2,}ოის(?![\u10A0-\u10FF])/, "Impossible genitive '-ოის' on an -o stem.", 'Use plain -ს genitive (საქართველოს, სამყაროს).'],
         ['major', 'double_negation_ar_ver', /(?<![\u10A0-\u10FF])(?:არ\s+ვერ|ვერ\s+არ)(?![\u10A0-\u10FF])/, "Clashing double negator 'არ ვერ' / 'ვერ არ'.", 'Keep only one negator.'],
+        ['major', 'bureaucratic_passive_ikna', /(?<![\u10A0-\u10FF])[ა-ჰ]{4,}(?:ილი|ული|ამი)\s+იქნა(?![\u10A0-\u10FF])/, "Bureaucratic analytical passive with 'იქნა'.", 'Use synthetic Georgian dynamic passive (დაიწერა, გადაწყდა, შეიქმნა).'],
         ['major', 'detached_enclitic', /(?:^|[\s,„"(])(?:ც|თქო|მეთქი)(?=[\s,."”):;!?…])/, 'Bound enclitic (-ც / -თქო / -მეთქი) written as a detached word.', 'Attach -ც directly and -თქო/-მეთქი with hyphen.'],
         ['major', 'pronoun_postpos_s', /(?<![\u10A0-\u10FF])(?:ჩემ|შენ|ჩვენ|თქვენ)ს(?:კენ|გან|თან|ზე|ში|დან)(?![\u10A0-\u10FF])/, 'Personal pronoun + postposition has erroneous -ს.', 'Drop -ს (ჩემკენ, შენგან, ჩვენთან).'],
         ['major', 'oblique_adj_i', /(?<![\u10A0-\u10FF])(?:დიდი|ახალი|ძველი|უცნობი|ლამაზი|მშვენიერი|საშიში|მაღალი|გრძელი)\s+[ა-ჰ]{3,}(?:ში|ზე|თან|დან|მდე)(?![\u10A0-\u10FF])/, 'Consonant-stem adjective kept -ი before oblique/postpositional noun.', 'Drop -ი before oblique nouns (დიდ ქალაქში, უცნობ სივრცეში).'],
@@ -11483,15 +11514,27 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         [/\bnovel\b/, /(?<![\u10A0-\u10FF])ნოველ/, "False friend 'ნოველა' used for 'novel'.", 'Use რომანი.'],
         [/\banecdote\b/, /(?<![\u10A0-\u10FF])ანეკდოტ/, "False friend 'ანეკდოტი' used for 'anecdote'.", 'Use საინტერესო ამბავი / შემთხვევა.'],
         [/\bmeeting\b/, /(?<![\u10A0-\u10FF])მიტინგ/, "False friend 'მიტინგი' used for 'meeting'.", 'Use შეხვედრა.'],
+        [/\bmagazine\b/, /(?<![\u10A0-\u10FF])მაღაზი/, "False friend 'მაღაზია' (shop) used for 'magazine'.", 'Use ჟურნალი.'],
+        [/\bdecades?\b/, /(?<![\u10A0-\u10FF])დეკად/, "False friend 'დეკადა' (10 days) used for 'decade'.", 'Use ათწლეული.'],
+        [/\bprospects?\b/, /(?<![\u10A0-\u10FF])პროსპექტ/, "False friend 'პროსპექტი' (avenue) used for 'prospect'.", 'Use პერსპექტივა / შესაძლებლობა.'],
+        [/\bcomplexion\b/, /(?<![\u10A0-\u10FF])კომპლექცი/, "False friend 'კომპლექცია' (build) used for 'complexion'.", 'Use სახის ფერი.'],
+        [/\bdata\b/, /(?<![\u10A0-\u10FF])დატ[აეიოუ]/, "False friend 'დატა' (date) used for 'data'.", 'Use მონაცემები.'],
+        [/\baccurate(?:ly)?\b/, /(?<![\u10A0-\u10FF])აკურატულ/, "False friend 'აკურატული' (tidy) used for 'accurate'.", 'Use ზუსტი / ზუსტად.'],
+        [/\bintelligent\b/, /(?<![\u10A0-\u10FF])ინტელიგენტ/, "False friend 'ინტელიგენტი' (cultured person) used for 'intelligent'.", 'Use გონიერი / ჭკვიანი / ინტელექტუალური.'],
+        [/\beventually\b/, /(?<![\u10A0-\u10FF])ევენტუალურ/, "False friend 'ევენტუალური' (contingent) used for 'eventually'.", 'Use საბოლოოდ / ბოლოს და ბოლოს.'],
+        [/\bbillions?\b/, /(?<![\u10A0-\u10FF])ბილიონ/, "False friend 'ბილიონი' (trillion) used for 'billion'.", 'Use მილიარდი.'],
     ];
     for (const [sRe, kRe, msg, fix] of falseFriends) {
         if (sRe.test(srcLow) && kRe.test(cand)) add('major', 'false_friend', msg, fix);
     }
 
-    // 8. Adjacent word duplication & straight quotes
+    // 8. Adjacent word duplication & straight/unbalanced quotes
     const dup = cand.match(/(?<![\u10A0-\u10FF])([ა-ჰ]{3,})\s+\1(?![\u10A0-\u10FF])/);
     if (dup) add('major', 'adjacent_word_duplication', `Duplicate adjacent Georgian word "${dup[0]}".`, 'Remove the accidental duplicate word.', dup[0]);
     if (/"/.test(cand)) add('minor', 'straight_quotes', 'Straight ASCII quotes (") found in Georgian text.', 'Use Georgian quotation marks „…“.');
+    const openQ = (cand.match(/„/g) || []).length;
+    const closeQ = (cand.match(/“/g) || []).length;
+    if (openQ !== closeQ) add('minor', 'unbalanced_quotes', 'Unbalanced Georgian quotation marks („ vs “).', 'Ensure every opening „ has a matching closing “.');
 
     // 9. Book Glossary consistency check
     if (glossary && src) {

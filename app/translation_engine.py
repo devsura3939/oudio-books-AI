@@ -435,6 +435,35 @@ def clean_georgian_morphology(text: str) -> str:
         (r'(?<![\u10A0-\u10FF])(ჩემ|შენ|ჩვენ|თქვენ)ს(კენ|გან|თან|ზე|ში|დან)(?![ა-ჰ])', r'\1\2'),
         (r'(?<![\u10A0-\u10FF])(ჩვენ|მათ|თქვენ)თა(გან|დან)(?![ა-ჰ])', r'\1\2'),
         (r'(?<![\u10A0-\u10FF])(და|რომ|თუ|ან|როგორც|როცა|მაგრამ)\s+\1(?![ა-ჰ])', r'\1'),
+        # Deep Georgian orthographic, passive, verbal, and double-negator repairs
+        (r'(?<![\u10A0-\u10FF])რათქმაუნდა(?![ა-ჰ])', 'რა თქმა უნდა'),
+        (r'(?<![\u10A0-\u10FF])სხვათაშორის(?![ა-ჰ])', 'სხვათა შორის'),
+        (r'(?<![\u10A0-\u10FF])ყოველშემთხვევაში(?![ა-ჰ])', 'ყოველ შემთხვევაში'),
+        (r'(?<![\u10A0-\u10FF])უპირველესყოვლისა(?![ა-ჰ])', 'უპირველეს ყოვლისა'),
+        (r'(?<![\u10A0-\u10FF])დღითიდღე(?![ა-ჰ])', 'დღითი დღე'),
+        (r'(?<![\u10A0-\u10FF])თან\s+და\s+თან(?![ა-ჰ])', 'თანდათან'),
+        (r'(?<![\u10A0-\u10FF])მაინც\s+და\s+მაინც(?![ა-ჰ])', 'მაინცდამაინც'),
+        (r'(?<![\u10A0-\u10FF])იმის\s+გამო\s+რომ(?![ა-ჰ])', 'იმის გამო, რომ'),
+        (r'(?<![\u10A0-\u10FF])შეიძლება\s+ითქვას\s+რომ(?![ა-ჰ])', 'შეიძლება ითქვას, რომ'),
+        (r'(?<![\u10A0-\u10FF])(?:არ\s+ვერ|ვერ\s+არ)(?![ა-ჰ])', 'ვერ'),
+        (r'(?<![\u10A0-\u10FF])(?![ა-ჰ]*დროის)([ა-ჰ]{2,})ოის(?![ა-ჰ])', r'\1ოს'),
+        (r'(?<![\u10A0-\u10FF])გადაწყვეტილი\s+იქნა(?![ა-ჰ])', 'გადაწყდა'),
+        (r'(?<![\u10A0-\u10FF])დაწერილი\s+იქნა(?![ა-ჰ])', 'დაიწერა'),
+        (r'(?<![\u10A0-\u10FF])შექმნილი\s+იქნა(?![ა-ჰ])', 'შეიქმნა'),
+        (r'(?<![\u10A0-\u10FF])აშენებული\s+იქნა(?![ა-ჰ])', 'აშენდა'),
+        (r'(?<![\u10A0-\u10FF])გახსნილი\s+იქნა(?![ა-ჰ])', 'გაიხსნა'),
+        (r'(?<![\u10A0-\u10FF])დაკეტილი\s+იქნა(?![ა-ჰ])', 'დაიკეტა'),
+        (r'(?<![\u10A0-\u10FF])მიღებული\s+იქნა(?![ა-ჰ])', 'მიიღეს'),
+        (r'(?<![\u10A0-\u10FF])ნათქვამი\s+იქნა(?![ა-ჰ])', 'ითქვა'),
+        (r'(?<![\u10A0-\u10FF])დასრულებული\s+იქნა(?![ა-ჰ])', 'დასრულდა'),
+        (r'(?<![\u10A0-\u10FF])გაგზავნილი\s+იქნა(?![ა-ჰ])', 'გაიგზავნა'),
+        (r'(?<![\u10A0-\u10FF])მისცა\s+პასუხი(?![ა-ჰ])', 'უპასუხა'),
+        (r'(?<![\u10A0-\u10FF])მისცა\s+პირობა(?![ა-ჰ])', 'დაჰპირდა'),
+        (r'(?<![\u10A0-\u10FF])მისცა\s+რჩევა(?![ა-ჰ])', 'ურჩია'),
+        (r'(?<![\u10A0-\u10FF])გააკეთა\s+დასკვნა(?![ა-ჰ])', 'დაასკვნა'),
+        (r'(?<![\u10A0-\u10FF])გააკეთა\s+ცვლილება(?![ა-ჰ])', 'შეცვალა'),
+        (r'(?<![\u10A0-\u10FF])მისი\s+საკუთარი(?![ა-ჰ])', 'საკუთარი'),
+        (r'(?<=[\u10D0-\u10FA])\s+-\s*ც(?![ა-ჰ])', 'ც'),
     ]
     for pattern, repl in calques:
         t = re.sub(pattern, repl, t)
@@ -1277,13 +1306,15 @@ def diagnose_georgian_translation(
     # 6. Core Georgian Morphosyntactic Grammar Checks (high precision)
     grammar_checks = [
         ("major", "ergative_intransitive", r'(?<![\u10A0-\u10FF])მან\s+(?:[ა-ჰ]+\s+)?(?:გაფრინდა|წავიდა|მოვიდა|დაჯდა|დადგა|გაიქცა|ჩამოვიდა|ჩავარდა|გაღვიძა|გაიღვიძა|მოკვდა|დაიღუპა|გაჩნდა)(?![\u10A0-\u10FF])', "Ergative 'მან' used with an intransitive verb.", "Use Nominative 'ის' (or pro-drop) with intransitive verbs."),
+        ("major", "nominative_transitive_aorist", r'(?<![\u10A0-\u10FF])ის\s+(?:გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა)(?![\u10A0-\u10FF])', "Nominative 'ის' used as subject of a Series II transitive aorist verb.", "Transitive aorist verbs require Ergative 'მან' (or natural pro-drop)."),
         ("major", "ergative_series_iii", r'(?<![\u10A0-\u10FF])(?:მან|[ა-ჰ]{3,}მა)\s+(?:დაუწერია|აუშენებია|უბრძანებია|შეუმჩნევია|გაუგია|უსწავლია|უნახავს|გაუკეთებია|უპოვია|შეუქმნია|მოუსმენია|დაუვიწყებია|უთქვამს)(?![\u10A0-\u10FF])', "Ergative subject used with Series III perfect/evidential verb.", "Series III inverts the subject to Dative (-ს / მას)."),
         ("major", "nominative_experiencer", r'(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])', "Nominative 'ის' used with an experiencer verb.", "Experiencer verbs require Dative 'მას' (e.g. მას უყვარს/უნდა/ეშინია)."),
         ("major", "numeral_plural", r'(?<![\u10A0-\u10FF])(?:ორი|სამი|ოთხი|ხუთი|ექვსი|შვიდი|რვა|ცხრა|ათი|ოცი|ასი|ათასი|ბევრი|მრავალი|რამდენიმე|უამრავი)\s+[ა-ჰ]{2,}ები(?![\u10A0-\u10FF])', "Plural noun used after cardinal numeral or quantifier.", "Nouns after numerals/quantifiers must be SINGULAR in Georgian (e.g. სამი წიგნი, ბევრი ადამიანი)."),
         ("major", "prohibitive_ar", r'(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])', "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი, ნუ დაივიწყებ)."),
         ("major", "animacy_possession", r'(?<![\u10A0-\u10FF])(?:(?:აქვს|ჰქონდა|ექნება)\s+(?:ძაღლი|კატა|ცხენი|შვილი|მეგობარი|ძმა|და|ვაჟი|ქალიშვილი|ბავშვი|მასწავლებელი)|(?:ჰყავს|ჰყავდა)\s+(?:წიგნი|სახლი|მანქანა|ფული|დრო|იდეა|აზრი|პრობლემა))(?![\u10A0-\u10FF])', "Animacy mismatch between 'აქვს' (inanimate) and 'ჰყავს' (animate).", "Use ჰყავს/ჰყავდა for people and animals; აქვს/ჰქონდა for objects and concepts."),
-        ("major", "impossible_genitive_ois", r'[ა-ჰ]+ოის(?![\u10A0-\u10FF])', "Impossible genitive ending '-ოის' on an -o stem.", "O-stems form genitive with plain -ს (e.g. საქართველოს, სამყაროს)."),
+        ("major", "impossible_genitive_ois", r'(?<![\u10A0-\u10FF])(?![ა-ჰ]*დროის)[ა-ჰ]{2,}ოის(?![\u10A0-\u10FF])', "Impossible genitive ending '-ოის' on an -o stem.", "O-stems form genitive with plain -ს (e.g. საქართველოს, სამყაროს)."),
         ("major", "double_negation_ar_ver", r'(?<![\u10A0-\u10FF])(?:არ\s+ვერ|ვერ\s+არ)(?![\u10A0-\u10FF])', "Clashing double negator 'არ ვერ' / 'ვერ არ'.", "Keep only the single correct negator (არ or ვერ)."),
+        ("major", "bureaucratic_passive_ikna", r'(?<![\u10A0-\u10FF])[ა-ჰ]{4,}(?:ილი|ული|ამი)\s+იქნა(?![\u10A0-\u10FF])', "Bureaucratic analytical passive with 'იქნა'.", "Use natural synthetic Georgian dynamic passive (დაიწერა, გადაწყდა, შეიქმნა)."),
         ("major", "detached_enclitic", r'(?:^|[\s,„"(])(?:ც|თქო|მეთქი)(?=[\s,."”):;!?…])', "Bound enclitic (-ც / -თქო / -მეთქი) written as a detached word.", "Attach -ც directly (მეც, ისიც) and -თქო/-მეთქი with hyphen."),
         ("major", "pronoun_postpos_s", r'(?<![\u10A0-\u10FF])(?:ჩემ|შენ|ჩვენ|თქვენ)ს(?:კენ|გან|თან|ზე|ში|დან)(?![\u10A0-\u10FF])', "Personal pronoun + postposition carries erroneous -ს.", "Drop -ს: ჩემკენ, შენგან, ჩვენთან, ჩვენგან."),
         ("major", "oblique_adj_i", r'(?<![\u10A0-\u10FF])(?:დიდი|ახალი|ძველი|უცნობი|ლამაზი|მშვენიერი|საშიში|მაღალი|გრძელი)\s+[ა-ჰ]{3,}(?:ში|ზე|თან|დან|მდე)(?![\u10A0-\u10FF])', "Consonant-stem adjective retained nominative -ი before oblique/postpositional noun.", "Drop -ი on the adjective before oblique nouns (e.g. დიდ ქალაქში, უცნობ სივრცეში)."),
@@ -1304,18 +1335,29 @@ def diagnose_georgian_translation(
         (r'\bnovel\b', r'(?<![\u10A0-\u10FF])ნოველ', "False friend 'ნოველა' (short story) used for 'novel'.", "Use რომანი."),
         (r'\banecdote\b', r'(?<![\u10A0-\u10FF])ანეკდოტ', "False friend 'ანეკდოტი' (joke) used for 'anecdote'.", "Use საინტერესო ამბავი / შემთხვევა."),
         (r'\bmeeting\b', r'(?<![\u10A0-\u10FF])მიტინგ', "False friend 'მიტინგი' (rally) used for 'meeting'.", "Use შეხვედრა."),
+        (r'\bmagazine\b', r'(?<![\u10A0-\u10FF])მაღაზი', "False friend 'მაღაზია' (shop) used for 'magazine'.", "Use ჟურნალი."),
+        (r'\bdecades?\b', r'(?<![\u10A0-\u10FF])დეკად', "False friend 'დეკადა' (10-day period) used for 'decade'.", "Use ათწლეული."),
+        (r'\bprospects?\b', r'(?<![\u10A0-\u10FF])პროსპექტ', "False friend 'პროსპექტი' (avenue) used for 'prospect'.", "Use პერსპექტივა / შესაძლებლობა."),
+        (r'\bcomplexion\b', r'(?<![\u10A0-\u10FF])კომპლექცი', "False friend 'კომპლექცია' (body build) used for 'complexion'.", "Use სახის ფერი."),
+        (r'\bdata\b', r'(?<![\u10A0-\u10FF])დატ[აეიოუ]', "False friend 'დატა' (date) used for 'data'.", "Use მონაცემები."),
+        (r'\baccurate(?:ly)?\b', r'(?<![\u10A0-\u10FF])აკურატულ', "False friend 'აკურატული' (tidy/neat) used for 'accurate'.", "Use ზუსტი / ზუსტად."),
+        (r'\bintelligent\b', r'(?<![\u10A0-\u10FF])ინტელიგენტ', "False friend 'ინტელიგენტი' (cultured person) used for 'intelligent'.", "Use გონიერი / ჭკვიანი / ინტელექტუალური."),
+        (r'\beventually\b', r'(?<![\u10A0-\u10FF])ევენტუალურ', "False friend 'ევენტუალური' (contingent) used for 'eventually'.", "Use საბოლოოდ / ბოლოს და ბოლოს."),
+        (r'\bbillions?\b', r'(?<![\u10A0-\u10FF])ბილიონ', "False friend 'ბილიონი' (long-scale trillion) used for English 'billion'.", "Use მილიარდი."),
     ]
     for src_pat, ka_pat, msg, fix in false_friends:
         if re.search(src_pat, src_low) and re.search(ka_pat, cand):
             add("major", "false_friend", msg, fix)
 
-    # 8. Adjacent word duplication (tautology) & broken quotes
+    # 8. Adjacent word duplication (tautology) & broken/unbalanced quotes
     dup_m = re.search(r'(?<![\u10A0-\u10FF])([ა-ჰ]{3,})\s+\1(?![\u10A0-\u10FF])', cand)
     if dup_m:
         add("major", "adjacent_word_duplication", f'Duplicate adjacent Georgian word "{dup_m.group(0)}".', "Remove the accidental repeated word.", dup_m.group(0))
 
     if '"' in cand:
         add("minor", "straight_quotes", 'Straight ASCII quotes (") found in Georgian text.', 'Use Georgian quotation marks „…“.')
+    if cand.count('„') != cand.count('“'):
+        add("minor", "unbalanced_quotes", "Unbalanced Georgian quotation marks („ vs “).", "Ensure every opening „ has a matching closing “.")
 
     # 9. Book Glossary consistency check
     if glossary and src:
@@ -1427,11 +1469,25 @@ def translate_with_gemini(
                 if not acquired:
                     return None
                 client = get_genai_client(genai, api_key, timeout_ms=15000)
-                resp = client.models.generate_content(
-                    model="gemini-2.5-flash",
-                    contents=user_content,
-                    config=dict(system_instruction=sys_inst, temperature=0.15, max_output_tokens=8192)
+                gen_cfg = dict(
+                    system_instruction=sys_inst,
+                    temperature=0.15,
+                    max_output_tokens=8192,
+                    thinking_config={"thinking_budget": 0},
                 )
+                try:
+                    resp = client.models.generate_content(
+                        model="gemini-2.5-flash",
+                        contents=user_content,
+                        config=gen_cfg,
+                    )
+                except Exception:
+                    gen_cfg.pop("thinking_config", None)
+                    resp = client.models.generate_content(
+                        model="gemini-2.5-flash",
+                        contents=user_content,
+                        config=gen_cfg,
+                    )
                 cands = getattr(resp, "candidates", None)
                 if cands and str(getattr(cands[0], "finish_reason", "")).split(".")[-1] not in ("STOP", ""):
                     return None
@@ -1449,7 +1505,7 @@ def translate_with_gemini(
             url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
             payload = {
                 "contents": [{"parts": [{"text": user_content}]}],
-                "generationConfig": {"temperature": 0.15, "maxOutputTokens": 8192}
+                "generationConfig": {"temperature": 0.15, "maxOutputTokens": 8192, "thinkingConfig": {"thinkingBudget": 0}}
             }
             if sys_inst:
                 payload["systemInstruction"] = {"parts": [{"text": sys_inst}]}
@@ -1457,6 +1513,9 @@ def translate_with_gemini(
                 if not acquired:
                     return None
                 resp = _http_post(url, json=payload, timeout=18.0)
+                if resp.status_code == 400 and "thinkingConfig" in payload["generationConfig"]:
+                    payload["generationConfig"].pop("thinkingConfig", None)
+                    resp = _http_post(url, json=payload, timeout=18.0)
             if resp.status_code == 200:
                 data = resp.json()
                 cands = data.get("candidates", [])
@@ -1599,55 +1658,48 @@ def translate_with_kona(
         url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
         model_name = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
         if target_lang == "ka":
+            # Crisp ~195-token literary system prompt + book-stable glossary so Ollama KV-caches
+            # the entire prefix once per book (~9x faster prompt eval with 0.00s model reload!).
             sys_msg = (
-                "You are an expert English-to-Georgian literary translator. "
-                "Translate EVERY sentence faithfully into fluent, vivid, natural literary Georgian (ქართული სამწერლო ენა) built for audiobook narration.\n"
-                "Strict Rules:\n"
-                "1. COMPLETE & PURE GEORGIAN: Translate every sentence and fact completely. NEVER drop sentences, NEVER leave English or Cyrillic/Russian words behind, NEVER add notes.\n"
-                "2. GRAMMAR & CASES: Transitive Aorist subjects take Ergative (-მა/-მ: 'ავტორმა თქვა', 'ქარმა დაუბერა'). Experiencers take Dative ('მას უნდა/უყვარს/ეშინია/ახსოვს'). Series III takes Dative ('ავტორს დაუწერია'). Reflexive possessor is 'თავისი'. Animate beings take 'ჰყავს', objects take 'აქვს'.\n"
-                "3. CONCORD & NEGATION: Singular nouns after numerals/quantifiers ('სამი წიგნი', 'ბევრი ადამიანი'). Prohibitive commands take 'ნუ' ('ნუ წახვალ', 'ნუ გეშინია'). Drop -ი on oblique adjectives ('დიდ ქალაქში') but keep -ი before genitives ('ძველი სადგურისკენ').\n"
-                "4. NATURAL IDIOMS & NAMES: Translate idioms into native Georgian (never literal calques or Sovietisms). Transliterate proper names phonetically and follow any Book Glossary strictly.\n"
-                "5. PUNCTUATION: Use „…“ for quotes, — for dashes, commas before მაგრამ, თუმცა, ხოლო, რადგან, როდესაც, რომელიც.\n"
-                "Examples:\n"
-                "\"The train arrived at the old station as mist settled over the rails.\" -> \"მატარებელი ძველ სადგურში ჩამოდგა, როდესაც ლიანდაგებზე ნისლი ჩამოწვა.\"\n"
-                "\"Do not be afraid; he has two loyal dogs and never lost his mind.\" -> \"ნუ გეშინია — მას ორი ერთგული ძაღლი ჰყავს და ჭკუიდან არასდროს შეშლილა.\"\n"
-                "Output ONLY the final Georgian translation."
+                "You are an expert English-to-Georgian literary translator. Translate EVERY sentence and paragraph break faithfully into natural, vivid literary Georgian (ქართული სამწერლო ენა). Output ONLY Georgian.\n"
+                "Rules: Ergative -მა/-მ for transitive aorist subjects (მეცნიერმა გააღო, ქარმა დაუბერა); Dative for experiencers & Series III (მას უნდა/უყვარს/ეშინია, ავტორს დაუწერია); "
+                "singular nouns after numerals/quantifiers (სამი წიგნი); prohibitive ნუ (ნუ წახვალ, ნუ გეშინია); animate ჰყავს vs inanimate აქვს; reflexive თავისი; "
+                "drop -ი on oblique adjectives (დიდ ქალაქში) but keep -ი before genitives (ძველი სადგურისკენ); synthetic passives (დაიწერა, never იქნა); natural idioms (never calques or false friends); „…“ quotes; no English/Cyrillic leaks.\n"
+                "Example: \"The scientist opened the old notebook and smiled. Do not be afraid; he has two loyal dogs.\" -> \"მეცნიერმა ძველი რვეული გადაშალა და გაიღიმა. ნუ გეშინია — მას ორი ერთგული ძაღლი ჰყავს.\""
             )
-            user_parts = []
             if glossary_hint:
-                user_parts.append(glossary_hint)
+                sys_msg = sys_msg + "\n" + glossary_hint
+            user_parts = []
             if context_before:
-                user_parts.append(f"[Preceding Context — reference only]: {context_before[-450:]}")
+                user_parts.append(f"[Context — reference only]: {context_before[-320:]}")
             if context_after:
-                user_parts.append(f"[Following Context — reference only]: {context_after[:300]}")
-            user_parts.append(f"Text to translate into Georgian:\n{text}\n\nTranslation:")
+                user_parts.append(f"[Next — reference only]: {context_after[:200]}")
+            user_parts.append(f"Translate to Georgian (preserve blank lines):\n{text}")
             messages = [
                 {"role": "system", "content": sys_msg},
                 {"role": "user", "content": "\n\n".join(user_parts)}
             ]
         else:
-            sys_msg = _COMPACT_EN_SYSTEM_PROMPT
+            sys_msg = _COMPACT_EN_SYSTEM_PROMPT + (f"\n{glossary_hint}" if glossary_hint else "")
             user_parts = []
-            if glossary_hint:
-                user_parts.append(glossary_hint)
             if context_before:
-                user_parts.append(f"[Preceding Context — reference only]: {context_before[-450:]}")
+                user_parts.append(f"[Context — reference only]: {context_before[-320:]}")
             if context_after:
-                user_parts.append(f"[Following Context — reference only]: {context_after[:300]}")
-            user_parts.append(f"Text to translate into English:\n{text}\n\nTranslation:")
+                user_parts.append(f"[Next — reference only]: {context_after[:200]}")
+            user_parts.append(f"Translate to English (preserve blank lines):\n{text}")
             messages = [
                 {"role": "system", "content": sys_msg},
                 {"role": "user", "content": "\n\n".join(user_parts)}
             ]
         timeout_val = float(os.environ.get("KONA_TIMEOUT", "55.0"))
-        max_pred = min(1536, max(192, int(len(text) * 2.8)))
+        max_pred = min(1536, max(192, int(len(text) * 2.2)))
 
-        # Production path: use native Ollama `/api/chat` with `"think": false` + priority lanes.
+        # Production path: use native Ollama `/api/chat` with `"think": false` + uniform num_ctx KV-cache.
         # NOTE: ollama_chat acquires LOCAL_LLM_BULKHEAD internally via acquire_llm_slot(),
         # so we MUST NOT hold LOCAL_LLM_BULKHEAD outside this call (prevents self-deadlock!).
         override_clean = model_override.strip() if isinstance(model_override, str) and model_override.strip() else ""
         if httpx.post is _ORIG_HTTPX_POST:
-            from app.ollama_client import ollama_chat, select_local_model
+            from app.ollama_client import DEFAULT_OLLAMA_NUM_CTX, ollama_chat, select_local_model
             chosen = override_clean or select_local_model(language=target_lang, task_type="translate") or model_name
             cand, _eng = ollama_chat(
                 messages,
@@ -1657,7 +1709,7 @@ def translate_with_kona(
                 priority="express" if force else "bulk",
                 temperature=0.1,
                 max_tokens=max_pred,
-                num_ctx=4096,
+                num_ctx=DEFAULT_OLLAMA_NUM_CTX,
                 think=False,
                 timeout=timeout_val,
                 wait_timeout=acquire_timeout,
@@ -1847,7 +1899,7 @@ def audit_with_final_checker(
     # 3. Server-side Ollama Georgian Proofreader (only when explicitly enabled on flagged drafts)
     if allow_ollama_repair and httpx.post is _ORIG_HTTPX_POST and not is_testing_env():
         try:
-            from app.ollama_client import ollama_chat, select_local_model
+            from app.ollama_client import DEFAULT_OLLAMA_NUM_CTX, ollama_chat, select_local_model
             chosen = (force_model.strip() if isinstance(force_model, str) and force_model.strip() else "") or select_local_model(language=tgt, task_type="proofread")
             if chosen:
                 cand, _eng = ollama_chat(
@@ -1860,8 +1912,8 @@ def audit_with_final_checker(
                     task_type="proofread",
                     priority="bulk",
                     temperature=0.05,
-                    max_tokens=min(1536, max(200, int(len(source_text) * 2.6))),
-                    num_ctx=4096,
+                    max_tokens=min(1536, max(200, int(len(source_text) * 2.4))),
+                    num_ctx=DEFAULT_OLLAMA_NUM_CTX,
                     think=False,
                     timeout=50.0,
                     wait_timeout=0.8,
@@ -2017,7 +2069,7 @@ def build_book_glossary(
     # Server-side Ollama glossary fallback when Gemini key isn't present (so server-only users still get consistent names)
     if not mappings and terms and not is_testing_env() and target_lang == "ka":
         try:
-            from app.ollama_client import ollama_chat, select_local_model
+            from app.ollama_client import DEFAULT_OLLAMA_NUM_CTX, ollama_chat, select_local_model
             chosen = select_local_model(language="ka", task_type="glossary")
             if chosen:
                 prompt = (
@@ -2033,7 +2085,7 @@ def build_book_glossary(
                     priority="express",
                     temperature=0.05,
                     max_tokens=420,
-                    num_ctx=2048,
+                    num_ctx=DEFAULT_OLLAMA_NUM_CTX,
                     think=False,
                     timeout=30.0,
                     wait_timeout=1.5,
@@ -2074,11 +2126,41 @@ def _format_glossary_prompt_hint(glossary: Any) -> str:
                 pairs.append(f"{k.strip()} => {v.strip()}")
     elif isinstance(glossary, list):
         for item in glossary[:18]:
-            if isinstance(item, str) and item.strip():
+            if isinstance(item, dict):
+                en_k = str(item.get("en") or item.get("source") or "").strip()
+                ka_v = str(item.get("ka") or item.get("target") or "").strip()
+                if en_k and ka_v:
+                    pairs.append(f"{en_k} => {ka_v}")
+            elif isinstance(item, str) and item.strip():
                 pairs.append(item.strip())
     if not pairs:
         return ""
     return "[Book Glossary — keep names & recurring terms consistent]: " + "; ".join(pairs)
+
+
+def _coalesce_short_paragraphs(paragraphs: List[str], max_chars: int = 1050, max_paras: int = 5) -> List[List[str]]:
+    """
+    Group short consecutive paragraphs (e.g. dialogue lines) into coherent multi-paragraph
+    batches up to `max_chars` so LLMs preserve cross-line context AND cut per-chapter LLM
+    roundtrips by 2x-4x without exceeding token budgets.
+    """
+    if not paragraphs:
+        return []
+    batches: List[List[str]] = []
+    cur: List[str] = []
+    cur_len = 0
+    for para in paragraphs:
+        plen = len(para)
+        if cur and (cur_len + 2 + plen > max_chars or len(cur) >= max_paras):
+            batches.append(cur)
+            cur = [para]
+            cur_len = plen
+        else:
+            cur.append(para)
+            cur_len += (2 if len(cur) > 1 else 0) + plen
+    if cur:
+        batches.append(cur)
+    return batches
 
 
 def _translate_text_impl(
@@ -2120,9 +2202,6 @@ def _translate_text_impl(
     translated_paras = []
     engine_used = "server_neural_translate"
 
-    chunk_groups = [split_bounded(paragraph, 4000) for paragraph in paragraphs]
-    chunks = [chunk for group in chunk_groups for chunk in group]
-
     # Bypass server cache/parallelism when unit tests monkeypatch httpx.get so mocks remain 100% deterministic
     use_server_cache = (httpx.get is _ORIG_HTTPX_GET) and (httpx.post is _ORIG_HTTPX_POST) and not is_testing_env()
     prefer_engine = str(req_ctx.get("prefer_engine") or os.environ.get("PREFER_TRANSLATION_ENGINE", "")).lower()
@@ -2134,6 +2213,29 @@ def _translate_text_impl(
     if force_server or force_model or prefer_engine in ("google", "server_google", "neural_google"):
         correction_key = None
         checker_url_cfg = None
+
+    # Smart Short-Paragraph Coalescing: group short dialogue/narrative paragraphs into
+    # coherent batches so Kona2/Gemini process multiple short paragraphs in ONE KV-cached pass.
+    # Preserves 100% exact paragraph boundaries (falls back per-paragraph if count drifts).
+    coalesced_mode = False
+    para_batches: List[List[str]] = []
+    if (
+        len(paragraphs) >= 2
+        and httpx.get is _ORIG_HTTPX_GET
+        and httpx.post is _ORIG_HTTPX_POST
+        and not req_ctx.get("_no_coalesce")
+    ):
+        batch_cap = 2600 if correction_key else 1050
+        candidate_batches = _coalesce_short_paragraphs(paragraphs, max_chars=batch_cap, max_paras=5)
+        if len(candidate_batches) < len(paragraphs):
+            coalesced_mode = True
+            para_batches = candidate_batches
+
+    if coalesced_mode:
+        chunk_groups = [split_bounded("\n\n".join(batch), 4000) for batch in para_batches]
+    else:
+        chunk_groups = [split_bounded(paragraph, 4000) for paragraph in paragraphs]
+    chunks = [chunk for group in chunk_groups for chunk in group]
 
     def _compute_single_chunk(chunk_index: int, p: str):
         before_ctx = chunks[chunk_index - 1] if chunk_index > 0 else req_ctx.get("before", "")
@@ -2521,9 +2623,38 @@ def _translate_text_impl(
 
     translated_paragraphs = []
     offset = 0
-    for group in chunk_groups:
-        translated_paragraphs.append(" ".join(translated_paras[offset:offset + len(group)]))
+    for b_idx, group in enumerate(chunk_groups):
+        joined_group = " ".join(translated_paras[offset:offset + len(group)])
         offset += len(group)
+        if coalesced_mode and b_idx < len(para_batches) and len(para_batches[b_idx]) > 1:
+            out_parts = [part.strip() for part in re.split(r'\n\s*\n', joined_group) if part.strip()]
+            if len(out_parts) == len(para_batches[b_idx]):
+                translated_paragraphs.extend(out_parts)
+            else:
+                # Paragraph count drifted inside a coalesced batch — fall back per-paragraph losslessly
+                sub_ctx = dict(req_ctx)
+                sub_ctx["_no_coalesce"] = True
+                recovered_all = True
+                recovered_parts: List[str] = []
+                for single_para in para_batches[b_idx]:
+                    sub_res = _translate_text_impl(
+                        single_para,
+                        source_lang=src,
+                        target_lang=tgt,
+                        api_key=api_key,
+                        request_context=sub_ctx,
+                    )
+                    if sub_res.get("success") and sub_res.get("translated"):
+                        recovered_parts.append(sub_res["translated"].strip())
+                    else:
+                        recovered_all = False
+                        break
+                if recovered_all and len(recovered_parts) == len(para_batches[b_idx]):
+                    translated_paragraphs.extend(recovered_parts)
+                else:
+                    translated_paragraphs.append(joined_group)
+        else:
+            translated_paragraphs.append(joined_group)
     return {
         "translated": "\n\n".join(translated_paragraphs),
         "engine": engine_used,

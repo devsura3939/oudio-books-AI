@@ -3065,6 +3065,29 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 <div class="w-full h-3 rounded-full bg-white/10 overflow-hidden">
                     <div id="wbProgressBar" class="h-full bg-gradient-to-r from-georgian-gold to-amber-400 w-0 transition-all duration-300"></div>
                 </div>
+                <div id="wbTimingStrip" class="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+                    <div class="px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-1.5">
+                        <span class="text-on-surface-variant flex items-center gap-1 truncate">
+                            <span class="material-symbols-outlined text-[14px] text-white/70">timer</span>
+                            <span>Elapsed</span>
+                        </span>
+                        <span id="wbElapsedTime" class="font-mono font-bold text-white shrink-0">00:00</span>
+                    </div>
+                    <div class="px-2.5 py-1.5 rounded-xl bg-georgian-gold/10 border border-georgian-gold/25 flex items-center justify-between gap-1.5">
+                        <span class="text-georgian-gold/90 flex items-center gap-1 truncate">
+                            <span class="material-symbols-outlined text-[14px] text-georgian-gold">hourglass_top</span>
+                            <span>Left</span>
+                        </span>
+                        <span id="wbEtaRemaining" class="font-mono font-bold text-georgian-gold shrink-0">Calculating…</span>
+                    </div>
+                    <div class="px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-1.5">
+                        <span class="text-on-surface-variant flex items-center gap-1 truncate">
+                            <span class="material-symbols-outlined text-[14px] text-sky-400">speed</span>
+                            <span>Pace</span>
+                        </span>
+                        <span id="wbSpeedRate" class="font-mono font-semibold text-sky-300 shrink-0">—</span>
+                    </div>
+                </div>
                 <div class="flex justify-between text-[11px] text-on-surface-variant">
                     <span id="wbSentenceCounter">Sentence 0 / 0</span>
                     <span id="wbCharCounter">0 characters translated</span>
@@ -3916,15 +3939,15 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/model-discovery.js?v=1.59.0&release=20"></script>
     <script src="static/ai-settings.js?v=1.59.0&release=20"></script>
     <script src="static/lm-studio.js?v=1.59.0&release=20"></script>
-    <script src="static/translation-phases.js?v=1.59.0&release=34"></script>
+    <script src="static/translation-phases.js?v=1.59.0&release=35"></script>
     <script src="static/local-translation.js?v=1.59.0&release=20"></script>
     <script src="static/translation-machine.js?v=1.59.0&release=34"></script>
     <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/app.js?v=1.59.0&release=34"></script>
+    <script src="static/app.js?v=1.59.0&release=35"></script>
     <script src="static/reading-state.js?v=1.59.0&release=24"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=24"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
-    <script src="static/georgian-linguistics.js?v=1.59.0&release=34"></script>
+    <script src="static/georgian-linguistics.js?v=1.59.0&release=35"></script>
     <script src="static/english-linguistics.js?v=1.59.0&release=20"></script>
     <script src="static/engine-pack.js?v=1.59.0&release=20"></script>
     <script src="static/scanner.js?v=1.59.0&release=30"></script>

@@ -174,13 +174,15 @@
                     uncertainty = cloudDraft.uncertain === true;
                 }
             }
-            // If AI did not yield candidate or is disabled, run machine baseline
+            // If AI did not yield candidate or is disabled, run machine baseline.
+            // Only fetch a comparative machine baseline when a local model drafted or uncertainty is set —
+            // never burn a slow server/machine call after a clean frontier cloud draft already succeeded!
             if (!candidate) {
                 onStage('Machine translation');
                 baseline = await machine(source, target, signal); signal?.throwIfAborted();
                 if (!assess(source,baseline,target).ok) baseline = null;
                 candidate = baseline;
-            } else if (mode === 'quality' && (difficult || uncertainty)) {
+            } else if (mode === 'quality' && (localCandidate || uncertainty) && (difficult || uncertainty)) {
                 try {
                     const m = await machine(source, target, signal);
                     if (assess(source,m,target).ok) baseline = m;

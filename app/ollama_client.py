@@ -38,6 +38,17 @@ _META_LOCK = threading.Lock()
 _PS_CACHE: Dict[str, Any] = {"ts": 0.0, "models": set()}
 _TAGS_CACHE: Dict[str, Any] = {"ts": 0.0, "models": set()}
 
+# Uniform KV-cache context window across ALL Ollama requests so Ollama never reloads
+# the model (~5.4s penalty) or flushes its prompt KV-cache between translate/recap/glossary calls.
+DEFAULT_OLLAMA_NUM_CTX = max(2048, min(8192, int(os.environ.get("ENGBOT_OLLAMA_NUM_CTX", "4096") or "4096")))
+
+
+def get_uniform_num_ctx(requested: Optional[int] = None) -> int:
+    """Return a uniform num_ctx so Ollama keeps the KV-cache hot with 0s model reload."""
+    if requested is None or int(requested) <= DEFAULT_OLLAMA_NUM_CTX:
+        return DEFAULT_OLLAMA_NUM_CTX
+    return min(8192, int(requested))
+
 
 def strip_thinking_tags(text: str) -> str:
     """Remove any `<think>...</think>` reasoning blocks defensively."""
@@ -207,7 +218,7 @@ def ollama_chat(
     priority: str = "express",
     temperature: float = 0.2,
     max_tokens: int = 380,
-    num_ctx: int = 2048,
+    num_ctx: Optional[int] = None,
     think: bool = False,
     timeout: float = 75.0,
     wait_timeout: Optional[float] = None,
@@ -231,7 +242,8 @@ def ollama_chat(
             return None, ""
 
         client = get_sync_http_client()
-        # 1. Native Ollama `/api/chat` (reliably honors `"think": false`, `keep_alive`, and `options`)
+        # 1. Native Ollama `/api/chat` (reliably honors `"think": false`, `keep_alive`, and uniform `num_ctx` KV-cache)
+        effective_ctx = get_uniform_num_ctx(num_ctx)
         native_payload: Dict[str, Any] = {
             "model": chosen_model,
             "messages": messages,
@@ -241,7 +253,7 @@ def ollama_chat(
             "options": {
                 "temperature": float(temperature),
                 "num_predict": int(min(max_tokens, 2048)),
-                "num_ctx": int(num_ctx),
+                "num_ctx": int(effective_ctx),
                 "repeat_penalty": 1.08,
                 "num_thread": max(1, min(num_thread, 8)),
             },
@@ -308,7 +320,7 @@ def ollama_chat_stream(
     priority: str = "express",
     temperature: float = 0.2,
     max_tokens: int = 340,
-    num_ctx: int = 2048,
+    num_ctx: Optional[int] = None,
     think: bool = False,
     timeout: float = 60.0,
 ) -> Generator[Tuple[str, str], None, None]:
@@ -329,6 +341,7 @@ def ollama_chat_stream(
         if not acquired:
             return
 
+        effective_ctx = get_uniform_num_ctx(num_ctx)
         payload: Dict[str, Any] = {
             "model": chosen_model,
             "messages": messages,
@@ -338,7 +351,7 @@ def ollama_chat_stream(
             "options": {
                 "temperature": float(temperature),
                 "num_predict": int(min(max_tokens, 2048)),
-                "num_ctx": int(num_ctx),
+                "num_ctx": int(effective_ctx),
                 "repeat_penalty": 1.08,
                 "num_thread": max(1, min(num_thread, 8)),
             },

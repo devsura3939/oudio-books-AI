@@ -94,10 +94,10 @@ def test_translate_with_kona_does_not_self_deadlock_on_local_bulkhead():
             glossary_hint="[Book Glossary]: Station => სადგური",
         )
     assert out == "მატარებელი ძველ სადგურში ჩამოდგა."
-    # Verify glossary hint was preserved at the start of the prompt and not sliced away
+    # Verify glossary hint is placed in the book-stable system prompt for Ollama KV-cache reuse
     sent_payload = fake_client.post.call_args.kwargs["json"]
-    user_msg = sent_payload["messages"][-1]["content"]
-    assert "Station => სადგური" in user_msg
+    sys_msg = sent_payload["messages"][0]["content"]
+    assert "Station => სადგური" in sys_msg
     assert sent_payload["think"] is False
     assert sent_payload["options"]["num_ctx"] >= 4096
 

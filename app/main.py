@@ -612,7 +612,6 @@ async def _run_server_llm_completion(
         messages.append({"role": "user", "content": prompt})
         is_long_task = task_type in ("translate", "proofread", "review", "qa") or len(prompt) > 1000
         ollama_max_tokens = min(max_tokens, 1800) if is_long_task else min(max_tokens, 640)
-        ollama_ctx = 4096 if is_long_task else 2048
         try:
             content, short_eng = await run_in_threadpool(
                 lambda: ollama_chat(
@@ -623,7 +622,6 @@ async def _run_server_llm_completion(
                     priority="express",
                     temperature=temperature,
                     max_tokens=ollama_max_tokens,
-                    num_ctx=ollama_ctx,
                     think=False,
                     timeout=75.0,
                 )
@@ -655,11 +653,24 @@ async def _run_server_llm_completion(
                     config["system_instruction"] = system_prompt
                 if json_mode:
                     config["response_mime_type"] = "application/json"
-                resp = client.models.generate_content(
-                    model=gemini_model,
-                    contents=prompt,
-                    config=config,
-                )
+                if "2.5" in gemini_model and task_type in ("translate", "proofread", "recap", "glossary"):
+                    config["thinking_config"] = {"thinking_budget": 0}
+                try:
+                    resp = client.models.generate_content(
+                        model=gemini_model,
+                        contents=prompt,
+                        config=config,
+                    )
+                except Exception:
+                    if "thinking_config" in config:
+                        config.pop("thinking_config", None)
+                        resp = client.models.generate_content(
+                            model=gemini_model,
+                            contents=prompt,
+                            config=config,
+                        )
+                    else:
+                        raise
                 return resp.text.strip() if resp and getattr(resp, "text", None) else None
 
         try:
@@ -677,6 +688,8 @@ async def _run_server_llm_completion(
             }
             if json_mode:
                 gen_cfg["responseMimeType"] = "application/json"
+            if "2.5" in gemini_model and task_type in ("translate", "proofread", "recap", "glossary"):
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": gen_cfg,
@@ -684,6 +697,9 @@ async def _run_server_llm_completion(
             if system_prompt:
                 payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
             resp = await get_async_http_client().post(url, json=payload, timeout=22.0)
+            if resp.status_code == 400 and "thinkingConfig" in gen_cfg:
+                gen_cfg.pop("thinkingConfig", None)
+                resp = await get_async_http_client().post(url, json=payload, timeout=22.0)
             if resp.status_code == 200:
                 data = resp.json()
                 cands = data.get("candidates", [])
