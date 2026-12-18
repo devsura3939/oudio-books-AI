@@ -48,8 +48,11 @@ def translation_is_valid(source, candidate, target):
         return candidate == source and not any(c.isalpha() for c in source)
     script = "GEORGIAN" if target == "ka" else "LATIN"
     target_count = sum(script in name for name in names)
-    # Reject foreign Cyrillic / CJK / Arabic script contamination leaking from multilingual LLMs
-    if target == "ka" and re.search(r'[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF]', candidate):
+    # Reject foreign Cyrillic / CJK / Arabic / Presentation Forms AND intra-word mixed-script hallucinations
+    # (e.g. "უсомნოდ", "საკუთari", "იღვrებოდა", "სიმპლიციﺴიმუსის" [\uFEB4])
+    if target == "ka" and re.search(r'[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]', candidate):
+        return False
+    if target == "ka" and re.search(r'[\u10A0-\u10FF][A-Za-z]|(?<![A-Za-z])[a-z]{1,3}[\u10A0-\u10FF]', candidate):
         return False
     target_ratio = target_count / len(names)
     is_imprint = bool(re.search(r"\b(?:printed|bound|published|copyright|edition|london|street|road|lane|house|press|books|company|ltd|inc)\b", source, re.I))
@@ -146,8 +149,9 @@ def vision_prompt(language="auto", hint=None):
     target = {"ka": "Georgian", "en": "English", "auto": "Detect the printed language; do not assume Georgian or English"}[lang]
     return (
         f"Transcribe the visible page verbatim. Language: {target}. "
-        "Preserve wording, names, numbers, punctuation, mathematical operators, paragraph order, "
-        "Georgian Mkhedruli, Mtavruli capitals, and historical letters exactly as printed. "
+        "Preserve wording, names, numbers, ordinals (e.g. 19th, 20th, 1960s), contractions/words (distinguish were vs we're, well vs we'll, its vs it's), "
+        "punctuation, mathematical operators, paragraph order, Georgian Mkhedruli, Mtavruli capitals, and historical letters exactly as printed. "
+        "Carefully distinguish visually similar Georgian letters (გ/ვ, ც/ძ/წ, თ/ტ, კ/ქ, რ/ღ) and never mix Cyrillic or Latin letters inside Georgian words. "
         "Do not translate, paraphrase, modernize spelling, or fill gaps from literary context. "
         "Mark unreadable spans as [[UNCLEAR]]; do not guess missing words. "
         "Return only plain text, or [[NO_TEXT]] if there is no text. "
@@ -156,7 +160,8 @@ def vision_prompt(language="auto", hint=None):
 
 
 def reflow_narrative_paragraphs(text: str) -> str:
-    """Reassemble hard-wrapped lines and cross-page sentences into natural flowing paragraphs."""
+    """Reassemble hard-wrapped lines and cross-page sentences into natural flowing paragraphs,
+    while preserving standalone Roman headings (I, II, III), chapter headings, and short titles."""
     if not text or not isinstance(text, str):
         return ""
 
@@ -169,15 +174,26 @@ def reflow_narrative_paragraphs(text: str) -> str:
     cur_para = ""
 
     heading_pat = re.compile(
-        r'^(?:chapter|part|book|section|volume|თავი|ნაწილი|წიგნი)\s+(?:\d+|[ivxlcdm]+|[ა-ჰ]+)\b',
+        r'^(?:chapter|part|book|section|volume|prologue|epilogue|preface|foreword|introduction|afterword|conclusion|appendix|თავი|ნაწილი|წიგნი|პროლოგი|ეპილოგი|შესავალი)\b(?:\s+(?:\d+|[ivxlcdm]+|[ა-ჰ]+))?',
         re.IGNORECASE
     )
+    standalone_roman_pat = re.compile(r'^[IVXLCDM]{1,6}\.?$')
     abbrev_pat = re.compile(
         r'\b(?:Mr|Mrs|Ms|Dr|Prof|Gen|Col|Capt|Lt|Sr|Jr|St|Rev|Hon|No|Vol|Ch|pp?|e\.g|i\.e|vs|etc|ე\.ი|ე\.წ|ა\.შ|სხვ)\.$',
         re.IGNORECASE
     )
 
-    for line in lines:
+    def _is_heading_line(s: str) -> bool:
+        return bool(heading_pat.match(s) or (len(s) <= 7 and standalone_roman_pat.match(s)))
+
+    def _next_non_empty(start_idx: int) -> str:
+        for j in range(start_idx, len(lines)):
+            nxt = lines[j].strip()
+            if nxt:
+                return nxt
+        return ""
+
+    for idx, line in enumerate(lines):
         s = line.strip()
         if not s:
             if cur_para:
@@ -186,7 +202,16 @@ def reflow_narrative_paragraphs(text: str) -> str:
                     bool(re.search(r'[,;:—–-]\s*$', cur_para)) or
                     bool(re.search(r'\b(?:the|a|an|and|or|of|to|in|on|at|by|for|with|as|is|was|were|that|this|his|her|its|their|და|თუ|რომ|როგორც|მაგრამ|ხოლო|ან)\s*$', cur_para, re.I))
                 )
-                if ends_terminal and not is_dangling:
+                nxt = _next_non_empty(idx + 1)
+                nxt_starts_lower = bool(re.match(r'^[a-z,;:—–-]', nxt))
+                nxt_starts_upper_or_quote = bool(re.match(r'^[A-Z„"“\'—–\-]', nxt))
+                short_title_before_para = (
+                    len(cur_para) <= 80
+                    and not is_dangling
+                    and not nxt_starts_lower
+                    and (nxt_starts_upper_or_quote or _is_heading_line(nxt))
+                )
+                if (ends_terminal and not is_dangling) or _is_heading_line(cur_para) or short_title_before_para:
                     paragraphs.append(cur_para)
                     cur_para = ""
             continue
@@ -195,14 +220,14 @@ def reflow_narrative_paragraphs(text: str) -> str:
             cur_para = cur_para[:-1] + s
             continue
 
-        is_heading = bool(heading_pat.match(s))
+        is_heading = _is_heading_line(s)
         is_dialogue = bool(re.match(r'^[—–\-\u2014\u2013„"“]', s))
 
         if not cur_para:
             cur_para = s
             continue
 
-        if is_heading or is_dialogue:
+        if is_heading or is_dialogue or _is_heading_line(cur_para):
             paragraphs.append(cur_para)
             cur_para = s
             continue
@@ -1339,8 +1364,67 @@ def polish_georgian_literary_syntax(text: str) -> str:
     for pat, repl in narrative_connective_fixes:
         t = re.sub(pat, repl, t)
 
+    # 81. Real-Corpus Georgian Grammar, Quantifier, Typo & Punctuation Repairs
+    # Negative/universal quantifiers strictly govern SINGULAR nouns (არცერთი სახელი, not *არცერთი სახელები)
+    neg_quant = r'(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)'
+    neg_quant_fixes = [
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+სახელები(?![ა-ჰ])', r'\1 სახელი'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+წიგნები(?![ა-ჰ])', r'\1 წიგნი'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+დღეები(?![ა-ჰ])', r'\1 დღე'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+წლები(?![ა-ჰ])', r'\1 წელი'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+კითხვები(?![ა-ჰ])', r'\1 კითხვა'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+ადამიანები(?![ა-ჰ])', r'\1 ადამიანი'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+სიტყვები(?![ა-ჰ])', r'\1 სიტყვა'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+მეგობრები(?![ა-ჰ])', r'\1 მეგობარი'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+ქვეყნები(?![ა-ჰ])', r'\1 ქვეყანა'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+ქალაქები(?![ა-ჰ])', r'\1 ქალაქი'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+საგნები(?![ა-ჰ])', r'\1 საგანი'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+აზრები(?![ა-ჰ])', r'\1 აზრი'),
+        (rf'(?<![\u10A0-\u10FF]){neg_quant}\s+პრობლემები(?![ა-ჰ])', r'\1 პრობლემა'),
+    ]
+    for pat, repl in neg_quant_fixes:
+        t = re.sub(pat, repl, t)
+
+    # Restore -ი on consonant-stem adjectives before genitive plural (-ების/-ებისკენ/-ებისთვის/-ებიდან)
+    # e.g. "შორეულ სამყაროებისკენ" -> "შორეული სამყაროებისკენ"
+    t = re.sub(
+        r'(?<![\u10A0-\u10FF])(შორეულ|ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|მაღალ|ბნელ|უცნობ|უძველეს|უცხო)\s+([ა-ჰ]+(?:ებისკენ|ებისთვის|ებიდან|ების))(?![ა-ჰ])',
+        lambda m: f"{m.group(1) if m.group(1) == 'უცხო' else m.group(1) + 'ი'} {m.group(2)}",
+        t
+    )
+
+    # Nominative იგი + Series II transitive aorist at clause start -> Ergative მან
+    t = re.sub(
+        r'(^|[.!?;—\n]\s*)იგი(\s+(?:არ\s+)?(?:მოინანია|გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა))(?![ა-ჰ])',
+        r'\1მან\2',
+        t
+    )
+    # Nominative იგი + experiencer verb -> Dative მას
+    t = re.sub(
+        r'(?<![\u10A0-\u10FF])იგი(\s+(?:არ\s+)?(?:აინტერესებს|აინტერესებდა|უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა))(?![ა-ჰ])',
+        r'მას\1',
+        t
+    )
+
+    # Proven typos & idiomatic calques from real translated corpus
+    corpus_typos_and_idioms = [
+        (r'(?<![\u10A0-\u10FF])მაღაზებში(?![ა-ჰ])', 'მაღაზიებში'),
+        (r'(?<![\u10A0-\u10FF])დამაღვევინოს(?![ა-ჰ])', 'დამარღვევინოს'),
+        (r'(?<![\u10A0-\u10FF])გაუფუჭდა\s+მადას(?![ა-ჰ])', 'მადა გაუფუჭდა'),
+        (r'(?<![\u10A0-\u10FF])ჩემს\s+დიდ\s+სიამოვნებას(?![ა-ჰ])', 'ჩემდა დიდად გასახარად'),
+    ]
+    for pat, repl in corpus_typos_and_idioms:
+        t = re.sub(pat, repl, t)
+
     # 45. Typography & Dialogue
     t = re.sub(r'(?:^|\n)\s*[-–—]\s*', r'\n— ', t)
+    # Clean dialogue attribution ASCII hyphen after closing quote: “, - თქვა / ”, - თქვა -> “ — თქვა
+    t = re.sub(r'([“”»"]),\s*-\s*(?=[ა-ჰ])', r'\1 — ', t)
+    t = re.sub(r'([“”»"])\s+-\s+(?=[ა-ჰ])', r'\1 — ', t)
+    # Clean broken double punctuation from raw MT/LLM (e.g. "დაწერა,." -> "დაწერა.", "კლეე;." -> "კლეე;")
+    t = re.sub(r',\.', '.', t)
+    t = re.sub(r';\.', ';', t)
+    t = re.sub(r':\.', ':', t)
     t = re.sub(r'\s+([.,;:!?])', r'\1', t)
     t = re.sub(r'"([^"]+)"', r'„\1“', t)
 

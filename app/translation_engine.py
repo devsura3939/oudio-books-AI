@@ -464,16 +464,37 @@ def clean_georgian_morphology(text: str) -> str:
         (r'(?<![\u10A0-\u10FF])გააკეთა\s+ცვლილება(?![ა-ჰ])', 'შეცვალა'),
         (r'(?<![\u10A0-\u10FF])მისი\s+საკუთარი(?![ა-ჰ])', 'საკუთარი'),
         (r'(?<=[\u10D0-\u10FA])\s+-\s*ც(?![ა-ჰ])', 'ც'),
+        # Real-corpus Georgian typos, idioms & negative quantifier singular concord
+        (r'(?<![\u10A0-\u10FF])მაღაზებში(?![ა-ჰ])', 'მაღაზიებში'),
+        (r'(?<![\u10A0-\u10FF])დამაღვევინოს(?![ა-ჰ])', 'დამარღვევინოს'),
+        (r'(?<![\u10A0-\u10FF])გაუფუჭდა\s+მადას(?![ა-ჰ])', 'მადა გაუფუჭდა'),
+        (r'(?<![\u10A0-\u10FF])ჩემს\s+დიდ\s+სიამოვნებას(?![ა-ჰ])', 'ჩემდა დიდად გასახარად'),
+        (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+სახელები(?![ა-ჰ])', r'\1 სახელი'),
+        (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+წიგნები(?![ა-ჰ])', r'\1 წიგნი'),
+        (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+დღეები(?![ა-ჰ])', r'\1 დღე'),
+        (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+ადამიანები(?![ა-ჰ])', r'\1 ადამიანი'),
+        (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+სიტყვები(?![ა-ჰ])', r'\1 სიტყვა'),
+        (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+კითხვები(?![ა-ჰ])', r'\1 კითხვა'),
+        (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+საგნები(?![ა-ჰ])', r'\1 საგანი'),
     ]
     for pattern, repl in calques:
         t = re.sub(pattern, repl, t)
     # Strip accidental model preamble prefixes if any leaked into the chunk
     t = re.sub(r'^(?:Here is the translation:|Translation:|Georgian translation:|ქართული თარგმანი:|თარგმანი:)\s*', '', t, flags=re.IGNORECASE)
 
-    # Restore required -ი suffix on consonant-stem modifiers qualifying Genitive/Directional (-ის/-ისკენ/-ისთვის/-იდან) nouns
-    # e.g., "*ძველ სადგურისკენ" -> "ძველი სადგურისკენ" (while keeping "ძველ სადგურში" untouched)
+    # Clean broken double punctuation & English-style dialogue hyphens found in real corpus
+    t = re.sub(r'([“”»"]),\s*-\s*(?=[ა-ჰ])', r'\1 — ', t)
+    t = re.sub(r'([“”»"])\s+-\s+(?=[ა-ჰ])', r'\1 — ', t)
+    t = re.sub(r',\.', '.', t)
+    t = re.sub(r';\.', ';', t)
+    t = re.sub(r':\.', ':', t)
+    # Fix inverted curly-quote pairs (”text” -> „text“)
+    t = re.sub(r'(^|[\s(\[])”([^”\n]+)”', r'\1„\2“', t)
+
+    # Restore required -ი suffix on consonant-stem modifiers qualifying Genitive/Directional (-ის/-ისკენ/-ისთვის/-იდან/-ების/-ებისკენ/-ებისთვის/-ებიდან) nouns
+    # e.g., "*ძველ სადგურისკენ" -> "ძველი სადგურისკენ", "*შორეულ სამყაროებისკენ" -> "შორეული სამყაროებისკენ"
     t = re.sub(
-        r'(?<![\u10A0-\u10FF])(ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|ღრმა|მაღალ)\s+([ა-ჰ]+(?:ისკენ|ისთვის|იდან|ის))(?![ა-ჰ])',
+        r'(?<![\u10A0-\u10FF])(შორეულ|ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|ღრმა|მაღალ|ბნელ|უცნობ|უძველეს)\s+([ა-ჰ]+(?:ებისკენ|ებისთვის|ებიდან|ების|ისკენ|ისთვის|იდან|ის))(?![ა-ჰ])',
         lambda m: f"{m.group(1) if m.group(1) == 'ღრმა' else m.group(1) + 'ი'} {m.group(2)}",
         t
     )
@@ -1178,16 +1199,17 @@ _LITERARY_KA_SYSTEM_PROMPT = (
     "3. CASE CONCORD ACROSS SCREEVES: Series I (Present/Future/Imperfect) -> Nominative subject + Dative object. Series II (Aorist/Optative transitive & medial) -> Ergative subject (-მა/-მ: 'მეფემ თქვა', 'ქარმა დაუბერა') + Nominative object. Series III (Perfect/Evidential, often with 'თურმე') -> Dative subject ('ავტორს დაუწერია', 'მეფეს უბრძანებია').\n"
     "4. EXPERIENCER DATIVE INVERSION: Perception, volition, need, and emotional verbs strictly take Dative experiencers (მას უნდა/უყვარს/ახსოვს/სჭირდება/ეშინია/სტკივა/შია/სცივა/მოსწონს/სურს) — NEVER Nominative (*ის უყვარს, *ის საჭიროებს, *მე ვარ მშიერი).\n"
     "5. REFLEXIVES & ANIMACY: Use reflexive 'თავისი' (oblique 'თავის') whenever the possessor is the clause subject — NEVER '*მისი' for coreferent possession. Animate beings strictly take 'ჰყავს/ჰყავდა' ('მას ჰყავს ძაღლი/შვილი/მეგობარი'); inanimate objects take 'აქვს/ჰქონდა'.\n"
-    "6. NUMERALS, QUANTIFIERS & ADJECTIVES: Nouns after cardinals/quantifiers (ორი, სამი, ათი, ბევრი, მრავალი, რამდენიმე, უამრავი) MUST remain SINGULAR ('სამი წიგნი', 'ათი დღე', NEVER '*სამი წიგნები'). Consonant-stem adjectives drop -ი in oblique/postpositional cases ('დიდ ქალაქში', 'უცნობ სივრცეში') but keep -ი before genitives ('ძველი სადგურისკენ').\n"
+    "6. NUMERALS, QUANTIFIERS & ADJECTIVES: Nouns after cardinals AND negative/universal quantifiers (ორი, სამი, ათი, ბევრი, მრავალი, რამდენიმე, უამრავი, არცერთი, არავითარი, ყოველი, ნებისმიერი) MUST remain SINGULAR ('სამი წიგნი', 'არცერთი სახელი', NEVER '*არცერთი სახელები'). Watch Georgian vigesimal numbers carefully: 31–39 = ოცდათერთმეტი..ოცდაცხრამეტი, 51–59 = ორმოცდათერთმეტი..ორმოცდაცხრამეტი (fifty-nine = ორმოცდაცხრამეტი, NEVER *ორმოცდაცხრა [49]!), 71–79 = სამოცდათერთმეტი..სამოცდაცხრამეტი, 91–99 = ოთხმოცდათერთმეტი..ოთხმოცდაცხრამეტი. Consonant-stem adjectives drop -ი in oblique/postpositional cases ('დიდ ქალაქში') but keep -ი before genitives singular & plural ('ძველი სადგურისკენ', 'შორეული სამყაროებისკენ').\n"
     "7. PROHIBITIVE NEGATION & VERSION MARKERS: Negative commands strictly use 'ნუ' ('ნუ წახვალ', 'ნუ გეშინია', 'ნუ ტირი', 'ნუ დაივიწყებ'), NEVER declarative '*არ წახვიდე'. Prefer synthetic version markers ('დაუწერა', 'აიშენა'), dynamic passives ('დაიწერა', 'გადაწყდა', NEVER '*იქნა'), and synthetic inchoatives ('ატირდა', 'ამღერდა', 'დაფიქრდა').\n"
-    "8. IDIOMS, FALSE FRIENDS & ANTI-CALQUES: Translate English idioms into genuine Georgian idioms (never literal calques like *სუნთქვა დაიჭირა -> სული მოითქვა, *მხრები შეანჯღრია -> მხრები აიჩეჩა, *გააკეთა გადაწყვეტილება -> გადაწყვიტა, *ადგილი ჰქონდა -> მოხდა, *გარე სივრცე -> ღია კოსმოსი). Never misuse false friends (actual -> რეალური not აქტუალური; meeting -> შეხვედრა not მიტინგი; preservative -> კონსერვანტი not პრეზერვატივი; novel -> რომანი not ნოველა; fabric -> ქსოვილი not ფაბრიკა; sympathetic -> თანამგრძნობი not სიმპათიური).\n"
-    "9. PROPER NAMES & GLOSSARY: Transliterate character/place names phonetically into Georgian (adding -ი on consonant-ending nominatives) and follow any supplied Book Glossary strictly; never translate a person's surname as an ordinary word.\n"
-    "10. AUDIOBOOK PUNCTUATION: Use Georgian quotes „…“, em-dash — for dialogue/breaks, commas before მაგრამ, თუმცა, ხოლო, რადგან, როდესაც, რომელიც, and clean terminal punctuation (. ? ! …) on every sentence.\n"
+    "8. IDIOMS, FALSE FRIENDS & ANTI-CALQUES: Translate English idioms into genuine Georgian idioms (never literal calques like *სუნთქვა დაიჭირა -> სული მოითქვა, *მხრები შეანჯღრია -> მხრები აიჩეჩა, *გააკეთა გადაწყვეტილება -> გადაწყვიტა, *ადგილი ჰქონდა -> მოხდა, *გარე სივრცე -> ღია კოსმოსი). Never misuse false friends (actual -> რეალური not აქტუალური; meeting -> შეხვედრა not მიტინგი; preservative -> კონსერვანტი not პრეზერვატივი; novel -> რომანი not ნოველა; fabric -> ქსოვილი not ფაბრიკა; sympathetic -> თანამგრძნობი not სიმპათიური; genially -> გულთბილად not გენიალურად; quack -> შარლატანი/თაღლითი not ყაჩაღი; antiwar -> ანტისაომარი not ომისწინა; ravenous -> გაგიჟებით მონატრებული/მოწყურებული not სძულდა; glancing -> გაკვრით/ზერელე not თვალწარმტაცი; coy -> მორცხვი/თავშეკავებული not თავხედი).\n"
+    "9. PROPER NAMES & GLOSSARY: Transliterate character/place names (INCLUDING ALL-CAPS names like 'RANSOM K. FERN' -> 'რენსომ კ. ფერნი') phonetically into Georgian and follow any supplied Book Glossary strictly; NEVER translate a person's given name or surname as an ordinary word (e.g. NEVER '*გამოსასყიდი K. FERN'). Never leave standalone Roman chapter numerals like 'I' translated as 'მე'.\n"
+    "10. AUDIOBOOK PUNCTUATION & PURE SCRIPT: Use Georgian quotes „…“, em-dash — for dialogue/breaks, commas before მაგრამ, თუმცა, ხოლო, რადგან, როდესაც, რომელიც, and clean single terminal punctuation (. ? ! …, never ',.' or ';.'). NEVER mix Latin, Cyrillic, or Arabic letters inside a Georgian word.\n"
     "Output ONLY the final Georgian translation without notes, preamble, or markdown fences."
 )
 
 _CYRILLIC_RE = re.compile(r'[\u0400-\u04FF]')
-_CJK_ARABIC_RE = re.compile(r'[\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF]')
+_CJK_ARABIC_RE = re.compile(r'[\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]')
+_INTRA_WORD_MIXED_SCRIPT_RE = re.compile(r'[\u10A0-\u10FF][A-Za-z]|(?<![A-Za-z])[a-z]{1,3}[\u10A0-\u10FF]')
 _ENGLISH_LEAK_STOPWORDS = {
     "the", "and", "that", "this", "with", "from", "have", "they", "their", "there", "where",
     "which", "would", "could", "should", "about", "because", "through", "without", "against",
@@ -1244,13 +1266,19 @@ def diagnose_georgian_translation(
     def add(severity: str, rule: str, message: str, fix: str, span: str = ""):
         issues.append({"severity": severity, "rule": rule, "span": span, "message": message, "fix": fix})
 
-    # 1. Foreign script pollution (Cyrillic / CJK / Arabic leaking from multilingual LLMs)
+    # 1. Foreign script pollution (Cyrillic / CJK / Arabic / Presentation Forms) & intra-word mixed-script hallucinations
     cyr = _CYRILLIC_RE.findall(cand)
     if cyr:
         sample_cyr = "".join(cyr[:8])
         add("critical", "cyrillic_leak", f"Cyrillic characters leaked into Georgian text ({sample_cyr}).", "Replace every Cyrillic word/character with natural Georgian Mkhedruli.", sample_cyr)
     if _CJK_ARABIC_RE.search(cand):
         add("critical", "foreign_script_leak", "Non-Georgian CJK/Arabic script leaked into output.", "Remove all non-Georgian characters and translate the phrase into Georgian.")
+    mixed_m = _INTRA_WORD_MIXED_SCRIPT_RE.search(cand)
+    if mixed_m:
+        # Grab full corrupted token for diagnostic clarity (e.g. "საკუთari", "იღვrებოდა")
+        tok_m = re.search(r'[A-Za-z\u10A0-\u10FF]*' + re.escape(mixed_m.group(0)) + r'[A-Za-z\u10A0-\u10FF]*', cand)
+        bad_tok = tok_m.group(0) if tok_m else mixed_m.group(0)
+        add("critical", "intra_word_mixed_script", f'Mixed Latin+Georgian letters inside one word ("{bad_tok}").', f'Rewrite "{bad_tok}" in pure Georgian Mkhedruli script.', bad_tok)
 
     # 2. Model markup or preamble leakage
     if re.search(r'```|</?(?:think|tool_call|output|translation)\b', cand, re.I) or _PREAMBLE_LEAK_RE.search(cand):
@@ -1309,7 +1337,10 @@ def diagnose_georgian_translation(
         ("major", "nominative_transitive_aorist", r'(?<![\u10A0-\u10FF])ის\s+(?:გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა)(?![\u10A0-\u10FF])', "Nominative 'ის' used as subject of a Series II transitive aorist verb.", "Transitive aorist verbs require Ergative 'მან' (or natural pro-drop)."),
         ("major", "ergative_series_iii", r'(?<![\u10A0-\u10FF])(?:მან|[ა-ჰ]{3,}მა)\s+(?:დაუწერია|აუშენებია|უბრძანებია|შეუმჩნევია|გაუგია|უსწავლია|უნახავს|გაუკეთებია|უპოვია|შეუქმნია|მოუსმენია|დაუვიწყებია|უთქვამს)(?![\u10A0-\u10FF])', "Ergative subject used with Series III perfect/evidential verb.", "Series III inverts the subject to Dative (-ს / მას)."),
         ("major", "nominative_experiencer", r'(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])', "Nominative 'ის' used with an experiencer verb.", "Experiencer verbs require Dative 'მას' (e.g. მას უყვარს/უნდა/ეშინია)."),
-        ("major", "numeral_plural", r'(?<![\u10A0-\u10FF])(?:ორი|სამი|ოთხი|ხუთი|ექვსი|შვიდი|რვა|ცხრა|ათი|ოცი|ასი|ათასი|ბევრი|მრავალი|რამდენიმე|უამრავი)\s+[ა-ჰ]{2,}ები(?![\u10A0-\u10FF])', "Plural noun used after cardinal numeral or quantifier.", "Nouns after numerals/quantifiers must be SINGULAR in Georgian (e.g. სამი წიგნი, ბევრი ადამიანი)."),
+        ("major", "numeral_plural", r'(?<![\u10A0-\u10FF])(?:ორი|სამი|ოთხი|ხუთი|ექვსი|შვიდი|რვა|ცხრა|ათი|ოცი|ასი|ათასი|ბევრი|მრავალი|რამდენიმე|უამრავი|არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+[ა-ჰ]{2,}ები(?![\u10A0-\u10FF])', "Plural noun used after cardinal numeral or negative/universal quantifier.", "Nouns after numerals/quantifiers (including არცერთი/ყოველი) must be SINGULAR in Georgian (e.g. სამი წიგნი, არცერთი სახელი)."),
+        ("major", "nominative_igi_aorist_or_exp", r'(?:^|[.!?;—\n]\s*)იგი\s+(?:არ\s+)?(?:მოინანია|გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა|აინტერესებს|აინტერესებდა|უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა)(?![\u10A0-\u10FF])', "Nominative 'იგი' used with Series II transitive aorist or experiencer verb.", "Use Ergative 'მან' for transitive aorist or Dative 'მას' for experiencer verbs."),
+        ("major", "oblique_genitive_missing_i", r'(?<![\u10A0-\u10FF])(?:შორეულ|ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|მაღალ|ბნელ|უცნობ|უძველეს)\s+[ა-ჰ]+(?:ებისკენ|ებისთვის|ებიდან|ისკენ|ისთვის|იდან)(?![\u10A0-\u10FF])', "Consonant-stem adjective dropped required -ი before genitive/directional noun.", "Keep -ი before genitives (e.g. შორეული სამყაროებისკენ, ძველი სადგურისკენ)."),
+        ("major", "broken_double_punctuation", r'(?:,\.|;\.|:\.)', "Broken double punctuation (',.' / ';.' / ':.') found in Georgian text.", "Keep only the single proper punctuation mark."),
         ("major", "prohibitive_ar", r'(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])', "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი, ნუ დაივიწყებ)."),
         ("major", "animacy_possession", r'(?<![\u10A0-\u10FF])(?:(?:აქვს|ჰქონდა|ექნება)\s+(?:ძაღლი|კატა|ცხენი|შვილი|მეგობარი|ძმა|და|ვაჟი|ქალიშვილი|ბავშვი|მასწავლებელი)|(?:ჰყავს|ჰყავდა)\s+(?:წიგნი|სახლი|მანქანა|ფული|დრო|იდეა|აზრი|პრობლემა))(?![\u10A0-\u10FF])', "Animacy mismatch between 'აქვს' (inanimate) and 'ჰყავს' (animate).", "Use ჰყავს/ჰყავდა for people and animals; აქვს/ჰქონდა for objects and concepts."),
         ("major", "impossible_genitive_ois", r'(?<![\u10A0-\u10FF])(?![ა-ჰ]*დროის)[ა-ჰ]{2,}ოის(?![\u10A0-\u10FF])', "Impossible genitive ending '-ოის' on an -o stem.", "O-stems form genitive with plain -ს (e.g. საქართველოს, სამყაროს)."),
@@ -1344,10 +1375,60 @@ def diagnose_georgian_translation(
         (r'\bintelligent\b', r'(?<![\u10A0-\u10FF])ინტელიგენტ', "False friend 'ინტელიგენტი' (cultured person) used for 'intelligent'.", "Use გონიერი / ჭკვიანი / ინტელექტუალური."),
         (r'\beventually\b', r'(?<![\u10A0-\u10FF])ევენტუალურ', "False friend 'ევენტუალური' (contingent) used for 'eventually'.", "Use საბოლოოდ / ბოლოს და ბოლოს."),
         (r'\bbillions?\b', r'(?<![\u10A0-\u10FF])ბილიონ', "False friend 'ბილიონი' (long-scale trillion) used for English 'billion'.", "Use მილიარდი."),
+        # Real-corpus audited lexical & false-friend traps (Hesse / Vonnegut / Thiel)
+        (r'\bgenial(?:ly)?\b', r'(?<![\u10A0-\u10FF])გენიალურ', "False friend 'გენიალურად' (brilliantly) used for 'genially' (warmly/cordially).", "Use გულთბილად / კეთილგანწყობით."),
+        (r'\bquack\b', r'(?<![\u10A0-\u10FF])ყაჩაღ', "Mistranslation 'ყაჩაღი' (bandit) used for 'quack' (charlatan/fake doctor).", "Use შარლატანი / თაღლითი."),
+        (r'\banti-?war\b', r'(?<![\u10A0-\u10FF])ომისწინა', "Mistranslation 'ომისწინა' (pre-war) used for 'antiwar'.", "Use ანტისაომარი."),
+        (r'\bravenous(?:ly)?\b', r'(?<![\u10A0-\u10FF])(?:სძულ|ეზიზღ)', "Opposite-meaning mistranslation used for 'ravenous' (eagerly hungry/craving).", "Use მოუთმენლად სწყუროდა / გაგიჟებით ელოდა."),
+        (r'\bglancing\b', r'(?<![\u10A0-\u10FF])თვალწარმტაც', "Mistranslation 'თვალწარმტაცი' (picturesque) used for 'glancing' (passing/brief).", "Use გაკვრით / ზერელე."),
+        (r'\bcoy(?:ly)?\b', r'(?<![\u10A0-\u10FF])თავხედ', "Opposite-meaning mistranslation 'თავხედი' (brazen) used for 'coy' (shy/demure).", "Use მორცხვი / თავშეკავებული."),
     ]
     for src_pat, ka_pat, msg, fix in false_friends:
         if re.search(src_pat, src_low) and re.search(ka_pat, cand):
             add("major", "false_friend", msg, fix)
+
+    # 7b. Georgian vigesimal off-by-10 spelled-out number fidelity check
+    # Catches e.g. English "fifty-nine" (59 = ორმოცდაცხრამეტი) mistranslated as "ორმოცდაცხრა" (49)
+    if src_low:
+        _vigesimal_units = [
+            ("one", "ერთ", "თერთმეტ", "1"), ("two", "ორ", "თორმეტ", "2"), ("three", "სამ", "ცამეტ", "3"),
+            ("four", "ოთხ", "თოთხმეტ", "4"), ("five", "ხუთ", "თხუთმეტ", "5"), ("six", "ექვს", "თექვსმეტ", "6"),
+            ("seven", "შვიდ", "ჩვიდმეტ", "7"), ("eight", "რვა", "თვრამეტ", "8"), ("nine", "ცხრა", "ცხრამეტ", "9"),
+        ]
+        _vigesimal_decades = [
+            ("thirty", "twenty", "2", "ოცდა"),
+            ("fifty", "forty", "4", "ორმოცდა"),
+            ("seventy", "sixty", "6", "სამოცდა"),
+            ("ninety", "eighty", "8", "ოთხმოცდა"),
+        ]
+        for odd_dec, even_dec, even_digit, ka_base in _vigesimal_decades:
+            if odd_dec in src_low:
+                for en_u, ka_low, ka_teen, u_dig in _vigesimal_units:
+                    if re.search(rf'\b{odd_dec}[\s-]{en_u}\b', src_low):
+                        # Only flag if the lower-decade number (e.g. forty-nine / 49) isn't also in the source
+                        if not re.search(rf'\b(?:{even_dec}[\s-]{en_u}|{even_digit}{u_dig})\b', src_low):
+                            wrong_pat = rf'(?<![\u10A0-\u10FF]){ka_base}{ka_low}(?!მეტ)[ა-ჰ]*'
+                            if re.search(wrong_pat, cand) and f"{ka_base}{ka_teen}" not in cand:
+                                add(
+                                    "major",
+                                    "vigesimal_number_error",
+                                    f'Georgian vigesimal number off by 10 for "{odd_dec}-{en_u}": found "{ka_base}{ka_low}…" instead of "{ka_base}{ka_teen}ი".',
+                                    f'Translate "{odd_dec}-{en_u}" accurately as "{ka_base}{ka_teen}ი".',
+                                    f"{odd_dec}-{en_u}",
+                                )
+
+    # 7c. ALL-CAPS person name left half-Latin or literally translated (e.g. "RANSOM K. FERN" -> "გამოსასყიდი K. FERN")
+    if src:
+        allcaps_names = re.findall(r'\b([A-Z]{3,})\s+([A-Z]\.)\s+([A-Z]{3,})\b', src)
+        for first_n, mid_i, last_n in allcaps_names[:3]:
+            if re.search(rf'\b{re.escape(mid_i)}\s*{re.escape(last_n)}\b', cand):
+                add(
+                    "major",
+                    "allcaps_name_untranslated",
+                    f'ALL-CAPS person name "{first_n} {mid_i} {last_n}" left partially untransliterated in Latin.',
+                    f'Transliterate the full name "{first_n.title()} {mid_i} {last_n.title()}" phonetically into Georgian without translating the first name as a common noun.',
+                    f"{first_n} {mid_i} {last_n}",
+                )
 
     # 8. Adjacent word duplication (tautology) & broken/unbalanced quotes
     dup_m = re.search(r'(?<![\u10A0-\u10FF])([ა-ჰ]{3,})\s+\1(?![\u10A0-\u10FF])', cand)
@@ -1663,8 +1744,8 @@ def translate_with_kona(
             sys_msg = (
                 "You are an expert English-to-Georgian literary translator. Translate EVERY sentence and paragraph break faithfully into natural, vivid literary Georgian (ქართული სამწერლო ენა). Output ONLY Georgian.\n"
                 "Rules: Ergative -მა/-მ for transitive aorist subjects (მეცნიერმა გააღო, ქარმა დაუბერა); Dative for experiencers & Series III (მას უნდა/უყვარს/ეშინია, ავტორს დაუწერია); "
-                "singular nouns after numerals/quantifiers (სამი წიგნი); prohibitive ნუ (ნუ წახვალ, ნუ გეშინია); animate ჰყავს vs inanimate აქვს; reflexive თავისი; "
-                "drop -ი on oblique adjectives (დიდ ქალაქში) but keep -ი before genitives (ძველი სადგურისკენ); synthetic passives (დაიწერა, never იქნა); natural idioms (never calques or false friends); „…“ quotes; no English/Cyrillic leaks.\n"
+                "singular nouns after numerals & negative/universal quantifiers (სამი წიგნი, არცერთი სახელი); accurate Georgian vigesimals (fifty-nine=ორმოცდაცხრამეტი, NOT ორმოცდაცხრა); prohibitive ნუ (ნუ წახვალ, ნუ გეშინია); animate ჰყავს vs inanimate აქვს; reflexive თავისი; "
+                "drop -ი on oblique adjectives (დიდ ქალაქში) but keep -ი before genitives (ძველი სადგურისკენ, შორეული სამყაროებისკენ); synthetic passives (დაიწერა, never იქნა); transliterate ALL names including ALL-CAPS names (never translate a name literally); natural idioms (never calques or false friends like genially≠გენიალურად, quack≠ყაჩაღი, antiwar≠ომისწინა); „…“ quotes; ZERO Latin/Cyrillic/Arabic leaks inside Georgian words.\n"
                 "Example: \"The scientist opened the old notebook and smiled. Do not be afraid; he has two loyal dogs.\" -> \"მეცნიერმა ძველი რვეული გადაშალა და გაიღიმა. ნუ გეშინია — მას ორი ერთგული ძაღლი ჰყავს.\""
             )
             if glossary_hint:
@@ -1993,6 +2074,20 @@ def extract_book_glossary_hint(text: str, max_terms: int = 24) -> Dict[str, Any]
             continue
         counts[phrase] = counts.get(phrase, 0) + 1
 
+    # Capture recurring ALL-CAPS person/organization names (e.g. "RANSOM K. FERN" -> "Ransom K. Fern")
+    for m in re.finditer(r'\b([A-Z]{2,}(?:\s+[A-Z]\.?)?\s+[A-Z]{2,})\b', sample):
+        raw_caps = re.sub(r'\s+', ' ', m.group(1)).strip()
+        if raw_caps.split()[0].lower() in _GLOSSARY_STOPWORDS or raw_caps in ("THE END", "PART ONE", "PART TWO", "CHAPTER ONE"):
+            continue
+        norm = " ".join(tok if re.fullmatch(r'[A-Z]\.?', tok) else tok.title() for tok in raw_caps.split())
+        counts[norm] = counts.get(norm, 0) + 2
+
+    # Capture recurring definite literary entities ("the League", "the Speaker", "the Order")
+    for m in re.finditer(r'\bthe\s+([A-Z][a-z]{2,20})\b', sample):
+        ent = f"the {m.group(1)}"
+        if m.group(1).lower() not in _GLOSSARY_STOPWORDS:
+            counts[ent] = counts.get(ent, 0) + 1
+
     for m in re.finditer(r'(?<=[a-z,;:]\s)([A-Z][a-z]{2,22})\b', sample):
         tok = m.group(1)
         if tok.lower() in _GLOSSARY_STOPWORDS:
@@ -2005,10 +2100,14 @@ def extract_book_glossary_hint(text: str, max_terms: int = 24) -> Dict[str, Any]
     )[:max_terms]
 
     quote_density = sample.count('"') + sample.count('“') + sample.count('”')
-    if quote_density >= 16:
-        tone = "literary_dialogue"
-    elif re.search(r'\b(?:algorithm|hypothesis|empirical|economic|architecture|capitalism|monopoly|equation)\b', sample, re.IGNORECASE):
+    if re.search(r'\b(?:spaceship|spacecraft|planet|martian|chronosynclastic|teleport|galaxy|interplanetary|starship|mars|titan|mercury)\b', sample, re.IGNORECASE):
+        tone = "satirical_scifi"
+    elif re.search(r'\b(?:algorithm|hypothesis|empirical|economic|architecture|capitalism|monopoly|equation|startup|venture|founder)\b', sample, re.IGNORECASE):
         tone = "analytical_nonfiction"
+    elif re.search(r'\b(?:pilgrimage|spiritual|brotherhood|destiny|eternity|mystical|contemplation|soul|league|order)\b', sample, re.IGNORECASE):
+        tone = "philosophical_literary"
+    elif quote_density >= 16:
+        tone = "literary_dialogue"
     else:
         tone = "literary_narrative"
 
@@ -2114,12 +2213,23 @@ def build_book_glossary(
     }
 
 
+_REGISTER_DIRECTIVES = {
+    "philosophical_literary": "Elevated reflective literary Georgian prose (კლასიკური ფილოსოფიური სამწერლო ენა), dignified cadence, zero modern slang.",
+    "satirical_scifi": "Crisp ironic literary Georgian prose preserving dry wit, clean sci-fi terminology, and character voice.",
+    "analytical_nonfiction": "Clear, sharp intellectual Georgian nonfiction prose with exact economic/technical terminology and concise sentences.",
+    "literary_dialogue": "Natural expressive Georgian dialogue and literary narration with crisp „…“ and — punctuation.",
+    "literary_narrative": "Vivid, natural publication-grade literary Georgian narrative prose.",
+}
+
+
 def _format_glossary_prompt_hint(glossary: Any) -> str:
-    """Format an optional book glossary dict/list into a short prompt prefix."""
+    """Format an optional book glossary dict/list (+ optional register/tone) into a short prompt prefix."""
     if not glossary:
         return ""
     pairs: List[str] = []
+    tone = ""
     if isinstance(glossary, dict):
+        tone = str(glossary.get("tone") or "").strip().lower()
         source_map = glossary.get("mappings") if isinstance(glossary.get("mappings"), dict) else glossary
         for k, v in list(source_map.items())[:18]:
             if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip() and k not in ("title", "tone", "engine", "target_lang"):
@@ -2133,9 +2243,12 @@ def _format_glossary_prompt_hint(glossary: Any) -> str:
                     pairs.append(f"{en_k} => {ka_v}")
             elif isinstance(item, str) and item.strip():
                 pairs.append(item.strip())
-    if not pairs:
-        return ""
-    return "[Book Glossary — keep names & recurring terms consistent]: " + "; ".join(pairs)
+    parts: List[str] = []
+    if tone and tone in _REGISTER_DIRECTIVES:
+        parts.append(f"[Book Register]: {_REGISTER_DIRECTIVES[tone]}")
+    if pairs:
+        parts.append("[Book Glossary — keep names & recurring terms consistent]: " + "; ".join(pairs))
+    return "\n".join(parts)
 
 
 def _coalesce_short_paragraphs(paragraphs: List[str], max_chars: int = 1050, max_paras: int = 5) -> List[List[str]]:
@@ -2189,13 +2302,45 @@ def _translate_text_impl(
     # first so quota exhaustion cannot stop a valid translation.
     correction_key = api_key or os.environ.get("GEMINI_API_KEY")
 
-    # Split into paragraphs to maintain narrative structure
-    raw_paras = [p.strip() for p in re.split(r'\n\s*\n', text) if p.strip()]
-    if len(raw_paras) > 1:
-        paragraphs = [reflow_narrative_paragraphs(p) or p for p in raw_paras]
-    else:
-        reflowed_text = reflow_narrative_paragraphs(text)
-        paragraphs = [p.strip() for p in reflowed_text.split("\n\n") if p.strip()]
+    # Pre-translation English source hygiene: rescue legacy OCR scars ("there we're" -> "there were",
+    # "we'll-known" -> "well-known", "I9th" -> "19th", "2oth" -> "20th", "I96os" -> "1960s") BEFORE
+    # translating so already-imported legacy books also receive clean literary translations!
+    if src == "en":
+        try:
+            from app.english_linguistics import rescue_corrupted_english_ocr
+            text = rescue_corrupted_english_ocr(text)
+        except Exception:
+            pass
+
+    # Split paragraphs while intelligently stitching genuine mid-sentence PDF page breaks
+    # (e.g. "more or less\n\nclosed columns.", "reed-pipe\n\nto the girls.") and preserving
+    # real paragraph breaks, headings ("I", "II", "Chapter 1"), and unpunctuated synthetic blocks.
+    raw_paras = [reflow_narrative_paragraphs(p) or p.strip() for p in re.split(r'\n\s*\n', text) if p.strip()]
+    paragraphs: List[str] = []
+    _dangling_tail_re = re.compile(
+        r'(?:[,;:—–-]\s*$|\b(?:the|a|an|and|or|of|to|in|on|at|by|for|with|as|is|was|were|that|this|his|her|its|their|და|თუ|რომ|როგორც|მაგრამ|ხოლო|ან)\s*$)',
+        re.IGNORECASE,
+    )
+    _roman_or_heading_re = re.compile(
+        r'^(?:[IVXLCDM]{1,6}\.?|(?:chapter|part|book|section|volume|თავი|ნაწილი|წიგნი)\s+(?:\d+|[ivxlcdm]+|[ა-ჰ]+))$',
+        re.IGNORECASE,
+    )
+    for rp in raw_paras:
+        sub_paras = [sp.strip() for sp in re.split(r'\n\s*\n', rp) if sp.strip()]
+        for sp in sub_paras:
+            if paragraphs:
+                prev = paragraphs[-1]
+                prev_terminal = bool(re.search(r'[.!?…჻]["\'”’»“\])}]?\s*$', prev))
+                prev_heading = bool(_roman_or_heading_re.match(prev.strip()))
+                prev_dangling = bool(_dangling_tail_re.search(prev))
+                sp_starts_lower_en = bool(re.match(r'^[a-z]', sp))
+                if not prev_terminal and not prev_heading and (prev_dangling or (src == "en" and sp_starts_lower_en)):
+                    if re.search(r'[\w]-$', prev) and re.match(r'^[\w]', sp):
+                        paragraphs[-1] = prev[:-1] + sp
+                    else:
+                        paragraphs[-1] = prev + " " + sp
+                    continue
+            paragraphs.append(sp)
     if not paragraphs:
         paragraphs = [text.strip()]
 
@@ -2467,17 +2612,21 @@ def _translate_text_impl(
             chunk_qa["score"] = orig_diag["score"]
             chunk_qa["issues_remaining"] = len(orig_diag["issues"])
 
+            is_raw_mt = engine in ("server_neural_google", "deep_translator_google", "opus-en-ka")
             has_verifier = bool(checker_url_cfg or correction_key)
             can_ollama_repair = (
                 not force_google
                 and not is_testing_env()
                 and httpx.post is _ORIG_HTTPX_POST
-                and orig_diag["needs_repair"]
+                and (orig_diag["needs_repair"] or is_raw_mt)
             )
+            # Silent MT Fallback Guard: NEVER let a mid-chapter silent fallback to raw Google MT
+            # bypass AI proofreading when a Cloud/External/Ollama verifier is available!
             should_audit = bool(
                 (orig_diag["needs_repair"] and (has_verifier or can_ollama_repair))
-                or (checker_url_cfg and (effective_tier == "big" or engine in ("server_neural_google", "deep_translator_google", "opus-en-ka")))
-                or (correction_key and not force_server and not force_google and effective_tier == "big" and engine in ("server_neural_google", "deep_translator_google", "opus-en-ka"))
+                or (checker_url_cfg and (effective_tier == "big" or is_raw_mt))
+                or (correction_key and not force_server and not force_google and is_raw_mt)
+                or (is_raw_mt and can_ollama_repair)
             )
             if should_audit:
                 audited = audit_with_final_checker(
@@ -2539,7 +2688,7 @@ def _translate_text_impl(
         if use_server_cache and not checker_url_cfg:
             gloss_raw = _format_glossary_prompt_hint(req_ctx.get("glossary"))
             gloss_tag = f"g{hash(gloss_raw) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
-            tier_tag = f"v3qa:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}"
+            tier_tag = f"v4qa:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 

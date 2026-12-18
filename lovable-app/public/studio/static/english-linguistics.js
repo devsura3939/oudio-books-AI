@@ -101,18 +101,20 @@
     function repairEnglishContractions(text) {
         if (!text) return "";
         let t = text;
+        // Require explicit apostrophe OR horizontal whitespace so ordinary English words
+        // (were, well, its, hell, shell, shed, wed, ill, id, lets, cant, wont) are NEVER mutated!
         const contractions = [
-            [/\b([Dd]on|[Dd]oesn|[Dd]idn|[Ww]ouldn|[Cc]ouldn|[Ss]houldn|[Ww]asn|[Ww]eren|[Hh]asn|[Hh]aven|[Hh]adn|[Ww]on|[Cc]an|[Ii]sn|[Aa]ren)\s*['’`]?\s*t\b/g, "$1't"],
-            [/\b([Ii]t|[Tt]hat|[Tt]here|[Ww]hat|[Hh]e|[Ss]he|[Hh]ow|[Ww]ho)\s*['’`]?\s*s\b/g, "$1's"],
-            [/\b([Ii]|[Yy]ou|[Ww]e|[Tt]hey)\s*['’`]?\s*ve\b/g, "$1've"],
-            [/\b([Ii]|[Yy]ou|[Hh]e|[Ss]he|[Ww]e|[Tt]hey)\s*['’`]?\s*ll\b/g, "$1'll"],
-            [/\b([Ii]|[Yy]ou|[Hh]e|[Ss]he|[Ww]e|[Tt]hey)\s*['’`]?\s*d\b/g, "$1'd"],
-            [/\b([Yy]ou|[Ww]e|[Tt]hey)\s*['’`]?\s*re\b/g, "$1're"],
-            [/\b([Ii])\s*['’`]?\s*m\b/g, "I'm"],
-            [/\blet\s*['’`]?\s*s\b/g, "let's"],
-            [/\bLet\s*['’`]?\s*s\b/g, "Let's"],
-            [/\bo\s*['’`]?\s*clock\b/g, "o'clock"],
-            [/\bO\s*['’`]?\s*clock\b/g, "O'clock"]
+            [/\b([Dd]on|[Dd]oesn|[Dd]idn|[Ww]ouldn|[Cc]ouldn|[Ss]houldn|[Ww]asn|[Ww]eren|[Hh]asn|[Hh]aven|[Hh]adn|[Ww]on|[Cc]an|[Ii]sn|[Aa]ren)(?:[ \t]*['’`][ \t]*|[ \t]+)t\b/g, "$1't"],
+            [/\b([Ii]t|[Tt]hat|[Tt]here|[Ww]hat|[Hh]e|[Ss]he|[Hh]ow|[Ww]ho)(?:[ \t]*['’`][ \t]*|[ \t]+)s\b/g, "$1's"],
+            [/\b([Ii]|[Yy]ou|[Ww]e|[Tt]hey)(?:[ \t]*['’`][ \t]*|[ \t]+)ve\b/g, "$1've"],
+            [/\b([Ii]|[Yy]ou|[Hh]e|[Ss]he|[Ww]e|[Tt]hey)(?:[ \t]*['’`][ \t]*|[ \t]+)ll\b/g, "$1'll"],
+            [/\b([Ii]|[Yy]ou|[Hh]e|[Ss]he|[Ww]e|[Tt]hey)(?:[ \t]*['’`][ \t]*|[ \t]+)d\b/g, "$1'd"],
+            [/\b([Yy]ou|[Ww]e|[Tt]hey)(?:[ \t]*['’`][ \t]*|[ \t]+)re\b/g, "$1're"],
+            [/\b([Ii])(?:[ \t]*['’`][ \t]*|[ \t]+)m\b/g, "I'm"],
+            [/\blet(?:[ \t]*['’`][ \t]*|[ \t]+)s\b/g, "let's"],
+            [/\bLet(?:[ \t]*['’`][ \t]*|[ \t]+)s\b/g, "Let's"],
+            [/\bo(?:[ \t]*['’`][ \t]*|[ \t]+)clock\b/g, "o'clock"],
+            [/\bO(?:[ \t]*['’`][ \t]*|[ \t]+)clock\b/g, "O'clock"]
         ];
 
         for (const [pat, repl] of contractions) {
@@ -121,6 +123,27 @@
 
         // Isolated lowercase 'l' acting as pronoun 'I' before common verbs
         t = t.replace(/(^|\s)l(?=\s+(?:am|was|will|have|had|would|could|should|think|know|said|saw|felt|went|did)\b)/g, '$1I');
+        return t;
+    }
+
+    function rescueCorruptedEnglishOcr(text) {
+        if (!text || typeof text !== 'string') return text || "";
+        let t = text;
+        t = t.replace(/\b(We|we|They|they|There|there|You|you|Who|who|Which|which)\s+we['’]re\b/g, '$1 were');
+        t = t.replace(/\b([A-Za-z]{3,}s)\s+we['’]re\s+(crammed|wrong|right|born|made|built|founded|created|called|known|named|used|told|given|taken|sent|left|found|lost|dead|alive|forced|driven|caught|held|kept|brought|broken|hidden|covered|filled|crowded|packed|dressed|seated|standing|waiting|looking|marching|wandering|traveling|travelling|only|never|merely|simply)\b/g, '$1 were $2');
+        t = t.replace(/\b([Ww])e['’]ll-(known|schooled|worn|made|established|founded|defined|documented|written|read|paid|off|being|meaning|mannered|educated|trained|dressed|kept|lit|loved|liked|behaved|intentioned|organized|prepared|received|respected|spoken|thought|timed|to-do|traveled|travelled|versed|adjusted|balanced|built|chosen|connected|deserved|developed|disposed|done|earned|equipped|fed|formed|grounded|informed|integrated|managed|matched|placed|planned|positioned|preserved|proportioned|protected|rounded|run|seasoned|suited|supported|tested|tuned|understood|used)\b/g, '$1ell-$2');
+        t = t.replace(/\b([Aa])s\s+we['’]ll\s+as\b/g, '$1s well as');
+        t = t.replace(/\b([Aa])s\s+we['’]ll(?=[.,;:!?\)\]]|\s*$)/g, '$1s well');
+        t = t.replace(/\b(very|quite|pretty|fairly|remarkably|exceedingly|exceptionally|perfectly|sufficiently|equally|just\s+as|may\s+as|might\s+as|all\s+too|doing|done|went|works?|worked|knew|known|all\s+is)\s+we['’]ll\b/gi, '$1 well');
+        t = t.replace(/\b([Ww])e['’]ll\s+(enough|over|beyond|above|below|within|before|after|worth|aware|and\s+truly)\b/g, '$1ell $2');
+        t = t.replace(/\b([Ii])t['’]s\s+(own|members|disciples|founders|authors|leaders|citizens|inhabitants|customers|users|employees|workers|products|services|profits|revenues|shares|origins|borders|walls|gates|doors|windows|streets|roads|colonies|allies|enemies|rivals|competitors|predecessors|successors|consequences|effects|results|secrets|laws|rules|principles|methods|wings|eyes|hands|feet|branches|roots|leaves|pages|chapters|words|lines|depths|heights|limits|bounds|edges|margins|air\s+pollution|\d+-year)\b/g, '$1ts $2');
+        t = t.replace(/\bI(\d)(st|nd|rd|th)\b/g, '1$1$2');
+        t = t.replace(/\b([1-9])o(th)\b/g, '$10$2');
+        t = t.replace(/\b([2-9])i(st)\b/g, '$11$2');
+        t = t.replace(/\bI(\d{2})os\b/g, '1$10s');
+        t = t.replace(/\b(1\d|20)(\d)os\b/g, '$1$20s');
+        t = t.replace(/\bI(ife|ived|iving|ike|iked|ikely|ittle|ong|onger|ongest|ook|ooked|ooking|ove|oved|oving|ight|ighted|ast|asted|eft|ine|ines|ater|atest|earn|earned|earning|ead|eading|eader|et|etter|etters|ost|ose|osing|arge|arger|argest|ocal|ow|ower|owest|aws?|and|ands|anguage|anguages)\b/g, 'l$1');
+        t = t.replace(/(^|\n)([BCDEFGHJKLMNOPQRSTUVWXYZ])\s+([A-Z]{4,})\b/g, '$1$2$3');
         return t;
     }
 
@@ -150,7 +173,17 @@
         t = t.replace(/([A-Za-z0-9])--([A-Za-z0-9])/g, '$1—$2');
 
         // Digits mixed inside letters (e.g. Th1s -> This, Eng1ish -> English, b00k -> book)
+        // STRICTLY protect ordinals (19th, 20th, 21st), decades (1960s, 1760s), units (100m, 5pm, 3D),
+        // and UPPERCASE alphanumeric catalog/model codes (M13, H2O, B2B, EC4P4AH).
+        const protectedOrdinalUnit = /^(?:\d+(?:st|nd|rd|th)|\d{2,4}s|\d+(?:am|pm|mm|cm|km|mi|ft|in|yd|kg|mg|lb|lbs|oz|ml|gb|mb|kb|tb|hz|khz|mhz|ghz|mph|kph|fps|px|em|rem|ms|ns|hr|hrs|min|sec|deg|k|m|b|t|d|x|c|f|v|w|a|s|h|l|g))$/i;
+        const protectedUpperCode = /^(?:[A-Z]{1,4}\d+[A-Z0-9]*|\d+[A-Z]{1,3})$/;
         t = t.replace(/\b(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{2,}\b/g, function (w) {
+            if (protectedOrdinalUnit.test(w) || protectedUpperCode.test(w)) return w;
+            const digits = w.match(/[0-9]/g) || [];
+            const letters = w.match(/[A-Za-z]/g) || [];
+            if (digits.some(d => d !== '0' && d !== '1' && d !== '5')) return w;
+            if (letters.length < digits.length) return w;
+            if (letters.length === digits.length && !/^[A-Za-z][01]{2}[A-Za-z]$/.test(w)) return w;
             const vowels = new Set(['a', 'e', 'i', 'o', 'u', 'y', 'A', 'E', 'I', 'O', 'U', 'Y']);
             const chars = w.split('');
             for (let idx = 0; idx < chars.length; idx++) {
@@ -179,8 +212,9 @@
         t = t.replace(/([A-Za-z])\|([A-Za-z])/g, '$1l$2');
         t = t.replace(/\bcll(?=ear|ose|ean|ever|oth|oud|imb)/gi, 'cl');
 
-        // Apply contraction repairs
+        // Apply contraction repairs & legacy OCR rescue
         t = repairEnglishContractions(t);
+        t = rescueCorruptedEnglishOcr(t);
 
         // Word-level confusions
         for (const [pat, repl] of ENGLISH_OCR_CONFUSIONS) {
@@ -288,6 +322,7 @@
         fixEnglishLigatures,
         reconstructSpacedHeadings,
         repairEnglishContractions,
+        rescueCorruptedEnglishOcr,
         isCleanEnglishHeading,
         scoreEnglishText,
         refineWithServerAi,

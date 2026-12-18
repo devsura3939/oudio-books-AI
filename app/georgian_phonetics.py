@@ -254,7 +254,13 @@ LITERARY_NAMES_MAP = {
     "margaret": "მარგარეტი", "sophie": "სოფი", "chloe": "ქლოი", "lucas": "ლუკასი",
     "daniel": "დანიელი", "anna": "ანა", "claire": "კლერი", "arthur": "ართური",
     "tesla": "ტესლა", "spacex": "სპეის-ექსი", "nvidia": "ენვიდია", "wikipedia": "ვიკიპედია",
-    "spotify": "სპოტიფაი", "netflix": "ნეტფლიქსი", "unicef": "იუნისეფი", "who": "ჯანმო", "imf": "ეს-ვე-ეფ"
+    "spotify": "სპოტიფაი", "netflix": "ნეტფლიქსი", "unicef": "იუნისეფი", "who": "ჯანმო", "imf": "ეს-ვე-ეფ",
+    # Publishing, Latin literary phrases & real-corpus authors/terms
+    "times": "თაიმსი", "new": "ნიუ", "esquire": "ესქვაირი", "terra": "ტერა", "incognita": "ინკოგნიტა",
+    "anima": "ანიმა", "pia": "პია", "isbn": "აი-ეს-ბი-ენ", "copyright": "ქოფირაითი", "coronet": "ქორონეთი",
+    "jr": "ჯუნიორი", "sr": "სენიორი", "hesse": "ჰესე", "hermann": "ჰერმან", "thiel": "თილი",
+    "harari": "ჰარარი", "malachi": "მალაქი", "kazak": "კაზაკი", "titan": "ტიტანი", "sirens": "სირენები",
+    "hodder": "ჰოდერი", "stoughton": "სტოუტონი", "fern": "ფერნი", "ransom": "რენსომი"
 }
 
 LATIN_LETTER_KA = {
@@ -349,9 +355,16 @@ def transliterate_latin_word_to_ka(word: str) -> str:
 
 
 def transliterate_latin_in_georgian(text: str) -> str:
-    """Find isolated Latin words (including hyphenated Georgian case suffixes like Google-მა) and transliterate to Mkhedruli."""
+    """Find isolated Latin words (including hyphenated Georgian case suffixes like Google-მა / incognita-დ)
+    and stray intra-word Latin glitches inside legacy Georgian words, and transliterate to Mkhedruli."""
     if not text or not re.search(r"[a-zA-Z]", text):
         return text
+
+    # 0. Smooth legacy intra-word Latin glitches glued to Georgian letters (e.g. "საკუთari" -> "საკუთარი", "იღვrებოდა" -> "იღვრებოდა")
+    def _smooth_glued_latin(m):
+        return "".join(PHONETIC_CHAR_MAP.get(ch.lower(), ch) for ch in m.group(0))
+
+    out = re.sub(r"(?<=[\u10A0-\u10FF])[A-Za-z]+|[A-Za-z]+(?=[\u10A0-\u10FF])", _smooth_glued_latin, text)
 
     def _fuse_latin_suffix(m):
         root_ka = transliterate_latin_word_to_ka(m.group(1))
@@ -362,6 +375,11 @@ def transliterate_latin_in_georgian(text: str) -> str:
         if suffix in ("ზე", "ში", "თან", "კენ", "ს"):
             stem = root_ka[:-1] if root_ka.endswith("ი") else root_ka
             return stem + suffix
+        if suffix == "დ":
+            if root_ka and root_ka[-1] in "აეოუ":
+                return root_ka + "დ"
+            stem = root_ka[:-1] if root_ka.endswith("ი") else root_ka
+            return stem + "ად"
         if suffix in ("დან", "მდე", "თვის", "ით", "ის", "ად"):
             stem = root_ka[:-1] if root_ka.endswith("ი") else root_ka
             if suffix == "დან":
@@ -374,9 +392,9 @@ def transliterate_latin_in_georgian(text: str) -> str:
         return root_ka + suffix
 
     out = re.sub(
-        r"\b([A-Za-z]+)-(მა|ზე|ში|დან|თან|კენ|მდე|თვის|ით|ის|ად|ს)(?![\u10A0-\u10FFა-ჰ])",
+        r"\b([A-Za-z]+)-(მა|ზე|ში|დან|თან|კენ|მდე|თვის|ით|ის|ად|ს|დ)(?![\u10A0-\u10FFა-ჰ])",
         _fuse_latin_suffix,
-        text
+        out
     )
     return re.sub(r"\b[A-Za-z]+(?:'[A-Za-z]+)?\b", lambda m: transliterate_latin_word_to_ka(m.group(0)), out)
 
@@ -673,7 +691,7 @@ def verbalize_georgian_for_tts(text: str) -> str:
     # "წმ. გიორგი" -> "წმინდა გიორგი" before standalone "წმ." -> "წამი"
     out = re.sub(rf"{KA_PREFIX}წმ\.\s*(?=[{KA_CHARS}])", "წმინდა ", out)
     abbrev_replacements = [
-        (rf"{KA_PREFIX}და\s*ა\.შ\.{KA_SUFFIX}", "და ასე შემდეგ"),
+        (rf"{KA_PREFIX}და\s*ა\.\s*შ\.{KA_SUFFIX}", "და ასე შემდეგ"),
         (rf"{KA_PREFIX}და\s*სხვ\.{KA_SUFFIX}", "და სხვა"),
         (rf"{KA_PREFIX}ძვ\.?\s*წ\.{KA_SUFFIX}", "ძველი წელთაღრიცხვით"),
         (rf"{KA_PREFIX}ახ\.?\s*წ\.{KA_SUFFIX}", "ახალი წელთაღრიცხვით"),
@@ -765,6 +783,13 @@ def verbalize_georgian_for_tts(text: str) -> str:
         out
     )
 
+    # 9b. Alphanumeric catalog/astronomy/model codes (e.g. M13 -> ემ ცამეტი, B2 -> ბი ორი)
+    out = re.sub(
+        r"\b([A-Z])(\d{1,3})\b",
+        lambda m: f"{LATIN_LETTER_KA.get(m.group(1), m.group(1))} {georgian_number_to_words(int(m.group(2)))}",
+        out
+    )
+
     # 10. Standalone Numbers
     out = re.sub(
         r"\b(\d{1,9})\b",
@@ -827,15 +852,20 @@ def prepare_ka_tts_utterance(text: str) -> str:
     if not text:
         return ""
     out = normalize_mtavruli_to_mkhedruli(text)
+    # Strip stray Arabic Presentation Forms / invisible chars from legacy chapters so Edge-TTS ka-GE never chokes
+    out = re.sub(r"[\u200B-\u200D\uFEFF\uFB50-\uFDFF\uFE70-\uFEFE]", "", out)
     # Strip bracketed academic footnotes like [1], [23]
     out = re.sub(r"\[\s*\d+\s*\]", "", out)
     # Soften short parenthetical Georgian asides into natural lowered-pitch comma clauses
     out = re.sub(r"\s*\(([^()]{2,80})\)", r", \1,", out)
     # Strip decorative quotation marks that cause Edge-TTS ka-GE pitch stutters
     out = re.sub(r"[„“”«»\"`]", "", out)
-    # Replace spaced dialogue em/en dashes with breathing commas for smooth clause cadence
+    # Replace spaced dialogue em/en dashes AND spaced ASCII hyphens (" - ") with breathing commas
+    # (preserves intra-word hyphens like "ერთ-ნახევარი" and "ა-შე-შე")
     out = re.sub(r"\s*[—–]\s+", ", ", out)
     out = re.sub(r"\s+[—–]", ",", out)
+    out = re.sub(r"\s+-\s+", ", ", out)
+    out = re.sub(r"([.,!?])\s*-\s+", r"\1 ", out)
     # Replace Georgian archaic section mark with clean pause
     out = out.replace("჻", ".")
     # Add natural breath commas before coordinating/subordinate conjunctions if missing

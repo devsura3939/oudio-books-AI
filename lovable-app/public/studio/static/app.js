@@ -10268,9 +10268,23 @@ function detectTextLang(text) {
 
 function getBookGlossaryBlock(book = null) {
     const b = book || activeTranslationBook || currentBook;
-    if (!b || !Array.isArray(b.glossary) || b.glossary.length === 0) return '';
-    const lines = b.glossary.map(g => `- English: "${g.en}" ↔ Georgian: "${g.ka}"`).join('\n');
-    return `\n\n=== BOOK GLOSSARY (MANDATORY CHARACTER NAMES & TERMS) ===\nUse these exact translations consistently across all chapters:\n${lines}\n=== END BOOK GLOSSARY ===`;
+    if (!b) return '';
+    const parts = [];
+    const registerMap = {
+        philosophical_literary: 'Elevated reflective literary Georgian prose (კლასიკური ფილოსოფიური სამწერლო ენა), dignified cadence, zero slang.',
+        satirical_scifi: 'Crisp ironic literary Georgian prose preserving dry wit, clean sci-fi terminology, and character voice.',
+        analytical_nonfiction: 'Clear, sharp intellectual Georgian nonfiction prose with exact economic/technical terminology and concise sentences.',
+        literary_dialogue: 'Natural expressive Georgian dialogue and literary narration with crisp „…“ and — punctuation.',
+        literary_narrative: 'Vivid, natural publication-grade literary Georgian narrative prose.',
+    };
+    if (b.register && registerMap[b.register]) {
+        parts.push(`\n\n=== BOOK LITERARY REGISTER ===\n${registerMap[b.register]}\n=== END REGISTER ===`);
+    }
+    if (Array.isArray(b.glossary) && b.glossary.length > 0) {
+        const lines = b.glossary.map(g => `- English: "${g.en}" ↔ Georgian: "${g.ka}"`).join('\n');
+        parts.push(`\n\n=== BOOK GLOSSARY (MANDATORY CHARACTER NAMES & TERMS) ===\nUse these exact translations consistently across all chapters:\n${lines}\n=== END BOOK GLOSSARY ===`);
+    }
+    return parts.join('');
 }
 
 // Keep capitalized source names visible to every translation tier. The list is
@@ -10814,10 +10828,11 @@ async function verifyAndRepairChapterBeforeFinish(chunks, outputs, targetLang, t
         return { outputs: verified, checked: chunks.length, flagged: flaggedItems.length, repaired: 0, issuesFixed };
     }
 
-    // 3. Re-check & surgically repair worst flagged chunks first (bounded to max 6 per chapter to keep chapters fast).
+    // 3. Re-check & surgically repair worst flagged chunks first (up to 10 when critical defects exist, 6 otherwise).
     // When Cloud AI is primary, proofread up to 2 flagged chunks concurrently; keep Server/Local strictly sequential.
-    flaggedItems.sort((a, b) => (a.diag.score - b.diag.score) || (b.diag.criticalCount - a.diag.criticalCount));
-    const toRepair = flaggedItems.slice(0, 6);
+    flaggedItems.sort((a, b) => (b.diag.criticalCount - a.diag.criticalCount) || (a.diag.score - b.diag.score));
+    const hasCriticalDefects = flaggedItems.some(item => item.diag.criticalCount > 0);
+    const toRepair = flaggedItems.slice(0, hasCriticalDefects ? 10 : 6);
     setTranslationStage('QA Re-check & Proofread');
     if (typeof activeTranslationTimeTracker !== 'undefined' && activeTranslationTimeTracker) {
         activeTranslationTimeTracker.setPhase('QA Check');
@@ -12817,10 +12832,26 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
         const maxSentsPerChunk = pipelineProfile.maxSentences;
         const keepParagraphsMode = !!window.EngbotLmStudio?.enabled() && (pipelineProfile.engineClass === 'local' || pipelineProfile.engineClass === 'default');
 
+        // Pre-translation source hygiene helper: repairs legacy English OCR scars ("there we're" -> "there were",
+        // "we'll-known" -> "well-known", "I9th" -> "19th", "2oth" -> "20th", "I96os" -> "1960s") and stitches broken
+        // mid-sentence PDF page breaks while keeping standalone Roman headings intact.
+        const prepareSourceForTranslation = (rawText) => {
+            let cleaned = EngbotCore.readingText(rawText || '');
+            if (targetLang === 'ka' && typeof EngbotCore.detectLanguage === 'function' && EngbotCore.detectLanguage(cleaned) === 'en') {
+                if (window.EngbotEnglishLinguistics && typeof window.EngbotEnglishLinguistics.rescueCorruptedEnglishOcr === 'function') {
+                    cleaned = window.EngbotEnglishLinguistics.rescueCorruptedEnglishOcr(cleaned);
+                }
+                if (typeof EngbotCore.reflowNarrativeParagraphs === 'function') {
+                    cleaned = EngbotCore.reflowNarrativeParagraphs(cleaned) || cleaned;
+                }
+            }
+            return cleaned;
+        };
+
         // Initialize character-weighted live time & ETA tracker across the entire book
         const chapterMeta = (targetBook.chapters || []).map((ch, idx) => {
             const srcText = ch.text || '';
-            const built = buildTranslationChunks(EngbotCore.readingText(srcText), phaseLimit, maxSentsPerChunk, keepParagraphsMode);
+            const built = buildTranslationChunks(prepareSourceForTranslation(srcText), phaseLimit, maxSentsPerChunk, keepParagraphsMode);
             const key = String(ch.id ?? idx);
             const existingCp = job.chapters[key];
             const chChars = built.chunks.reduce((s, c) => s + c.length, 0) || srcText.length;
@@ -12893,7 +12924,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             if (cancelTranslationFlag) break;
             const chapter = targetBook.chapters[index];
             const source = chapter.text || '';
-            const {chunks, separators} = chapterMeta[index]?.built || buildTranslationChunks(EngbotCore.readingText(source), phaseLimit, maxSentsPerChunk, keepParagraphsMode);
+            const {chunks, separators} = chapterMeta[index]?.built || buildTranslationChunks(prepareSourceForTranslation(source), phaseLimit, maxSentsPerChunk, keepParagraphsMode);
             const key = String(chapter.id ?? index);
             let checkpoint = job.chapters[key];
             if (!checkpoint || checkpoint.source !== source || checkpoint.config !== config || checkpoint.outputs?.length !== chunks.length) {
@@ -18414,16 +18445,21 @@ async function ensureBookGlossary(book, targetLang = 'ka') {
         });
         if (!res.ok) return null;
         const glossary = await res.json();
-        if (glossary && typeof glossary === 'object' && glossary.mappings && typeof glossary.mappings === 'object') {
-            const pairs = Object.entries(glossary.mappings)
-                .filter(([en, ka]) => en && ka)
-                .map(([en, ka]) => ({ en: String(en).trim(), ka: String(ka).trim() }));
-            if (pairs.length) {
-                book.glossary = pairs;
-                if (window.LuminaStore && window.LuminaStore.isReady() && typeof window.LuminaStore.syncBookGlossary === 'function') {
-                    window.LuminaStore.syncBookGlossary(book.id, pairs).catch(() => {});
+        if (glossary && typeof glossary === 'object') {
+            if (typeof glossary.tone === 'string' && glossary.tone.trim()) {
+                book.register = glossary.tone.trim();
+            }
+            if (glossary.mappings && typeof glossary.mappings === 'object') {
+                const pairs = Object.entries(glossary.mappings)
+                    .filter(([en, ka]) => en && ka)
+                    .map(([en, ka]) => ({ en: String(en).trim(), ka: String(ka).trim() }));
+                if (pairs.length) {
+                    book.glossary = pairs;
+                    if (window.LuminaStore && window.LuminaStore.isReady() && typeof window.LuminaStore.syncBookGlossary === 'function') {
+                        window.LuminaStore.syncBookGlossary(book.id, pairs).catch(() => {});
+                    }
+                    return pairs;
                 }
-                return pairs;
             }
         }
     } catch (_) {}

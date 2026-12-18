@@ -563,6 +563,37 @@ def format_tts_pitch(pitch) -> str:
     except Exception:
         return "+0Hz"
 
+def prepare_en_tts_utterance(text: str) -> str:
+    """
+    Acoustic & linguistic utterance shaping for English Edge-TTS narration:
+    - Rescues legacy English OCR scars ("there we're" -> "there were", "we'll-known" -> "well-known",
+      "as we'll as" -> "as well as", "I9th" -> "19th", "2oth" -> "20th", "2ist" -> "21st",
+      "I96os" -> "1960s", "Iife" -> "life", "H ERMANN" -> "HERMANN") so already-imported books
+      narrate accurately without mispronouncing contractions or broken ordinals.
+    - Strips bracketed academic footnotes ([1], [23]) and stray markdown symbols (*, _, #, |, ~).
+    - Smooths glued double dashes ("word--word" / "word—word") and excessive ellipses ("....").
+    """
+    if not text or not isinstance(text, str):
+        return ""
+    out = text
+    try:
+        from app.english_linguistics import rescue_corrupted_english_ocr
+        out = rescue_corrupted_english_ocr(out)
+    except Exception:
+        pass
+    out = re.sub(r"\[\s*\d+\s*\]", "", out)
+    out = re.sub(r"[*_#~|]", "", out)
+    out = re.sub(r"\.{4,}", "...", out)
+    out = re.sub(r"(?<=\w)--+(?=\w)", ", ", out)
+    out = re.sub(r"(?<=\w)[—–](?=\w)", ", ", out)
+    out = re.sub(r",\.", ".", out)
+    out = re.sub(r";\.", ";", out)
+    out = re.sub(r",\s*,+", ",", out)
+    out = re.sub(r"[ \t]+([.,;:!?])", r"\1", out)
+    out = re.sub(r"[ \t]+", " ", out).strip()
+    return out
+
+
 async def synthesize_single_speech(
     text: str,
     preset: Optional[str] = None,
@@ -592,11 +623,11 @@ async def synthesize_single_speech(
     rate_str = format_tts_rate(rate) if rate is not None else default_rate
     pitch_str = format_tts_pitch(pitch) if pitch is not None else default_pitch
 
-    spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(text)) if is_ka else text
+    spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(text)) if is_ka else prepare_en_tts_utterance(text)
     is_female = ("eka" in chosen_voice.lower()) or any(k in clean_preset for k in ("female", "soft", "modern"))
 
-    # Compute cache key (v6 includes v6 phonetics, 2150Hz consonant clarity, 145ms crisp inter-sentence trim)
-    key = f"v6_{chosen_voice}_{rate_str}_{pitch_str}_{spoken_text.strip()}"
+    # Compute cache key (v6_r7 includes v7 KA/EN utterance shaping, spaced "და ა. შ.", -დ Latin suffix, M13 codes & EN OCR rescue)
+    key = f"v6_r7_{chosen_voice}_{rate_str}_{pitch_str}_{spoken_text.strip()}"
     hash_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
     cache_path = TTS_CACHE_DIR / f"{hash_key}.mp3"
 
@@ -682,7 +713,7 @@ async def synthesize_speech_with_timings(
     )
     rate_str = format_tts_rate(rate) if rate is not None else default_rate
     pitch_str = format_tts_pitch(pitch) if pitch is not None else default_pitch
-    spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(text)) if is_ka else text
+    spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(text)) if is_ka else prepare_en_tts_utterance(text)
 
     try:
         communicate = edge_tts.Communicate(

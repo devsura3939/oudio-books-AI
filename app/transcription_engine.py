@@ -34,17 +34,44 @@ from app.english_linguistics import clean_english_ocr, refine_english_with_small
 from app.runtime_guard import get_sync_http_client, get_genai_client, LOCAL_LLM_BULKHEAD, CLOUD_API_BULKHEAD
 
 
+def clean_georgian_ocr_and_transcript(text: str) -> str:
+    """
+    Deterministic Georgian OCR & speech-transcription cleanup:
+    - Rejoins soft-hyphenated line wraps inside Georgian words
+    - Strips stray Arabic Presentation Forms / zero-width / control noise from scanners
+    - Cleans broken double punctuation (',.' / ';.' / ':.') and excess horizontal spaces
+    Preserves verbatim Georgian wording without paraphrasing.
+    """
+    if not text or not isinstance(text, str):
+        return text or ""
+    t = clean_verbatim(text)
+    # Strip invisible zero-width chars and stray Arabic Presentation Forms / CJK OCR artifacts
+    t = re.sub(r'[\u200B-\u200D\uFEFF\uFB50-\uFDFF\uFE70-\uFEFE]', '', t)
+    # Rejoin Georgian words split with a hyphen across line breaks
+    t = re.sub(r'([\u10A0-\u10FF\u1C90-\u1CBF])[-\u2010\u2011]\s*\n+\s*([\u10A0-\u10FF\u1C90-\u1CBF])', r'\1\2', t)
+    # Clean broken double punctuation and spacing before punctuation
+    t = re.sub(r',\.', '.', t)
+    t = re.sub(r';\.', ';', t)
+    t = re.sub(r':\.', ':', t)
+    t = re.sub(r',\s*,+', ',', t)
+    t = re.sub(r'[ \t]+([.,;:!?])', r'\1', t)
+    t = re.sub(r'[ \t]{2,}', ' ', t)
+    return t.strip()
+
+
 def refine_georgian_with_kona(text: str, task: str = "audio_punctuation") -> str:
     """
     Natively refines Georgian text using server-side tbilisi-ai-lab/kona2-small-3.8B:
     - 'audio_punctuation': Restores punctuation, capitalization, and sentence breaks from raw speech recognition.
     - 'ocr_repair': Repairs OCR character confusions (გ/ვ, ც/ძ/წ) and rejoins line breaks/hyphens.
-    Preserves exact verbatim content. Gracefully falls back to original text if Kona2 is unreachable.
+    Preserves exact verbatim content. Gracefully falls back to deterministic cleanup if Kona2 is unreachable.
     """
     if not text or not text.strip():
         return text
     if not re.search(r'[\u10A0-\u10FF]', text):
         return text
+
+    cleaned_in = clean_georgian_ocr_and_transcript(text)
 
     system_prompts = {
         "audio_punctuation": (
@@ -53,33 +80,35 @@ def refine_georgian_with_kona(text: str, task: str = "audio_punctuation") -> str
         ),
         "ocr_repair": (
             "შენ ხარ ქართული ნაბეჭდი წიგნების OCR რედაქტორი. შეასწორე ოპტიკური ამოცნობის ხარვეზები: "
-            "გააერთიანე სტრიქონის ბოლოში გადატანილი სიტყვები (დეფისები), გაასწორე OCR-ის მიერ არეული ასოები და სასვენი ნიშნები. "
-            "არ შეცვალო წიგნის დედანი. გამოიტანე მხოლოდ გასწორებული ტექსტი."
+            "გააერთიანე სტრიქონის ბოლოში გადატანილი სიტყვები (დეფისები), გაასწორე OCR-ის მიერ არეული ასოები (გ/ვ, ც/ძ/წ, თ/ტ, კ/ქ) და სასვენი ნიშნები. "
+            "არ შეცვალო წიგნის დედანი და არ გაურიო ლათინური ან კირილიცის ასოები. გამოიტანე მხოლოდ გასწორებული ტექსტი."
         ),
     }
     sys_prompt = system_prompts.get(task, system_prompts["audio_punctuation"])
     try:
-        from app.ollama_client import ollama_chat
-        cand, _ = ollama_chat(
-            [
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": text},
-            ],
-            language="ka",
-            task_type="ocr_repair",
-            priority="express",
-            temperature=0.1,
-            max_tokens=min(1536, max(256, len(text) * 2)),
-            num_ctx=2048,
-            think=False,
-            timeout=12.0,
-            wait_timeout=1.5,
-        )
-        if cand and re.search(r'[\u10A0-\u10FF]', cand):
-            return clean_verbatim(cand)
+        from app.runtime_guard import is_testing_env
+        if not is_testing_env():
+            from app.ollama_client import DEFAULT_OLLAMA_NUM_CTX, ollama_chat
+            cand, _ = ollama_chat(
+                [
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": cleaned_in},
+                ],
+                language="ka",
+                task_type="ocr_repair",
+                priority="express",
+                temperature=0.1,
+                max_tokens=min(1536, max(256, len(cleaned_in) * 2)),
+                num_ctx=DEFAULT_OLLAMA_NUM_CTX,
+                think=False,
+                timeout=35.0,
+                wait_timeout=2.0,
+            )
+            if cand and re.search(r'[\u10A0-\u10FF]', cand):
+                return clean_georgian_ocr_and_transcript(cand)
     except Exception as e:
         print(f"[transcription_engine] kona2 refinement skipped: {e}")
-    return text
+    return cleaned_in
 
 
 def _estimate_ocr_quality(text: str, lang: str = "auto") -> float:
@@ -488,6 +517,8 @@ def transcribe_image_bytes(
     detected_lang = detect_language(result_text)
     if detected_lang == "en" or lang in ("en", "eng"):
         result_text = clean_english_ocr(result_text)
+    elif detected_lang == "ka" or lang in ("ka", "kat"):
+        result_text = clean_georgian_ocr_and_transcript(result_text)
     # Trained editorial rules are suggestions, never destructive OCR post-processing.
     repair_proposal = None
     try:

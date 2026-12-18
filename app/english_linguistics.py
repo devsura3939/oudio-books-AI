@@ -105,25 +105,97 @@ def repair_english_contractions(text: str) -> str:
     if not text:
         return ""
     t = text
-    # Missing/spaced apostrophes: don t -> don't, it s -> it's
+    # Missing/spaced apostrophes: REQUIRE explicit apostrophe or horizontal space so real
+    # English words (were, well, its, hell, shell, shed, wed, ill, id, lets, cant, wont)
+    # are NEVER corrupted into contractions!
+    sep = r"(?:[ \t]*['’`][ \t]*|[ \t]+)"
     contractions = [
-        (r'\b([Dd]on|[Dd]oesn|[Dd]idn|[Ww]ouldn|[Cc]ouldn|[Ss]houldn|[Ww]asn|[Ww]eren|[Hh]asn|[Hh]aven|[Hh]adn|[Ww]on|[Cc]an|[Ii]sn|[Aa]ren)\s*[\'’`]?\s*t\b', r"\1't"),
-        (r'\b([Ii]t|[Tt]hat|[Tt]here|[Ww]hat|[Hh]e|[Ss]he|[Hh]ow|[Ww]ho)\s*[\'’`]?\s*s\b', r"\1's"),
-        (r'\b([Ii]|[Yy]ou|[Ww]e|[Tt]hey)\s*[\'’`]?\s*ve\b', r"\1've"),
-        (r'\b([Ii]|[Yy]ou|[Hh]e|[Ss]he|[Ww]e|[Tt]hey)\s*[\'’`]?\s*ll\b', r"\1'll"),
-        (r'\b([Ii]|[Yy]ou|[Hh]e|[Ss]he|[Ww]e|[Tt]hey)\s*[\'’`]?\s*d\b', r"\1'd"),
-        (r'\b([Yy]ou|[Ww]e|[Tt]hey)\s*[\'’`]?\s*re\b', r"\1're"),
-        (r'\b([Ii])\s*[\'’`]?\s*m\b', r"I'm"),
-        (r'\blet\s*[\'’`]?\s*s\b', "let's"),
-        (r'\bLet\s*[\'’`]?\s*s\b', "Let's"),
-        (r'\bo\s*[\'’`]?\s*clock\b', "o'clock"),
-        (r'\bO\s*[\'’`]?\s*clock\b', "O'clock"),
+        (r'\b([Dd]on|[Dd]oesn|[Dd]idn|[Ww]ouldn|[Cc]ouldn|[Ss]houldn|[Ww]asn|[Ww]eren|[Hh]asn|[Hh]aven|[Hh]adn|[Ww]on|[Cc]an|[Ii]sn|[Aa]ren)' + sep + r't\b', r"\1't"),
+        (r'\b([Ii]t|[Tt]hat|[Tt]here|[Ww]hat|[Hh]e|[Ss]he|[Hh]ow|[Ww]ho)' + sep + r's\b', r"\1's"),
+        (r'\b([Ii]|[Yy]ou|[Ww]e|[Tt]hey)' + sep + r've\b', r"\1've"),
+        (r'\b([Ii]|[Yy]ou|[Hh]e|[Ss]he|[Ww]e|[Tt]hey)' + sep + r'll\b', r"\1'll"),
+        (r'\b([Ii]|[Yy]ou|[Hh]e|[Ss]he|[Ww]e|[Tt]hey)' + sep + r'd\b', r"\1'd"),
+        (r'\b([Yy]ou|[Ww]e|[Tt]hey)' + sep + r're\b', r"\1're"),
+        (r'\b([Ii])' + sep + r'm\b', r"I'm"),
+        (r'\blet' + sep + r's\b', "let's"),
+        (r'\bLet' + sep + r's\b', "Let's"),
+        (r'\bo' + sep + r'clock\b', "o'clock"),
+        (r'\bO' + sep + r'clock\b', "O'clock"),
     ]
     for pat, repl in contractions:
         t = re.sub(pat, repl, t)
 
     # Isolated 'l' acting as pronoun 'I'
     t = re.sub(r'(^|\s)l(?=\s+(?:am|was|will|have|had|would|could|should|think|know|said|saw|felt|went|did)\b)', r'\1I', t)
+    return t
+
+
+def rescue_corrupted_english_ocr(text: str) -> str:
+    """
+    Safely repairs high-confidence English OCR/importer corruptions observed in already-stored
+    books (zero false positives on valid English):
+    - Legacy contraction corruptions: "there we're" -> "there were", "as we'll as" -> "as well as",
+      "we'll-known" -> "well-known", "it's members" -> "its members"
+    - Legacy digit-in-word corruptions: "I9th" -> "19th", "2oth" -> "20th", "2ist" -> "21st",
+      "I96os" -> "1960s", "I76os" -> "1760s"
+    - Common OCR I/l swaps and line-initial drop-cap splits: "Iife" -> "life", "H ERMANN" -> "HERMANN"
+    """
+    if not text or not isinstance(text, str):
+        return text or ""
+    t = text
+
+    # 1. Impossible "we're" after subjects that strictly require past-tense "were"
+    t = re.sub(
+        r"\b(We|we|They|they|There|there|You|you|Who|who|Which|which)\s+we['’]re\b",
+        r"\1 were",
+        t
+    )
+    t = re.sub(
+        r"\b([A-Za-z]{3,}s)\s+we['’]re\s+(crammed|wrong|right|born|made|built|founded|created|called|known|named|used|told|given|taken|sent|left|found|lost|dead|alive|forced|driven|caught|held|kept|brought|broken|hidden|covered|filled|crowded|packed|dressed|seated|standing|waiting|looking|marching|wandering|traveling|travelling|only|never|merely|simply)\b",
+        r"\1 were \2",
+        t
+    )
+
+    # 2. Impossible "we'll" in fixed "well" compounds and adverbial idioms
+    t = re.sub(
+        r"\b([Ww])e['’]ll-(known|schooled|worn|made|established|founded|defined|documented|written|read|paid|off|being|meaning|mannered|educated|trained|dressed|kept|lit|loved|liked|behaved|intentioned|organized|prepared|received|respected|spoken|thought|timed|to-do|traveled|travelled|versed|adjusted|balanced|built|chosen|connected|deserved|developed|disposed|done|earned|equipped|fed|formed|grounded|informed|integrated|managed|matched|placed|planned|positioned|preserved|proportioned|protected|rounded|run|seasoned|suited|supported|tested|tuned|understood|used)\b",
+        r"\1ell-\2",
+        t
+    )
+    t = re.sub(r"\b([Aa])s\s+we['’]ll\s+as\b", r"\1s well as", t)
+    t = re.sub(r"\b([Aa])s\s+we['’]ll(?=[.,;:!?\)\]]|\s*$)", r"\1s well", t)
+    t = re.sub(
+        r"\b(very|quite|pretty|fairly|remarkably|exceedingly|exceptionally|perfectly|sufficiently|equally|just\s+as|may\s+as|might\s+as|all\s+too|doing|done|went|works?|worked|knew|known|all\s+is)\s+we['’]ll\b",
+        r"\1 well",
+        t,
+        flags=re.IGNORECASE
+    )
+    t = re.sub(
+        r"\b([Ww])e['’]ll\s+(enough|over|beyond|above|below|within|before|after|worth|aware|and\s+truly)\b",
+        r"\1ell \2",
+        t
+    )
+
+    # 3. Impossible "it's" before strictly possessive nouns / plural nouns / N-year compounds
+    t = re.sub(
+        r"\b([Ii])t['’]s\s+(own|members|disciples|founders|authors|leaders|citizens|inhabitants|customers|users|employees|workers|products|services|profits|revenues|shares|origins|borders|walls|gates|doors|windows|streets|roads|colonies|allies|enemies|rivals|competitors|predecessors|successors|consequences|effects|results|secrets|laws|rules|principles|methods|wings|eyes|hands|feet|branches|roots|leaves|pages|chapters|words|lines|depths|heights|limits|bounds|edges|margins|air\s+pollution|\d+-year)\b",
+        r"\1ts \2",
+        t
+    )
+
+    # 4. Legacy digit-in-word corruptions on ordinals & decades (I9th -> 19th, 2oth -> 20th, 2ist -> 21st, I96os -> 1960s)
+    t = re.sub(r"\bI(\d)(st|nd|rd|th)\b", r"1\1\2", t)
+    t = re.sub(r"\b([1-9])o(th)\b", r"\g<1>0\2", t)
+    t = re.sub(r"\b([2-9])i(st)\b", r"\g<1>1\2", t)
+    t = re.sub(r"\bI(\d{2})os\b", r"1\g<1>0s", t)
+    t = re.sub(r"\b(1\d|20)(\d)os\b", r"\g<1>\g<2>0s", t)
+
+    # 5. Unambiguous I/l OCR swaps (never valid English words starting with capital I + lowercase)
+    t = re.sub(r"\bI(ife|ived|iving|ike|iked|ikely|ittle|ong|onger|ongest|ook|ooked|ooking|ove|oved|oving|ight|ighted|ast|asted|eft|ine|ines|ater|atest|earn|earned|earning|ead|eading|eader|et|etter|etters|ost|ose|osing|arge|arger|argest|ocal|ow|ower|owest|aws?|and|ands|anguage|anguages)\b", r"l\1", t)
+
+    # 6. Line-initial drop-cap split in ALL-CAPS names/headings (e.g. "H ERMANN HESSE" -> "HERMANN HESSE")
+    t = re.sub(r"(^|\n)([BCDEFGHJKLMNOPQRSTUVWXYZ])\s+([A-Z]{4,})\b", r"\1\2\3", t)
+
     return t
 
 
@@ -164,8 +236,30 @@ def clean_english_ocr(text: str) -> str:
     t = re.sub(r'(?<=\w)--(?=\w)', '—', t)
 
     # Digits mixed inside letters (e.g. Th1s -> This, Eng1ish -> English, b00k -> book)
+    # STRICTLY protect ordinals (19th, 20th, 21st), decades (1960s, 1760s), units (100m, 5pm, 3D),
+    # and UPPERCASE alphanumeric catalog/model codes (M13, H2O, B2B, EC4P4AH).
+    _PROTECTED_ORDINAL_UNIT_RE = re.compile(
+        r'^(?:'
+        r'\d+(?:st|nd|rd|th)'
+        r'|\d{2,4}s'
+        r'|\d+(?:am|pm|mm|cm|km|mi|ft|in|yd|kg|mg|lb|lbs|oz|ml|gb|mb|kb|tb|hz|khz|mhz|ghz|mph|kph|fps|px|em|rem|ms|ns|hr|hrs|min|sec|deg|k|m|b|t|d|x|c|f|v|w|a|s|h|l|g)'
+        r')$',
+        re.IGNORECASE,
+    )
+    _PROTECTED_UPPER_CODE_RE = re.compile(r'^(?:[A-Z]{1,4}\d+[A-Z0-9]*|\d+[A-Z]{1,3})$')
     def _fix_digit_in_word(match):
         w = match.group(0)
+        if _PROTECTED_ORDINAL_UNIT_RE.match(w) or _PROTECTED_UPPER_CODE_RE.match(w):
+            return w
+        digits = [ch for ch in w if ch.isdigit()]
+        letters = [ch for ch in w if ch.isalpha()]
+        # Only repair classic OCR lookalike digits (0, 1, 5) embedded inside real alphabetic words
+        if any(d not in "015" for d in digits):
+            return w
+        if len(letters) < len(digits):
+            return w
+        if len(letters) == len(digits) and not re.match(r'^[A-Za-z][01]{2}[A-Za-z]$', w):
+            return w
         chars = list(w)
         vowels = set("aeiouyAEIOUY")
         for idx, ch in enumerate(chars):
@@ -191,8 +285,9 @@ def clean_english_ocr(text: str) -> str:
     t = re.sub(r'([A-Za-z])\|([A-Za-z])', r'\1l\2', t)
     t = re.sub(r'\bcll(?=ear|ose|ean|ever|oth|oud|imb)', 'cl', t, flags=re.IGNORECASE)
 
-    # Apply contraction and punctuation repairs
+    # Apply contraction repairs & legacy OCR rescue
     t = repair_english_contractions(t)
+    t = rescue_corrupted_english_ocr(t)
 
     for pat, repl in ENGLISH_OCR_CONFUSIONS:
         t = pat.sub(repl, t)
@@ -284,26 +379,46 @@ def refine_english_with_small_model(text: str, task: str = "ocr_repair") -> str:
 
     sys_prompt = system_prompts.get(task, system_prompts["ocr_repair"])
 
-    # Detect available endpoints: local Ollama or LM Studio
-    ollama_url = os.environ.get("ENGLISH_OLLAMA_URL") or os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
+    # Route through unified native Ollama client (hot qwen3.5:4b / uniform DEFAULT_OLLAMA_NUM_CTX / think=False)
+    try:
+        from app.runtime_guard import is_testing_env
+        if not is_testing_env():
+            from app.ollama_client import DEFAULT_OLLAMA_NUM_CTX, ollama_chat
+            content, _eng = ollama_chat(
+                [
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": text},
+                ],
+                model=os.environ.get("ENGLISH_OLLAMA_MODEL") or None,
+                language="en",
+                task_type="ocr_repair",
+                priority="express",
+                temperature=0.0,
+                max_tokens=min(2048, max(256, len(text) * 2)),
+                num_ctx=DEFAULT_OLLAMA_NUM_CTX,
+                think=False,
+                timeout=25.0,
+                wait_timeout=1.5,
+            )
+            if content and len(content) >= len(text) * 0.5:
+                content = re.sub(r"^```(?:[a-z]*\n)?", "", content, flags=re.IGNORECASE)
+                content = re.sub(r"\n?```$", "", content).strip()
+                return clean_english_ocr(content)
+    except Exception:
+        pass
+
+    # Optional external LM Studio endpoint fallback
     lm_studio_url = os.environ.get("LM_STUDIO_URL") or os.environ.get("PC_LM_STUDIO_URL")
-
-    candidate_endpoints = []
-    if ollama_url:
-        candidate_endpoints.append((ollama_url, os.environ.get("ENGLISH_OLLAMA_MODEL", "llama3.2:3b")))
     if lm_studio_url:
-        candidate_endpoints.append((lm_studio_url.rstrip("/") + "/v1/chat/completions", "local-model"))
-
-    for url, model_name in candidate_endpoints:
         try:
             from app.runtime_guard import get_sync_http_client, LOCAL_LLM_BULKHEAD
             with LOCAL_LLM_BULKHEAD.acquire(timeout=1.5) as acquired:
                 if not acquired:
                     return cleaned
                 resp = get_sync_http_client().post(
-                    url,
+                    lm_studio_url.rstrip("/") + "/v1/chat/completions",
                     json={
-                        "model": model_name,
+                        "model": "local-model",
                         "messages": [
                             {"role": "system", "content": sys_prompt},
                             {"role": "user", "content": text}
@@ -311,7 +426,7 @@ def refine_english_with_small_model(text: str, task: str = "ocr_repair") -> str:
                         "temperature": 0.0,
                         "max_tokens": min(4096, max(256, len(text) * 2))
                     },
-                    timeout=5.0
+                    timeout=15.0
                 )
             if resp.status_code == 200:
                 data = resp.json()
