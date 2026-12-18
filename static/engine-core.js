@@ -52,6 +52,8 @@
         if (typeof output !== 'string' || !output.trim()) return { ok: false, reason: 'empty_output' };
         const src = String(source || '').trim(), out = output.trim();
         const target = normalizeLanguage(language);
+        // Standalone Roman numeral headings (I, II, III, IV...) preserved verbatim are always valid
+        if (src === out && /^[IVXLCDM]{1,6}\.?$/.test(src)) return { ok: true };
         if (/```|<\/?(?:think|tool_call)\b|^\s*\{\s*"(?:translation|translated|text|output|chunk)"\s*:/i.test(out)) {
             return { ok: false, reason: 'model_markup_leak' };
         }

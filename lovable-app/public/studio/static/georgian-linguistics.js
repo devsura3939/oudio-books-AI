@@ -7192,6 +7192,9 @@ function correctGeorgianMorphology(text, opts = {}) {
     out = out.replace(/(?<![\u10A0-\u10FF])დამაღვევინოს(?![\u10A0-\u10FF])/g, 'დამარღვევინოს');
     out = out.replace(/(?<![\u10A0-\u10FF])გაუფუჭდა\s+მადას(?![\u10A0-\u10FF])/g, 'მადა გაუფუჭდა');
     out = out.replace(/(?<![\u10A0-\u10FF])ჩემს\s+დიდ\s+სიამოვნებას(?![\u10A0-\u10FF])/g, 'ჩემდა დიდად გასახარად');
+    out = out.replace(/(?<![\u10A0-\u10FF])უფრო\s+ან\s+ნაკლებად(?![\u10A0-\u10FF])/g, 'მეტ-ნაკლებად');
+    out = out.replace(/(?<![\u10A0-\u10FF])(?:ანტი-ომის|ანტიომისტური|ანტიომური)(?![\u10A0-\u10FF])/g, 'ანტისაომარი');
+    out = out.replace(/(?<![\u10A0-\u10FF])ანტიომურ(?![\u10A0-\u10FF])/g, 'ანტისაომარ');
     out = out.replace(
         /(?<![\u10A0-\u10FF])(შორეულ|ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|მაღალ|ბნელ|უცნობ|უძველეს)\s+([ა-ჰ]+(?:ებისკენ|ებისთვის|ებიდან|ების|ისკენ|ისთვის|იდან))(?![\u10A0-\u10FF])/g,
         '$1ი $2'
@@ -11658,8 +11661,43 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
     };
 }
 
+function repairSourceAlignedGeorgian(source, candidate) {
+    if (!source || !candidate) return candidate || '';
+    const srcLow = String(source).toLowerCase();
+    let out = String(candidate);
+    const vigUnits = [
+        ['one', 'ერთ', 'თერთმეტ', '1'], ['two', 'ორ', 'თორმეტ', '2'], ['three', 'სამ', 'ცამეტ', '3'],
+        ['four', 'ოთხ', 'თოთხმეტ', '4'], ['five', 'ხუთ', 'თხუთმეტ', '5'], ['six', 'ექვს', 'თექვსმეტ', '6'],
+        ['seven', 'შვიდ', 'ჩვიდმეტ', '7'], ['eight', 'რვა', 'თვრამეტ', '8'], ['nine', 'ცხრა', 'ცხრამეტ', '9'],
+    ];
+    const vigDecades = [
+        ['thirty', 'twenty', '2', 'ოცდა'],
+        ['fifty', 'forty', '4', 'ორმოცდა'],
+        ['seventy', 'sixty', '6', 'სამოცდა'],
+        ['ninety', 'eighty', '8', 'ოთხმოცდა'],
+    ];
+    for (const [oddDec, evenDec, evenDig, kaBase] of vigDecades) {
+        if (!srcLow.includes(oddDec)) continue;
+        for (const [enU, kaLow, kaTeen, uDig] of vigUnits) {
+            if (!new RegExp(`\\b${oddDec}[\\s-]${enU}\\b`).test(srcLow)) continue;
+            if (new RegExp(`\\b(?:${evenDec}[\\s-]${enU}|${evenDig}${uDig})\\b`).test(srcLow)) continue;
+            if (out.includes(`${kaBase}${kaTeen}`)) continue;
+            out = out.replace(
+                new RegExp(`(?<![\\u10A0-\\u10FF])${kaBase}${kaLow}(?:ი)?(?=\\s+[ა-ჰ]+(?:ში|ზე|თან|დან|მდე|[^ი\\s]ს|ით|ად)(?![ა-ჰ]))`, 'g'),
+                `${kaBase}${kaTeen}`
+            );
+            out = out.replace(
+                new RegExp(`(?<![\\u10A0-\\u10FF])${kaBase}${kaLow}(?!მეტ)(ი|ის|ს|მა|ად|ით)?(?![ა-ჰ])`, 'g'),
+                (m, suf) => (suf && suf !== 'ი') ? `${kaBase}${kaTeen}${suf}` : `${kaBase}${kaTeen}ი`
+            );
+        }
+    }
+    return out;
+}
+
 if (typeof window !== 'undefined') {
     window.diagnoseGeorgianQuality = diagnoseGeorgianQuality;
+    window.repairSourceAlignedGeorgian = repairSourceAlignedGeorgian;
     window.translateOfflineEnToKa = translateOfflineEnToKa;
     window.synthesizeGeorgianMorphology = synthesizeGeorgianMorphology;
     window.correctGeorgianMorphology = correctGeorgianMorphology;
@@ -11782,6 +11820,7 @@ if (typeof module !== 'undefined' && module.exports) {
         getKaRepairRules,
         validateGeorgianTranslation,
         diagnoseGeorgianQuality,
+        repairSourceAlignedGeorgian,
         correctGeorgianMorphology,
         GEORGIAN_KNOWLEDGE_VERSION,
         GEORGIAN_KNOWLEDGE_STATS

@@ -23,6 +23,8 @@ from app.translation_engine import (
     clean_georgian_morphology,
     diagnose_georgian_translation,
     extract_book_glossary_hint,
+    repair_source_aligned_georgian,
+    translate_text,
 )
 from app.transcription_engine import clean_georgian_ocr_and_transcript
 from app.georgian_phonetics import (
@@ -226,3 +228,28 @@ def test_ka_and_en_tts_utterance_shaping_fixes_real_book_glitches():
     assert "[12]" not in en_spoken
     assert "there were well-known truths, as well as 1960s life..." in en_spoken
     assert "*" not in en_spoken
+
+
+def test_deterministic_vigesimal_repair_and_roman_heading_passthrough():
+    fixed = repair_source_aligned_georgian(
+        "The materializations occurred once every fifty-nine days.",
+        "მატერიალიზაციები ორმოცდაცხრა დღეში ერთხელ ხდებოდა.",
+    )
+    assert "ორმოცდაცხრამეტ დღეში" in fixed
+
+    fixed_nom = repair_source_aligned_georgian(
+        "He was ninety-eight years old.",
+        "ის ოთხმოცდარვა წლის იყო.",
+    )
+    assert "ოთხმოცდათვრამეტი წლის" in fixed_nom
+
+    # Standalone Roman heading "I" is preserved verbatim, never translated as "მე" or "ი"
+    res = translate_text("I", source_lang="en", target_lang="ka")
+    assert res["success"] is True
+    assert res["translated"] == "I"
+    assert res["engine"] == "roman_heading_preserved"
+
+    # Live-verified calques cleaned deterministically
+    cleaned = clean_georgian_morphology("ცნობილი ანტი-ომის მწერალი უფრო ან ნაკლებად მშვიდად იდგა.")
+    assert "ანტისაომარი" in cleaned
+    assert "მეტ-ნაკლებად" in cleaned

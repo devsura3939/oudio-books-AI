@@ -37,6 +37,9 @@ def translation_is_valid(source, candidate, target):
     if re.search(r"```|</?(?:think|tool_call)\b", candidate, re.I):
         return False
     source, candidate = source.strip(), candidate.strip()
+    # Standalone Roman numeral headings (I, II, III, IV...) preserved verbatim are always valid
+    if source == candidate and re.fullmatch(r"[IVXLCDM]{1,6}\.?", source):
+        return True
     if target == "ka" and detect_language(source) == "en" and transliteration_leak(source, candidate):
         return False
     def longest_run(text):

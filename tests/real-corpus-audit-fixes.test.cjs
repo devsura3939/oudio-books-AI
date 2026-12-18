@@ -109,3 +109,24 @@ test('Frontend correctGeorgianMorphology protects standalone Roman I, preserves 
     assert.ok(!out.includes(',.'));
     assert.ok(!out.includes(';.'));
 });
+
+test('Frontend repairSourceAlignedGeorgian deterministically fixes Georgian vigesimal off-by-10 slips', () => {
+    const fixedOblique = ka.repairSourceAlignedGeorgian(
+        'The materializations happened once every fifty-nine days.',
+        'მატერიალიზაციები ორმოცდაცხრა დღეში ერთხელ ხდებოდა.'
+    );
+    assert.match(fixedOblique, /ორმოცდაცხრამეტ დღეში/);
+
+    const fixedNom = ka.repairSourceAlignedGeorgian(
+        'She was seventy-five years old.',
+        'ის სამოცდახუთი წლის იყო.'
+    );
+    assert.match(fixedNom, /სამოცდათხუთმეტი წლის/);
+
+    // Must NOT touch when lower decade is actually in source
+    const untouched = ka.repairSourceAlignedGeorgian(
+        'It happened forty-nine days ago.',
+        'ეს ორმოცდაცხრა დღის წინ მოხდა.'
+    );
+    assert.equal(untouched, 'ეს ორმოცდაცხრა დღის წინ მოხდა.');
+});

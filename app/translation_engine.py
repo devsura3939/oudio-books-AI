@@ -476,6 +476,12 @@ def clean_georgian_morphology(text: str) -> str:
         (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+სიტყვები(?![ა-ჰ])', r'\1 სიტყვა'),
         (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+კითხვები(?![ა-ჰ])', r'\1 კითხვა'),
         (r'(?<![\u10A0-\u10FF])(არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+საგნები(?![ა-ჰ])', r'\1 საგანი'),
+        # Live-benchmark verified calques ("more or less", "antiwar")
+        (r'(?<![\u10A0-\u10FF])უფრო\s+ან\s+ნაკლებად(?![ა-ჰ])', 'მეტ-ნაკლებად'),
+        (r'(?<![\u10A0-\u10FF])ანტი-ომის(?![ა-ჰ])', 'ანტისაომარი'),
+        (r'(?<![\u10A0-\u10FF])ანტიომისტური(?![ა-ჰ])', 'ანტისაომარი'),
+        (r'(?<![\u10A0-\u10FF])ანტიომური(?![ა-ჰ])', 'ანტისაომარი'),
+        (r'(?<![\u10A0-\u10FF])ანტიომურ(?![ა-ჰ])', 'ანტისაომარ'),
     ]
     for pattern, repl in calques:
         t = re.sub(pattern, repl, t)
@@ -2251,18 +2257,82 @@ def _format_glossary_prompt_hint(glossary: Any) -> str:
     return "\n".join(parts)
 
 
+_VIGESIMAL_UNITS = [
+    ("one", "ერთ", "თერთმეტ", "1"), ("two", "ორ", "თორმეტ", "2"), ("three", "სამ", "ცამეტ", "3"),
+    ("four", "ოთხ", "თოთხმეტ", "4"), ("five", "ხუთ", "თხუთმეტ", "5"), ("six", "ექვს", "თექვსმეტ", "6"),
+    ("seven", "შვიდ", "ჩვიდმეტ", "7"), ("eight", "რვა", "თვრამეტ", "8"), ("nine", "ცხრა", "ცხრამეტ", "9"),
+]
+_VIGESIMAL_DECADES = [
+    ("thirty", "twenty", "2", "ოცდა"),
+    ("fifty", "forty", "4", "ორმოცდა"),
+    ("seventy", "sixty", "6", "სამოცდა"),
+    ("ninety", "eighty", "8", "ოთხმოცდა"),
+]
+
+
+def repair_source_aligned_georgian(source: str, candidate: str) -> str:
+    """
+    Deterministic source-aligned numeric repair for Georgian vigesimal off-by-10 errors:
+    When English source specifies an odd-decade spelled-out number (31–39, 51–59, 71–79, 91–99,
+    e.g. 'fifty-nine') and does NOT mention the lower decade ('forty-nine' / '49'), automatically
+    repairs the classic vigesimal off-by-10 slip ('ორმოცდაცხრა' [49] -> 'ორმოცდაცხრამეტი' [59],
+    with proper oblique stem elision before oblique nouns like 'ორმოცდაცხრამეტ დღეში').
+    """
+    if not source or not candidate:
+        return candidate or ""
+    src_low = source.lower()
+    out = candidate
+    for odd_dec, even_dec, even_dig, ka_base in _VIGESIMAL_DECADES:
+        if odd_dec not in src_low:
+            continue
+        for en_u, ka_low, ka_teen, u_dig in _VIGESIMAL_UNITS:
+            if not re.search(rf'\b{odd_dec}[\s-]{en_u}\b', src_low):
+                continue
+            if re.search(rf'\b(?:{even_dec}[\s-]{en_u}|{even_dig}{u_dig})\b', src_low):
+                continue
+            if f"{ka_base}{ka_teen}" in out:
+                continue
+            # Oblique noun context (e.g. "ორმოცდაცხრა დღეში" -> "ორმოცდაცხრამეტ დღეში"; genitive "-ის" like "წლის/დღის" keeps -ი!)
+            out = re.sub(
+                rf'(?<![\u10A0-\u10FF]){ka_base}{ka_low}(?:ი)?(?=\s+[ა-ჰ]+(?:ში|ზე|თან|დან|მდე|[^ი\s]ს|ით|ად)(?![ა-ჰ]))',
+                f'{ka_base}{ka_teen}',
+                out,
+            )
+            # Standalone / declined cardinal (e.g. "ორმოცდაცხრა დღის" -> "ორმოცდაცხრამეტი დღის")
+            def _repl_cardinal(m):
+                suf = m.group(1) or ""
+                if suf in ("ის", "ს", "მა", "ად", "ით"):
+                    return f"{ka_base}{ka_teen}{suf}"
+                return f"{ka_base}{ka_teen}ი"
+            out = re.sub(
+                rf'(?<![\u10A0-\u10FF]){ka_base}{ka_low}(?!მეტ)(ი|ის|ს|მა|ად|ით)?(?![ა-ჰ])',
+                _repl_cardinal,
+                out,
+            )
+    return out
+
+
 def _coalesce_short_paragraphs(paragraphs: List[str], max_chars: int = 1050, max_paras: int = 5) -> List[List[str]]:
     """
     Group short consecutive paragraphs (e.g. dialogue lines) into coherent multi-paragraph
     batches up to `max_chars` so LLMs preserve cross-line context AND cut per-chapter LLM
     roundtrips by 2x-4x without exceeding token budgets.
+    Keeps standalone Roman numeral headings (I, II, III) isolated so they pass through verbatim.
     """
     if not paragraphs:
         return []
+    roman_re = re.compile(r'^[IVXLCDM]{1,6}\.?$')
     batches: List[List[str]] = []
     cur: List[str] = []
     cur_len = 0
     for para in paragraphs:
+        if roman_re.fullmatch(para.strip()):
+            if cur:
+                batches.append(cur)
+                cur = []
+                cur_len = 0
+            batches.append([para])
+            continue
         plen = len(para)
         if cur and (cur_len + 2 + plen > max_chars or len(cur) >= max_paras):
             batches.append(cur)
@@ -2383,6 +2453,11 @@ def _translate_text_impl(
     chunks = [chunk for group in chunk_groups for chunk in group]
 
     def _compute_single_chunk(chunk_index: int, p: str):
+        # Standalone Roman numeral chapter/part headings (I, II, III, IV, ...) must NEVER be
+        # sent to a translator where bare "I" gets mistranslated as "მე" or "ი".
+        if re.fullmatch(r'[IVXLCDM]{1,6}\.?', p.strip()):
+            return p.strip(), "roman_heading_preserved", {"checked": True, "repaired": False, "score": 100, "issues_remaining": 0}
+
         before_ctx = chunks[chunk_index - 1] if chunk_index > 0 else req_ctx.get("before", "")
         after_ctx = chunks[chunk_index + 1] if chunk_index + 1 < len(chunks) else req_ctx.get("after", "")
 
@@ -2577,6 +2652,7 @@ def _translate_text_impl(
             if not _is_frontier_llm:
                 p_trans = synthesize_georgian_morphology(p_trans)
             p_trans = clean_georgian_morphology(p_trans)
+            p_trans = repair_source_aligned_georgian(p, p_trans)
 
         # English post-processing and contraction normalization
         if p_trans and tgt == "en":
@@ -2688,7 +2764,7 @@ def _translate_text_impl(
         if use_server_cache and not checker_url_cfg:
             gloss_raw = _format_glossary_prompt_hint(req_ctx.get("glossary"))
             gloss_tag = f"g{hash(gloss_raw) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
-            tier_tag = f"v4qa:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}"
+            tier_tag = f"v5qa:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 

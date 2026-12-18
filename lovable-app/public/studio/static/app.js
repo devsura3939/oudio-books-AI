@@ -10805,6 +10805,19 @@ async function verifyAndRepairChapterBeforeFinish(chunks, outputs, targetLang, t
         }
     }
 
+    // 1.5. Deterministic source-aligned vigesimal number repair (e.g. fifty-nine -> ორმოცდაცხრამეტი)
+    if (typeof repairSourceAlignedGeorgian === 'function') {
+        for (let i = 0; i < verified.length; i++) {
+            if (verified[i] && chunks[i]) {
+                const fixedVig = repairSourceAlignedGeorgian(chunks[i], verified[i]);
+                if (fixedVig !== verified[i]) {
+                    verified[i] = fixedVig;
+                    issuesFixed++;
+                }
+            }
+        }
+    }
+
     if (typeof diagnoseGeorgianQuality !== 'function') {
         return { outputs: verified, checked: verified.length, flagged: 0, repaired: 0, issuesFixed };
     }
@@ -12206,6 +12219,8 @@ window.isComplexOrHighValueSegment = isComplexOrHighValueSegment;
 async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', contextAfter = '') {
     if (!text || !text.trim()) return '';
     const clean = text.trim();
+    // Preserve standalone Roman numeral headings ("I", "II", "III", "IV") verbatim so "I" is never mistranslated as "მე"
+    if (/^[IVXLCDM]{1,6}\.?$/.test(clean)) return clean;
     const score = scoreChunkComplexity(clean);
     if (window.EngbotTranslationPhases) {
         const translated = await getPhaseTranslator().translate(clean, targetLang, {
