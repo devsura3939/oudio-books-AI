@@ -594,11 +594,12 @@ async def _run_server_llm_completion(
     temperature: float = 0.25,
     max_tokens: int = 600,
     requested_model: Optional[str] = None,
+    json_mode: bool = False,
 ) -> Tuple[Optional[str], str]:
     """
-    Unified non-blocking LLM execution layer for AI actions (recaps, analysis, smart Q&A):
+    Unified non-blocking LLM execution layer for AI actions (recaps, analysis, smart Q&A, translation):
     1. Cloud Gemini Flash when an API key is configured/provided (fastest ~1.5-3s).
-    2. Local server-side Ollama small LLMs (kona2-small-3.8B for Georgian, qwen2.5:3b /
+    2. Local server-side Ollama small LLMs (kona2-small-3.8B for Georgian, qwen3.5:4b /
        kona2-small-3.8B for English) protected by LOCAL_LLM_BULKHEAD so every user gets
        genuine LLM comprehension without requiring personal API keys.
     """
@@ -609,6 +610,9 @@ async def _run_server_llm_completion(
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
+        is_long_task = task_type in ("translate", "proofread", "review", "qa") or len(prompt) > 1000
+        ollama_max_tokens = min(max_tokens, 1800) if is_long_task else min(max_tokens, 640)
+        ollama_ctx = 4096 if is_long_task else 2048
         try:
             content, short_eng = await run_in_threadpool(
                 lambda: ollama_chat(
@@ -618,8 +622,8 @@ async def _run_server_llm_completion(
                     task_type=task_type,
                     priority="express",
                     temperature=temperature,
-                    max_tokens=min(max_tokens, 640),
-                    num_ctx=2048,
+                    max_tokens=ollama_max_tokens,
+                    num_ctx=ollama_ctx,
                     think=False,
                     timeout=75.0,
                 )
@@ -643,12 +647,14 @@ async def _run_server_llm_completion(
                 if not acquired:
                     return None
                 from google import genai
-                client = get_genai_client(genai, api_key, timeout_ms=20000)
+                client = get_genai_client(genai, api_key, timeout_ms=22000)
                 if client is None:
                     return None
                 config = {"temperature": temperature, "max_output_tokens": max_tokens}
                 if system_prompt:
                     config["system_instruction"] = system_prompt
+                if json_mode:
+                    config["response_mime_type"] = "application/json"
                 resp = client.models.generate_content(
                     model=gemini_model,
                     contents=prompt,
@@ -665,16 +671,19 @@ async def _run_server_llm_completion(
 
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
+            gen_cfg = {
+                "temperature": temperature,
+                "maxOutputTokens": max_tokens,
+            }
+            if json_mode:
+                gen_cfg["responseMimeType"] = "application/json"
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "temperature": temperature,
-                    "maxOutputTokens": max_tokens,
-                },
+                "generationConfig": gen_cfg,
             }
             if system_prompt:
                 payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-            resp = await get_async_http_client().post(url, json=payload, timeout=20.0)
+            resp = await get_async_http_client().post(url, json=payload, timeout=22.0)
             if resp.status_code == 200:
                 data = resp.json()
                 cands = data.get("candidates", [])
@@ -717,10 +726,25 @@ async def server_ai_gateway(req: Request):
         max_tokens = int(body.get("maxTokens") or body.get("max_tokens", 8192))
         task_tier = str(body.get("task_tier") or body.get("tier") or "auto").strip().lower()
         language = str(body.get("language") or body.get("lang") or "").strip().lower()[:2]
-        if language not in ("en", "ka"):
-            ka_c, en_c = _count_scripts(prompt[:600])
-            language = "ka" if ka_c > en_c and ka_c >= 8 else "en"
         task_type = str(body.get("task_type") or "general").strip().lower()
+        json_mode = bool(body.get("json_mode") or str(body.get("response_format") or "").lower() == "json")
+        combined_head = f"{system_prompt[:400]}\n{prompt[:700]}"
+        if task_type == "general" and re.search(
+            r"\b(?:translate|proofread|copy\s+editor|translation\s+reviewer|audit\s+the\s+(?:georgian|english)\s+draft)\b",
+            combined_head,
+            re.IGNORECASE,
+        ):
+            task_type = "translate"
+        if language not in ("en", "ka"):
+            if re.search(
+                r"(?:into\s+(?:natural\s+)?(?:literary\s+)?georgian|georgian\s+(?:proofreader|draft|translation|copy\s+editor)|\"target\"\s*:\s*\"ka\"|ქართული\s+თარგმან)",
+                combined_head,
+                re.IGNORECASE,
+            ):
+                language = "ka"
+            else:
+                ka_c, en_c = _count_scripts(prompt[:600])
+                language = "ka" if ka_c > en_c and ka_c >= 8 else "en"
         force_server = bool(body.get("force_server", False))
         requested_model = str(body.get("force_model") or body.get("model") or "").strip() or None
         api_key = (
@@ -742,6 +766,7 @@ async def server_ai_gateway(req: Request):
             temperature=temperature,
             max_tokens=max_tokens,
             requested_model=requested_model,
+            json_mode=json_mode,
         )
         if text_out:
             return JSONResponse({

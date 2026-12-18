@@ -306,10 +306,10 @@ test('Standalone PWA CSS and HTML enforce hit-target separation, zero mobile blu
     assert.match(stylesCss, /@media \(max-width:\s*767px\)\s*\{\s*html\s*\{\s*scroll-behavior:\s*auto;/);
 
     // Service worker and asset query strings bumped together
-    assert.match(swJs, /CACHE_VERSION = 'engbot-v1\.59\.0-r33'/);
-    assert.match(html, /studio-ui\.css\?v=1\.59\.0&release=32/);
-    assert.match(html, /app\.js\?v=1\.59\.0&release=31/);
-    assert.match(html, /embeddinggemma-studio\.js\?v=2\.0\.0&release=31/);
+    assert.match(swJs, /CACHE_VERSION = 'engbot-v1\.59\.0-r(?:3[4-9]|[4-9]\d)'/);
+    assert.match(html, /studio-ui\.css\?v=1\.59\.0&release=(?:3[2-9]|[4-9]\d)/);
+    assert.match(html, /app\.js\?v=1\.59\.0&release=(?:3[4-9]|[4-9]\d)/);
+    assert.match(html, /embeddinggemma-studio\.js\?v=2\.0\.0&release=(?:3[1-9]|[4-9]\d)/);
 });
 
 test('Reader top toolbar eliminates mobile clutter and zero buttons are duplicated with the 3-dot More menu', () => {

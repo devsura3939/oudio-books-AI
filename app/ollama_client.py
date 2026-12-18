@@ -252,6 +252,12 @@ def ollama_chat(
                 data = resp.json()
                 raw_text = (data.get("message", {}).get("content", "") or "").strip()
                 cleaned = strip_thinking_tags(raw_text)
+                done_reason = str(data.get("done_reason") or "").strip().lower()
+                if cleaned and done_reason == "length" and task_type in ("translate", "proofread"):
+                    # Guard against mid-sentence token truncation on long passages
+                    if not re.search(r'[.!?…„“"»\])}\']\s*$', cleaned):
+                        print(f"[ollama_client] Truncated {task_type} output (done_reason=length) from {chosen_model}; discarding partial chunk")
+                        return None, ""
                 if cleaned:
                     return cleaned, chosen_model.split(":")[0]
             elif resp.status_code == 400 and not think:

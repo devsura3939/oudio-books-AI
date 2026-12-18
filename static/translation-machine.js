@@ -77,7 +77,8 @@
         function valid(src, output, target) { return typeof output === 'string' && assess(src, output, target).ok; }
         async function chunk(source, sourceLang, targetLang, signal, options = {}) {
             const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto', provider: null, model: null };
-            const key = JSON.stringify([sourceLang, targetLang, adminRoute.id, source]);
+            const glossSig = options?.glossary ? (Array.isArray(options.glossary) ? options.glossary.length : Object.keys(options.glossary).length) : 0;
+            const key = JSON.stringify([sourceLang, targetLang, adminRoute.id, glossSig, source]);
             const cached = cache.get(key);
             if (cached && Date.now() - cached.at < 600000) { onEngine('cache'); return cached.text; }
             if (inFlight.has(key) && !signal?.aborted) {
@@ -131,6 +132,8 @@
                 if (typeof complexity === 'number') payload.complexity = complexity;
                 if (options?.context_before) payload.context_before = options.context_before;
                 if (options?.context_after) payload.context_after = options.context_after;
+                if (options?.glossary) payload.glossary = options.glossary;
+                if (options?.book_id) payload.book_id = options.book_id;
                 const headers = { 'Content-Type': 'application/json' };
                 const forceServer = adminRoute.kind === 'server';
                 if (forceServer) {

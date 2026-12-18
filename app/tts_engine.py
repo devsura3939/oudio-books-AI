@@ -487,18 +487,26 @@ def _normalize_preset_key(preset: Optional[str]) -> str:
 
 def resolve_tts_voice(preset: Optional[str] = None, voice: Optional[str] = None, text: str = "", lang: Optional[str] = None) -> str:
     """Intelligently map presets or custom voice IDs to verified Edge-TTS neural voices."""
+    lang_code = str(lang or "").strip().lower()
+    clean_preset = _normalize_preset_key(preset)
+    wants_ka = lang_code.startswith("ka") or (not lang_code.startswith("en") and _text_is_majority_georgian(text))
+
     if voice and isinstance(voice, str) and voice.strip():
         # Strip descriptive labels like 'ka-GE-GiorgiNeural - ka-GE (Male)'
         clean = voice.split(" - ")[0].split("(")[0].strip()
         if clean:
+            # Guard multilingual presets / English Edge voices accidentally sent for Georgian text
+            if wants_ka and clean.lower().startswith("en-"):
+                return "ka-GE-GiorgiNeural"
             return clean
 
-    clean_preset = _normalize_preset_key(preset)
     if clean_preset and clean_preset in PRESET_TO_EDGE_VOICE:
-        return PRESET_TO_EDGE_VOICE[clean_preset]
+        mapped = PRESET_TO_EDGE_VOICE[clean_preset]
+        if wants_ka and mapped.lower().startswith("en-"):
+            return "ka-GE-GiorgiNeural"
+        return mapped
 
     # Inspect explicit language first; only fall back to majority script when lang is absent/auto
-    lang_code = str(lang or "").strip().lower()
     if lang_code.startswith("en"):
         return "en-GB-RyanNeural"
     if lang_code.startswith("ka"):

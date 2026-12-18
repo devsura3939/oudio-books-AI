@@ -59,17 +59,33 @@
         if (longestWordRun(out) >= 4 && longestWordRun(out) > longestWordRun(src)) return { ok: false, reason: 'repeated_word_loop' };
         const counts = scriptCounts(out);
         if (!counts.total && scriptCounts(src).total) return { ok:false, reason:'missing_text' };
+        if (target === 'ka' && /[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF]/u.test(out)) {
+            return { ok: false, reason: 'foreign_script_leak' };
+        }
+        const isImprint = /(?:printed|bound|published|copyright|edition|london|street|road|lane|house|press|books|company|ltd|inc)\b/i.test(src);
+        if (target === 'ka' && !isImprint && counts.ka > 0 && counts.en >= 8) {
+            // Reject hybrid English+Georgian sentences (e.g. "He studied მეტაფიზიკა and ეპისტემოლოგია.")
+            const hasLowerEnPhrase = /\b(?:[A-Za-z][a-z]{1,}\s+[a-z]{2,}|[a-z]{2,}\s+[a-z]{2,})\b/.test(out);
+            const hasEnFunctionWords = (out.match(/\b(?:the|and|that|this|with|from|have|was|were|are|they|their|because|through|without|however|would|could|should)\b/g) || []).length >= 2;
+            if (hasLowerEnPhrase || hasEnFunctionWords) {
+                return { ok: false, reason: 'untranslated_english_leak' };
+            }
+        }
         if (target !== 'auto' && counts.total) {
             let targetRatio = counts[target] / counts.total;
             if (targetRatio < 0.6 && counts[target] > 0) {
-                const srcWords = new Set(src.toLowerCase().match(/\p{L}+/gu) || []);
-                const outTokens = out.toLowerCase().match(/\p{L}+/gu) || [];
+                const srcRawTokens = src.match(/\p{L}+/gu) || [];
+                const srcProperLower = new Set(srcRawTokens.filter(w => /\p{Lu}/u.test(w)).map(w => w.toLowerCase()));
+                const srcWords = isImprint ? new Set(srcRawTokens.map(w => w.toLowerCase())) : srcProperLower;
+                const outTokens = out.match(/\p{L}+/gu) || [];
                 let preservedChars = 0;
-                for (const word of outTokens) {
+                for (const rawWord of outTokens) {
+                    const word = rawWord.toLowerCase();
                     const stem = word.replace(/(?:-(?:ის|ით|ად|დან|თან|ზე|ში|ისთვის|მდე|მა|ს)|(?:ის|ით|ად|დან|თან|ზე|ში|ისთვის|მდე|მა|ს))$/u, '');
-                    if (srcWords.has(word) || (stem && srcWords.has(stem))) {
-                        const latinChars = Array.from(word).filter(c => /\p{Script=Latin}/u.test(c)).length;
-                        preservedChars += latinChars || word.length;
+                    const isCapitalizedOrImprint = isImprint || /\p{Lu}/u.test(rawWord);
+                    if (isCapitalizedOrImprint && (srcWords.has(word) || (stem && srcWords.has(stem)))) {
+                        const latinChars = Array.from(rawWord).filter(c => /\p{Script=Latin}/u.test(c)).length;
+                        preservedChars += latinChars || rawWord.length;
                     }
                 }
                 const nonPreserved = Math.max(counts[target], counts.total - preservedChars);
@@ -77,7 +93,6 @@
                     targetRatio = counts[target] / nonPreserved;
                 }
             }
-            const isImprint = /(?:printed|bound|published|copyright|edition|london|street|road|lane|house|press|books|company|ltd|inc)\b/i.test(src);
             if (targetRatio < 0.6 && !(isImprint && counts[target] >= 10)) {
                 return { ok: false, reason: 'wrong_script_ratio' };
             }

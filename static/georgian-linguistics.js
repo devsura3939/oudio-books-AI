@@ -5990,7 +5990,7 @@ function validateGeorgianTranslation(text) {
     //      copula or uses -ა/-აა endings (დღეს მშვიდობაა, ეს კარგია) or inversion frames.
     const arisMatches = text.match(/(?<![\u10A0-\u10FF])არის(?![\u10A0-\u10FF])/g) || [];
     if (text.length > 200 && arisMatches.length > 2 && (arisMatches.length * 100) / text.length > 1.2) {
-        issues.push({ rule: 'aris_overuse', message: `არიس used ${arisMatches.length}x — native prose prefers copula drop / -ა ending (ეს კარგია, დღეს მშვიდობაა) or inversion frames (მას აქვს).` });
+        issues.push({ rule: 'aris_overuse', severity: 'hint', message: `არის used ${arisMatches.length}x — native prose prefers copula drop / -ა ending (ეს კარგია, დღეს მშვიდობაა) or inversion frames (მას აქვს).` });
     }
 
     // 3.33 English "is/are" calque: "ეს არის X" for a simple identification —
@@ -7154,18 +7154,33 @@ function validateGeorgianTranslation(text) {
 // ── 4. SCREEVE/AUTO-CORRECTION ENGINE ───────────────────────────────────────
 // Deterministic fixes for the highest-confidence rule violations. Applied
 // AFTER the LLM pipeline (and also to non-AI fallback translations).
-function correctGeorgianMorphology(text) {
+function correctGeorgianMorphology(text, opts = {}) {
     let out = text || '';
     if (!out) return out;
+    const preserveDigits = Boolean(opts && opts.preserveDigits);
 
     // 4.1 Straight quotes → Georgian quotes (keep the same pair structure)
     out = out.replace(/(^|[\s(\[])["“]([^\s"”])/g, '$1„$2');
     out = out.replace(/([^\s"„])["”]([\s)\].,!?;:]|$)/g, '$1“$2');
 
-    // 4.2 Plural after numerals → singular
+    // 4.2 Plural after numerals → singular (handle irregular/syncopating stems first and NEVER strip -ებ- from singular -ება abstract nouns!)
+    const KA_NUMERAL_IRREG_PLURAL = {
+        'წლები': 'წელი', 'დღეები': 'დღე', 'სიტყვები': 'სიტყვა', 'მეგობრები': 'მეგობარი',
+        'ბავშვები': 'ბავშვი', 'წიგნები': 'წიგნი', 'ადამიანები': 'ადამიანი', 'კაცები': 'კაცი',
+        'ქალები': 'ქალი', 'კითხვები': 'კითხვა', 'საათები': 'საათი', 'წუთები': 'წუთი',
+        'პრობლემები': 'პრობლემა', 'ხალხები': 'ხალხი', 'სახლები': 'სახლი', 'ქალაქები': 'ქალაქი',
+        'თვეები': 'თვე', 'კვირები': 'კვირა', 'წამები': 'წამი', 'თვალები': 'თვალი',
+    };
     out = out.replace(
-        /(^|\s)(ორი|სამი|ოთხი|ხუთი|ექვსი|შვიდი|რვა|ცხრა|ათი|ათასი|მილიონი)\s+([ა-ჰ]+)ებ(ი|მა|ს|ის|ით|ად|ო)(?![\u10A0-\u10FF])/g,
-        '$1$2 $3$4'
+        /(^|\s)(ორი|სამი|ოთხი|ხუთი|ექვსი|შვიდი|რვა|ცხრა|ათი|ოცი|ასი|ათასი|მილიონი|ბევრი|მრავალი|რამდენიმე|უამრავი)\s+([ა-ჰ]+ები)(?![\u10A0-\u10FF])/g,
+        (m, sp, num, noun) => {
+            if (KA_NUMERAL_IRREG_PLURAL[noun]) return `${sp}${num} ${KA_NUMERAL_IRREG_PLURAL[noun]}`;
+            // Only strip plural -ები on regular consonant stems (guarding against short/vowel-loss stems)
+            if (noun.length >= 6 && !/(?:უფლები|გადაწყვეტილები|წინადადები|შეხვედრები|მდგომარეობები)/.test(noun)) {
+                return `${sp}${num} ${noun.slice(0, -3)}ი`;
+            }
+            return m;
+        }
     );
 
     // 4.3 Impossible -ოის → -ოს
@@ -7290,15 +7305,14 @@ function correctGeorgianMorphology(text) {
     // 4.31 Straight ASCII quotes around Georgian text → „…“
     out = out.replace(/"([^"\n]*[\u10A0-\u10FF][^"\n]*)"/g, '„$1“');
 
-    // 4.32 Collapse whitespace runs (incl. \r) to single space, trim ends
-    out = out.replace(/\s+/g, ' ').trim();
+    // 4.32 Collapse horizontal whitespace runs while PRESERVING paragraph breaks (\n\n)
+    out = out.replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
     // ── v1.7.0 additions: pronoun & possessive economy ──
 
-    // 4.33 Drop redundant possessive before body parts (deterministic, corpus+guide-backed)
-    // *შენი თავი მტკივა → თავი მტკივა; *თქვენი ხელი → ხელი (verb already encodes person)
+    // 4.33 Drop redundant possessive before body parts (only when unambiguously self-referential "შენი თავი მტკივა" / "თქვენი თავი")
     out = out.replace(
-        /(?<![\u10A0-\u10FF])(თქვენი|შენი)\s+(თავი|თავს|ხელი|ხელს|თვალი|თვალს|გული|გულს)(?![\u10A0-\u10FF])/g,
+        /(?<![\u10A0-\u10FF])(თქვენი|შენი)\s+(თავი\s+მტკივა|თავი\s+გტკივა)(?![\u10A0-\u10FF])/g,
         '$2'
     );
 
@@ -7311,15 +7325,17 @@ function correctGeorgianMorphology(text) {
         return KA_ORDINALS[key] || m;
     });
 
-    // 4.35 Decimal point → decimal comma between digits (Georgian convention)
-    out = out.replace(/(\d)\.(\d)/g, '$1,$2');
+    if (!preserveDigits) {
+        // 4.35 Decimal point → decimal comma between digits (Georgian convention)
+        out = out.replace(/(\d)\.(\d)/g, '$1,$2');
 
-    // 4.36 Small digit + quantity noun → spelled-out number for TTS (2-12 only, deterministic)
-    const KA_SMALL_NUMS = { '2': 'ორი', '3': 'სამი', '4': 'ოთხი', '5': 'ხუთი', '6': 'ექვსი', '7': 'შვიდი', '8': 'რვა', '9': 'ცხრა', '10': 'ათი', '11': 'თერთმეტი', '12': 'თორმეტი' };
-    out = out.replace(
-        /(?<![\u10A0-\u10FF\d])([2-9]|1[0-2])\s+(საათი|საათს|წუთი|წუთს|დღე|დღეს|კვირა|თვე|თვეს|წელი|წელს|კაცი|კაცს|ლარი|ლარს)(?![\u10A0-\u10FF])/g,
-        (m, num, noun) => `${KA_SMALL_NUMS[num]} ${noun}`
-    );
+        // 4.36 Small digit + quantity noun → spelled-out number for TTS (2-12 only, deterministic)
+        const KA_SMALL_NUMS = { '2': 'ორი', '3': 'სამი', '4': 'ოთხი', '5': 'ხუთი', '6': 'ექვსი', '7': 'შვიდი', '8': 'რვა', '9': 'ცხრა', '10': 'ათი', '11': 'თერთმეტი', '12': 'თორმეტი' };
+        out = out.replace(
+            /(?<![\u10A0-\u10FF\d])([2-9]|1[0-2])\s+(საათი|საათს|წუთი|წუთს|დღე|დღეს|კვირა|თვე|თვეს|წელი|წელს|კაცი|კაცს|ლარი|ლარს)(?![\u10A0-\u10FF])/g,
+            (m, num, noun) => `${KA_SMALL_NUMS[num]} ${noun}`
+        );
+    }
 
     // ── v1.9.0 additions: modality, comparison, possession ──
 
@@ -7428,12 +7444,12 @@ function correctGeorgianMorphology(text) {
     );
 
     // 4.52 Impersonal calque fix: "შიმშილი ვარ"-style noun+copula → dative
-    //      experiencer verbs (deterministic mapping; experiencer pronoun
-    //      მე/შენ removed since the verb prefix already encodes person).
+    //      experiencer verbs (respecting 1st vs 2nd person: მე -> მ-, შენ -> გ-)
     out = out.replace(/(?<![\u10A0-\u10FF])(მე|შენ)(?![\u10A0-\u10FF])\s+(?<![\u10A0-\u10FF])(შიმშილი|სიწყურე|ძილი|სიცივე|სიცხე)(?![\u10A0-\u10FF])\s+(ვარ|ხარ)(?![\u10A0-\u10FF])/g,
         (m, pron, noun) => {
-            const map = { 'შიმშილი': 'მშია', 'სიწყურე': 'მწყურია', 'ძილი': 'მძინავს', 'სიცივე': 'მცივა', 'სიცხე': 'მცხვა' };
-            return map[noun];
+            const map1 = { 'შიმშილი': 'მშია', 'სიწყურე': 'მწყურია', 'ძილი': 'მძინავს', 'სიცივე': 'მცივა', 'სიცხე': 'მცხელა' };
+            const map2 = { 'შიმშილი': 'გშია', 'სიწყურე': 'გწყურია', 'ძილი': 'გძინავს', 'სიცივე': 'გცივა', 'სიცხე': 'გცხელა' };
+            return (pron === 'შენ' ? map2 : map1)[noun] || m;
         });
 
     // 4.53 Untranslated English correlatives → Georgian correlatives
@@ -9393,6 +9409,8 @@ function correctGeorgianMorphology(text) {
     //      earlier Georgian swaps.
     const savedContr = [];
     const protectContr = (m) => { savedContr.push(m); return '\uE000' + (savedContr.length - 1) + '\uE001'; };
+    // Protect Roman numeral "I" after chapter/part/royal titles so "თავი I" never becomes "თავი მე"
+    out = out.replace(/(?:თავი|ნაწილი|წიგნი|ტომი|ნომერი|მუხლი|კარი|მეფე|იმპერატორი|პაპი|Chapter|Part|Book|Vol\.?)\s+I\b/gi, protectContr);
     out = out.replace(/\bI(?:'m|'ll|'ve|'d)\b/gi, protectContr);
     out = out.replace(/\byou(?:'re|'ll|'ve|'d)\b/gi, protectContr);
     out = out.replace(/\bwe(?:'re|'ll|'ve|'d)\b/gi, protectContr);
@@ -9464,11 +9482,12 @@ function synthesizeGeorgianMorphology(text) {
     out = out.replace(/(?<![\u10A0-\u10FF])მგელ(?:ი)?-?ის(?![ა-ჰ])/g, 'მგლის');
     out = out.replace(/(?<![\u10A0-\u10FF])მგელ(?:ი)?-?დან(?![ა-ჰ])/g, 'მგლიდან');
     out = out.replace(/(?<![\u10A0-\u10FF])მგელ(ის|ით|იდან|ისკენ|ისთვის)(?![ა-ჰ])/g, 'მგლ$1');
-    out = out.replace(/(?<![\u10A0-\u10FF])ქვეყან(?:ა)?-?(ში|ზე|თან)(?![ა-ჰ])/g, 'ქვეყანაში');
-    out = out.replace(/(?<![\u10A0-\u10FF])ქვეყან(?:ა)?-?(დან|ის|ით)(?![ა-ჰ])/g, 'ქვეყნიდან');
+    out = out.replace(/(?<![\u10A0-\u10FF])ქვეყან(?:ა)?-?(ში|ზე|თან)(?![ა-ჰ])/g, 'ქვეყანა$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])ქვეყან(?:ა)?-?დან(?![ა-ჰ])/g, 'ქვეყნიდან');
+    out = out.replace(/(?<![\u10A0-\u10FF])ქვეყან(?:ა)?-?(ის|ით)(?![ა-ჰ])/g, 'ქვეყნ$1');
 
-    // Consonant stems drop nominative -ი before -ში, -ზე, -თან (ქალაქში, წიგნში, კაცთან, ოთახში)
-    out = out.replace(/([ა-ჰ]+[ბგდვზთკლმნპჟრსტუფქღყშჩცძწჭხჯჰ])ი-?(ში|ზე|თან)(?![ა-ჰ])/g, '$1$2');
+    // Consonant stems drop nominative -ი before -ში, -ზე, -თან (preserve vowel-ი stem names & loanwords like გიორგი, ჰარი, ტაქსი)
+    out = out.replace(/(?<![\u10A0-\u10FF])(?!(?:გიორგ|ჰარ|ტაქს|ფინიშ|დერვიშ|ქიშმიშ|ფეტიშ|ალიბ|ჰენრ|ჩარლ|ემილ|ანტონ|ბობ|ჯონ|ტომ|ჯერ|მერ|ლარ|გარ|ბარ|ბილ|ჯიმ|ვილ|ნიკ|რიკ|მიკ|კელ)ი-?(?:ში|ზე|თან)(?![ა-ჰ]))([ა-ჰ]+[ბგდვზთკლმნპჟრსტუფქღყშჩცძწჭხჯჰ])ი-?(ში|ზე|თან)(?![ა-ჰ])/g, '$1$2');
     // Consonant stems attach -იდან (ქალაქიდან, წიგნიდან)
     out = out.replace(/([ა-ჰ]+[ბგდვზთკლმნპჟრსტუფქღყშჩცძწჭხჯჰ])(?:ი)?-დან(?![ა-ჰ])/g, '$1იდან');
 
@@ -9871,7 +9890,7 @@ function synthesizeGeorgianMorphology(text) {
 
     // Winston Niles Rumfoord (უინსტონ ნაილს რამფორდი)
     out = out.replace(/(?<![\u10A0-\u10FF])რ(?:უმ|უფ)ფ?[ოაუე]*(?:რ[ოაუე]*|ულ|ორ)?დ-?([ა-ჰ]*)(?![ა-ჰ])/g, 'რამფორდ$1');
-    out = out.replace(/ქალბატონ(?:ი|მა)?\s+რამფორდ(?:მა)?/g, 'ქალბატონმა რამფორდმა');
+    out = out.replace(/(?<![\u10A0-\u10FF])ქალბატონ(?:ი|მა)?\s+რამფორდმა(?![ა-ჰ])/g, 'ქალბატონმა რამფორდმა');
     out = out.replace(/(?:უინსონ|ვინსონ|ჰიმნი)\s+ნი(?:ილ|ილს|ილის|ლის|ლ)?\s+რამფორდ([ა-ჰ]*)/g, 'უინსტონ ნაილს რამფორდ$1');
 
     // Kazak (კაზაკი)
@@ -9912,9 +9931,10 @@ function synthesizeGeorgianMorphology(text) {
     const adjStems = '(?:[ა-ჰ]+(?:ურ|ულ|იერ|იან|ელ|ალ|ეს|ობილ|ებულ)|უცნობ|დიდ|ახალ|ძველ|საკუთარ|მთავარ|მთელ|ერთადერთ|პირველ|ცარიელ|მშვიდ|ცივ|თბილ|ცხელ|ტკბილ|მსუბუქ|ცოცხალ|მკვდარ|ბრძენ|კეთილ|ბოროტ|სუსტ|ძლიერ|ღარიბ|საშიშ|ერთგულ|მუდმივ|პირად|მაღალ|დაბალ|გრძელ|მშვენიერ|ღვთაებრივ|სულიერ|ფიზიკურ|ისტორიულ|სასიცოცხლო|მორალურ|ფილოსოფიურ|სამხედრო|მარადიულ)';
     const obliquePostpos = '(?:ში|ზე|თან|დან|სკენ|თვის|მდე)';
     out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})ი\\s+(?!(?:რაში|თაში)(?![\\u10A0-\\u10FF]))([ა-ჰ]+${obliquePostpos})(?![ა-ჰ])`, 'g'), '$1 $2');
-    out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})ი\\s+(?!(?:ხნის|თვის)(?![\\u10A0-\\u10FF]))([ა-ჰ]+[^ი\\s]ს)(?![ა-ჰ])`, 'g'), '$1 $2');
-    // Adjective + noun in Ergative case (-მა / -მ)
-    out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})ი\\s+([ა-ჰ]+(?:მა|მ))(?![ა-ჰ])`, 'g'), '$1მა $2');
+    out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})ი\\s+(?!(?:ხნის|თვის|საქართველოს|მსოფლიოს)(?![\\u10A0-\\u10FF]))([ა-ჰ]+[^ი\\s]ს)(?![ა-ჰ])`, 'g'), '$1 $2');
+    // Adjective + noun in Ergative case (-მა / -მ) — exclude nominative nouns naturally ending in -მა (პრობლემა, სისტემა, წვიმა, ხმა...) and -მ conjunctions (რომ, ხომ, მაგრამ...)
+    const nonErgativeMaM = '(?:პრობლემა|სისტემა|წვიმა|ხმა|თმა|ძმა|მამა|გეგმა|თემა|ფორმა|ნორმა|ზომა|დრამა|პოემა|ტრავმა|სქემა|პროგრამა|დილემა|რეკლამა|ბრმა|ღრმა|შრომა|ფირმა|კომა|პლაზმა|დოგმა|სტიგმა|პრიზმა|ასთმა|ქალბატონმა|რომ|ხომ|მაგრამ|სანამ|ამიტომ|რატომ|მუდამ|ამ|იმ|ვითომ|თითქოს|მანამ|უამრავ|დღემ|ღამემ)(?![ა-ჰ])';
+    out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})ი\\s+(?!${nonErgativeMaM})([ა-ჰ]{2,}(?:მა|მ))(?![ა-ჰ])`, 'g'), '$1მა $2');
 
     // 9. Series III Evidential Inversion (თურმეობითი I/II - Subject takes Dative -ს)
     const seriesIiiVerbs = '(?:დაუწერია|დაეწერა|აუშენებია|აეშენებინა|უბრძანებია|ებრძანა|შეუმჩნევია|შეემჩნია|გაუგია|გაეგო|უსწავლია|ესწავლა|უნახავს|ენახა|აღუწერია|აღეწერა|გაუკეთებია|გაეკეთებინა|უპოვია|ეპოვა|შეუქმნია|შეექმნა|მოუსმენია|მოესმინა|გაუგზავნია|გაეგზავნა|შეუტყვია|დაუვიწყებია|დაევიწყებინა|უთქვამს|ეთქვა|დაუბარებია|გაუჩენია)';
@@ -11338,7 +11358,191 @@ function translateOfflineEnToKa(text) {
     return translatedParas.filter(Boolean).join('\n\n');
 }
 
+// ── 5.5 SOURCE-ALIGNED GEORGIAN QUALITY AUDITOR (PRE-COMPLETION QA GATE) ─────
+// Detects concrete word, grammar, script-leak, omission, numeric, calque, false-friend,
+// and glossary consistency mistakes BEFORE any translated phrase/chunk/page is finalized.
+function diagnoseGeorgianQuality(source, candidate, glossary = null) {
+    const issues = [];
+    const src = String(source || '').trim();
+    const cand = String(candidate || '').trim();
+    if (!cand) {
+        return {
+            score: 0,
+            issues: [{ severity: 'critical', rule: 'empty_output', message: 'Translation is empty.', fix: 'Translate the complete source text into natural Georgian.' }],
+            criticalCount: 1,
+            majorCount: 0,
+            minorCount: 0,
+            needsRepair: true,
+        };
+    }
+
+    const add = (severity, rule, message, fix, span = '') => {
+        issues.push({ severity, rule, span, message, fix });
+    };
+
+    // 1. Foreign script leaks (Cyrillic / CJK / Arabic)
+    const cyr = cand.match(/[\u0400-\u04FF]+/g);
+    if (cyr) {
+        add('critical', 'cyrillic_leak', `Cyrillic characters leaked into Georgian text (${cyr.slice(0, 3).join(', ')}).`, 'Replace every Cyrillic word with natural Georgian Mkhedruli.', cyr[0]);
+    }
+    if (/[\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF]/.test(cand)) {
+        add('critical', 'foreign_script_leak', 'Non-Georgian CJK/Arabic script leaked into output.', 'Remove foreign script and translate into Georgian.');
+    }
+
+    // 2. Model markup or preamble leaks
+    if (/```|<\/?(?:think|tool_call|output|translation)\b/i.test(cand) || /^(?:here is the translation|translation|georgian translation|revised translation|ქართული თარგმანი|თარგმანი)\s*:/i.test(cand)) {
+        add('critical', 'markup_or_preamble_leak', 'Model wrapper or preamble leaked into Georgian text.', 'Output ONLY clean Georgian prose with no tags or headers.');
+    }
+
+    // 3. Untranslated English phrases or content words leaking into Georgian prose
+    if (/[\u10A0-\u10FF]/.test(cand)) {
+        const allowedLatin = new Set();
+        const addAllowed = (str) => {
+            (String(str || '').match(/[A-Za-z]+/g) || []).forEach(w => allowedLatin.add(w.toLowerCase()));
+        };
+        if (Array.isArray(glossary)) {
+            glossary.forEach(g => addAllowed(typeof g === 'string' ? g : g?.en));
+        } else if (glossary && typeof glossary === 'object') {
+            const map = glossary.mappings && typeof glossary.mappings === 'object' ? glossary.mappings : glossary;
+            Object.keys(map).forEach(addAllowed);
+        }
+
+        const consecEn = cand.match(/\b[a-z]{2,}(?:\s+[a-z]{2,}){1,5}\b/g);
+        if (consecEn) {
+            consecEn.slice(0, 3).forEach(phrase => {
+                add('critical', 'english_phrase_leak', `Untranslated English phrase "${phrase}" left inside Georgian text.`, `Translate "${phrase}" naturally into Georgian.`, phrase);
+            });
+        } else {
+            const EN_LEAKS = new Set([
+                'the', 'and', 'that', 'this', 'with', 'from', 'have', 'they', 'their', 'there', 'where',
+                'which', 'would', 'could', 'should', 'about', 'because', 'through', 'without', 'against',
+                'between', 'before', 'after', 'under', 'never', 'always', 'every', 'other', 'being',
+                'these', 'those', 'while', 'until', 'since', 'though', 'although', 'however', 'therefore',
+                'moreover', 'besides', 'either', 'neither', 'whether', 'sometimes', 'also', 'even',
+                'something', 'nothing', 'everything', 'someone', 'everyone', 'people', 'world', 'house',
+                'water', 'night', 'morning', 'suddenly', 'looked', 'walked', 'turned', 'asked', 'replied',
+                'answered', 'whispered', 'shouted', 'thought', 'knew', 'said', 'went', 'came', 'made'
+            ]);
+            const tokens = cand.match(/(?<![A-Za-z0-9_@/.])[a-z]{3,}(?![A-Za-z0-9_@/.])/g) || [];
+            const leaked = [...new Set(tokens.filter(w => EN_LEAKS.has(w) && !allowedLatin.has(w)))].slice(0, 5);
+            if (leaked.length) {
+                add('major', 'english_word_leak', `Untranslated English word(s) leaked: ${leaked.join(', ')}.`, 'Translate every leaked English word into natural Georgian.', leaked.join(', '));
+            }
+        }
+    }
+
+    // 4. Completeness: dropped sentences or severe truncation
+    if (src.length >= 160) {
+        const srcSents = src.split(/[.!?…]+/).filter(s => s.trim().length >= 8);
+        const candSents = cand.split(/[.!?…]+/).filter(s => s.trim().length >= 6);
+        if (srcSents.length >= 4 && candSents.length < Math.max(2, Math.floor(srcSents.length * 0.6))) {
+            add('major', 'sentence_omission', `Source has ${srcSents.length} sentences, but Georgian draft has only ${candSents.length} (possible skipped sentences).`, 'Translate every source sentence faithfully with nothing omitted.');
+        }
+        if (cand.length < src.length * 0.5) {
+            add('major', 'short_output_ratio', 'Georgian draft is suspiciously short compared to English source.', 'Restore any omitted clauses or sentences.');
+        }
+    }
+
+    // 5. Numeric / year fidelity (3+ digit figures/years)
+    if (src) {
+        const srcNums = new Set(src.match(/\b\d{3,}\b/g) || []);
+        const candNums = new Set(cand.match(/\b\d{3,}\b/g) || []);
+        const missing = [...srcNums].filter(n => !candNums.has(n));
+        if (missing.length && srcNums.size <= 12) {
+            add('major', 'missing_number', `Numeric fact(s) from source missing in draft: ${missing.slice(0, 4).join(', ')}.`, `Preserve exact digits (${missing.slice(0, 4).join(', ')}).`, missing.slice(0, 4).join(', '));
+        }
+    }
+
+    // 6. Core Georgian grammar & morphosyntactic checks (high precision)
+    const grammarChecks = [
+        ['major', 'ergative_intransitive', /(?<![\u10A0-\u10FF])მან\s+(?:[ა-ჰ]+\s+)?(?:გაფრინდა|წავიდა|მოვიდა|დაჯდა|დადგა|გაიქცა|ჩამოვიდა|ჩავარდა|გაღვიძა|გაიღვიძა|მოკვდა|დაიღუპა|გაჩნდა)(?![\u10A0-\u10FF])/, "Ergative 'მან' used with an intransitive verb.", "Use Nominative 'ის' (or pro-drop) with intransitive verbs."],
+        ['major', 'ergative_series_iii', /(?<![\u10A0-\u10FF])(?:მან|[ა-ჰ]{3,}მა)\s+(?:დაუწერია|აუშენებია|უბრძანებია|შეუმჩნევია|გაუგია|უსწავლია|უნახავს|გაუკეთებია|უპოვია|შეუქმნია|მოუსმენია|დაუვიწყებია|უთქვამს)(?![\u10A0-\u10FF])/, 'Ergative subject used with Series III perfect/evidential verb.', 'Series III requires Dative subject (-ს / მას).'],
+        ['major', 'nominative_experiencer', /(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])/, "Nominative 'ის' used with experiencer verb.", "Experiencer verbs require Dative 'მას'."],
+        ['major', 'numeral_plural', /(?<![\u10A0-\u10FF])(?:ორი|სამი|ოთხი|ხუთი|ექვსი|შვიდი|რვა|ცხრა|ათი|ოცი|ასი|ათასი|ბევრი|მრავალი|რამდენიმე|უამრავი)\s+[ა-ჰ]{2,}ები(?![\u10A0-\u10FF])/, 'Plural noun used after cardinal numeral or quantifier.', 'Keep nouns singular after numerals/quantifiers (e.g. სამი წიგნი).'],
+        ['major', 'prohibitive_ar', /(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])/, "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი)."],
+        ['major', 'animacy_possession', /(?<![\u10A0-\u10FF])(?:(?:აქვს|ჰქონდა|ექნება)\s+(?:ძაღლი|კატა|ცხენი|შვილი|მეგობარი|ძმა|და|ვაჟი|ქალიშვილი|ბავშვი|მასწავლებელი)|(?:ჰყავს|ჰყავდა)\s+(?:წიგნი|სახლი|მანქანა|ფული|დრო|იდეა|აზრი|პრობლემა))(?![\u10A0-\u10FF])/, "Animacy mismatch between 'აქვს' and 'ჰყავს'.", 'Use ჰყავს for people/animals and აქვს for inanimate objects.'],
+        ['major', 'impossible_genitive_ois', /[ა-ჰ]+ოის(?![\u10A0-\u10FF])/, "Impossible genitive '-ოის' on an -o stem.", 'Use plain -ს genitive (საქართველოს, სამყაროს).'],
+        ['major', 'double_negation_ar_ver', /(?<![\u10A0-\u10FF])(?:არ\s+ვერ|ვერ\s+არ)(?![\u10A0-\u10FF])/, "Clashing double negator 'არ ვერ' / 'ვერ არ'.", 'Keep only one negator.'],
+        ['major', 'detached_enclitic', /(?:^|[\s,„"(])(?:ც|თქო|მეთქი)(?=[\s,."”):;!?…])/, 'Bound enclitic (-ც / -თქო / -მეთქი) written as a detached word.', 'Attach -ც directly and -თქო/-მეთქი with hyphen.'],
+        ['major', 'pronoun_postpos_s', /(?<![\u10A0-\u10FF])(?:ჩემ|შენ|ჩვენ|თქვენ)ს(?:კენ|გან|თან|ზე|ში|დან)(?![\u10A0-\u10FF])/, 'Personal pronoun + postposition has erroneous -ს.', 'Drop -ს (ჩემკენ, შენგან, ჩვენთან).'],
+        ['major', 'oblique_adj_i', /(?<![\u10A0-\u10FF])(?:დიდი|ახალი|ძველი|უცნობი|ლამაზი|მშვენიერი|საშიში|მაღალი|გრძელი)\s+[ა-ჰ]{3,}(?:ში|ზე|თან|დან|მდე)(?![\u10A0-\u10FF])/, 'Consonant-stem adjective kept -ი before oblique/postpositional noun.', 'Drop -ი before oblique nouns (დიდ ქალაქში, უცნობ სივრცეში).'],
+        ['major', 'calque_or_sovietism', /(?<![\u10A0-\u10FF])(?:გააკეთა\s+გადაწყვეტილება|გააკეთა\s+შეცდომა|გააკეთა\s+აზრი|აზრს\s+აკეთებს|ყურადღება\s+გადაიხადა|ადგილი\s+ჰქონდა|ადგილი\s+აიღო|სუნთქვა\s+დაიჭირა|მხრები\s+შეანჯღრია|გამოუშვა\s+ოხვრა|მიდის\s+უთქმელად|გარე\s+სივრც|თხელი\s+ჰაერიდან|საპირისპიროზე|ერთ\s+ხელზე|მეორე\s+ხელზე|მეორეს\s+მხრივ|ერთის\s+მხრივ|მოცემულ\s+მომენტში)(?![\u10A0-\u10FF])/, 'Unnatural English/Russian calque or bureaucratic phrasing.', 'Replace with authentic, idiomatic literary Georgian.'],
+    ];
+    for (const [sev, rule, re, msg, fix] of grammarChecks) {
+        const m = cand.match(re);
+        if (m) add(sev, rule, `${msg} Found: "${m[0]}"`, fix, m[0]);
+    }
+
+    // 7. Source-verified false friends
+    const srcLow = src.toLowerCase();
+    const falseFriends = [
+        [/\bpreservative/, /(?<![\u10A0-\u10FF])პრეზერვატივ/, "False friend 'პრეზერვატივი' used for 'preservative'.", 'Use კონსერვანტი.'],
+        [/\bactual(?:ly)?\b/, /(?<![\u10A0-\u10FF])აქტუალურ/, "False friend 'აქტუალური' used for 'actual'.", 'Use რეალური / ნამდვილი / სინამდვილეში.'],
+        [/\bsympathetic\b/, /(?<![\u10A0-\u10FF])სიმპათიურ/, "False friend 'სიმპათიური' used for 'sympathetic'.", 'Use თანამგრძნობი.'],
+        [/\bfabric\b/, /(?<![\u10A0-\u10FF])ფაბრიკ/, "False friend 'ფაბრიკა' used for 'fabric'.", 'Use ქსოვილი / სტრუქტურა.'],
+        [/\bnovel\b/, /(?<![\u10A0-\u10FF])ნოველ/, "False friend 'ნოველა' used for 'novel'.", 'Use რომანი.'],
+        [/\banecdote\b/, /(?<![\u10A0-\u10FF])ანეკდოტ/, "False friend 'ანეკდოტი' used for 'anecdote'.", 'Use საინტერესო ამბავი / შემთხვევა.'],
+        [/\bmeeting\b/, /(?<![\u10A0-\u10FF])მიტინგ/, "False friend 'მიტინგი' used for 'meeting'.", 'Use შეხვედრა.'],
+    ];
+    for (const [sRe, kRe, msg, fix] of falseFriends) {
+        if (sRe.test(srcLow) && kRe.test(cand)) add('major', 'false_friend', msg, fix);
+    }
+
+    // 8. Adjacent word duplication & straight quotes
+    const dup = cand.match(/(?<![\u10A0-\u10FF])([ა-ჰ]{3,})\s+\1(?![\u10A0-\u10FF])/);
+    if (dup) add('major', 'adjacent_word_duplication', `Duplicate adjacent Georgian word "${dup[0]}".`, 'Remove the accidental duplicate word.', dup[0]);
+    if (/"/.test(cand)) add('minor', 'straight_quotes', 'Straight ASCII quotes (") found in Georgian text.', 'Use Georgian quotation marks „…“.');
+
+    // 9. Book Glossary consistency check
+    if (glossary && src) {
+        const pairs = [];
+        if (Array.isArray(glossary)) {
+            for (const g of glossary) {
+                if (g && typeof g.en === 'string' && typeof g.ka === 'string' && g.en.trim().length >= 3 && g.ka.trim().length >= 3) {
+                    pairs.push([g.en.trim(), g.ka.trim()]);
+                }
+            }
+        } else if (typeof glossary === 'object') {
+            const map = glossary.mappings && typeof glossary.mappings === 'object' ? glossary.mappings : glossary;
+            for (const [k, v] of Object.entries(map)) {
+                if (typeof k === 'string' && typeof v === 'string' && k.trim().length >= 3 && v.trim().length >= 3 && !['title', 'tone', 'engine', 'target_lang'].includes(k)) {
+                    pairs.push([k.trim(), v.trim()]);
+                }
+            }
+        }
+        for (const [enTerm, kaTerm] of pairs.slice(0, 18)) {
+            const escaped = enTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            if (new RegExp(`\\b${escaped}\\b`, 'i').test(src)) {
+                const kaParts = kaTerm.match(/[ა-ჰ]{3,}/g) || [];
+                if (kaParts.length) {
+                    const matched = kaParts.some(p => {
+                        const stem = (p.length >= 5 && /[იაეოუ]$/.test(p)) ? p.slice(0, -1) : p;
+                        return cand.includes(stem);
+                    });
+                    if (!matched) {
+                        add('major', 'glossary_drift', `Glossary term "${enTerm}" should use "${kaTerm}" consistently.`, `Use "${kaTerm}" (declined properly in Georgian) for "${enTerm}".`, enTerm);
+                    }
+                }
+            }
+        }
+    }
+
+    const criticalCount = issues.filter(i => i.severity === 'critical').length;
+    const majorCount = issues.filter(i => i.severity === 'major').length;
+    const minorCount = issues.filter(i => i.severity === 'minor').length;
+    const score = Math.max(0, 100 - criticalCount * 35 - majorCount * 16 - minorCount * 4);
+    return {
+        score,
+        issues,
+        criticalCount,
+        majorCount,
+        minorCount,
+        needsRepair: criticalCount > 0 || majorCount > 0,
+    };
+}
+
 if (typeof window !== 'undefined') {
+    window.diagnoseGeorgianQuality = diagnoseGeorgianQuality;
     window.translateOfflineEnToKa = translateOfflineEnToKa;
     window.synthesizeGeorgianMorphology = synthesizeGeorgianMorphology;
     window.correctGeorgianMorphology = correctGeorgianMorphology;
@@ -11460,6 +11664,7 @@ if (typeof module !== 'undefined' && module.exports) {
         getKaTaskRules,
         getKaRepairRules,
         validateGeorgianTranslation,
+        diagnoseGeorgianQuality,
         correctGeorgianMorphology,
         GEORGIAN_KNOWLEDGE_VERSION,
         GEORGIAN_KNOWLEDGE_STATS

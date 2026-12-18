@@ -48,21 +48,38 @@ def translation_is_valid(source, candidate, target):
         return candidate == source and not any(c.isalpha() for c in source)
     script = "GEORGIAN" if target == "ka" else "LATIN"
     target_count = sum(script in name for name in names)
+    # Reject foreign Cyrillic / CJK / Arabic script contamination leaking from multilingual LLMs
+    if target == "ka" and re.search(r'[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF]', candidate):
+        return False
     target_ratio = target_count / len(names)
+    is_imprint = bool(re.search(r"\b(?:printed|bound|published|copyright|edition|london|street|road|lane|house|press|books|company|ltd|inc)\b", source, re.I))
+    if target == "ka" and not is_imprint and target_count > 0:
+        latin_count = sum("LATIN" in name for name in names)
+        if latin_count >= 8:
+            has_lower_en_phrase = bool(re.search(r"\b(?:[A-Za-z][a-z]{1,}\s+[a-z]{2,}|[a-z]{2,}\s+[a-z]{2,})\b", candidate))
+            en_fn_hits = len(re.findall(r"\b(?:the|and|that|this|with|from|have|was|were|are|they|their|because|through|without|however|would|could|should)\b", candidate))
+            if has_lower_en_phrase or en_fn_hits >= 2:
+                return False
     if target_ratio < 0.6 and target_count > 0:
-        src_words = set(re.findall(r"[^\W\d_]+", source.lower()))
-        cand_words = re.findall(r"[^\W\d_]+", candidate.lower())
+        src_tokens = re.findall(r"[^\W\d_]+", source)
+        src_proper_lower = {w.lower() for w in src_tokens if any(ch.isupper() for ch in w)}
+        src_words_lower = {w.lower() for w in src_tokens} if is_imprint else src_proper_lower
+        cand_words = re.findall(r"[^\W\d_]+", candidate)
         preserved = 0
-        for w in cand_words:
+        for raw_w in cand_words:
+            w = raw_w.lower()
             stem = re.sub(r"(?:-(?:ის|ით|ად|დან|თან|ზე|ში|ისთვის|მდე|მა|ს)|(?:ის|ით|ად|დან|თან|ზე|ში|ისთვის|მდე|მა|ს))$", "", w)
-            if (w in src_words or (stem and stem in src_words)) and not any(unicodedata.name(ch, "").startswith(script) for ch in w):
-                preserved += len(w)
-            elif w in src_words or (stem and stem in src_words):
-                preserved += sum(1 for ch in w if "LATIN" in unicodedata.name(ch, ""))
+            # Only discount capitalized proper names / acronyms (or imprint words on imprint lines),
+            # NEVER common lowercase English words like "the", "and", "he", "studied"!
+            is_capitalized_or_imprint = is_imprint or any(ch.isupper() for ch in raw_w)
+            if is_capitalized_or_imprint and (w in src_words_lower or (stem and stem in src_words_lower)):
+                if not any(unicodedata.name(ch, "").startswith(script) for ch in raw_w):
+                    preserved += len(raw_w)
+                else:
+                    preserved += sum(1 for ch in raw_w if "LATIN" in unicodedata.name(ch, ""))
         non_preserved = max(target_count, len(names) - preserved)
         if non_preserved > 0:
             target_ratio = target_count / non_preserved
-    is_imprint = bool(re.search(r"\b(?:printed|bound|published|copyright|edition|london|street|road|lane|house|press|books|company|ltd|inc)\b", source, re.I))
     if target_ratio < 0.6 and not (is_imprint and target_count >= 10):
         return False
     if len(source) >= 30 and not 0.35 <= len(candidate) / len(source) <= 2.8:
@@ -252,7 +269,7 @@ def polish_georgian_literary_syntax(text: str) -> str:
 
     # Winston Niles Rumfoord (უინსტონ ნაილს რამფორდი)
     t = re.sub(r'(?<![\u10A0-\u10FF])რ(?:უმ|უფ)ფ?[ოაუე]*(?:რ[ოაუე]*|ულ|ორ)?დ-?([ა-ჰ]*)(?![ა-ჰ])', r'რამფორდ\1', t)
-    t = re.sub(r'ქალბატონ(?:ი|მა)?\s+რამფორდ(?:მა)?', 'ქალბატონმა რამფორდმა', t)
+    t = re.sub(r'(?<![\u10A0-\u10FF])ქალბატონ(?:ი|მა)?\s+რამფორდმა(?![ა-ჰ])', 'ქალბატონმა რამფორდმა', t)
     t = re.sub(r'(?:უინსონ|ვინსონ|ჰიმნი)\s+ნი(?:ილ|ილს|ილის|ლის|ლ)?\s+რამფორდ([ა-ჰ]*)', r'უინსტონ ნაილს რამფორდ\1', t)
 
     # Kazak (კაზაკი)
@@ -333,15 +350,24 @@ def polish_georgian_literary_syntax(text: str) -> str:
     )
 
     # Adjective + noun in dative case (-ს): e.g. "უცნობი ადამიანს" -> "უცნობ ადამიანს", "დიდი სივრცეს" -> "დიდ სივრცეს"
+    # Exclude -ოს proper-noun/genitive forms like საქართველოს, მსოფლიოს where nominative -ი on adjective is required.
     t = re.sub(
-        r'(?<![\u10A0-\u10FF])(' + adj_stems + r')ი\s+(?!(?:ხნის|თვის)(?![\u10A0-\u10FF]))([ა-ჰ]+[^ი\s]ს)(?![ა-ჰ])',
+        r'(?<![\u10A0-\u10FF])(' + adj_stems + r')ი\s+(?!(?:ხნის|თვის|საქართველოს|მსოფლიოს)(?![\u10A0-\u10FF]))([ა-ჰ]+[^ი\s]ს)(?![ა-ჰ])',
         r'\1 \2',
         t
     )
 
     # Adjective + noun in Ergative case (-მა / -მ): e.g. "ცივი ქარმა" -> "ცივმა ქარმა", "ახალი ავტორმა" -> "ახალმა ავტორმა"
+    # Strictly exclude nominative nouns naturally ending in -მა (პრობლემა, სისტემა, წვიმა, ხმა, თმა, ძმა, მამა, გეგმა, თემა...)
+    # and conjunctions/particles ending in -მ (რომ, ხომ, მაგრამ, სანამ, ამიტომ, რატომ, მუდამ, ამ, იმ).
+    _NON_ERGATIVE_MA_M = (
+        r'(?:პრობლემა|სისტემა|წვიმა|ხმა|თმა|ძმა|მამა|გეგმა|თემა|ფორმა|ნორმა|ზომა|დრამა|'
+        r'პოემა|ტრავმა|სქემა|პროგრამა|დილემა|რეკლამა|ბრმა|ღრმა|შრომა|ფირმა|კომა|პლაზმა|'
+        r'დოგმა|სტიგმა|პრიზმა|ასთმა|ქალბატონმა|რომ|ხომ|მაგრამ|სანამ|ამიტომ|რატომ|მუდამ|'
+        r'ამ|იმ|ვითომ|თითქოს|მანამ|უამრავ|დღემ|ღამემ)(?![ა-ჰ])'
+    )
     t = re.sub(
-        r'(?<![\u10A0-\u10FF])(' + adj_stems + r')ი\s+([ა-ჰ]+(?:მა|მ))(?![ა-ჰ])',
+        r'(?<![\u10A0-\u10FF])(' + adj_stems + r')ი\s+(?!' + _NON_ERGATIVE_MA_M + r')([ა-ჰ]{2,}(?:მა|მ))(?![ა-ჰ])',
         r'\1მა \2',
         t
     )
