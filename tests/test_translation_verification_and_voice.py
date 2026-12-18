@@ -54,6 +54,9 @@ def test_morphology_cleaners_do_not_corrupt_valid_georgian():
         "ქვეყანაზე და ქვეყნის ისტორია.",
         "გიორგიზე და ტაქსიში ვისაუბრეთ.",
         "ქალბატონი რამფორდი მოვიდა.",
+        "მატარებელი შუაღამემდე ჩამოდგა მშვიდ სადგურში.",
+        "მასწავლებელი კლასში შევიდა და გული მკერდში უცემდა.",
+        "მწერალი ქალაქში დაბრუნდა, სახელი წიგნში ეწერა.",
     ]
     for sent in valid_sentences:
         assert synthesize_georgian_morphology(sent) == sent, f"Corrupted: {sent}"
@@ -145,3 +148,29 @@ def test_api_ai_routes_georgian_translation_prompts_to_ka_with_json_mode():
     assert captured["language"] == "ka"
     assert captured["task_type"] == "translate"
     assert captured["json_mode"] is True
+
+
+def test_translate_text_with_production_server_cache_miss_and_hit():
+    """Verify TRANSLATION_CACHE.get_or_compute works cleanly with 3-tuple QA chunk compute on miss & hit."""
+    from app.runtime_guard import TRANSLATION_CACHE
+    TRANSLATION_CACHE.clear()
+    src = "The train arrived at the quiet station before midnight."
+    ka_out = "მატარებელი შუაღამემდე ჩამოდგა მშვიდ სადგურში."
+
+    with patch("app.translation_engine.is_testing_env", return_value=False), \
+         patch("app.translation_engine.translate_with_kona", return_value=ka_out) as mock_kona, \
+         patch("app.runtime_guard.redis_cache_get", return_value=None), \
+         patch("app.runtime_guard.redis_cache_set", return_value=None):
+        res1 = translate_text(src, source_lang="en", target_lang="ka", request_context={"prefer_engine": "kona"})
+        res2 = translate_text(src, source_lang="en", target_lang="ka", request_context={"prefer_engine": "kona"})
+
+    assert res1["success"] is True
+    assert res1["translated"] == ka_out
+    assert res1["qa_checked"] is True
+    assert res1["qa_score"] == 100
+    assert res2["success"] is True
+    assert res2["translated"] == ka_out
+    assert "+cache" in res2["engine"]
+    assert res2["qa_checked"] is True
+    assert mock_kona.call_count == 1
+    TRANSLATION_CACHE.clear()

@@ -2439,14 +2439,26 @@ def _translate_text_impl(
             gloss_tag = f"g{hash(gloss_raw) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
             tier_tag = f"v3qa:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
-            cached_val = TRANSLATION_CACHE.get_or_compute(
-                ckey,
-                lambda: _compute_single_chunk(chunk_index, p),
-            )
-            if isinstance(cached_val, tuple) and len(cached_val) == 3:
-                p_trans, engine, chunk_qa = cached_val
+            computed_qa: Dict[str, Any] = {}
+
+            def _compute_cached_pair():
+                t_val, eng_val, qa_val = _compute_single_chunk(chunk_index, p)
+                if isinstance(qa_val, dict):
+                    computed_qa.update(qa_val)
+                return t_val, eng_val
+
+            p_trans, engine = TRANSLATION_CACHE.get_or_compute(ckey, _compute_cached_pair)
+            if computed_qa:
+                chunk_qa = computed_qa
+            elif p_trans and tgt == "ka":
+                d_cached = diagnose_georgian_translation(p, p_trans, req_ctx.get("glossary"))
+                chunk_qa = {
+                    "checked": True,
+                    "repaired": "+verified" in str(engine or ""),
+                    "score": d_cached["score"],
+                    "issues_remaining": len(d_cached["issues"]),
+                }
             else:
-                p_trans, engine = cached_val
                 chunk_qa = {"checked": False, "repaired": False, "score": 100, "issues_remaining": 0}
             return chunk_index, p_trans, engine, chunk_qa
         p_trans, engine, chunk_qa = _compute_single_chunk(chunk_index, p)

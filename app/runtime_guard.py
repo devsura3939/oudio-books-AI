@@ -451,10 +451,12 @@ class TranslationCache:
             if finished and flight["result"][0]:
                 return flight["result"][0], f"{flight['result'][1]}+coalesced"
             # Owner failed or timed out — fall through to compute independently
-            return compute_fn()
+            fallback = compute_fn()
+            return fallback[0], fallback[1]
 
         try:
-            translated, engine = compute_fn()
+            computed = compute_fn()
+            translated, engine = computed[0], computed[1]
             flight["result"] = (translated, engine)
             if translated:
                 self.put(key, translated, engine)
