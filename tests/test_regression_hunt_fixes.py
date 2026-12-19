@@ -525,3 +525,47 @@ def test_nllb_translator_preserves_standalone_dash_scene_divider(monkeypatch):
     assert out is not None, "Standalone '---' scene divider must not abort translate_with_nllb"
     assert "KA:First paragraph." in out
     assert "KA:Second paragraph." in out
+
+
+def test_georgian_phonetics_handles_unspaced_emdash_and_decade_ordinal_prefix():
+    """Bug (Phase 2 live audit P1-2): (1) unspaced em-dash 'მდინარისგან—მეცხრამეტე' stayed unspaced in prepare_ka_tts_utterance;
+    (2) malformed 'მე-1760-იანი' became 'მეათას შვიდას სამოცე-იანი' instead of 'ათას შვიდას სამოციანი'."""
+    from app.georgian_phonetics import prepare_ka_tts_utterance, verbalize_georgian_for_tts
+
+    spoken_dash = prepare_ka_tts_utterance(verbalize_georgian_for_tts("მდინარისგან—მე-19 საუკუნის ხიდი."))
+    assert "—" not in spoken_dash, f"Unspaced em-dash survived in KA TTS utterance: {spoken_dash}"
+    assert "მდინარისგან, მეცხრამეტე" in spoken_dash, f"Expected comma pause around unspaced em-dash: {spoken_dash}"
+
+    spoken_decade = verbalize_georgian_for_tts("მე-1760-იანი წლების საათი")
+    assert "მეათას" not in spoken_decade, f"Malformed decade prefix produced 'მეათას': {spoken_decade}"
+    assert "ათას შვიდას სამოციანი" in spoken_decade, f"Expected 'ათას შვიდას სამოციანი', got: {spoken_decade}"
+
+
+def test_text_integrity_rejects_chatbot_preambles_meta_lists_and_inflected_latin_leaks():
+    """Bug (Phase 2 live audit P0-4): translation_is_valid passed Georgian chatbot preambles,
+    unprompted numbered step lists, and inflected lowercase English+Georgian leaks."""
+    from app.text_integrity import translation_is_valid
+
+    src = "Arthur walked beneath the stone viaduct carrying folded pamphlets toward the dock."
+    # Valid Georgian translation (including capitalized brand/proper name with suffix) must pass
+    assert translation_is_valid(src, "ართურმა ქვის ვიადუკის ქვეშ გაიარა და დაკეცილი ბროშურები ნავსადგომისკენ წაიღო.", "ka") is True
+    assert translation_is_valid("Google released a report.", "Google-ის ანგარიში დღეს გამოქვეყნდა.", "ka") is True
+
+    # Chatbot preambles & meta-wrapper leaks must be rejected
+    assert translation_is_valid(src, "მცოდნეო, ჩემო ძვირფასო! აი, როგორ ჟღერს ეს: ართურმა ქვის ხიდის ქვეშ გაიარა.", "ka") is False
+    assert translation_is_valid(src, "შევფუთვა:\nართურმა ქვის ხიდის ქვეშ გაიარა და ბროშურები ნავსადგომისკენ წაიღო.", "ka") is False
+    assert translation_is_valid(src, "იმისათვის, რომ ეს ტექსტი ქართულად გადაითარგმნოს, ჯერ საჭიროა კონტექსტის გაანალიზება.", "ka") is False
+
+    # Unprompted numbered multi-step meta-list when source is plain prose must be rejected
+    meta_list = "1. ართურმა გაიარა.\n2. მან წაიღო ბროშურები.\n3. ის მივიდა ნავსადგომთან."
+    assert translation_is_valid(src, meta_list, "ka") is False
+    # Whereas genuinely numbered source lists must STILL be allowed
+    src_list = "1. First rule of the watchmaker.\n2. Second rule of the watchmaker.\n3. Third rule of the watchmaker."
+    ka_list = "1. მესაათის პირველი წესი.\n2. მესაათის მეორე წესი.\n3. მესაათის მესამე წესი."
+    assert translation_is_valid(src_list, ka_list, "ka") is True
+
+    # Inflected lowercase Latin+Georgian leaks must be rejected
+    assert translation_is_valid(src, "ართურმა ქვის viaduct-ის ქვეშ გაიარა და ბროშურები ნავსადგომისკენ წაიღო.", "ka") is False
+    assert translation_is_valid(src, "ართურმა დაკეცილი pamphlets-ის შეკვრა წაიღო ნავსადგომისკენ.", "ka") is False
+    assert translation_is_valid(src, "ართური ძველ bastionში შევიდა და გემის sternში დაიმალა.", "ka") is False
+    assert translation_is_valid(src, "ართური ძველ dock-ის ნაპირთან გაჩერდა და წყალს დააკვირდა.", "ka") is False

@@ -1230,6 +1230,128 @@ _PREAMBLE_LEAK_RE = re.compile(
     r'^(?:here\s+is\s+the\s+translation|translation|georgian\s+translation|revised\s+translation|ქართული\s+თარგმანი|თარგმანი)\s*:',
     re.IGNORECASE,
 )
+_KA_CHATBOT_PREAMBLE_RE = re.compile(
+    r'(?:^|\n)\s*(?:'
+    r'მცოდნეო[,!:\s]|'
+    r'აი,?\s*როგორ\s+ჟღერს|'
+    r'შევფუთვა\s*:|'
+    r'იმისათვის,?\s*რომ\s+ეს\s+ტექსტი|'
+    r'ქვემოთ\s+(?:მოცემულია|წარმოდგენილია)\s+(?:თარგმანი|ვერსია)|'
+    r'აქ\s+არის\s+(?:ქართული\s+)?თარგმანი|'
+    r'რჩევები\s+თარგმანისთვის'
+    r')',
+    re.IGNORECASE,
+)
+_ALLOWED_LATIN_UNITS_AND_TECH = {
+    "etc", "www", "http", "https", "com", "org", "net", "edu", "gov",
+    "pdf", "epub", "mp3", "wav", "ogg", "png", "jpg", "jpeg", "svg",
+    "html", "css", "json", "xml", "csv", "txt", "zip",
+    "km", "kg", "cm", "mm", "ml", "mg", "sec", "min", "hrs",
+    "inc", "ltd", "llc", "corp", "isbn", "issn", "vol", "fig", "ref",
+    "app", "api", "url", "uri", "sql", "utf", "ascii", "tts", "ocr", "llm",
+    "cpu", "gpu", "ram", "usb", "gps", "dna", "rna",
+    "op", "cit", "ibid", "et", "al", "vs", "via", "per", "pro",
+}
+_LATIN_KA_UNHYPHENATED_RE = re.compile(r'(?<![A-Za-z0-9_@/.])([A-Za-z]{3,})[\u10A0-\u10FF]+')
+_LATIN_KA_HYPHEN_SUFFIX_RE = re.compile(
+    r'(?<![A-Za-z0-9_@/.])([A-Za-z][a-z]{2,})-(?:ისგან|ისთვის|იდან|ისკენ|ებმა|ების|ებს|ები|თან|მდე|ის|ში|ზე|მა|ით|ად|ს)(?![ა-ჰA-Za-z])'
+)
+_NUMBERED_LIST_LINE_RE = re.compile(r'(?m)^\s*\d+[.)]\s+\S')
+
+
+def _is_chatbot_meta_leak(candidate: str, source_text: str = "") -> bool:
+    """Detect Georgian chatbot/assistant preambles or unprompted numbered instruction lists."""
+    cand = (candidate or "").strip()
+    if not cand:
+        return False
+    if _KA_CHATBOT_PREAMBLE_RE.search(cand):
+        return True
+    cand_numbered = len(_NUMBERED_LIST_LINE_RE.findall(cand))
+    if cand_numbered >= 3:
+        src_numbered = len(_NUMBERED_LIST_LINE_RE.findall(source_text or ""))
+        if src_numbered <= 1:
+            return True
+    return False
+
+
+def _extract_prev_anchor_parts(context_before: str) -> tuple:
+    """Split a RollingDiscourseMemory anchor block into (prev_en, prev_ka) safely."""
+    raw = (context_before or "").strip()
+    if not raw:
+        return "", ""
+    en_lines: List[str] = []
+    ka_lines: List[str] = []
+    other_en_lines: List[str] = []
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("[Previous ") or s.startswith("[Preceding "):
+            continue
+        if s.startswith("EN:"):
+            val = s[3:].strip()
+            if val:
+                en_lines.append(val)
+        elif s.startswith("KA:"):
+            val = s[3:].strip()
+            if val:
+                ka_lines.append(val)
+        else:
+            # Plain English continuity cue (no Georgian prose)
+            if not re.search(r'[\u10A0-\u10FF]', s):
+                other_en_lines.append(s)
+    prev_en = " ".join(en_lines) if en_lines else " ".join(other_en_lines)
+    prev_ka = " ".join(ka_lines)
+    return prev_en.strip(), prev_ka.strip()
+
+
+def _overlaps_prev_ka(
+    candidate: str,
+    prev_ka: str,
+    source_text: str,
+    prev_en: str = "",
+    threshold: float = 0.55,
+) -> bool:
+    """
+    Detect when a compact local LLM verbatim-echoes the previous paragraph's Georgian
+    translation (`prev_ka`) instead of translating the current source paragraph.
+    Returns False if the English source genuinely repeats `prev_en`.
+    """
+    if not candidate or not prev_ka:
+        return False
+    cand_toks = re.findall(r'[ა-ჰ]{3,}', candidate)
+    prev_toks = re.findall(r'[ა-ჰ]{3,}', prev_ka)
+    if len(cand_toks) < 6 or len(prev_toks) < 6:
+        return False
+    # Guard: if the English source genuinely repeats the previous English paragraph, allow overlap
+    src_en_toks = set(re.findall(r'[a-z]{3,}', (source_text or "").lower()))
+    prev_en_toks = set(re.findall(r'[a-z]{3,}', (prev_en or "").lower()))
+    if src_en_toks and prev_en_toks:
+        en_sim = len(src_en_toks & prev_en_toks) / max(1, min(len(src_en_toks), len(prev_en_toks)))
+        if en_sim >= 0.65:
+            return False
+    # 1. Verbatim 28+ char Georgian prefix echo from prev_ka
+    norm_prev = re.sub(r'\s+', ' ', prev_ka).strip()
+    norm_cand = re.sub(r'\s+', ' ', candidate).strip()
+    if len(norm_prev) >= 28 and norm_prev[:28] in norm_cand:
+        return True
+    # 2. Token overlap ratio against prev_ka
+    prev_set = set(prev_toks)
+    cand_set = set(cand_toks)
+    overlap_cand = sum(1 for t in cand_toks if t in prev_set) / len(cand_toks)
+    if overlap_cand >= threshold:
+        return True
+    if len(prev_toks) >= 10:
+        overlap_prev = sum(1 for t in prev_toks if t in cand_set) / len(prev_toks)
+        if overlap_prev >= threshold:
+            return True
+    # 3. Contiguous 3-gram Georgian echo (catches partial copy + hallucination tail)
+    if len(cand_toks) >= 8 and len(prev_toks) >= 8:
+        prev_3grams = {tuple(prev_toks[i:i + 3]) for i in range(len(prev_toks) - 2)}
+        shared_3grams = sum(1 for i in range(len(cand_toks) - 2) if tuple(cand_toks[i:i + 3]) in prev_3grams)
+        if shared_3grams >= 4:
+            return True
+    return False
 
 
 def _strip_translation_wrappers(text: str) -> str:
@@ -1286,11 +1408,16 @@ def diagnose_georgian_translation(
         bad_tok = tok_m.group(0) if tok_m else mixed_m.group(0)
         add("critical", "intra_word_mixed_script", f'Mixed Latin+Georgian letters inside one word ("{bad_tok}").', f'Rewrite "{bad_tok}" in pure Georgian Mkhedruli script.', bad_tok)
 
-    # 2. Model markup or preamble leakage
+    # 2. Model markup, chatbot/assistant preamble, or unprompted meta-list leakage
     if re.search(r'```|</?(?:think|tool_call|output|translation)\b', cand, re.I) or _PREAMBLE_LEAK_RE.search(cand):
         add("critical", "markup_or_preamble_leak", "Model wrapper/preamble leaked into translation.", "Output ONLY the clean Georgian prose with zero headers, tags, or fences.")
+    cb_m = _KA_CHATBOT_PREAMBLE_RE.search(cand)
+    if cb_m:
+        add("critical", "chatbot_preamble_leak", f'Georgian chatbot/assistant preamble leaked ("{cb_m.group(0).strip()}").', "Remove all conversational/editorial preamble and output ONLY the translated prose.", cb_m.group(0).strip())
+    if len(_NUMBERED_LIST_LINE_RE.findall(cand)) >= 3 and len(_NUMBERED_LIST_LINE_RE.findall(src)) <= 1:
+        add("critical", "chatbot_meta_list", "Unprompted numbered meta-instruction list leaked into translation.", "Output ONLY continuous Georgian prose matching the source structure.")
 
-    # 3. Untranslated English content words leaking inside Georgian prose
+    # 3. Untranslated English content words & Latin+Georgian suffix hybrids leaking inside Georgian prose
     if re.search(r'[\u10A0-\u10FF]', cand):
         # Collect allowed capitalized proper names & glossary keys from source
         allowed_latin = set()
@@ -1305,14 +1432,34 @@ def diagnose_georgian_translation(
                     for tok in re.findall(r'[A-Za-z]+', str(item["en"])):
                         allowed_latin.add(tok.lower())
 
-        # Flag consecutive lowercase English words (2+) or unmistakable English function/content words
+        # 3a. Latin+Georgian attached or hyphenated case-suffix hybrids (e.g. "bastionში", "Sorn-ისგან", "viaduct-ის")
+        hybrid_unhyph = [
+            m.group(0) for m in _LATIN_KA_UNHYPHENATED_RE.finditer(cand)
+            if m.group(1).lower() not in allowed_latin and m.group(1).lower() not in _ALLOWED_LATIN_UNITS_AND_TECH
+        ]
+        if hybrid_unhyph:
+            uniq_h = list(dict.fromkeys(hybrid_unhyph))[:4]
+            add("critical", "latin_georgian_hybrid", f'Untranslated Latin word fused with Georgian suffix ({", ".join(uniq_h)}).', "Translate or phonetically transliterate the Latin stem into pure Georgian.", ", ".join(uniq_h))
+
+        hybrid_hyph = [
+            m.group(0) for m in _LATIN_KA_HYPHEN_SUFFIX_RE.finditer(cand)
+            if m.group(1).lower() not in allowed_latin and m.group(1).lower() not in _ALLOWED_LATIN_UNITS_AND_TECH
+        ]
+        if hybrid_hyph:
+            uniq_hh = list(dict.fromkeys(hybrid_hyph))[:4]
+            add("major", "latin_georgian_hybrid", f'Untranslated Latin word with hyphenated Georgian case suffix ({", ".join(uniq_hh)}).', "Translate or phonetically transliterate the Latin word into Georgian before declining.", ", ".join(uniq_hh))
+
+        # 3b. Flag consecutive lowercase English words (2+) or ANY leaked lowercase English word outside units/glossary
         consec_en = re.findall(r'\b[a-z]{2,}(?:\s+[a-z]{2,}){1,5}\b', cand)
         for phrase in consec_en[:3]:
             add("critical", "english_phrase_leak", f'Untranslated English phrase "{phrase}" left inside Georgian text.', f'Translate "{phrase}" naturally into Georgian.', phrase)
 
         if not consec_en:
             en_tokens = re.findall(r'(?<![A-Za-z0-9_@/.])[a-z]{3,}(?![A-Za-z0-9_@/.])', cand)
-            leaked_words = [w for w in en_tokens if w in _ENGLISH_LEAK_STOPWORDS and w not in allowed_latin]
+            leaked_words = [
+                w for w in en_tokens
+                if w not in allowed_latin and w not in _ALLOWED_LATIN_UNITS_AND_TECH
+            ]
             if leaked_words:
                 uniq = list(dict.fromkeys(leaked_words))[:5]
                 add("major", "english_word_leak", f'Untranslated English word(s) leaked: {", ".join(uniq)}.', "Translate every leaked English word into natural Georgian.", ", ".join(uniq))
@@ -1340,6 +1487,7 @@ def diagnose_georgian_translation(
     # 6. Core Georgian Morphosyntactic Grammar Checks (high precision)
     grammar_checks = [
         ("major", "ergative_intransitive", r'(?<![\u10A0-\u10FF])მან\s+(?:[ა-ჰ]+\s+)?(?:გაფრინდა|წავიდა|მოვიდა|დაჯდა|დადგა|გაიქცა|ჩამოვიდა|ჩავარდა|გაღვიძა|გაიღვიძა|მოკვდა|დაიღუპა|გაჩნდა)(?![\u10A0-\u10FF])', "Ergative 'მან' used with an intransitive verb.", "Use Nominative 'ის' (or pro-drop) with intransitive verbs."),
+        ("major", "ergative_named_intransitive_or_poss", r'(?<![\u10A0-\u10FF])(?!(?:მამა|ძმა|წვიმა|ხმა|თმა|ბრმა|ღრმა|თემა|სქემა|დრამა|ტრავმა|პლაზმა|პრიზმა|დოგმა|ფორმა|ნორმა|ფირმა|შეცდომა|სისტემა|პრობლემა|პროგრამა|დილემა|პანორამა|ტელეგრამა|დიაგრამა)(?![ა-ჰ]))[ა-ჰ]{3,}მა\s+(?:ჩაჯდა|დაჯდა|წავიდა|მოვიდა|ადგა|გაიქცა|ჩავარდა|გაფრინდა|შევიდა|გავიდა|დაბრუნდა|გაჩნდა|მოკვდა|ჰქონდა|ჰყავდა|აქვს|ჰყავს)(?![\u10A0-\u10FF])', "Ergative '-მა' subject used with an intransitive or possessive verb.", "Use Nominative (-ი) for intransitive verbs and Dative (-ს) for possession (ჰქონდა/ჰყავდა/აქვს/ჰყავს)."),
         ("major", "nominative_transitive_aorist", r'(?<![\u10A0-\u10FF])ის\s+(?:გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა)(?![\u10A0-\u10FF])', "Nominative 'ის' used as subject of a Series II transitive aorist verb.", "Transitive aorist verbs require Ergative 'მან' (or natural pro-drop)."),
         ("major", "ergative_series_iii", r'(?<![\u10A0-\u10FF])(?:მან|[ა-ჰ]{3,}მა)\s+(?:დაუწერია|აუშენებია|უბრძანებია|შეუმჩნევია|გაუგია|უსწავლია|უნახავს|გაუკეთებია|უპოვია|შეუქმნია|მოუსმენია|დაუვიწყებია|უთქვამს)(?![\u10A0-\u10FF])', "Ergative subject used with Series III perfect/evidential verb.", "Series III inverts the subject to Dative (-ს / მას)."),
         ("major", "nominative_experiencer", r'(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])', "Nominative 'ის' used with an experiencer verb.", "Experiencer verbs require Dative 'მას' (e.g. მას უყვარს/უნდა/ეშინია)."),
@@ -1348,6 +1496,9 @@ def diagnose_georgian_translation(
         ("major", "oblique_genitive_missing_i", r'(?<![\u10A0-\u10FF])(?:შორეულ|ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|მაღალ|ბნელ|უცნობ|უძველეს)\s+[ა-ჰ]+(?:ებისკენ|ებისთვის|ებიდან|ისკენ|ისთვის|იდან)(?![\u10A0-\u10FF])', "Consonant-stem adjective dropped required -ი before genitive/directional noun.", "Keep -ი before genitives (e.g. შორეული სამყაროებისკენ, ძველი სადგურისკენ)."),
         ("major", "broken_double_punctuation", r'(?:,\.|;\.|:\.)', "Broken double punctuation (',.' / ';.' / ':.') found in Georgian text.", "Keep only the single proper punctuation mark."),
         ("major", "prohibitive_ar", r'(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])', "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი, ნუ დაივიწყებ)."),
+        ("major", "broken_prohibitive_geshini", r'(?<![\u10A0-\u10FF])არ\s+გეშინი(?![ა-ჰ])', "Broken/truncated prohibitive 'არ გეშინი'.", "Use 'ნუ გეშინია'."),
+        ("major", "prohibitive_nu_aorist", r'(?<![\u10A0-\u10FF])ნუ\s+(?:გააღე|წახვედი|გააკეთე|თქვი|იყიდე|დაწერე|მოხვედი|შეხვედი|გახვედი|დაჯექი|ადექი|იკითხე|დაივიწყე)(?![\u10A0-\u10FF])', "Prohibitive 'ნუ' combined with 2nd-person aorist verb.", "Prohibitive 'ნუ' requires Present or Future screeve (e.g. ნუ გააღებ, ნუ წახვალ)."),
+        ("major", "calque_ara_plural", r'(?<![\u10A0-\u10FF])არა\s+(?:სახელები|წიგნები|სიტყვები|ადამიანები|კითხვები|დღეები)(?![\u10A0-\u10FF])', "English 'no + plural' calqued as 'არა + plural'.", "Use 'არცერთი + singular noun' (e.g. არცერთი სახელი)."),
         ("major", "animacy_possession", r'(?<![\u10A0-\u10FF])(?:(?:აქვს|ჰქონდა|ექნება)\s+(?:ძაღლი|კატა|ცხენი|შვილი|მეგობარი|ძმა|და|ვაჟი|ქალიშვილი|ბავშვი|მასწავლებელი)|(?:ჰყავს|ჰყავდა)\s+(?:წიგნი|სახლი|მანქანა|ფული|დრო|იდეა|აზრი|პრობლემა))(?![\u10A0-\u10FF])', "Animacy mismatch between 'აქვს' (inanimate) and 'ჰყავს' (animate).", "Use ჰყავს/ჰყავდა for people and animals; აქვს/ჰქონდა for objects and concepts."),
         ("major", "impossible_genitive_ois", r'(?<![\u10A0-\u10FF])(?![ა-ჰ]*დროის)[ა-ჰ]{2,}ოის(?![\u10A0-\u10FF])', "Impossible genitive ending '-ოის' on an -o stem.", "O-stems form genitive with plain -ს (e.g. საქართველოს, სამყაროს)."),
         ("major", "double_negation_ar_ver", r'(?<![\u10A0-\u10FF])(?:არ\s+ვერ|ვერ\s+არ)(?![\u10A0-\u10FF])', "Clashing double negator 'არ ვერ' / 'ვერ არ'.", "Keep only the single correct negator (არ or ვერ)."),
@@ -1422,6 +1573,29 @@ def diagnose_georgian_translation(
                                     f'Translate "{odd_dec}-{en_u}" accurately as "{ka_base}{ka_teen}ი".',
                                     f"{odd_dec}-{en_u}",
                                 )
+
+        # 7b2. Spelled-out number magnitude drift (e.g. "seventy-three" -> "შვიდი" [7], "forty minutes" -> "ოთხი/ოთხმოც წუთი")
+        _mag_checks = [
+            (r'\bseventy[\s-]three\b', r'\b(?:seven|7)\b', r'(?:სამოცდაცამეტ|73)', r'(?<![\u10A0-\u10FF])შვიდ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "seventy-three", "სამოცდაცამეტი (73)"),
+            (r'\bseventy[\s-](?:one|two|four|five|six|seven|eight|nine)\b', r'\b(?:seven|7)\b', r'(?:სამოცდა|7\d)', r'(?<![\u10A0-\u10FF])შვიდ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "seventy-X", "სამოცდა… (70s)"),
+            (r'\bforty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:four|4|eighty|80)\b', r'(?:ორმოც(?!და)|40)', r'(?<![\u10A0-\u10FF])(?:ოთხ(?:ი|მა|ს|ის)?|ოთხმოც[ა-ჰ]*)(?![ა-ჰ])', "forty", "ორმოცი (40)"),
+            (r'\bthirty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:three|3)\b', r'(?:ოცდაათ|30)', r'(?<![\u10A0-\u10FF])სამ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "thirty", "ოცდაათი (30)"),
+            (r'\bfifty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:five|5)\b', r'(?:ორმოცდაათ|50)', r'(?<![\u10A0-\u10FF])ხუთ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "fifty", "ორმოცდაათი (50)"),
+            (r'\bsixty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:six|6)\b', r'(?:სამოც(?!და)|60)', r'(?<![\u10A0-\u10FF])ექვს(?:ი|მა|ს|ის)?(?![ა-ჰ])', "sixty", "სამოცი (60)"),
+            (r'\bseventy\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:seven|7)\b', r'(?:სამოცდაათ|70)', r'(?<![\u10A0-\u10FF])შვიდ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "seventy", "სამოცდაათი (70)"),
+            (r'\beighty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:eight|8)\b', r'(?:ოთხმოც(?!და)|80)', r'(?<![\u10A0-\u10FF])რვა(?:ს|მ|ის)?(?![ა-ჰ])', "eighty", "ოთხმოცი (80)"),
+            (r'\bninety\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:nine|9)\b', r'(?:ოთხმოცდაათ|90)', r'(?<![\u10A0-\u10FF])ცხრა(?:ს|მ|ის)?(?![ა-ჰ])', "ninety", "ოთხმოცდაათი (90)"),
+        ]
+        for s_pat, guard_pat, ok_pat, bad_pat, en_lbl, ka_lbl in _mag_checks:
+            if re.search(s_pat, src_low) and not re.search(guard_pat, src_low):
+                if not re.search(ok_pat, cand) and re.search(bad_pat, cand):
+                    add(
+                        "major",
+                        "number_magnitude_drift",
+                        f'Spelled-out number magnitude drift for "{en_lbl}" (expected {ka_lbl}).',
+                        f'Translate "{en_lbl}" accurately as {ka_lbl}.',
+                        en_lbl,
+                    )
 
     # 7c. ALL-CAPS person name left half-Latin or literally translated (e.g. "RANSOM K. FERN" -> "გამოსასყიდი K. FERN")
     if src:
@@ -1768,6 +1942,7 @@ def translate_with_kona(
         model_name = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
         override_clean = model_override.strip() if isinstance(model_override, str) and model_override.strip() else ""
         use_tg_prompt = is_translategemma_model(override_clean)
+        prev_en_cue, prev_ka_anchor = _extract_prev_anchor_parts(context_before)
 
         if use_tg_prompt:
             tg_prompt = format_translategemma_prompt(
@@ -1776,7 +1951,7 @@ def translate_with_kona(
                 tgt_lang=target_lang,
                 chapter_brief=chapter_brief,
                 glossary_hint=glossary_hint,
-                prev_anchor=context_before,
+                prev_anchor=prev_en_cue,
             )
             messages = [{"role": "user", "content": tg_prompt}]
         elif target_lang == "ka":
@@ -1794,11 +1969,10 @@ def translate_with_kona(
             if chapter_brief:
                 sys_msg = sys_msg + "\n" + chapter_brief
             user_parts = []
-            if context_before:
-                if "[Previous " in context_before:
-                    user_parts.append(context_before[-560:])
-                else:
-                    user_parts.append(f"[Context — reference only]: {context_before[-320:]}")
+            # NEVER pass raw `KA:` prose into compact 3.8B Kona2 user prompt (prevents verbatim echo/looping);
+            # pass only a short English continuity cue while keeping prev_ka_anchor for post-output echo guard.
+            if prev_en_cue:
+                user_parts.append(f"[Prior EN cue — reference only, do NOT translate]: {prev_en_cue[-180:]}")
             if context_after:
                 user_parts.append(f"[Next — reference only]: {context_after[:200]}")
             if reference_draft:
@@ -1817,11 +1991,10 @@ def translate_with_kona(
             if chapter_brief:
                 sys_msg = sys_msg + "\n" + chapter_brief
             user_parts = []
-            if context_before:
-                if "[Previous " in context_before:
-                    user_parts.append(context_before[-560:])
-                else:
-                    user_parts.append(f"[Context — reference only]: {context_before[-320:]}")
+            if prev_en_cue:
+                user_parts.append(f"[Prior cue — reference only, do NOT translate]: {prev_en_cue[-180:]}")
+            elif context_before and "[Previous " not in context_before:
+                user_parts.append(f"[Context — reference only]: {context_before[-220:]}")
             if context_after:
                 user_parts.append(f"[Next — reference only]: {context_after[:200]}")
             if reference_draft:
@@ -1831,8 +2004,22 @@ def translate_with_kona(
                 {"role": "system", "content": sys_msg},
                 {"role": "user", "content": "\n\n".join(user_parts)}
             ]
-        timeout_val = float(os.environ.get("KONA_TIMEOUT", "55.0"))
-        max_pred = min(1536, max(192, int(len(text) * 2.2)))
+        timeout_val = float(os.environ.get("KONA_TIMEOUT", "90.0"))
+        max_pred = min(640, max(160, int(len(text) * 0.95) + 64))
+
+        def _accept_kona_candidate(raw_cand: str) -> Optional[str]:
+            cand_clean = _strip_translation_wrappers(raw_cand or "")
+            if not cand_clean:
+                return None
+            if target_lang == "ka":
+                if _is_chatbot_meta_leak(cand_clean, text):
+                    return None
+                cand_clean = clean_georgian_morphology(cand_clean)
+                if prev_ka_anchor and _overlaps_prev_ka(cand_clean, prev_ka_anchor, text, prev_en_cue):
+                    return None
+            if translation_is_valid(text, cand_clean, target_lang):
+                return cand_clean
+            return None
 
         # Production path: use native Ollama `/api/chat` with `"think": false` + uniform num_ctx KV-cache.
         # NOTE: ollama_chat acquires LOCAL_LLM_BULKHEAD internally via acquire_llm_slot(),
@@ -1856,11 +2043,9 @@ def translate_with_kona(
                 with _kona_circuit_lock:
                     _kona_circuit["consecutive_slow"] = 0
                     _kona_circuit["degraded_until"] = 0.0
-                cand = _strip_translation_wrappers(cand)
-                if cand and target_lang == "ka":
-                    cand = clean_georgian_morphology(cand)
-                if cand and translation_is_valid(text, cand, target_lang):
-                    return cand
+                accepted = _accept_kona_candidate(cand)
+                if accepted:
+                    return accepted
             else:
                 with _kona_circuit_lock:
                     _kona_circuit["consecutive_slow"] += 1
@@ -1886,7 +2071,7 @@ def translate_with_kona(
                         "num_ctx": 4096,
                         "num_predict": max_pred,
                         "temperature": 0.1,
-                        "repeat_penalty": 1.08,
+                        "repeat_penalty": 1.0,
                     },
                     "keep_alive": "24h"
                 },
@@ -1896,11 +2081,9 @@ def translate_with_kona(
                 with _kona_circuit_lock:
                     _kona_circuit["consecutive_slow"] = 0
                     _kona_circuit["degraded_until"] = 0.0
-                cand = _strip_translation_wrappers(resp.json().get("choices", [{}])[0].get("message", {}).get("content", ""))
-                if cand and target_lang == "ka":
-                    cand = clean_georgian_morphology(cand)
-                if cand and translation_is_valid(text, cand, target_lang):
-                    return cand
+                accepted = _accept_kona_candidate(resp.json().get("choices", [{}])[0].get("message", {}).get("content", ""))
+                if accepted:
+                    return accepted
             else:
                 with _kona_circuit_lock:
                     _kona_circuit["consecutive_slow"] += 1
@@ -2061,14 +2244,14 @@ def audit_with_final_checker(
                     task_type="proofread",
                     priority="bulk",
                     temperature=0.05,
-                    max_tokens=min(1536, max(200, int(len(source_text) * 2.4))),
+                    max_tokens=min(640, max(160, int(len(source_text) * 0.95) + 64)),
                     num_ctx=DEFAULT_OLLAMA_NUM_CTX,
                     think=False,
-                    timeout=50.0,
+                    timeout=75.0,
                     wait_timeout=0.8,
                 )
                 cand = _strip_translation_wrappers(cand or "")
-                if cand and translation_is_valid(source_text, cand, tgt):
+                if cand and not _is_chatbot_meta_leak(cand, source_text) and translation_is_valid(source_text, cand, tgt):
                     return cand
         except Exception as e_ol:
             print(f"[translation_engine] Ollama proofreader skipped: {e_ol}")
@@ -2332,18 +2515,96 @@ _VIGESIMAL_DECADES = [
 ]
 
 
-def repair_source_aligned_georgian(source: str, candidate: str) -> str:
+_EN_INITIAL_TO_KA = {
+    "A": "ა", "B": "ბ", "C": "ც", "D": "დ", "E": "ე", "F": "ფ", "G": "გ",
+    "H": "ჰ", "I": "ი", "J": "ჯ", "K": "კ", "L": "ლ", "M": "მ", "N": "ნ",
+    "O": "ო", "P": "პ", "Q": "ქ", "R": "რ", "S": "ს", "T": "ტ", "U": "უ",
+    "V": "ვ", "W": "უ", "X": "ქს", "Y": "ი", "Z": "ზ",
+}
+_EN_COMMON_NAMES_KA = {
+    "ARTHUR": "ართურ", "RANSOM": "რენსომ", "HALE": "ჰეილი", "FERN": "ფერნი",
+    "ELIAS": "ელიას", "BRAMWELL": "ბრამველი", "CLARA": "კლარა", "MALACHI": "მალაქი",
+    "CONSTANT": "კონსტანტი", "WINSTON": "უინსტონ", "THOMAS": "თომას", "CHARLES": "ჩარლზ",
+    "EDWARD": "ედუარდ", "HENRY": "ჰენრი", "WILLIAM": "უილიამ", "GEORGE": "ჯორჯ",
+    "JAMES": "ჯეიმზ", "JOHN": "ჯონ", "PETER": "პიტერ", "VICTOR": "ვიქტორ",
+    "RICHARD": "რიჩარდ", "ROBERT": "რობერტ", "JOSEPH": "ჯოზეფ", "WALTER": "უოლტერ",
+    "ALFRED": "ალფრედ", "SAMUEL": "სამუელ", "MARTIN": "მარტინ", "HAROLD": "ჰაროლდ",
+}
+
+
+def _transliterate_en_name_to_ka(token: str, is_surname: bool = False) -> str:
+    """Deterministic phonetic English-to-Georgian transliterator for untransliterated ALL-CAPS names."""
+    up = re.sub(r'[^A-Za-z]', '', token or '').upper()
+    if not up:
+        return token or ""
+    if up in _EN_COMMON_NAMES_KA:
+        val = _EN_COMMON_NAMES_KA[up]
+        if is_surname and val[-1] not in "აეიოუ":
+            return val + "ი"
+        return val
+    low = up.lower()
+    # Silent final 'e' after consonant (e.g. Hale -> heil, Blake -> bleik)
+    if len(low) >= 4 and low.endswith("e") and low[-2] not in "aeiouy":
+        if len(low) >= 4 and low[-3] == "a":
+            low = low[:-3] + "ei" + low[-2]
+        else:
+            low = low[:-1]
+    digraphs = [
+        ("tch", "ჩ"), ("sch", "შ"), ("sh", "შ"), ("ch", "ჩ"), ("th", "თ"),
+        ("ph", "ფ"), ("wh", "უ"), ("ck", "კ"), ("qu", "ქუ"), ("ee", "ი"),
+        ("oo", "უ"), ("ea", "ი"), ("ai", "ეი"), ("ay", "ეი"), ("ei", "ეი"),
+        ("ou", "აუ"), ("ow", "ოუ"), ("gh", ""), ("kn", "ნ"), ("wr", "რ"),
+    ]
+    single = {
+        "a": "ა", "b": "ბ", "c": "კ", "d": "დ", "e": "ე", "f": "ფ", "g": "გ",
+        "h": "ჰ", "i": "ი", "j": "ჯ", "k": "კ", "l": "ლ", "m": "მ", "n": "ნ",
+        "o": "ო", "p": "პ", "q": "ქ", "r": "რ", "s": "ს", "t": "ტ", "u": "უ",
+        "v": "ვ", "w": "უ", "x": "ქს", "y": "ი", "z": "ზ",
+    }
+    out_chars: List[str] = []
+    i = 0
+    while i < len(low):
+        matched = False
+        for dg, rep in digraphs:
+            if low.startswith(dg, i):
+                if rep:
+                    out_chars.append(rep)
+                i += len(dg)
+                matched = True
+                break
+        if matched:
+            continue
+        ch = low[i]
+        # Skip doubled identical consonants in Georgian transliteration (e.g. Bramwell -> ბრამველ)
+        if i + 1 < len(low) and low[i + 1] == ch and ch not in "aeiou":
+            i += 1
+        out_chars.append(single.get(ch, ch))
+        i += 1
+    res = "".join(out_chars)
+    if is_surname and res and res[-1] not in "აეიოუ":
+        res += "ი"
+    return res
+
+
+def repair_source_aligned_georgian(
+    source: str,
+    candidate: str,
+    chapter_context: Optional[Dict[str, Any]] = None,
+) -> str:
     """
-    Deterministic source-aligned numeric repair for Georgian vigesimal off-by-10 errors:
-    When English source specifies an odd-decade spelled-out number (31–39, 51–59, 71–79, 91–99,
-    e.g. 'fifty-nine') and does NOT mention the lower decade ('forty-nine' / '49'), automatically
-    repairs the classic vigesimal off-by-10 slip ('ორმოცდაცხრა' [49] -> 'ორმოცდაცხრამეტი' [59],
-    with proper oblique stem elision before oblique nouns like 'ორმოცდაცხრამეტ დღეში').
+    Deterministic source-aligned Georgian repair engine:
+    1. Georgian vigesimal off-by-10 numeric repairs (e.g. 'fifty-nine' -> 'ორმოცდაცხრამეტი').
+    2. Broken prohibitives & English calques ('არ გეშინი' -> 'ნუ გეშინია', 'ნუ გააღე' -> 'ნუ გააღებ', 'არა სახელები' -> 'არცერთი სახელი').
+    3. Source-verified false-friend repairs ('genially' != 'გენიალურად', 'quack' != 'ყაჩაღი', 'antiwar' != 'ომისწინა', etc.).
+    4. Chapter-context-locked polyseme repairs (double-guarded by source lemma & competing-sense absence).
+    5. ALL-CAPS person name phonetic transliteration fallback (e.g. 'ARTHUR V. HALE' -> 'ართურ ვ. ჰეილი').
     """
     if not source or not candidate:
         return candidate or ""
     src_low = source.lower()
     out = candidate
+
+    # 1. Vigesimal off-by-10 repairs
     for odd_dec, even_dec, even_dig, ka_base in _VIGESIMAL_DECADES:
         if odd_dec not in src_low:
             continue
@@ -2371,6 +2632,120 @@ def repair_source_aligned_georgian(source: str, candidate: str) -> str:
                 _repl_cardinal,
                 out,
             )
+
+    # 2. Broken prohibitives & English calques (unconditionally safe in Georgian)
+    _safe_gram_fixes = [
+        (r'(?<![\u10A0-\u10FF])არ\s+გეშინი(?![ა-ჰ])', 'ნუ გეშინია'),
+        (r'(?<![\u10A0-\u10FF])არა\s+სახელები(?![ა-ჰ])', 'არცერთი სახელი'),
+        (r'(?<![\u10A0-\u10FF])ნუ\s+გააღე(?![ა-ჰ])', 'ნუ გააღებ'),
+        (r'(?<![\u10A0-\u10FF])ნუ\s+წახვედი(?![ა-ჰ])', 'ნუ წახვალ'),
+        (r'(?<![\u10A0-\u10FF])ნუ\s+გააკეთე(?![ა-ჰ])', 'ნუ გააკეთებ'),
+        (r'(?<![\u10A0-\u10FF])ნუ\s+თქვი(?![ა-ჰ])', 'ნუ იტყვი'),
+        (r'(?<![\u10A0-\u10FF])ნუ\s+დაწერე(?![ა-ჰ])', 'ნუ დაწერ'),
+        (r'(?<![\u10A0-\u10FF])ნუ\s+მოხვედი(?![ა-ჰ])', 'ნუ მოხვალ'),
+        (r'(?<![\u10A0-\u10FF])ნუ\s+შეხვედი(?![ა-ჰ])', 'ნუ შეხვალ'),
+        (r'(?<![\u10A0-\u10FF])ნუ\s+გახვედი(?![ა-ჰ])', 'ნუ გახვალ'),
+    ]
+    for pat, repl in _safe_gram_fixes:
+        out = re.sub(pat, repl, out)
+
+    # 3. Source-verified false-friend deterministic repairs
+    _ff_repairs = [
+        (r'\bgenial(?:ly)?\b', r'(?<![\u10A0-\u10FF])გენიალურად(?![ა-ჰ])', 'გულთბილად'),
+        (r'\bgenial(?:ly)?\b', r'(?<![\u10A0-\u10FF])გენიალურ(ი|მა|ს|ის|ით)?(?![ა-ჰ])', r'გულთბილ\1'),
+        (r'\bquack(?:s|ery)?\b', r'(?<![\u10A0-\u10FF])ყაჩაღ(ი|მა|ს|ის|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'შარლატან\1'),
+        (r'\bsympathetic(?:ally)?\b', r'(?<![\u10A0-\u10FF])სიმპათიურ(ი|ად|მა|ს|ის|ით)?(?![ა-ჰ])', r'თანამგრძნობ\1'),
+        (r'\banti-?war\b', r'(?<![\u10A0-\u10FF])ომისწინა(?![ა-ჰ])', 'ანტისაომარი'),
+        (r'\bglancing\b', r'(?<![\u10A0-\u10FF])თვალწარმტაცად(?![ა-ჰ])', 'გაკვრით'),
+        (r'\bglancing\b', r'(?<![\u10A0-\u10FF])თვალწარმტაც(?:ი|მა|ს)?(?![ა-ჰ])', 'ზერელე'),
+        (r'\bcoy(?:ly)?\b', r'(?<![\u10A0-\u10FF])თავხედ(?:ურად|ად)(?![ა-ჰ])', 'მორცხვად'),
+        (r'\bcoy(?:ly)?\b', r'(?<![\u10A0-\u10FF])თავხედ(ი|მა|ს)?(?![ა-ჰ])', r'მორცხვ\1'),
+        (r'\bpreservatives?\b', r'(?<![\u10A0-\u10FF])პრეზერვატივ([ა-ჰ]*)', r'კონსერვანტ\1'),
+        (r'\bbillions?\b', r'(?<![\u10A0-\u10FF])ბილიონ([ა-ჰ]*)', r'მილიარდ\1'),
+    ]
+    for s_pat, ka_pat, ka_repl in _ff_repairs:
+        if re.search(s_pat, src_low):
+            out = re.sub(ka_pat, ka_repl, out)
+
+    # 4. Chapter-context-locked polyseme deterministic repairs (source-guarded)
+    if isinstance(chapter_context, dict) and isinstance(chapter_context.get("polysemes"), list):
+        locked: Dict[str, str] = {}
+        for item in chapter_context["polysemes"]:
+            if isinstance(item, dict) and item.get("lemma") and item.get("ka"):
+                locked[str(item["lemma"]).lower()] = str(item["ka"])
+
+        if locked.get("order") == "ორდენი" and re.search(r'\bOrder\b', source) and not re.search(r'\b(?:warrant|summons|arrest\s+order|court\s+order)\b', src_low):
+            out = re.sub(r'(?<![\u10A0-\u10FF])ორდერ(ი|მა|ს|ის|ით|ში|ზე|თან|იდან|ისკენ|ისთვის|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'ორდენ\1', out)
+
+        if locked.get("current") == "დინება" and re.search(r'\bcurrents?\b', src_low) and not re.search(r'\b(?:electric|electricity|voltage|wire|circuit|ampere)\b', src_low):
+            _den_map = {
+                "ი": "დინება", "მა": "დინებამ", "ის": "დინების", "ს": "დინებას",
+                "ში": "დინებაში", "ზე": "დინებაზე", "ით": "დინებით", "იდან": "დინებიდან",
+            }
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])დენ(ი|მა|ის|ს|ში|ზე|ით|იდან)(?![ა-ჰ])',
+                lambda m: _den_map.get(m.group(1), "დინება"),
+                out,
+            )
+
+        if locked.get("court") == "სასამართლო" and re.search(r'\bcourts?\b', src_low) and not re.search(r'\b(?:courtyard|garden|yard|patio|lawn)\b', src_low):
+            out = re.sub(r'(?<![\u10A0-\u10FF])ეზო(ში|ს|დან|სთან|მდე|სკენ|ზე|მ)?(?![ა-ჰ])', r'სასამართლო\1', out)
+
+        if locked.get("bow") == "ხომალდის ცხვირი" and re.search(r'\bbows?\b', src_low) and not re.search(r'\b(?:arrow|archer|archery|violin|cello|ribbon)\b', src_low):
+            out = re.sub(r'(?<![\u10A0-\u10FF])მშვილდ(ი|ის|ზე|ში|თან|ს|ით|იდან)(?![ა-ჰ])', r'ცხვირ\1', out)
+
+        if locked.get("match") == "ასანთი" and re.search(r'\bmatch(?:es)?\b', src_low) and not re.search(r'\b(?:tournament|football|chess|boxing|opponent|team|contest|rivalry)\b', src_low):
+            out = re.sub(r'(?<![\u10A0-\u10FF])მატჩ(ი|მა|ს|ის|ით|ში|ზე|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'ასანთ\1', out)
+
+        if locked.get("bar") == "გისოსი" and re.search(r'\bbars?\b', src_low) and not re.search(r'\b(?:tavern|pub|drink|whiskey|ale|bartender|inn|saloon|gold\s+bar|chocolate\s+bar)\b', src_low):
+            out = re.sub(r'(?<![\u10A0-\u10FF])ბარ(ი|ის|ს|ზე|ში|ით|ებ[ა-ჰ]*)(?![ა-ჰ])', r'გისოს\1', out)
+
+        if locked.get("cell") == "საკანი" and re.search(r'\bcells?\b', src_low) and not re.search(r'\b(?:biology|blood|microscope|organism|membrane|battery|dna|tissue)\b', src_low):
+            _cell_map = {
+                "ი": "საკანი", "მა": "საკანმა", "ს": "საკანს", "ის": "საკნის",
+                "ში": "საკანში", "ზე": "საკანზე", "თან": "საკანთან", "იდან": "საკნიდან", "ით": "საკნით",
+            }
+            def _repl_cell(m):
+                suf = m.group(1) or ""
+                if suf.startswith("ებ"):
+                    return "საკნ" + suf
+                return _cell_map.get(suf, "საკან" + suf)
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])უჯრედ(ი|მა|ს|ის|ში|ზე|თან|იდან|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])',
+                _repl_cell,
+                out,
+            )
+
+    # 5. ALL-CAPS person name phonetic transliteration fallback (e.g. "ARTHUR V. HALE" -> "ართურ ვ. ჰეილი")
+    for m_cap in re.finditer(r'\b([A-Z]{3,})\s+([A-Z])\.\s+([A-Z]{3,})\b', source):
+        first_raw, mid_ch, last_raw = m_cap.group(1), m_cap.group(2), m_cap.group(3)
+        ka_first = _transliterate_en_name_to_ka(first_raw, is_surname=False)
+        ka_mid = _EN_INITIAL_TO_KA.get(mid_ch, mid_ch) + "."
+        ka_last = _transliterate_en_name_to_ka(last_raw, is_surname=True)
+        ka_last_stem = ka_last[:-1] if ka_last.endswith("ი") and len(ka_last) >= 3 else ka_last
+        full_ka = f"{ka_first} {ka_mid} {ka_last}"
+
+        def _apply_case_suffix(m_hit):
+            suf = m_hit.group(1) or ""
+            if not suf:
+                return full_ka
+            return f"{ka_first} {ka_mid} {ka_last_stem}{suf}"
+
+        # 5a. Exact raw ALL-CAPS or Title-Case Latin name (optionally with hyphenated Georgian suffix)
+        out = re.sub(
+            rf'\b{re.escape(first_raw)}\s+{re.escape(mid_ch)}\.\s*{re.escape(last_raw)}(?:-(ისგან|ისთვის|იდან|ისკენ|ის|მა|ს|თან|ით))?(?![A-Za-zა-ჰ])',
+            _apply_case_suffix,
+            out,
+            flags=re.IGNORECASE,
+        )
+        # 5b. Half-Latin mistranslation where first name became a Georgian noun/name + raw "M. LAST"
+        if re.search(rf'\b{re.escape(mid_ch)}\.\s*{re.escape(last_raw)}\b', out):
+            out = re.sub(
+                rf'(?<![\u10A0-\u10FF])[ა-ჰ]+\s+{re.escape(mid_ch)}\.\s*{re.escape(last_raw)}(?:-(ისგან|ისთვის|იდან|ისკენ|ის|მა|ს|თან|ით))?(?![A-Za-zა-ჰ])',
+                _apply_case_suffix,
+                out,
+            )
+
     return out
 
 
@@ -2560,7 +2935,7 @@ def _translate_text_impl(
         and httpx.post is _ORIG_HTTPX_POST
         and not req_ctx.get("_no_coalesce")
     ):
-        batch_cap = 2600 if correction_key else 1050
+        batch_cap = 2600 if correction_key else 450
         candidate_batches = _coalesce_short_paragraphs(paragraphs, max_chars=batch_cap, max_paras=5)
         if len(candidate_batches) < len(paragraphs):
             coalesced_mode = True
@@ -2618,6 +2993,8 @@ def _translate_text_impl(
 
         p_trans = None
         engine = "server_neural_translate"
+        kona_attempted = False
+        kona_failed = False
 
         # Tier -1: Learned Active Pack Glossary exact / calibrated matches (skipped when explicitly benchmarking a forced model)
         # Guard: ONLY short-circuit when the pack produced a complete target-language output (>= 85% target script),
@@ -2663,7 +3040,7 @@ def _translate_text_impl(
                     return None
                 nllb_out = translate_with_nllb(p, source_lang=src, target_lang=tgt)
                 if nllb_out and tgt == "ka":
-                    nllb_out = repair_source_aligned_georgian(p, clean_georgian_morphology(synthesize_georgian_morphology(nllb_out)))
+                    nllb_out = repair_source_aligned_georgian(p, clean_georgian_morphology(synthesize_georgian_morphology(nllb_out)), chapter_context=chapter_brief_obj)
                 if nllb_out and translation_is_valid(p, nllb_out, tgt):
                     return nllb_out
             except Exception as e_nllb:
@@ -2699,6 +3076,7 @@ def _translate_text_impl(
                 if p_trans:
                     engine = "hybrid_nllb_gemini" if nllb_stage1_ref else "gemini-2.5-flash"
             if not p_trans:
+                kona_attempted = True
                 p_trans = translate_with_kona(
                     p, src, tgt,
                     context_before=before_ctx,
@@ -2711,6 +3089,8 @@ def _translate_text_impl(
                 )
                 if p_trans:
                     engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+                else:
+                    kona_failed = True
             if not p_trans and nllb_stage1_ref:
                 p_trans = nllb_stage1_ref
                 engine = "nllb-200-600m"
@@ -2719,6 +3099,7 @@ def _translate_text_impl(
         if force_translategemma and not p_trans:
             from app.ollama_client import get_installed_translategemma_model
             tg_model = force_model if _is_tg_model(force_model) else (get_installed_translategemma_model() or "translategemma:4b")
+            kona_attempted = True
             p_trans = translate_with_kona(
                 p, src, tgt,
                 context_before=before_ctx,
@@ -2736,6 +3117,7 @@ def _translate_text_impl(
         if force_kona and not p_trans:
             if use_auto_nllb_ref and not nllb_stage1_ref:
                 nllb_stage1_ref = _try_nllb_draft() or ""
+            kona_attempted = True
             p_trans = translate_with_kona(
                 p, src, tgt,
                 context_before=before_ctx,
@@ -2748,10 +3130,13 @@ def _translate_text_impl(
             )
             if p_trans:
                 engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+            else:
+                kona_failed = True
 
         # 2. Small-tier fast-path (routine/simple segments when no explicit big-tier override & no Gemini key):
         #    Try lightweight local Kona2 ONLY if a bulkhead slot is immediately free (<= 0.6s), else spill over fast.
         if not p_trans and not force_kona and not force_google and not force_nllb and not force_hybrid and effective_tier == "small" and not correction_key and not checker_url_cfg:
+            kona_attempted = True
             p_trans = translate_with_kona(
                 p, src, tgt,
                 context_before=before_ctx,
@@ -2763,6 +3148,8 @@ def _translate_text_impl(
             )
             if p_trans:
                 engine = "kona2-small-3.8B"
+            else:
+                kona_failed = True
 
         # Tier 0A: Frontier Gemini API (adapts prompt size to complexity tier: compact for small, full literary for big)
         if not p_trans and correction_key and not force_kona and not force_google and not force_nllb and not force_hybrid:
@@ -2790,9 +3177,11 @@ def _translate_text_impl(
                 engine = "local_llm"
 
         # Tier 0C: Native server LLM translation via tbilisi-ai-lab/kona2-small-3.8B
-        if not p_trans and not force_google:
+        # Guard: NEVER invoke Kona2 a second time on the same chunk if already attempted above!
+        if not p_trans and not force_google and not kona_attempted:
             if use_auto_nllb_ref and not nllb_stage1_ref:
                 nllb_stage1_ref = _try_nllb_draft() or ""
+            kona_attempted = True
             p_trans = translate_with_kona(
                 p, src, tgt,
                 context_before=before_ctx,
@@ -2805,6 +3194,8 @@ def _translate_text_impl(
             )
             if p_trans:
                 engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+            else:
+                kona_failed = True
 
         # Tier 0D: Local NLLB-200-600M fast offline fallback ahead of raw Google MT when local server/offline is preferred
         if not p_trans and not force_google:
@@ -2813,12 +3204,15 @@ def _translate_text_impl(
                 p_trans = nllb_fb
                 engine = "nllb-200-600m"
 
-        # Tier 1: Direct Google Neural translation fallback (0.1s ultra-fast, pooled connection)
+        # Tier 1: Direct Google Neural translation fallback (0.1s ultra-fast, pooled connection + polite 429 retry)
         if not p_trans:
             try:
                 from urllib.parse import quote
                 url = f"https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl={src}&tl={tgt}&dt=t&q={quote(p)}"
                 resp = _http_get(url, timeout=5.0)
+                if resp.status_code == 429:
+                    time.sleep(0.02 if is_testing_env() else 0.35)
+                    resp = _http_get(url, timeout=5.0)
                 if resp.status_code == 200:
                     data = resp.json()
                     if data and data[0] and isinstance(data[0], list):
@@ -2888,7 +3282,7 @@ def _translate_text_impl(
             if not _is_frontier_llm:
                 p_trans = synthesize_georgian_morphology(p_trans)
             p_trans = clean_georgian_morphology(p_trans)
-            p_trans = repair_source_aligned_georgian(p, p_trans)
+            p_trans = repair_source_aligned_georgian(p, p_trans, chapter_context=chapter_brief_obj)
 
         # English post-processing and contraction normalization
         if p_trans and tgt == "en":
@@ -2930,6 +3324,7 @@ def _translate_text_impl(
             can_ollama_repair = (
                 not force_google
                 and not force_nllb
+                and not kona_failed
                 and not is_testing_env()
                 and httpx.post is _ORIG_HTTPX_POST
                 and (orig_diag["needs_repair"] or is_raw_mt or want_tg_polish)
@@ -2962,7 +3357,7 @@ def _translate_text_impl(
                     candidate_repaired = clean_georgian_morphology(audited)
                     if not _is_frontier_llm and not correction_key:
                         candidate_repaired = clean_georgian_morphology(synthesize_georgian_morphology(candidate_repaired))
-                    candidate_repaired = repair_source_aligned_georgian(p, candidate_repaired)
+                    candidate_repaired = repair_source_aligned_georgian(p, candidate_repaired, chapter_context=chapter_brief_obj)
                     if active_pack and apply_pack and active_pack.get("enabled", True) and not _is_frontier_llm:
                         try:
                             candidate_repaired = apply_pack(candidate_repaired, active_pack.get("items", []), kind="translate")
@@ -3012,7 +3407,7 @@ def _translate_text_impl(
             gloss_raw = _format_glossary_prompt_hint(req_ctx.get("glossary"))
             gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
             brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
-            tier_tag = f"v6ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}:{brief_tag}"
+            tier_tag = f"v7ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}:{brief_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 

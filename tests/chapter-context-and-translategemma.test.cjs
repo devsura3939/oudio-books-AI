@@ -223,3 +223,94 @@ test('Admin AI Engine Switcher exposes NLLB-200 + Hybrid Power-Up and keeps Tran
     const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
     assert.match(html, /static\/chapter-context\.js\?v=/);
 });
+
+test('JS P0-4 diagnoseGeorgianQuality catches chatbot leaks, Latin+KA hybrids, ergative/prohibitive errors & magnitude drift', () => {
+    const dCb = ka.diagnoseGeorgianQuality(
+        'He walked out onto the cold bridge.',
+        'მცოდნეო, აი, როგორ ჟღერს:\n1. პირველი.\n2. მეორე.\n3. მესამე.'
+    );
+    const rCb = new Set(dCb.issues.map(i => i.rule));
+    assert.ok(rCb.has('chatbot_preamble_leak'));
+    assert.ok(rCb.has('chatbot_meta_list'));
+    assert.ok(dCb.criticalCount >= 2);
+
+    const dLat = ka.diagnoseGeorgianQuality(
+        'He fled from Sorn across the viaduct past the bindery and bastion.',
+        'ის Sorn-ისგან გაიქცა viaduct-ის გასწვრივ, bindery და bastionში ჩაიმალა.'
+    );
+    const rLat = new Set(dLat.issues.map(i => i.rule));
+    assert.ok(rLat.has('latin_georgian_hybrid'));
+    assert.ok(rLat.has('english_word_leak'));
+
+    const dGr = ka.diagnoseGeorgianQuality(
+        'Arthur sat down and had a key. Do not fear; do not open it. No names remained.',
+        'არტურმა ჩაჯდა და არტურმა ჰქონდა გასაღები. არ გეშინი, ნუ გააღე — არა სახელები დარჩა.'
+    );
+    const rGr = new Set(dGr.issues.map(i => i.rule));
+    assert.ok(rGr.has('ergative_named_intransitive_or_poss'));
+    assert.ok(rGr.has('broken_prohibitive_geshini'));
+    assert.ok(rGr.has('prohibitive_nu_aorist'));
+    assert.ok(rGr.has('calque_ara_plural'));
+
+    // Non-ergative -მა lemmas must NOT false-trigger ergative_named_intransitive_or_poss
+    const dClean = ka.diagnoseGeorgianQuality(
+        'Father came in as rain came and a problem appeared.',
+        'მამა შევიდა, წვიმა მოვიდა და პრობლემა გაჩნდა.'
+    );
+    assert.ok(!dClean.issues.some(i => i.rule === 'ergative_named_intransitive_or_poss'));
+
+    const dNum = ka.diagnoseGeorgianQuality(
+        'The sentence was seventy-three days, and the walk lasted forty minutes.',
+        'განაჩენი შვიდი დღე იყო, გზა კი ოთხმოც წუთს გაგრძელდა.'
+    );
+    assert.ok(dNum.issues.filter(i => i.rule === 'number_magnitude_drift').length >= 2);
+});
+
+test('JS P1-1 word-bounded cohesion audit & source-aligned chapter-context repairs match Python parity', () => {
+    const srcParas = [
+        'The river vessel drifted against the dark current of the Order.',
+        'Inside his shop he wound the coiled steel spring of a pocket watch.',
+        'Every spring, when snowmelt swelled the river, the Order kept its archives dry.',
+        'He struck a sulfur match by the iron bars and climbed aboard the bow.',
+    ];
+    const trParas = [
+        'სამდინარო ხომალდი ორდენის ბნელი ტენდენციისა და დინების წინააღმდეგ მიცურავდა.',
+        'სახელოსნოში მან ჯიბის საათის ფოლადის ზამბარა მომართა.',
+        'ყოველ გაზაფხულზე, როცა თოვლის ნადნობი მდინარეს ადიდებდა, ორდერი არქივს მშრალად ინახავდა.',
+        'მან რკინის ბარებთან გოგირდის მატჩი გაჰკრა და ხომალდის მშვილდზე ავიდა.',
+    ];
+    const brief = ctxEngine.buildChapterContextBrief(srcParas.join('\n\n'), 'en', 'ka');
+    const report = ctxEngine.auditChapterCohesion(srcParas, trParas, {
+        chapterBrief: brief,
+        targetLang: 'ka',
+        autoUnify: true,
+    });
+    assert.ok(!report.issues.some(i => i.paragraphIndex === 0 && i.term === 'current'));
+    assert.ok(!report.issues.some(i => i.paragraphIndex === 2 && i.term === 'spring'));
+    assert.match(report.unifiedParagraphs[2], /ორდენი/);
+    assert.match(report.unifiedParagraphs[3], /ასანთი/);
+    assert.match(report.unifiedParagraphs[3], /გისოსებთან/);
+    assert.match(report.unifiedParagraphs[3], /ცხვირზე/);
+
+    const chCtx = {
+        polysemes: [
+            { lemma: 'order', ka: 'ორდენი' },
+            { lemma: 'current', ka: 'დინება' },
+            { lemma: 'court', ka: 'სასამართლო' },
+            { lemma: 'bow', ka: 'ხომალდის ცხვირი' },
+            { lemma: 'match', ka: 'ასანთი' },
+            { lemma: 'bar', ka: 'გისოსი' },
+            { lemma: 'cell', ka: 'საკანი' },
+        ],
+    };
+    const srcMix = 'ARTHUR V. HALE smiled genially at the quack doctor, wrote an antiwar letter for the Order, fought the dark current to the court, struck a match near the cell bars, and stood at the bow. Do not fear, do not open it; no names remained. RANSOM K. FERN watched.';
+    const rawMix = 'ARTHUR V. HALE გენიალურად გაუღიმა ყაჩაღ ექიმს, ომისწინა წერილი დაწერა ორდერისთვის, ბნელი დენის წინააღმდეგ ეზოში მივიდა, უჯრედის ბარებთან მატჩი გაჰკრა და მშვილდზე დადგა. არ გეშინი, ნუ გააღე; არა სახელები დარჩა. გამოსასყიდი K. FERN უყურებდა.';
+    const repaired = ka.repairSourceAlignedGeorgian(srcMix, rawMix, chCtx);
+    for (const expected of [
+        'ართურ ვ. ჰეილი', 'გულთბილად', 'შარლატან', 'ანტისაომარი', 'ორდენისთვის',
+        'დინების', 'სასამართლოში', 'საკნის', 'გისოსებთან', 'ასანთი', 'ცხვირზე',
+        'ნუ გეშინია', 'ნუ გააღებ', 'არცერთი სახელი', 'რენსომ კ. ფერნი',
+    ]) {
+        assert.ok(repaired.includes(expected), `Expected '${expected}' in: ${repaired}`);
+    }
+});

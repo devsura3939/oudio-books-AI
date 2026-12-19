@@ -373,7 +373,9 @@ def test_two_stage_hybrid_nllb_kona_and_kv_cached_chapter_brief_and_rolling_anch
     msgs0, _ = captured_msgs[0]
     assert msgs0[0]["role"] == "system"
     assert "[Chapter Context Brief]" in msgs0[0]["content"]
-    assert "[Previous EN -> KA Anchor" in msgs0[1]["content"]
+    # Compact Kona2 MUST receive only EN continuity cue (NO raw KA: prose that triggers verbatim echo)
+    assert "[Prior EN cue" in msgs0[1]["content"]
+    assert "KA:" not in msgs0[1]["content"]
     assert "[NLLB-200 Semantic Reference" in msgs0[1]["content"]
 
     # 2. Explicit force_model="translategemma:4b" uses TranslateGemma 2-blank-line user prompt
@@ -495,3 +497,256 @@ def test_fastapi_ai_engines_glossary_and_server_translate_endpoints():
     assert tr_data["engine"] == "nllb-200-600m"
     assert tr_data["chapter_context_used"] is True
     assert "ვერცხლის საათი" in tr_data["translated"]
+
+
+def test_p0_1_and_p0_3_repeat_penalty_zero_timeout_cascade_and_google_429_retry():
+    import httpx
+    from app.ollama_client import ollama_chat
+    from app.translation_engine import reset_kona_circuit
+
+    reset_kona_circuit()
+
+    # 1. P0-3: repeat_penalty=1.0 for translate/proofread/ocr_repair, 1.08 for general chat
+    fake_ok = MagicMock(status_code=200)
+    fake_ok.json.return_value = {"message": {"content": "გამარჯობა."}, "done_reason": "stop"}
+    fake_client = MagicMock()
+    fake_client.post.return_value = fake_ok
+
+    with patch("app.ollama_client.get_sync_http_client", return_value=fake_client):
+        for tt, expected_rp in (("translate", 1.0), ("proofread", 1.0), ("ocr_repair", 1.0), ("recap", 1.08)):
+            fake_client.post.reset_mock()
+            ollama_chat([{"role": "user", "content": "Hello"}], model="kona2-small-3.8B:latest", task_type=tt)
+            sent_opts = fake_client.post.call_args.kwargs["json"]["options"]
+            assert sent_opts["repeat_penalty"] == expected_rp, f"Wrong repeat_penalty for {tt}: {sent_opts}"
+
+    # 2. P0-1a: Native /api/chat ReadTimeout MUST NOT retry /v1/chat/completions
+    timeout_client = MagicMock()
+    timeout_client.post.side_effect = httpx.ReadTimeout("timed out")
+    with patch("app.ollama_client.get_sync_http_client", return_value=timeout_client):
+        txt, eng = ollama_chat([{"role": "user", "content": "Hello"}], model="kona2-small-3.8B:latest", task_type="translate")
+    assert txt is None and eng == ""
+    assert timeout_client.post.call_count == 1, "Must NEVER double-call /v1/chat/completions after ReadTimeout!"
+
+    # 3. P0-1b: When translate_with_kona returns None under prefer_engine="kona", Tier 0C must NOT call Kona2 twice
+    fake_g_429 = MagicMock(status_code=429)
+    fake_g_200 = MagicMock(status_code=200)
+    fake_g_200.json.return_value = [[["მან ჯიბის საათი გახსნა.", "He opened the pocket watch."]]]
+    get_calls = {"n": 0}
+
+    def fake_http_get(url, **kwargs):
+        get_calls["n"] += 1
+        return fake_g_429 if get_calls["n"] == 1 else fake_g_200
+
+    with patch("app.translation_engine.translate_with_kona", return_value=None) as mock_kona, \
+         patch("app.nllb_translator.is_nllb_available", return_value=False), \
+         patch("app.translation_engine._http_get", side_effect=fake_http_get), \
+         patch("app.translation_engine.load_active_pack", None):
+        res = translate_text(
+            "He opened the pocket watch.",
+            source_lang="en",
+            target_lang="ka",
+            request_context={"prefer_engine": "kona"},
+        )
+    assert mock_kona.call_count == 1, f"Expected 1 Kona2 attempt (no Tier 0C retry), got {mock_kona.call_count}"
+    assert get_calls["n"] == 2, "Expected polite single retry after Google MT HTTP 429"
+    assert res["success"] is True
+    assert res["engine"] == "server_neural_google"
+
+    # 4. P0-1c: Local CPU coalescing cap <= 450 chars prevents merging two 350-char paragraphs
+    p1 = "On the misty lower bank of the river stood the narrow workshop of Arthur Hale. " * 4
+    p2 = "Inside he wound the brass mainspring of the pocket watch with steady hands. " * 4
+    seen_chunks = []
+
+    def fake_kona_collect(chunk, *args, **kwargs):
+        seen_chunks.append(chunk)
+        return "მდინარის ქვედა ნაპირზე ართურ ჰეილის ვიწრო სახელოსნო იდგა, სადაც ოსტატი ბრინჯაოს საათებს აკეთებდა. " * 3
+
+    with patch("app.translation_engine.translate_with_kona", side_effect=fake_kona_collect), \
+         patch("app.translation_engine.load_active_pack", None):
+        res_coal = translate_text(f"{p1.strip()}\n\n{p2.strip()}", source_lang="en", target_lang="ka", request_context={"prefer_engine": "kona"})
+    assert res_coal["success"] is True
+    assert len(seen_chunks) == 2, f"Two >300-char paras must NOT coalesce on CPU; got {len(seen_chunks)} calls"
+
+
+def test_p0_2_kona_prev_ka_echo_guard_chatbot_rejection_and_gemini_anchor():
+    from app.translation_engine import reset_kona_circuit, translate_with_gemini
+
+    reset_kona_circuit()
+    prev_ka = "მდინარის ქვედა ნაპირზე ართურ ჰეილის ვიწრო სახელოსნო იდგა, სადაც ბრინჯაოს საათები ჩუმად წიკწიკებდა."
+    anchor = (
+        "[Previous EN -> KA Anchor — reference only]:\n"
+        "EN: On the lower bank of the river stood Arthur Hale's narrow workshop.\n"
+        f"KA: {prev_ka}"
+    )
+
+    # 1. Echo of prev_ka is rejected (returns None) AND max_tokens is capped <= 640
+    captured_kw = {}
+
+    def fake_echo_ollama(messages, **kwargs):
+        captured_kw.update(kwargs)
+        assert "KA:" not in messages[1]["content"]
+        return prev_ka + " ნუ გეშინია.", "kona2-small-3.8B"
+
+    with patch("app.ollama_client.ollama_chat", side_effect=fake_echo_ollama), \
+         patch("app.ollama_client.select_local_model", return_value="kona2-small-3.8B:latest"):
+        rejected_echo = translate_with_kona(
+            "Later his younger sister Clara whispered from the kitchen doorway.",
+            "en",
+            "ka",
+            context_before=anchor,
+            force=True,
+        )
+    assert rejected_echo is None
+    assert captured_kw["max_tokens"] <= 640
+
+    # 2. Georgian chatbot preamble & numbered meta-list are rejected by translate_with_kona
+    for meta_out in (
+        "მცოდნეო, აი, როგორ ჟღერს ეს ფრაზა ქართულად: კლარამ ჩუმად ჩაიჩურჩულა.",
+        "1. გამოიყენეთ სწორი დრო.\n2. შეინარჩუნეთ სტილი.\n3. მოერიდეთ კალკებს.",
+    ):
+        with patch("app.ollama_client.ollama_chat", return_value=(meta_out, "kona2-small-3.8B")), \
+             patch("app.ollama_client.select_local_model", return_value="kona2-small-3.8B:latest"):
+            assert translate_with_kona("Clara whispered softly from the doorway.", "en", "ka", force=True) is None
+
+    # 3. Frontier translate_with_gemini STILL receives full bilingual [Previous EN -> KA Anchor
+    gem_sent = {}
+    fake_gem_resp = MagicMock(status_code=200)
+    fake_gem_resp.json.return_value = {
+        "candidates": [{"content": {"parts": [{"text": "მოგვიანებით მისმა უმცროსმა დამ, კლარამ, სამზარეულოს კარიდან ჩაიჩურჩულა."}]}}]
+    }
+
+    def fake_gem_post(url, json=None, timeout=None):
+        gem_sent["text"] = json["contents"][0]["parts"][0]["text"]
+        return fake_gem_resp
+
+    with patch("app.translation_engine.genai", None), \
+         patch("app.translation_engine._http_post", side_effect=fake_gem_post):
+        g_out = translate_with_gemini(
+            "Later his younger sister Clara whispered from the kitchen doorway.",
+            "en",
+            "ka",
+            api_key="test-key",
+            context_before=anchor,
+        )
+    assert g_out is not None
+    assert "[Previous EN -> KA Anchor" in gem_sent["text"]
+    assert "KA:" in gem_sent["text"]
+
+
+def test_p0_4_diagnose_catches_chatbot_hybrids_ergative_prohibitive_and_magnitude_drift():
+    # 1. Chatbot preamble + numbered list
+    d_cb = diagnose_georgian_translation(
+        "He walked out onto the cold bridge.",
+        "მცოდნეო, აი, როგორ ჟღერს თარგმანი:\n1. პირველი ვარიანტი.\n2. მეორე ვარიანტი.\n3. მესამე ვარიანტი.",
+    )
+    rules_cb = {i["rule"] for i in d_cb["issues"]}
+    assert "chatbot_preamble_leak" in rules_cb
+    assert "chatbot_meta_list" in rules_cb
+    assert d_cb["critical_count"] >= 2
+
+    # 2. Latin+Georgian hybrids & standalone lowercase EN content leaks
+    d_lat = diagnose_georgian_translation(
+        "He fled from Sorn across the viaduct past the bindery and the bastion.",
+        "ის Sorn-ისგან გაიქცა viaduct-ის გასწვრივ, bindery და bastionში ჩაიმალა.",
+    )
+    rules_lat = {i["rule"] for i in d_lat["issues"]}
+    assert "latin_georgian_hybrid" in rules_lat
+    assert "english_word_leak" in rules_lat
+    assert d_lat["needs_repair"] is True
+
+    # 3. Named-Ergative with intransitive/possessive, broken prohibitive, nu+aorist, ara+plural
+    d_gr = diagnose_georgian_translation(
+        "Arthur sat down. Arthur had a key. Do not fear. Do not open it. No names remained.",
+        "არტურმა ჩაჯდა და არტურმა ჰქონდა გასაღები. არ გეშინი, ნუ გააღე კარი — არა სახელები დარჩა.",
+    )
+    rules_gr = {i["rule"] for i in d_gr["issues"]}
+    assert "ergative_named_intransitive_or_poss" in rules_gr
+    assert "broken_prohibitive_geshini" in rules_gr
+    assert "prohibitive_nu_aorist" in rules_gr
+    assert "calque_ara_plural" in rules_gr
+
+    # Valid non-ergative -მა nouns (მამა, წვიმა, პრობლემა) MUST NOT trigger ergative_named_intransitive_or_poss!
+    d_clean = diagnose_georgian_translation(
+        "Father came inside while rain came down and a problem appeared.",
+        "მამა შევიდა, როცა წვიმა მოვიდა და პრობლემა გაჩნდა.",
+    )
+    assert "ergative_named_intransitive_or_poss" not in {i["rule"] for i in d_clean["issues"]}
+
+    # 4. Spelled-out number magnitude drift (seventy-three -> შვიდი, forty -> ოთხმოც/ოთხი)
+    d_num = diagnose_georgian_translation(
+        "The sentence was seventy-three days, and the walk lasted forty minutes.",
+        "განაჩენი შვიდი დღე იყო, გზას კი ოთხმოც წუთს მოანდომა.",
+    )
+    num_issues = [i for i in d_num["issues"] if i["rule"] == "number_magnitude_drift"]
+    assert len(num_issues) >= 2
+
+
+def test_p1_1_word_bounded_cohesion_and_source_aligned_chapter_context_repairs():
+    from app.translation_engine import repair_source_aligned_georgian
+
+    # 1. Word-start boundary on ka_stems: "ორდენის" / "ტენდენციის" MUST NOT false-match "დენ" (electric current)
+    src_paras = [
+        "The river vessel drifted against the dark current of the Order.",
+        "Inside his shop he wound the coiled steel spring of a pocket watch.",
+        "Every spring, when snowmelt swelled the river, the Order kept its archives dry.",
+        "He struck a sulfur match by the iron bars and climbed aboard the bow.",
+    ]
+    tr_paras = [
+        "სამდინარო ხომალდი ორდენის ბნელი ტენდენციისა და დინების წინააღმდეგ მიცურავდა.",
+        "სახელოსნოში მან ჯიბის საათის ფოლადის ზამბარა მომართა.",
+        "ყოველ გაზაფხულზე, როცა თოვლის ნადნობი მდინარეს ადიდებდა, ორდერი არქივს მშრალად ინახავდა.",
+        "მან რკინის ბარებთან გოგირდის მატჩი გაჰკრა და ხომალდის მშვილდზე ავიდა.",
+    ]
+    brief = build_chapter_context_brief("\n\n".join(src_paras), "en", "ka")
+    report = audit_chapter_cohesion(src_paras, tr_paras, chapter_brief=brief, target_lang="ka", auto_unify=True)
+    # Para 0 has "ორდენის" and "ტენდენციისა" -> MUST NOT be falsely flagged for "current" / "დენ"!
+    assert not any(i["paragraph_index"] == 0 and i["term"] == "current" for i in report["issues"])
+    # Para 2 has "Every spring, when snowmelt..." -> "გაზაფხულზე" MUST NOT be falsely flagged against "ზამბარა"!
+    assert not any(i["paragraph_index"] == 2 and i["term"] == "spring" for i in report["issues"])
+    # Para 2 "ორდერი" -> "ორდენი", Para 3 "მატჩი" -> "ასანთი", "ბარებთან" -> "გისოსებთან", "მშვილდზე" -> "ცხვირზე"
+    assert "ორდენი" in report["unified_paragraphs"][2]
+    assert "ასანთი" in report["unified_paragraphs"][3]
+    assert "გისოსებთან" in report["unified_paragraphs"][3]
+    assert "ცხვირზე" in report["unified_paragraphs"][3]
+
+    # 2. Deterministic source-aligned repairs: false friends, prohibitives, chapter-locked polysemes, ALL-CAPS names
+    ch_ctx = {
+        "polysemes": [
+            {"lemma": "order", "ka": "ორდენი"},
+            {"lemma": "current", "ka": "დინება"},
+            {"lemma": "court", "ka": "სასამართლო"},
+            {"lemma": "bow", "ka": "ხომალდის ცხვირი"},
+            {"lemma": "match", "ka": "ასანთი"},
+            {"lemma": "bar", "ka": "გისოსი"},
+            {"lemma": "cell", "ka": "საკანი"},
+        ]
+    }
+    src_mix = (
+        "ARTHUR V. HALE smiled genially at the quack doctor, wrote an antiwar letter for the Order, "
+        "fought the dark current to the court, struck a match near the cell bars, and stood at the bow. "
+        "Do not fear, do not open it; no names remained. RANSOM K. FERN watched."
+    )
+    raw_mix = (
+        "ARTHUR V. HALE გენიალურად გაუღიმა ყაჩაღ ექიმს, ომისწინა წერილი დაწერა ორდერისთვის, "
+        "ბნელი დენის წინააღმდეგ ეზოში მივიდა, უჯრედის ბარებთან მატჩი გაჰკრა და მშვილდზე დადგა. "
+        "არ გეშინი, ნუ გააღე; არა სახელები დარჩა. გამოსასყიდი K. FERN უყურებდა."
+    )
+    repaired = repair_source_aligned_georgian(src_mix, raw_mix, chapter_context=ch_ctx)
+    for expected in (
+        "ართურ ვ. ჰეილი",
+        "გულთბილად",
+        "შარლატან",
+        "ანტისაომარი",
+        "ორდენისთვის",
+        "დინების",
+        "სასამართლოში",
+        "საკნის",
+        "გისოსებთან",
+        "ასანთი",
+        "ცხვირზე",
+        "ნუ გეშინია",
+        "ნუ გააღებ",
+        "არცერთი სახელი",
+        "რენსომ კ. ფერნი",
+    ):
+        assert expected in repaired, f"Expected '{expected}' in repaired output: {repaired}"

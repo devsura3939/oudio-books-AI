@@ -215,14 +215,15 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "ka_stems": ["გაზაფხულ"],
                 "strong_phrases": [
                     r"\bspring\s+thaw\b", r"\bearly\s+spring\b", r"\blate\s+spring\b",
+                    r"\bevery\s+spring\b", r"\beach\s+spring\b",
                     r"\bspring\s+(?:rain|showers?|storms?|wind|breeze|mud|mist|fog|skies|sky|sun|morning|evening|dusk|twilight|flood|air)\b",
                     r"\bin\s+spring\b", r"\bthat\s+spring\b",
                 ],
                 "signals": [
-                    "thaw", "snow", "melt", "melting", "winter", "summer", "autumn",
-                    "bloom", "blossom", "april", "march", "may", "frost", "buds",
-                    "season", "swollen", "rain", "shower", "showers", "storm", "storms",
-                    "breeze", "sleet", "shelter", "overcoat",
+                    "thaw", "thawing", "snow", "snowmelt", "meltwater", "melt", "melting",
+                    "winter", "summer", "autumn", "bloom", "blossom", "blossoms", "april",
+                    "march", "may", "frost", "buds", "season", "swollen", "rain", "shower",
+                    "showers", "storm", "storms", "breeze", "sleet", "shelter", "overcoat",
                 ],
             },
             {
@@ -2149,7 +2150,14 @@ def _normalize_glossary_pairs(book_glossary: Any) -> List[Tuple[str, str]]:
     return pairs
 
 
-# Safe suffix-preserving stem swap table for unambiguous cross-paragraph drift repair
+def _stem_in_text(stem: str, text: str) -> bool:
+    """Word-start-bounded Georgian stem check so short stems like 'დენ' NEVER match inside 'ორდენის' or 'ტენდენციის'."""
+    if not stem or not text:
+        return False
+    return bool(re.search(r"(?<![ა-ჰ])" + re.escape(stem), text))
+
+
+# Safe suffix-preserving stem swap tables for unambiguous cross-paragraph drift repair
 _SAFE_ORDER_SWAPS = [
     # ლიგა -> ორდენი (when English source has "Order" and NOT "League")
     (r"(?<![\u10A0-\u10FF])ლიგამ(?![ა-ჰ])", "ორდენმა"),
@@ -2159,6 +2167,14 @@ _SAFE_ORDER_SWAPS = [
     (r"(?<![\u10A0-\u10FF])ლიგით(?![ა-ჰ])", "ორდენით"),
     (r"(?<![\u10A0-\u10FF])ლიგად(?![ა-ჰ])", "ორდენად"),
     (r"(?<![\u10A0-\u10FF])ლიგა(?![ა-ჰ])", "ორდენი"),
+    # ორდერი -> ორდენი (when "the Order" is society/brotherhood, not warrant)
+    (r"(?<![\u10A0-\u10FF])ორდერმა(?![ა-ჰ])", "ორდენმა"),
+    (r"(?<![\u10A0-\u10FF])ორდერის(?![ა-ჰ])", "ორდენის"),
+    (r"(?<![\u10A0-\u10FF])ორდერს(?![ა-ჰ])", "ორდენს"),
+    (r"(?<![\u10A0-\u10FF])ორდერში(?![ა-ჰ])", "ორდენში"),
+    (r"(?<![\u10A0-\u10FF])ორდერით(?![ა-ჰ])", "ორდენით"),
+    (r"(?<![\u10A0-\u10FF])ორდერად(?![ა-ჰ])", "ორდენად"),
+    (r"(?<![\u10A0-\u10FF])ორდერი(?![ა-ჰ])", "ორდენი"),
 ]
 
 _SAFE_SPEAKER_SWAPS = [
@@ -2171,11 +2187,63 @@ _SAFE_SPEAKER_SWAPS = [
 
 _SAFE_CELL_SWAPS = [
     # უჯრედი -> საკანი (when prison cell context locked and NOT biology context)
+    (r"(?<![\u10A0-\u10FF])უჯრედ(ებ[ა-ჰ]*)(?![ა-ჰ])", r"საკნ\1"),
     (r"(?<![\u10A0-\u10FF])უჯრედში(?![ა-ჰ])", "საკანში"),
     (r"(?<![\u10A0-\u10FF])უჯრედიდან(?![ა-ჰ])", "საკნიდან"),
     (r"(?<![\u10A0-\u10FF])უჯრედის(?![ა-ჰ])", "საკნის"),
     (r"(?<![\u10A0-\u10FF])უჯრედს(?![ა-ჰ])", "საკანს"),
     (r"(?<![\u10A0-\u10FF])უჯრედი(?![ა-ჰ])", "საკანი"),
+]
+
+_SAFE_MATCH_SWAPS = [
+    # მატჩი -> ასანთი (when sulfur/fire match locked and NOT sports contest)
+    (r"(?<![\u10A0-\u10FF])მატჩ(ებ[ა-ჰ]*)(?![ა-ჰ])", r"ასანთ\1"),
+    (r"(?<![\u10A0-\u10FF])მატჩმა(?![ა-ჰ])", "ასანთმა"),
+    (r"(?<![\u10A0-\u10FF])მატჩის(?![ა-ჰ])", "ასანთის"),
+    (r"(?<![\u10A0-\u10FF])მატჩს(?![ა-ჰ])", "ასანთს"),
+    (r"(?<![\u10A0-\u10FF])მატჩში(?![ა-ჰ])", "ასანთში"),
+    (r"(?<![\u10A0-\u10FF])მატჩით(?![ა-ჰ])", "ასანთით"),
+    (r"(?<![\u10A0-\u10FF])მატჩი(?![ა-ჰ])", "ასანთი"),
+]
+
+_SAFE_BAR_SWAPS = [
+    # ბარი -> გისოსი (when prison iron bar locked and NOT tavern context)
+    (r"(?<![\u10A0-\u10FF])ბარ(ებ[ა-ჰ]*)(?![ა-ჰ])", r"გისოს\1"),
+    (r"(?<![\u10A0-\u10FF])ბარის(?![ა-ჰ])", "გისოსის"),
+    (r"(?<![\u10A0-\u10FF])ბარს(?![ა-ჰ])", "გისოსს"),
+    (r"(?<![\u10A0-\u10FF])ბარზე(?![ა-ჰ])", "გისოსზე"),
+    (r"(?<![\u10A0-\u10FF])ბარში(?![ა-ჰ])", "გისოსში"),
+    (r"(?<![\u10A0-\u10FF])ბარით(?![ა-ჰ])", "გისოსით"),
+    (r"(?<![\u10A0-\u10FF])ბარი(?![ა-ჰ])", "გისოსი"),
+]
+
+_SAFE_CURRENT_SWAPS = [
+    # დენი -> დინება (when river current locked and NOT electric context)
+    (r"(?<![\u10A0-\u10FF])დენმა(?![ა-ჰ])", "დინებამ"),
+    (r"(?<![\u10A0-\u10FF])დენის(?![ა-ჰ])", "დინების"),
+    (r"(?<![\u10A0-\u10FF])დენს(?![ა-ჰ])", "დინებას"),
+    (r"(?<![\u10A0-\u10FF])დენში(?![ა-ჰ])", "დინებაში"),
+    (r"(?<![\u10A0-\u10FF])დენით(?![ა-ჰ])", "დინებით"),
+    (r"(?<![\u10A0-\u10FF])დენი(?![ა-ჰ])", "დინება"),
+]
+
+_SAFE_BOW_SWAPS = [
+    # მშვილდი -> ცხვირი (when ship/barge bow locked and NOT archery/arrow)
+    (r"(?<![\u10A0-\u10FF])მშვილდმა(?![ა-ჰ])", "ცხვირმა"),
+    (r"(?<![\u10A0-\u10FF])მშვილდის(?![ა-ჰ])", "ცხვირის"),
+    (r"(?<![\u10A0-\u10FF])მშვილდს(?![ა-ჰ])", "ცხვირს"),
+    (r"(?<![\u10A0-\u10FF])მშვილდზე(?![ა-ჰ])", "ცხვირზე"),
+    (r"(?<![\u10A0-\u10FF])მშვილდში(?![ა-ჰ])", "ცხვირში"),
+    (r"(?<![\u10A0-\u10FF])მშვილდი(?![ა-ჰ])", "ცხვირი"),
+]
+
+_SAFE_COURT_SWAPS = [
+    # ეზო -> სასამართლო (when courtroom locked and NOT yard/courtyard)
+    (r"(?<![\u10A0-\u10FF])ეზოში(?![ა-ჰ])", "სასამართლოში"),
+    (r"(?<![\u10A0-\u10FF])ეზოდან(?![ა-ჰ])", "სასამართლოდან"),
+    (r"(?<![\u10A0-\u10FF])ეზოსთან(?![ა-ჰ])", "სასამართლოსთან"),
+    (r"(?<![\u10A0-\u10FF])ეზოს(?![ა-ჰ])", "სასამართლოს"),
+    (r"(?<![\u10A0-\u10FF])ეზო(?![ა-ჰ])", "სასამართლო"),
 ]
 
 
@@ -2242,7 +2310,7 @@ def audit_chapter_cohesion(
             if not en_re.search(src_paras[idx]):
                 continue
             cand = unified[idx]
-            matched = any(stem in cand for stem in ka_stems)
+            matched = any(_stem_in_text(stem, cand) for stem in ka_stems)
             if matched:
                 usage[ka_term] = usage.get(ka_term, 0) + 1
             else:
@@ -2274,16 +2342,21 @@ def audit_chapter_cohesion(
         if usage:
             entity_usage[en_term] = usage
 
-    # 2. Cross-paragraph "the Order" / "the League" / "the Speaker" lexical flip detector
-    # Even WITHOUT a supplied glossary, catch para 1 = "ორდენი" -> para 4 = "ლიგა"!
+    # 2. Cross-paragraph "the Order" lexical flip detector ("ორდენი" vs "ლიგა" / "ორდერი")
     order_para_indices = [i for i in range(n) if re.search(r"\b[Tt]he\s+Order\b", src_paras[i])]
     if len(order_para_indices) >= 2:
-        orden_hits = [i for i in order_para_indices if "ორდენ" in unified[i]]
-        liga_hits = [i for i in order_para_indices if "ლიგ" in unified[i] and "ორდენ" not in unified[i] and not re.search(r"\bleague\b", src_paras[i], re.I)]
-        entity_usage["the Order"] = {"ორდენი": len(orden_hits), "ლიგა": len(liga_hits)}
-        if orden_hits and liga_hits:
-            for idx in liga_hits:
+        orden_hits = [i for i in order_para_indices if _stem_in_text("ორდენ", unified[i])]
+        drift_hits = [
+            i for i in order_para_indices
+            if (_stem_in_text("ლიგ", unified[i]) or _stem_in_text("ორდერ", unified[i]))
+            and not _stem_in_text("ორდენ", unified[i])
+            and not re.search(r"\bleague\b|\bwarrant\b", src_paras[i], re.I)
+        ]
+        entity_usage["the Order"] = {"ორდენი": len(orden_hits), "drift": len(drift_hits)}
+        if orden_hits and drift_hits:
+            for idx in drift_hits:
                 auto_fixed = False
+                found_label = "ორდერი" if _stem_in_text("ორდერ", unified[idx]) else "ლიგა"
                 if auto_unify:
                     new_cand, did = _apply_swap_table(unified[idx], _SAFE_ORDER_SWAPS)
                     if did:
@@ -2297,13 +2370,13 @@ def audit_chapter_cohesion(
                         "rule": "polyseme_drift",
                         "term": "the Order",
                         "expected": "ორდენი",
-                        "found": "ლიგა",
-                        "message": f'Paragraph {idx + 1}: "the Order" flipped to "ლიგა" (earlier paragraphs used "ორდენი").',
+                        "found": found_label,
+                        "message": f'Paragraph {idx + 1}: "the Order" flipped to "{found_label}" (earlier paragraphs used "ორდენი").',
                         "fix": 'Unify "the Order" consistently as "ორდენი" across the chapter.',
                         "auto_fixed": auto_fixed,
                     })
 
-    # 3. Disambiguated polyseme sense drift check (with strict local-contrast protection!)
+    # 3. Disambiguated polyseme sense drift check (with strict word-start boundary & dual-sense contrast guard!)
     for poly in brief.get("polysemes", []):
         lemma = poly["lemma"]
         entry = POLYSEME_LEXICON.get(lemma)
@@ -2311,6 +2384,8 @@ def audit_chapter_cohesion(
             continue
         pat = re.compile(entry["pattern"], re.I)
         expected_stems = poly.get("ka_stems") or []
+        contrast_info = poly.get("contrast")
+        contrast_stems = (contrast_info.get("ka_stems") or []) if isinstance(contrast_info, dict) else []
         competing = poly.get("competing_senses") or []
         if not competing:
             continue
@@ -2319,17 +2394,22 @@ def audit_chapter_cohesion(
             if not pat.search(p_src):
                 continue
             p_tr = unified[idx]
-            if any(st in p_tr for st in expected_stems):
+            if any(_stem_in_text(st, p_tr) for st in expected_stems):
                 continue
+            # Honor genuine dual-sense contrast within the chapter (e.g. Page 1 "spring thaw" / "Every spring, when snowmelt...")
+            if contrast_stems and any(_stem_in_text(st, p_tr) for st in contrast_stems):
+                contrast_comp = next((c for c in competing if c.get("sense_id") == contrast_info.get("sense_id")), None)
+                if contrast_comp and _score_polyseme_sense(p_src, contrast_comp, lemma) >= 2:
+                    continue
             for comp in competing:
                 comp_stems = comp.get("ka_stems") or []
-                found_stem = next((st for st in comp_stems if st in p_tr), None)
+                found_stem = next((st for st in comp_stems if _stem_in_text(st, p_tr)), None)
                 if not found_stem:
                     continue
                 # CRITICAL PRECISION GUARD: if THIS paragraph legitimately signals the competing sense
                 # (e.g. "merchant's bank vault" or "spring thaw"), do NOT flag it as drift!
                 local_comp_score = _score_polyseme_sense(p_src, comp, lemma)
-                if local_comp_score >= 3:
+                if local_comp_score >= 2:
                     continue
                 auto_fixed = False
                 if auto_unify:
@@ -2341,6 +2421,36 @@ def audit_chapter_cohesion(
                             auto_unified_count += 1
                     elif lemma == "speaker" and poly["sense_id"] == "orator_speaker" and found_stem == "დინამიკ":
                         new_cand, did = _apply_swap_table(p_tr, _SAFE_SPEAKER_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "match" and poly["sense_id"] == "fire_match" and found_stem == "მატჩ":
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_MATCH_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "bar" and poly["sense_id"] == "iron_bar" and found_stem == "ბარ":
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_BAR_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "current" and poly["sense_id"] == "water_current" and found_stem == "დენ":
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_CURRENT_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "bow" and poly["sense_id"] == "ship_bow" and found_stem == "მშვილდ" and not re.search(r"\barrow\b", p_src, re.I):
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_BOW_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "court" and poly["sense_id"] == "courtroom_legal" and found_stem == "ეზო" and not re.search(r"\b(?:yard|courtyard)\b", p_src, re.I):
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_COURT_SWAPS)
                         if did:
                             unified[idx] = new_cand
                             auto_fixed = True

@@ -500,6 +500,14 @@ def verbalize_georgian_for_tts(text: str) -> str:
             return ord_word + "დ"
         return ord_word
 
+    # Normalize malformed decade ordinal prefixes like "მე-1760-იანი" -> "1760-იანი"
+    # before ordinal matching turns them into "მეათას შვიდას სამოცე-იანი".
+    out = re.sub(
+        rf"(?<![\u10A0-\u10FF\d])მე-(\d{{3,4}})-(იანები|იანებში|იანების|იანთა|იანი|იან){KA_SUFFIX}",
+        r"\1-\2",
+        out,
+    )
+
     out = re.sub(
         rf"(?<![\u10A0-\u10FF\d])მე-(\d+)(?:-(ე|ლი|ში|მა|ად|ზე|დან|მდე|ის|ს))?{KA_SUFFIX}",
         lambda m: _ordinal_with_suffix(int(m.group(1)), m.group(2) or ""),
@@ -863,8 +871,9 @@ def prepare_ka_tts_utterance(text: str) -> str:
     out = re.sub(r"\s*\(([^()]{2,80})\)", r", \1,", out)
     # Strip decorative quotation marks that cause Edge-TTS ka-GE pitch stutters
     out = re.sub(r"[„“”«»\"`]", "", out)
-    # Replace spaced dialogue em/en dashes AND spaced ASCII hyphens (" - ") with breathing commas
-    # (preserves intra-word hyphens like "ერთ-ნახევარი" and "ა-შე-შე")
+    # Replace spaced AND unspaced dialogue em/en dashes AND spaced ASCII hyphens (" - ") with breathing commas
+    # (preserves intra-word ASCII hyphens like "ერთ-ნახევარი" and "ა-შე-შე")
+    out = re.sub(r"([ა-ჰ])[—–]([ა-ჰ])", r"\1, \2", out)
     out = re.sub(r"\s*[—–]\s+", ", ", out)
     out = re.sub(r"\s+[—–]", ",", out)
     out = re.sub(r"\s+-\s+", ", ", out)

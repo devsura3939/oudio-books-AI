@@ -317,6 +317,10 @@ def ollama_chat(
         client = get_sync_http_client()
         # 1. Native Ollama `/api/chat` (reliably honors `"think": false`, `keep_alive`, and uniform `num_ctx` KV-cache)
         effective_ctx = get_uniform_num_ctx(num_ctx)
+        # Never apply repeat_penalty > 1.0 on translation/proofreading/OCR tasks:
+        # empirical A/B proved repeat_penalty=1.08 corrupts Georgian subword tokens shared
+        # with chapter_brief / reference_draft into gibberish.
+        effective_repeat_penalty = 1.0 if task_type in ("translate", "proofread", "ocr_repair") else 1.08
         native_payload: Dict[str, Any] = {
             "model": chosen_model,
             "messages": messages,
@@ -327,10 +331,11 @@ def ollama_chat(
                 "temperature": float(temperature),
                 "num_predict": int(min(max_tokens, 2048)),
                 "num_ctx": int(effective_ctx),
-                "repeat_penalty": 1.08,
+                "repeat_penalty": effective_repeat_penalty,
                 "num_thread": max(1, min(num_thread, 8)),
             },
         }
+        allow_v1_fallback = False
         try:
             resp = client.post(f"{base_url}/api/chat", json=native_payload, timeout=timeout)
             if resp.status_code == 200:
@@ -345,6 +350,7 @@ def ollama_chat(
                         return None, ""
                 if cleaned:
                     return cleaned, chosen_model.split(":")[0]
+                return None, ""
             elif resp.status_code == 400 and not think:
                 # Older Ollama builds reject unknown `think` field -> retry once without it
                 native_payload.pop("think", None)
@@ -354,10 +360,26 @@ def ollama_chat(
                     cleaned = strip_thinking_tags((data.get("message", {}).get("content", "") or "").strip())
                     if cleaned:
                         return cleaned, chosen_model.split(":")[0]
+                return None, ""
+            elif resp.status_code in (404, 405, 501):
+                allow_v1_fallback = True
+            else:
+                return None, ""
         except Exception as e:
             print(f"[ollama_client] native /api/chat ({chosen_model}) note: {e}")
+            # CRITICAL P0-1 FIX: NEVER fire a duplicate `/v1/chat/completions` request when
+            # native `/api/chat` timed out — Ollama `-np 1` is still busy and a duplicate call
+            # doubles latency into a 200-340s timeout storm!
+            err_name = type(e).__name__.lower()
+            err_msg = str(e).lower()
+            if "timeout" in err_name or "timed out" in err_msg or "readtimeout" in err_name:
+                return None, ""
+            allow_v1_fallback = True
 
-        # 2. Fallback to OpenAI-compatible `/v1/chat/completions` if custom proxy only exposes v1
+        if not allow_v1_fallback:
+            return None, ""
+
+        # 2. Fallback to OpenAI-compatible `/v1/chat/completions` ONLY if custom proxy doesn't expose `/api/chat`
         try:
             v1_url = os.environ.get("KONA_OLLAMA_URL", f"{base_url}/v1/chat/completions")
             resp_v1 = client.post(
@@ -415,6 +437,7 @@ def ollama_chat_stream(
             return
 
         effective_ctx = get_uniform_num_ctx(num_ctx)
+        effective_repeat_penalty = 1.0 if task_type in ("translate", "proofread", "ocr_repair") else 1.08
         payload: Dict[str, Any] = {
             "model": chosen_model,
             "messages": messages,
@@ -425,7 +448,7 @@ def ollama_chat_stream(
                 "temperature": float(temperature),
                 "num_predict": int(min(max_tokens, 2048)),
                 "num_ctx": int(effective_ctx),
-                "repeat_penalty": 1.08,
+                "repeat_penalty": effective_repeat_penalty,
                 "num_thread": max(1, min(num_thread, 8)),
             },
         }

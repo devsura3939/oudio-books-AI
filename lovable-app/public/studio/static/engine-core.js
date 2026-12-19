@@ -68,6 +68,19 @@
             return { ok: false, reason: 'mixed_script_word_glitch' };
         }
         const isImprint = /(?:printed|bound|published|copyright|edition|london|street|road|lane|house|press|books|company|ltd|inc)\b/i.test(src);
+        if (target === 'ka') {
+            if (/(?:^|\n)\s*შევფუთვა\s*:|(?<![\u10A0-\u10FF])(?:მცოდნეო\s*,|აი,?\s*როგორ\s+ჟღერს\s+ეს\s*:|აი,?\s*(?:თქვენი\s+)?თარგმანი\s*:|თარგმანი\s+ქართულად\s*:|იმისათვის,?\s*რომ\s+ეს\s+ტექსტი(?:\s+ქართულად)?\s+(?:გადაითარგმნოს|ითარგმნოს|ვთარგმნოთ))/u.test(out)) {
+                return { ok: false, reason: 'chatbot_meta_preamble' };
+            }
+            const srcNumbered = (src.match(/(?:^|\n)\s*\d{1,2}\.\s+\S/g) || []).length;
+            const outNumbered = (out.match(/(?:^|\n)\s*\d{1,2}\.\s+\S/g) || []).length;
+            if (outNumbered >= 3 && srcNumbered === 0) {
+                return { ok: false, reason: 'unprompted_numbered_meta_list' };
+            }
+            if (!isImprint && /(?<![A-Za-z])[a-z]{3,}-?(?:ისგან|ისთვის|ის|ში|ზე|თან|დან|მდე|მა|ს|ით|ად)(?![\u10A0-\u10FF])/u.test(out)) {
+                return { ok: false, reason: 'inflected_latin_leak' };
+            }
+        }
         if (target === 'ka' && !isImprint && counts.ka > 0 && counts.en >= 8) {
             // Reject hybrid English+Georgian sentences (e.g. "He studied მეტაფიზიკა and ეპისტემოლოგია.")
             const hasLowerEnPhrase = /\b(?:[A-Za-z][a-z]{1,}\s+[a-z]{2,}|[a-z]{2,}\s+[a-z]{2,})\b/.test(out);

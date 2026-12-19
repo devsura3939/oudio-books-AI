@@ -60,6 +60,26 @@ def translation_is_valid(source, candidate, target):
         return False
     target_ratio = target_count / len(names)
     is_imprint = bool(re.search(r"\b(?:printed|bound|published|copyright|edition|london|street|road|lane|house|press|books|company|ltd|inc)\b", source, re.I))
+    if target == "ka":
+        # Reject Georgian chatbot preambles / meta-wrapper leaks (e.g. Kona2 conversational drift)
+        if re.search(
+            r"(?:^|\n)\s*შევფუთვა\s*:|"
+            r"(?<![\u10A0-\u10FF])(?:მცოდნეო\s*,|აი,?\s*როგორ\s+ჟღერს\s+ეს\s*:|აი,?\s*(?:თქვენი\s+)?თარგმანი\s*:|თარგმანი\s+ქართულად\s*:|იმისათვის,?\s*რომ\s+ეს\s+ტექსტი(?:\s+ქართულად)?\s+(?:გადაითარგმნოს|ითარგმნოს|ვთარგმნოთ))",
+            candidate,
+        ):
+            return False
+        # Reject unprompted numbered multi-step meta-lists when the source prose has no numbered list
+        src_numbered = len(re.findall(r"(?:^|\n)\s*\d{1,2}\.\s+\S", source))
+        cand_numbered = len(re.findall(r"(?:^|\n)\s*\d{1,2}\.\s+\S", candidate))
+        if cand_numbered >= 3 and src_numbered == 0:
+            return False
+        # Reject inflected lowercase English+Georgian leaks (e.g. viaduct-ის, pamphlets-ის, bastionში, dock-ის, sternში)
+        # while allowing capitalized proper names/brands (e.g. Google-ის) and imprint lines
+        if not is_imprint and re.search(
+            r"(?<![A-Za-z])[a-z]{3,}-?(?:ისგან|ისთვის|ის|ში|ზე|თან|დან|მდე|მა|ს|ით|ად)(?![\u10A0-\u10FF])",
+            candidate,
+        ):
+            return False
     if target == "ka" and not is_imprint and target_count > 0:
         latin_count = sum("LATIN" in name for name in names)
         if latin_count >= 8:

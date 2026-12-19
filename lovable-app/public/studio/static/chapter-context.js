@@ -84,8 +84,8 @@
                 },
                 {
                     id: 'season_spring', ka: 'გაზაფხული', label: 'season', kaStems: ['გაზაფხულ'],
-                    strongPhrases: [/\bspring\s+thaw\b/gi, /\bearly\s+spring\b/gi, /\blate\s+spring\b/gi, /\bspring\s+(?:rain|showers?|storms?|wind|breeze|mud|mist|fog|skies|sky|sun|morning|evening|dusk|twilight|flood|air)\b/gi, /\bin\s+spring\b/gi, /\bthat\s+spring\b/gi],
-                    signals: ['thaw', 'snow', 'melt', 'melting', 'winter', 'summer', 'autumn', 'bloom', 'blossom', 'april', 'march', 'may', 'frost', 'buds', 'season', 'swollen', 'rain', 'shower', 'showers', 'storm', 'storms', 'breeze', 'sleet', 'shelter', 'overcoat'],
+                    strongPhrases: [/\bspring\s+thaw\b/gi, /\bearly\s+spring\b/gi, /\blate\s+spring\b/gi, /\bevery\s+spring\b/gi, /\beach\s+spring\b/gi, /\bspring\s+(?:rain|showers?|storms?|wind|breeze|mud|mist|fog|skies|sky|sun|morning|evening|dusk|twilight|flood|air)\b/gi, /\bin\s+spring\b/gi, /\bthat\s+spring\b/gi],
+                    signals: ['thaw', 'thawing', 'snow', 'snowmelt', 'meltwater', 'melt', 'melting', 'winter', 'summer', 'autumn', 'bloom', 'blossom', 'blossoms', 'april', 'march', 'may', 'frost', 'buds', 'season', 'swollen', 'rain', 'shower', 'showers', 'storm', 'storms', 'breeze', 'sleet', 'shelter', 'overcoat'],
                 },
                 {
                     id: 'water_spring', ka: 'წყარო', label: 'water_source', kaStems: ['წყარო'],
@@ -1115,6 +1115,11 @@
         return { briefText, rest };
     }
 
+    function stemInText(stem, text) {
+        if (!stem || !text) return false;
+        return new RegExp(`(?<![ა-ჰ])${escapeRegex(stem)}`).test(String(text));
+    }
+
     const SAFE_ORDER_SWAPS = [
         [/(?<![\u10A0-\u10FF])ლიგამ(?![ა-ჰ])/g, 'ორდენმა'],
         [/(?<![\u10A0-\u10FF])ლიგის(?![ა-ჰ])/g, 'ორდენის'],
@@ -1123,6 +1128,13 @@
         [/(?<![\u10A0-\u10FF])ლიგით(?![ა-ჰ])/g, 'ორდენით'],
         [/(?<![\u10A0-\u10FF])ლიგად(?![ა-ჰ])/g, 'ორდენად'],
         [/(?<![\u10A0-\u10FF])ლიგა(?![ა-ჰ])/g, 'ორდენი'],
+        [/(?<![\u10A0-\u10FF])ორდერმა(?![ა-ჰ])/g, 'ორდენმა'],
+        [/(?<![\u10A0-\u10FF])ორდერის(?![ა-ჰ])/g, 'ორდენის'],
+        [/(?<![\u10A0-\u10FF])ორდერს(?![ა-ჰ])/g, 'ორდენს'],
+        [/(?<![\u10A0-\u10FF])ორდერში(?![ა-ჰ])/g, 'ორდენში'],
+        [/(?<![\u10A0-\u10FF])ორდერით(?![ა-ჰ])/g, 'ორდენით'],
+        [/(?<![\u10A0-\u10FF])ორდერად(?![ა-ჰ])/g, 'ორდენად'],
+        [/(?<![\u10A0-\u10FF])ორდერი(?![ა-ჰ])/g, 'ორდენი'],
     ];
     const SAFE_SPEAKER_SWAPS = [
         [/(?<![\u10A0-\u10FF])დინამიკმა(?![ა-ჰ])/g, 'მომხსენებელმა'],
@@ -1131,11 +1143,53 @@
         [/(?<![\u10A0-\u10FF])დინამიკი(?![ა-ჰ])/g, 'მომხსენებელი'],
     ];
     const SAFE_CELL_SWAPS = [
+        [/(?<![\u10A0-\u10FF])უჯრედ(ებ[ა-ჰ]*)(?![ა-ჰ])/g, 'საკნ$1'],
         [/(?<![\u10A0-\u10FF])უჯრედში(?![ა-ჰ])/g, 'საკანში'],
         [/(?<![\u10A0-\u10FF])უჯრედიდან(?![ა-ჰ])/g, 'საკნიდან'],
         [/(?<![\u10A0-\u10FF])უჯრედის(?![ა-ჰ])/g, 'საკნის'],
         [/(?<![\u10A0-\u10FF])უჯრედს(?![ა-ჰ])/g, 'საკანს'],
         [/(?<![\u10A0-\u10FF])უჯრედი(?![ა-ჰ])/g, 'საკანი'],
+    ];
+    const SAFE_MATCH_SWAPS = [
+        [/(?<![\u10A0-\u10FF])მატჩ(ებ[ა-ჰ]*)(?![ა-ჰ])/g, 'ასანთ$1'],
+        [/(?<![\u10A0-\u10FF])მატჩმა(?![ა-ჰ])/g, 'ასანთმა'],
+        [/(?<![\u10A0-\u10FF])მატჩის(?![ა-ჰ])/g, 'ასანთის'],
+        [/(?<![\u10A0-\u10FF])მატჩს(?![ა-ჰ])/g, 'ასანთს'],
+        [/(?<![\u10A0-\u10FF])მატჩში(?![ა-ჰ])/g, 'ასანთში'],
+        [/(?<![\u10A0-\u10FF])მატჩით(?![ა-ჰ])/g, 'ასანთით'],
+        [/(?<![\u10A0-\u10FF])მატჩი(?![ა-ჰ])/g, 'ასანთი'],
+    ];
+    const SAFE_BAR_SWAPS = [
+        [/(?<![\u10A0-\u10FF])ბარ(ებ[ა-ჰ]*)(?![ა-ჰ])/g, 'გისოს$1'],
+        [/(?<![\u10A0-\u10FF])ბარის(?![ა-ჰ])/g, 'გისოსის'],
+        [/(?<![\u10A0-\u10FF])ბარს(?![ა-ჰ])/g, 'გისოსს'],
+        [/(?<![\u10A0-\u10FF])ბარზე(?![ა-ჰ])/g, 'გისოსზე'],
+        [/(?<![\u10A0-\u10FF])ბარში(?![ა-ჰ])/g, 'გისოსში'],
+        [/(?<![\u10A0-\u10FF])ბარით(?![ა-ჰ])/g, 'გისოსით'],
+        [/(?<![\u10A0-\u10FF])ბარი(?![ა-ჰ])/g, 'გისოსი'],
+    ];
+    const SAFE_CURRENT_SWAPS = [
+        [/(?<![\u10A0-\u10FF])დენმა(?![ა-ჰ])/g, 'დინებამ'],
+        [/(?<![\u10A0-\u10FF])დენის(?![ა-ჰ])/g, 'დინების'],
+        [/(?<![\u10A0-\u10FF])დენს(?![ა-ჰ])/g, 'დინებას'],
+        [/(?<![\u10A0-\u10FF])დენში(?![ა-ჰ])/g, 'დინებაში'],
+        [/(?<![\u10A0-\u10FF])დენით(?![ა-ჰ])/g, 'დინებით'],
+        [/(?<![\u10A0-\u10FF])დენი(?![ა-ჰ])/g, 'დინება'],
+    ];
+    const SAFE_BOW_SWAPS = [
+        [/(?<![\u10A0-\u10FF])მშვილდმა(?![ა-ჰ])/g, 'ცხვირმა'],
+        [/(?<![\u10A0-\u10FF])მშვილდის(?![ა-ჰ])/g, 'ცხვირის'],
+        [/(?<![\u10A0-\u10FF])მშვილდს(?![ა-ჰ])/g, 'ცხვირს'],
+        [/(?<![\u10A0-\u10FF])მშვილდზე(?![ა-ჰ])/g, 'ცხვირზე'],
+        [/(?<![\u10A0-\u10FF])მშვილდში(?![ა-ჰ])/g, 'ცხვირში'],
+        [/(?<![\u10A0-\u10FF])მშვილდი(?![ა-ჰ])/g, 'ცხვირი'],
+    ];
+    const SAFE_COURT_SWAPS = [
+        [/(?<![\u10A0-\u10FF])ეზოში(?![ა-ჰ])/g, 'სასამართლოში'],
+        [/(?<![\u10A0-\u10FF])ეზოდან(?![ა-ჰ])/g, 'სასამართლოდან'],
+        [/(?<![\u10A0-\u10FF])ეზოსთან(?![ა-ჰ])/g, 'სასამართლოსთან'],
+        [/(?<![\u10A0-\u10FF])ეზოს(?![ა-ჰ])/g, 'სასამართლოს'],
+        [/(?<![\u10A0-\u10FF])ეზო(?![ა-ჰ])/g, 'სასამართლო'],
     ];
 
     function applySwapTable(text, swaps) {
@@ -1201,7 +1255,7 @@
             for (let idx = 0; idx < n; idx++) {
                 if (!enRe.test(srcParas[idx])) continue;
                 const cand = unified[idx];
-                if (kaStems.some(st => cand.includes(st))) {
+                if (kaStems.some(st => stemInText(st, cand))) {
                     usage[kaTerm] = (usage[kaTerm] || 0) + 1;
                 } else {
                     let autoFixed = false;
@@ -1226,16 +1280,17 @@
             if (Object.keys(usage).length) entityUsage[enTerm] = usage;
         }
 
-        // 2. Cross-paragraph "the Order" flip check ("ორდენი" -> "ლიგა")
+        // 2. Cross-paragraph "the Order" flip check ("ორდენი" vs "ლიგა" / "ორდერი")
         const orderIdxs = [];
         for (let i = 0; i < n; i++) if (/\b[Tt]he\s+Order\b/.test(srcParas[i])) orderIdxs.push(i);
         if (orderIdxs.length >= 2) {
-            const ordenHits = orderIdxs.filter(i => unified[i].includes('ორდენ'));
-            const ligaHits = orderIdxs.filter(i => unified[i].includes('ლიგ') && !unified[i].includes('ორდენ') && !/\bleague\b/i.test(srcParas[i]));
-            entityUsage['the Order'] = { 'ორდენი': ordenHits.length, 'ლიგა': ligaHits.length };
-            if (ordenHits.length && ligaHits.length) {
-                for (const idx of ligaHits) {
+            const ordenHits = orderIdxs.filter(i => stemInText('ორდენ', unified[i]));
+            const driftHits = orderIdxs.filter(i => (stemInText('ლიგ', unified[i]) || stemInText('ორდერ', unified[i])) && !stemInText('ორდენ', unified[i]) && !/\bleague\b|\bwarrant\b/i.test(srcParas[i]));
+            entityUsage['the Order'] = { 'ორდენი': ordenHits.length, drift: driftHits.length };
+            if (ordenHits.length && driftHits.length) {
+                for (const idx of driftHits) {
                     let autoFixed = false;
+                    const foundLabel = stemInText('ორდერ', unified[idx]) ? 'ორდერი' : 'ლიგა';
                     if (autoUnify) {
                         const res = applySwapTable(unified[idx], SAFE_ORDER_SWAPS);
                         if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
@@ -1245,8 +1300,8 @@
                             paragraphIndex: idx, paragraph_index: idx,
                             severity: autoFixed ? 'minor' : 'major',
                             rule: 'polyseme_drift',
-                            term: 'the Order', expected: 'ორდენი', found: 'ლიგა',
-                            message: `Paragraph ${idx + 1}: "the Order" flipped to "ლიგა" (earlier paragraphs used "ორდენი").`,
+                            term: 'the Order', expected: 'ორდენი', found: foundLabel,
+                            message: `Paragraph ${idx + 1}: "the Order" flipped to "${foundLabel}" (earlier paragraphs used "ორდენი").`,
                             fix: 'Unify "the Order" consistently as "ორდენი" across the chapter.',
                             autoFixed, auto_fixed: autoFixed,
                         });
@@ -1255,21 +1310,27 @@
             }
         }
 
-        // 3. Disambiguated polyseme sense drift check (with local-contrast guard)
+        // 3. Disambiguated polyseme sense drift check (with word-start boundary & dual-sense contrast guard)
         for (const poly of (brief.polysemes || [])) {
             const entry = POLYSEME_LEXICON[poly.lemma];
             if (!entry || !Array.isArray(poly.competingSenses) || !poly.competingSenses.length) continue;
             const expectedStems = poly.kaStems || [];
+            const contrastInfo = poly.contrast;
+            const contrastStems = (contrastInfo && Array.isArray(contrastInfo.kaStems)) ? contrastInfo.kaStems : [];
             for (let idx = 0; idx < n; idx++) {
                 const pSrc = srcParas[idx];
                 if (!countMatches(pSrc, entry.pattern)) continue;
                 const pTr = unified[idx];
-                if (expectedStems.some(st => pTr.includes(st))) continue;
+                if (expectedStems.some(st => stemInText(st, pTr))) continue;
+                if (contrastStems.length && contrastStems.some(st => stemInText(st, pTr))) {
+                    const contrastComp = poly.competingSenses.find(c => c.senseId === contrastInfo.senseId);
+                    if (contrastComp && scorePolysemeSense(pSrc, contrastComp, poly.lemma) >= 2) continue;
+                }
                 for (const comp of poly.competingSenses) {
-                    const foundStem = (comp.kaStems || []).find(st => pTr.includes(st));
+                    const foundStem = (comp.kaStems || []).find(st => stemInText(st, pTr));
                     if (!foundStem) continue;
                     const localCompScore = scorePolysemeSense(pSrc, comp, poly.lemma);
-                    if (localCompScore >= 3) continue;
+                    if (localCompScore >= 2) continue;
                     let autoFixed = false;
                     if (autoUnify) {
                         if (poly.lemma === 'cell' && poly.senseId === 'prison_cell' && foundStem === 'უჯრედ') {
@@ -1277,6 +1338,21 @@
                             if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
                         } else if (poly.lemma === 'speaker' && poly.senseId === 'orator_speaker' && foundStem === 'დინამიკ') {
                             const res = applySwapTable(pTr, SAFE_SPEAKER_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'match' && poly.senseId === 'fire_match' && foundStem === 'მატჩ') {
+                            const res = applySwapTable(pTr, SAFE_MATCH_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'bar' && poly.senseId === 'iron_bar' && foundStem === 'ბარ') {
+                            const res = applySwapTable(pTr, SAFE_BAR_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'current' && poly.senseId === 'water_current' && foundStem === 'დენ') {
+                            const res = applySwapTable(pTr, SAFE_CURRENT_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'bow' && poly.senseId === 'ship_bow' && foundStem === 'მშვილდ' && !/\barrow\b/i.test(pSrc)) {
+                            const res = applySwapTable(pTr, SAFE_BOW_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'court' && poly.senseId === 'courtroom_legal' && foundStem === 'ეზო' && !/\b(?:yard|courtyard)\b/i.test(pSrc)) {
+                            const res = applySwapTable(pTr, SAFE_COURT_SWAPS);
                             if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
                         }
                     }

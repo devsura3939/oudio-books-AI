@@ -10843,11 +10843,12 @@ async function verifyAndRepairChapterBeforeFinish(chunks, outputs, targetLang, t
         }
     }
 
-    // 1.5. Deterministic source-aligned vigesimal number repair (e.g. fifty-nine -> ორმოცდაცხრამეტი)
+    // 1.5. Deterministic source-aligned vigesimal, false-friend, polyseme & ALL-CAPS name repair
+    const _safeChapterBriefObj = (typeof activeChapterBriefObj !== 'undefined') ? activeChapterBriefObj : null;
     if (typeof repairSourceAlignedGeorgian === 'function') {
         for (let i = 0; i < verified.length; i++) {
             if (verified[i] && chunks[i]) {
-                const fixedVig = repairSourceAlignedGeorgian(chunks[i], verified[i]);
+                const fixedVig = repairSourceAlignedGeorgian(chunks[i], verified[i], _safeChapterBriefObj);
                 if (fixedVig !== verified[i]) {
                     verified[i] = fixedVig;
                     issuesFixed++;
@@ -10861,7 +10862,7 @@ async function verifyAndRepairChapterBeforeFinish(chunks, outputs, targetLang, t
     if (typeof window !== 'undefined' && window.EngbotChapterContext && typeof window.EngbotChapterContext.auditChapterCohesion === 'function' && verified.length >= 2) {
         try {
             const cohesion = window.EngbotChapterContext.auditChapterCohesion(chunks, verified, {
-                chapterBrief: activeChapterBriefObj,
+                chapterBrief: _safeChapterBriefObj,
                 bookGlossary: glossary,
                 targetLang,
                 autoUnify: true,

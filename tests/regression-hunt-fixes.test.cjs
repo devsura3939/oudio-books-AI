@@ -451,3 +451,25 @@ test('EmbeddingGemmaStudio escapes untrusted HTML in doc cards/search results an
     assert.equal(searchHtml.includes('<img src=x'), false, 'Search results must escape HTML in title');
     assert.equal(searchHtml.includes('onclick='), false, 'Search results must never interpolate doc_id into inline onclick handler');
 });
+
+test('EngbotCore.assessTranslation rejects Georgian chatbot preambles, unprompted numbered lists, and inflected lowercase Latin leaks', () => {
+    const core = require('../static/engine-core.js');
+    const src = 'Arthur walked beneath the stone viaduct carrying folded pamphlets toward the dock.';
+    assert.equal(core.assessTranslation(src, 'ართურმა ქვის ვიადუკის ქვეშ გაიარა და დაკეცილი ბროშურები ნავსადგომისკენ წაიღო.', 'ka').ok, true);
+    assert.equal(core.assessTranslation('Google released a report.', 'Google-ის ანგარიში დღეს გამოქვეყნდა.', 'ka').ok, true);
+
+    assert.equal(core.assessTranslation(src, 'მცოდნეო, ჩემო ძვირფასო! აი, როგორ ჟღერს ეს: ართურმა ქვის ხიდის ქვეშ გაიარა.', 'ka').ok, false);
+    assert.equal(core.assessTranslation(src, 'შევფუთვა:\nართურმა ქვის ხიდის ქვეშ გაიარა და ბროშურები წაიღო.', 'ka').ok, false);
+    assert.equal(core.assessTranslation(src, 'იმისათვის, რომ ეს ტექსტი ქართულად გადაითარგმნოს, საჭიროა კონტექსტი.', 'ka').ok, false);
+
+    const metaList = '1. ართურმა გაიარა.\n2. მან წაიღო ბროშურები.\n3. ის მივიდა ნავსადგომთან.';
+    assert.equal(core.assessTranslation(src, metaList, 'ka').ok, false);
+    const srcList = '1. First rule of the watchmaker.\n2. Second rule of the watchmaker.\n3. Third rule of the watchmaker.';
+    const kaList = '1. მესაათის პირველი წესი.\n2. მესაათის მეორე წესი.\n3. მესაათის მესამე წესი.';
+    assert.equal(core.assessTranslation(srcList, kaList, 'ka').ok, true);
+
+    assert.equal(core.assessTranslation(src, 'ართურმა ქვის viaduct-ის ქვეშ გაიარა და ბროშურები წაიღო.', 'ka').ok, false);
+    assert.equal(core.assessTranslation(src, 'ართურმა pamphlets-ის შეკვრა წაიღო ნავსადგომისკენ.', 'ka').ok, false);
+    assert.equal(core.assessTranslation(src, 'ართური ძველ bastionში შევიდა და sternში დაიმალა.', 'ka').ok, false);
+    assert.equal(core.assessTranslation(src, 'ართური ძველ dock-ის ნაპირთან გაჩერდა და წყალს დააკვირდა.', 'ka').ok, false);
+});
