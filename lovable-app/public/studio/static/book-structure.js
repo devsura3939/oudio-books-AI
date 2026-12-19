@@ -136,10 +136,11 @@
             if (entry) begin(entry.title, page.index, 'pdf-outline');
             if (!current) begin(isKa ? 'შესავალი ნაწილი' : 'Opening', page.index, hasOutline ? 'pdf-outline' : 'page');
             if (current.text) {
-                const endsTerminal = /[.!?…჻]["'”’»“\])}]?\s*$/u.test(current.text.trim());
-                const curDangling = /[,;:—–-]\s*$/u.test(current.text.trim()) ||
-                    /\b(?:the|a|an|and|or|of|to|in|on|at|by|for|with|as|is|was|were|that|this|his|her|its|their|და|თუ|რომ|როგორც|მაგრამ|ხოლო|ან)\s*$/iu.test(current.text.trim());
-                current.text += (!endsTerminal || curDangling) ? ' ' : '\n\n';
+                const trimmedCur = current.text.trimEnd();
+                const endsTerminal = /[.!?…჻]["'”’»“\])}]?\s*$/u.test(trimmedCur);
+                const curDangling = /[,;:—–-]\s*$/u.test(trimmedCur) ||
+                    /(?<![\p{L}\p{N}_])(?:the|a|an|and|or|of|to|in|on|at|by|for|with|as|is|was|were|that|this|his|her|its|their|და|თუ|რომ|როგორც|მაგრამ|ხოლო|ან)\s*$/iu.test(trimmedCur);
+                current.text = trimmedCur + ((!endsTerminal || curDangling) ? ' ' : '\n\n');
             }
             for (const line of page.text.split('\n')) {
                 // Page numbers and repeated running headers are retained as text, never promoted to chapters.

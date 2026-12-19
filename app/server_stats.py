@@ -637,7 +637,7 @@ def get_active_processes(limit: int = 12) -> Dict[str, Any]:
     if not is_translating and active_engine_translations > 0:
         is_translating = True
         cpu_metrics = get_cpu_metrics()
-        util_pct = cpu_metrics.get("util_percent", 0.0)
+        util_pct = cpu_metrics.get("utilization_percent", cpu_metrics.get("util_percent", 0.0))
         translation_info = {
             "pid": os.getpid(),
             "cpu_percent": round(util_pct, 1),

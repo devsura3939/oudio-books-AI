@@ -65,6 +65,15 @@
     searchDebounceTimer: null
   };
 
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   // Toast HUD for user feedback
   function toast(msg, type = "info") {
     const el = document.createElement("div");
@@ -74,7 +83,9 @@
       warning: "bg-amber-950/90 border-amber-500/40 text-amber-300"
     };
     el.className = `fixed bottom-20 right-6 z-50 px-4 py-2.5 rounded-xl border backdrop-blur-md text-xs font-semibold shadow-2xl flex items-center gap-2 pointer-events-auto transition-all duration-300 ${colors[type] || colors.info}`;
-    el.innerHTML = `<span>${msg}</span>`;
+    const span = document.createElement("span");
+    span.textContent = String(msg == null ? "" : msg);
+    el.appendChild(span);
     document.body.appendChild(el);
     if ("vibrate" in navigator) navigator.vibrate(10);
     setTimeout(() => {
@@ -162,38 +173,41 @@
       const card = document.createElement("div");
       card.className = "glass-card rounded-2xl p-4 sm:p-5 flex flex-col justify-between transition group";
 
-      const previewLines = (doc.transcription || "").split("\n").slice(0, 3).map(l => 
-        `<div class="text-[10px] text-slate-400 font-mono truncate opacity-75">${l}</div>`
+      const docKey = String(doc.doc_id || doc.id || "");
+      const previewLines = (doc.transcription || "").split("\n").slice(0, 3).map(l =>
+        `<div class="text-[10px] text-slate-400 font-mono truncate opacity-75">${escapeHtml(l)}</div>`
       ).join("");
 
       card.innerHTML = `
         <div>
           <div class="flex items-center justify-between text-xs text-slate-400">
-            <span class="font-mono bg-surface border border-white/10 px-2 py-0.5 rounded text-cyan-400 font-semibold">${doc.doc_id || doc.id}</span>
-            <span class="text-[11px] bg-white/5 px-2 py-0.5 rounded text-slate-300">Page ${doc.page_number || 1}</span>
+            <span class="font-mono bg-surface border border-white/10 px-2 py-0.5 rounded text-cyan-400 font-semibold">${escapeHtml(docKey)}</span>
+            <span class="text-[11px] bg-white/5 px-2 py-0.5 rounded text-slate-300">Page ${escapeHtml(doc.page_number || 1)}</span>
           </div>
-          <h4 class="text-sm font-bold text-white mt-2.5 truncate group-hover:text-cyan-300 transition">${doc.title}</h4>
+          <h4 class="text-sm font-bold text-white mt-2.5 truncate group-hover:text-cyan-300 transition">${escapeHtml(doc.title)}</h4>
           
           <div class="bg-surface/80 p-2.5 rounded-xl border border-white/5 mt-2.5 space-y-1">
             ${previewLines}
           </div>
 
           <div class="flex items-center gap-2 mt-2.5 text-[11px] text-slate-500">
-            <span class="text-cyan-400/80 font-mono">${state.activeDim}d MRL</span>
+            <span class="text-cyan-400/80 font-mono">${escapeHtml(state.activeDim)}d MRL</span>
             <span>&bull;</span>
-            <span class="text-slate-400">${doc.type || "Document"}</span>
+            <span class="text-slate-400">${escapeHtml(doc.type || "Document")}</span>
           </div>
         </div>
 
         <div class="mt-4 pt-3 border-t border-white/10 flex items-center justify-between">
-          <button onclick="window.EmbeddingGemmaStudio.inspect('${doc.doc_id || doc.id}')" class="text-xs text-slate-400 hover:text-white font-medium flex items-center gap-1 transition cursor-pointer">
+          <button type="button" data-eg2-action="inspect" class="text-xs text-slate-400 hover:text-white font-medium flex items-center gap-1 transition cursor-pointer">
             <span>Inspect</span> &rarr;
           </button>
-          <button onclick="window.EmbeddingGemmaStudio.decode('${doc.doc_id || doc.id}')" class="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition active:scale-95 cursor-pointer">
+          <button type="button" data-eg2-action="decode" class="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition active:scale-95 cursor-pointer">
             Decode
           </button>
         </div>
       `;
+      card.querySelector('[data-eg2-action="inspect"]')?.addEventListener("click", () => inspect(docKey));
+      card.querySelector('[data-eg2-action="decode"]')?.addEventListener("click", () => decode(docKey));
       grid.appendChild(card);
     });
 
@@ -285,14 +299,15 @@
       const scoreVal = item.similarity_score !== undefined ? item.similarity_score : (item.score || 0.75);
       const scorePercent = Math.max(0, Math.min(100, Math.round(((scoreVal + 1) / 2) * 100)));
       const isStrong = scoreVal > 0.4;
+      const itemKey = String(item.doc_id || item.id || "");
       const card = document.createElement("div");
       card.className = `glass-card rounded-2xl p-5 space-y-4 transition ${isStrong ? "border-cyan-500/40" : ""}`;
       card.innerHTML = `
         <div class="flex items-start justify-between">
           <div>
             <span class="text-[10px] font-mono text-cyan-400 bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 rounded-full font-bold">Match #${index + 1}</span>
-            <h4 class="text-sm sm:text-base font-bold text-white mt-1.5">${item.title}</h4>
-            <p class="text-xs text-slate-400">Page ${item.page_number || 1} &bull; ID: <span class="font-mono text-slate-300">${item.doc_id || item.id}</span></p>
+            <h4 class="text-sm sm:text-base font-bold text-white mt-1.5">${escapeHtml(item.title)}</h4>
+            <p class="text-xs text-slate-400">Page ${escapeHtml(item.page_number || 1)} &bull; ID: <span class="font-mono text-slate-300">${escapeHtml(itemKey)}</span></p>
           </div>
           <div class="text-right">
             <div class="text-[10px] text-slate-400 uppercase font-semibold">Similarity</div>
@@ -307,14 +322,16 @@
         </div>
 
         <div class="flex items-center justify-between pt-1">
-          <button onclick="window.EmbeddingGemmaStudio.inspect('${item.doc_id || item.id}')" class="text-xs text-slate-400 hover:text-white transition font-medium cursor-pointer">
+          <button type="button" data-eg2-action="inspect" class="text-xs text-slate-400 hover:text-white transition font-medium cursor-pointer">
             View Focus Crop &rarr;
           </button>
-          <button onclick="window.EmbeddingGemmaStudio.decode('${item.doc_id || item.id}')" class="px-4 py-2 rounded-xl bg-gradient-to-r from-primary-container to-primary-fixed-dim text-on-primary-container text-xs font-bold transition shadow-md shadow-cyan-500/20 active:scale-95 cursor-pointer">
+          <button type="button" data-eg2-action="decode" class="px-4 py-2 rounded-xl bg-gradient-to-r from-primary-container to-primary-fixed-dim text-on-primary-container text-xs font-bold transition shadow-md shadow-cyan-500/20 active:scale-95 cursor-pointer">
             Decode & Translate &rarr;
           </button>
         </div>
       `;
+      card.querySelector('[data-eg2-action="inspect"]')?.addEventListener("click", () => inspect(itemKey));
+      card.querySelector('[data-eg2-action="decode"]')?.addEventListener("click", () => decode(itemKey));
       resGrid.appendChild(card);
     });
   }
@@ -535,6 +552,10 @@
             en: ch.text || (!isGeorgianKa && ch.text_ka ? ch.text_ka : "")
           }
         };
+        const existingIdx = state.docs.findIndex(d => (d.doc_id || d.id) === newDoc.doc_id);
+        if (existingIdx >= 0) {
+          state.docs.splice(existingIdx, 1);
+        }
         state.docs.unshift(newDoc);
         indexedCount++;
 
@@ -561,6 +582,7 @@
 
   // Audio synthesis playback with neural TTS (Georgian & English) and animated wave
   let eg2ActiveAudio = null;
+  let eg2ActiveAudioUrl = null;
   async function toggleSpeak(textElementId, lang = "en", btnId = "eg2TtsBtn", visualizerId = "eg2TtsVisualizer") {
     const btn = document.getElementById(btnId);
     const visualizer = document.getElementById(visualizerId);
@@ -569,6 +591,10 @@
       if (eg2ActiveAudio) {
         try { eg2ActiveAudio.pause(); eg2ActiveAudio.src = ""; } catch (_) {}
         eg2ActiveAudio = null;
+      }
+      if (eg2ActiveAudioUrl) {
+        try { URL.revokeObjectURL(eg2ActiveAudioUrl); } catch (_) {}
+        eg2ActiveAudioUrl = null;
       }
       if ("speechSynthesis" in window) {
         try { window.speechSynthesis.cancel(); } catch (_) {}
@@ -611,10 +637,13 @@
       });
       if (res.ok && state.activeTtsElementId === textElementId) {
         const blob = await res.blob();
+        if (state.activeTtsElementId !== textElementId) return;
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         eg2ActiveAudio = audio;
+        eg2ActiveAudioUrl = url;
         audio.onended = audio.onerror = () => {
+          if (eg2ActiveAudioUrl === url) eg2ActiveAudioUrl = null;
           try { URL.revokeObjectURL(url); } catch (_) {}
           if (state.activeTtsElementId === textElementId) stopUi();
         };

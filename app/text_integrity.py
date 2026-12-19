@@ -51,9 +51,10 @@ def translation_is_valid(source, candidate, target):
         return candidate == source and not any(c.isalpha() for c in source)
     script = "GEORGIAN" if target == "ka" else "LATIN"
     target_count = sum(script in name for name in names)
-    # Reject foreign Cyrillic / CJK / Arabic / Presentation Forms AND intra-word mixed-script hallucinations
-    # (e.g. "უсомნოდ", "საკუთari", "იღვrებოდა", "სიმპლიციﺴიმუსის" [\uFEB4])
-    if target == "ka" and re.search(r'[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]', candidate):
+    # Reject foreign Cyrillic / Armenian / Hebrew / Arabic / Indic (Devanagari, Bengali, Tamil...) /
+    # Thai / CJK / Hangul / Presentation Forms AND intra-word mixed-script hallucinations
+    # (e.g. "უсомნოდ", "საკუთari", "იღვrებოდა", "სიმპლიციﺴიმუსის" [\uFEB4], "উত্তরს", "მაஜிस्ट्रेट")
+    if target == "ka" and re.search(r'[\u0400-\u04FF\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]', candidate):
         return False
     if target == "ka" and re.search(r'[\u10A0-\u10FF][A-Za-z]|(?<![A-Za-z])[a-z]{1,3}[\u10A0-\u10FF]', candidate):
         return False

@@ -286,14 +286,17 @@ async def tts_timed_endpoint(req: Request):
 async def build_book_glossary_endpoint(req: Request):
     """
     Extracts a compact Per-Book Literary Bible / Glossary (recurring character names,
-    places, domain terms, and tone) to keep translation terminology consistent across chapters.
+    places, domain terms, and tone) plus Whole-Chapter Discourse Context summary to keep
+    translation terminology and polysemes consistent across chapters.
     """
     _enforce_rate_limit(req, "glossary", capacity=30.0, refill_per_sec=0.5)
     try:
         from app.translation_engine import build_book_glossary
+        from app.chapter_context import build_chapter_context_brief
         body = await req.json()
         title = str(body.get("title") or "").strip()
         sample_text = str(body.get("sample_text") or body.get("text") or "").strip()
+        chapter_sample = str(body.get("full_chapter_sample") or body.get("chapter_text") or sample_text).strip()
         target_lang = str(body.get("target_lang") or "ka").strip().lower()
         api_key = (
             body.get("api_key")
@@ -310,6 +313,23 @@ async def build_book_glossary_endpoint(req: Request):
             target_lang=target_lang,
             api_key=api_key,
         )
+        if chapter_sample:
+            brief = build_chapter_context_brief(
+                chapter_sample[:24000],
+                source_lang="en" if target_lang == "ka" else "ka",
+                target_lang=target_lang,
+                book_title=title,
+                book_glossary=result,
+            )
+            result["chapter_context"] = {
+                "pov_tense": brief["pov_tense"],
+                "domain": brief["domain"],
+                "register": brief["register"],
+                "tv_guidance": brief["tv_guidance"],
+                "allcaps_names": brief["allcaps_names"],
+                "polysemes": [{"lemma": p["lemma"], "ka": p["ka"], "contrast": p["contrast"]["ka"] if p.get("contrast") else None} for p in brief["polysemes"]],
+                "brief_text": brief["brief_text"],
+            }
         return JSONResponse(result)
     except HTTPException:
         raise
@@ -321,7 +341,8 @@ async def build_book_glossary_endpoint(req: Request):
 async def server_translate(req: Request):
     """
     Lightweight, high-speed server-side translation with per-request isolation,
-    smart small/big model routing, bounded LRU caching, and in-flight coalescing.
+    whole-chapter discourse context, rolling bilingual anchor, NLLB-200 + Kona2 hybrid
+    power-up routing, bounded LRU caching, and in-flight coalescing.
     """
     _enforce_rate_limit(req, "translate", capacity=90.0, refill_per_sec=2.0)
     try:
@@ -338,7 +359,16 @@ async def server_translate(req: Request):
         task_tier = body.get("task_tier") or body.get("tier") or req.headers.get("x-task-tier") or "auto"
         force_server = bool(body.get("force_server", False))
         force_model = str(body.get("force_model") or req.headers.get("x-force-model") or "").strip() or None
-        if force_server or force_model or str(prefer_engine or "").lower() in ("google", "server_google", "neural_google"):
+        if force_model and force_model.lower() in ("nllb", "nllb-200", "nllb-200-600m", "hybrid_nllb_kona", "nllb_hybrid", "translategemma_hybrid"):
+            prefer_engine = force_model.lower()
+            force_model = None
+        pref_low = str(prefer_engine or "").lower()
+        if force_server or force_model or pref_low in (
+            "google", "server_google", "neural_google",
+            "nllb", "nllb-200", "nllb-200-600m", "nllb_200", "server_nllb",
+            "hybrid_nllb_kona", "nllb_hybrid", "nllb+kona", "nllb+kona2",
+            "translategemma", "translategemma:4b", "translategemma_hybrid",
+        ):
             api_key = None
         req_ctx = {
             "before": context_before,
@@ -351,7 +381,14 @@ async def server_translate(req: Request):
             "force_model": force_model,
             "complexity": body.get("complexity"),
             "book_id": body.get("book_id") or body.get("doc_id"),
+            "book_title": body.get("book_title") or "",
             "glossary": body.get("glossary"),
+            "chapter_context": body.get("chapter_context"),
+            "full_chapter_sample": body.get("full_chapter_sample") or body.get("chapter_text"),
+            "prev_en": body.get("prev_en"),
+            "prev_ka": body.get("prev_ka"),
+            "hybrid_polish": bool(body.get("hybrid_polish", False)),
+            "use_nllb_reference": bool(body.get("use_nllb_reference", False)),
         }
         result = await run_in_threadpool(
             translate_text,
@@ -369,16 +406,20 @@ async def server_translate(req: Request):
 
 
 @app.get("/api/settings/ai-status")
+@app.get("/api/ai/engines")
 async def get_ai_status():
-    """Returns availability, installed/hot server Ollama models, and status of server and cloud AI engines."""
+    """Returns availability, installed/hot server Ollama models, NLLB-200 status, and structured AI engines list."""
     from app.translation_engine import get_kona_circuit_status
     from app.ollama_client import (
         get_installed_ollama_models,
         get_loaded_ollama_models,
+        is_translategemma_model,
         select_local_model,
     )
+    from app.nllb_translator import get_nllb_status
     gemini_key = os.environ.get("GEMINI_API_KEY", "")
     kona_circuit = get_kona_circuit_status()
+    nllb_status = get_nllb_status()
     installed_models: List[str] = []
     loaded_models: List[str] = []
     vision_model = ""
@@ -386,11 +427,58 @@ async def get_ai_status():
     ka_model = os.environ.get("ENGBOT_KA_LLM_MODEL") or os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
     if not is_testing_env():
         try:
-            installed_models = sorted(await run_in_threadpool(get_installed_ollama_models, False))
+            installed_models = sorted(await run_in_threadpool(get_installed_ollama_models))
             loaded_models = sorted(await run_in_threadpool(get_loaded_ollama_models))
             vision_model = await run_in_threadpool(lambda: select_local_model(vision=True)) or ""
         except Exception:
             pass
+    translategemma_model = next((m for m in installed_models if is_translategemma_model(m)), "")
+    loaded_set = set(loaded_models)
+    engines_list: List[Dict[str, Any]] = [
+        {
+            "id": "kona2-small-3.8B",
+            "label": "Kona2 3.8B (Georgian Literary Specialist)",
+            "role": "ka_literary",
+            "default": not bool(gemini_key),
+            "available": True,
+            "loaded": any("kona" in m.lower() for m in loaded_set),
+        },
+        {
+            "id": "nllb-200-600m",
+            "label": "Meta NLLB-200 600M (CTranslate2 int8 EN↔KA)",
+            "role": "nmt_fast",
+            "default": False,
+            "available": bool(nllb_status["available"]),
+            "loaded": bool(nllb_status["loaded"]),
+            "backend": nllb_status["backend"],
+        },
+        {
+            "id": "hybrid_nllb_kona",
+            "label": "Hybrid Power-Up (NLLB-200 Grounding + Kona2 Literary Polish)",
+            "role": "hybrid_translate",
+            "default": False,
+            "available": bool(nllb_status["available"]),
+            "loaded": bool(nllb_status["loaded"]) and any("kona" in m.lower() for m in loaded_set),
+        },
+    ]
+    if translategemma_model:
+        engines_list.append({
+            "id": translategemma_model,
+            "label": f"TranslateGemma ({translategemma_model} · Opt-In)",
+            "role": "translate_opt_in",
+            "default": False,
+            "available": True,
+            "loaded": translategemma_model in loaded_set,
+        })
+    if gemini_key:
+        engines_list.insert(0, {
+            "id": "gemini-2.5-flash",
+            "label": "Google Gemini 2.5 Flash (Cloud Frontier)",
+            "role": "cloud_frontier",
+            "default": True,
+            "available": True,
+            "loaded": True,
+        })
     return JSONResponse({
         "gemini_configured": bool(gemini_key),
         "gemini_model": "gemini-2.5-flash",
@@ -401,6 +489,14 @@ async def get_ai_status():
         "vision_model": vision_model,
         "en_model": en_model,
         "ka_model": ka_model,
+        "translation_model": ka_model,
+        "translategemma_available": bool(translategemma_model),
+        "translategemma_model": translategemma_model,
+        "nllb_available": bool(nllb_status["available"]),
+        "nllb_backend": nllb_status["backend"],
+        "nllb_model": nllb_status["model"],
+        "nllb_status": nllb_status,
+        "engines": engines_list,
         "kona_circuit": kona_circuit,
     })
 
@@ -880,6 +976,14 @@ def _localize_ka_recap_headings(text: str, mode: str = "catch_up") -> str:
     return out
 
 
+def _put_recap_cache(cache_key: str, ts: float, payload: dict) -> None:
+    """Insert into in-memory _RECAP_CACHE while enforcing _RECAP_CACHE_MAX."""
+    while len(_RECAP_CACHE) >= _RECAP_CACHE_MAX and cache_key not in _RECAP_CACHE:
+        oldest_key = min(_RECAP_CACHE, key=lambda k: _RECAP_CACHE[k][0])
+        _RECAP_CACHE.pop(oldest_key, None)
+    _RECAP_CACHE[cache_key] = (ts, payload)
+
+
 @app.post("/api/book/recap")
 async def book_recap_endpoint(req: Request):
     """
@@ -1042,10 +1146,7 @@ async def book_recap_endpoint(req: Request):
             "mode": mode,
             "cached": False,
         }
-        if len(_RECAP_CACHE) >= _RECAP_CACHE_MAX:
-            oldest_key = min(_RECAP_CACHE, key=lambda k: _RECAP_CACHE[k][0])
-            _RECAP_CACHE.pop(oldest_key, None)
-        _RECAP_CACHE[cache_key] = (now, payload)
+        _put_recap_cache(cache_key, now, payload)
         redis_cache_set("recap", cache_key, payload, ttl_sec=int(_RECAP_CACHE_TTL))
         return JSONResponse(payload)
     except HTTPException:
@@ -1136,7 +1237,7 @@ async def book_recap_stream_endpoint(req: Request):
             )
             if text_out:
                 payload = {"recap": text_out, "text": text_out, "language": req_lang, "engine": eng, "source": "llm", "mode": mode, "cached": False}
-                _RECAP_CACHE[cache_key] = (now, payload)
+                _put_recap_cache(cache_key, now, payload)
                 redis_cache_set("recap", cache_key, payload, ttl_sec=int(_RECAP_CACHE_TTL))
                 yield f"data: {json.dumps({'type': 'meta', 'engine': eng, 'cached': False, 'language': req_lang}, ensure_ascii=False)}\n\n"
                 yield f"data: {json.dumps({'type': 'delta', 'text': text_out}, ensure_ascii=False)}\n\n"
@@ -1179,7 +1280,7 @@ async def book_recap_stream_endpoint(req: Request):
                 ka_final = _localize_ka_recap_headings(ka_final, mode)
                 eng_label = f"{used_en or short_en}+ka-literary"
                 payload = {"recap": ka_final, "text": ka_final, "language": "ka", "engine": eng_label, "source": "llm", "mode": mode, "cached": False}
-                _RECAP_CACHE[cache_key] = (now, payload)
+                _put_recap_cache(cache_key, now, payload)
                 redis_cache_set("recap", cache_key, payload, ttl_sec=int(_RECAP_CACHE_TTL))
                 yield f"data: {json.dumps({'type': 'delta', 'text': ka_final}, ensure_ascii=False)}\n\n"
                 yield f"data: {json.dumps({'type': 'done', 'engine': eng_label, 'cached': False}, ensure_ascii=False)}\n\n"
@@ -1236,7 +1337,7 @@ async def book_recap_stream_endpoint(req: Request):
         full_text = "".join(collected).strip()
         if full_text:
             payload = {"recap": full_text, "text": full_text, "language": req_lang, "engine": used_eng, "source": "llm", "mode": mode, "cached": False}
-            _RECAP_CACHE[cache_key] = (now, payload)
+            _put_recap_cache(cache_key, now, payload)
             redis_cache_set("recap", cache_key, payload, ttl_sec=int(_RECAP_CACHE_TTL))
             yield f"data: {json.dumps({'type': 'done', 'engine': used_eng, 'cached': False}, ensure_ascii=False)}\n\n"
         else:
@@ -1264,10 +1365,28 @@ async def ollama_proxy(path: str, req: Request):
     if not _is_authenticated_request(req):
         raise HTTPException(status_code=401, detail="Authentication required for server LLM proxy.")
     _enforce_rate_limit(req, "ollama_proxy", capacity=45.0, refill_per_sec=1.0)
-    target_url = f"http://127.0.0.1:11434/v1/{path}"
+    # Guard against path traversal (`..`, `%2e%2e`, backslashes) into Ollama admin APIs
+    from urllib.parse import unquote
+    decoded_path = unquote(path or "").strip()
+    clean_path = decoded_path.lstrip("/")
+    if (
+        not clean_path
+        or "\\" in decoded_path
+        or ".." in clean_path.split("/")
+        or ".." in decoded_path
+        or (
+            clean_path not in ("models", "chat/completions", "completions", "embeddings")
+            and not (clean_path.startswith("models/") and len(clean_path.split("/")) == 2)
+        )
+    ):
+        raise HTTPException(status_code=400, detail="Unsupported or unsafe Ollama OpenAI proxy path.")
+    target_url = f"http://127.0.0.1:11434/v1/{clean_path}"
     try:
         client = get_async_http_client()
-        headers = {k: v for k, v in req.headers.items() if k.lower() not in ("host", "content-length")}
+        headers = {
+            k: v for k, v in req.headers.items()
+            if k.lower() not in ("host", "content-length", "authorization", "cookie")
+        }
         content = await req.body()
         response = await client.request(
             method=req.method,
@@ -1699,11 +1818,12 @@ async def public_auth_recover(request: Request):
 async def upload_pdf(request: Request, file: UploadFile = File(...)):
     """Upload and process a PDF file into chapters off the async event loop."""
     _enforce_rate_limit(request, "upload", capacity=20.0, refill_per_sec=0.35)
-    if not file.filename.lower().endswith(".pdf"):
+    raw_filename = (file.filename or "").strip()
+    if not raw_filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    file_id = sanitize_filename(Path(file.filename).stem)[:20]
-    temp_path = UPLOAD_DIR / f"{file_id}_{sanitize_filename(Path(file.filename).name)}"
+    file_id = sanitize_filename(Path(raw_filename).stem)[:20]
+    temp_path = UPLOAD_DIR / f"{file_id}_{sanitize_filename(Path(raw_filename).name)}"
 
     def _save_and_extract():
         with open(temp_path, "wb") as buffer:
@@ -1834,6 +1954,8 @@ async def _process_chapter_tts(
                 "audio_filename": out_filename,
                 "message": f"Completed: {chapter.title}"
             })
+        else:
+            raise RuntimeError("No speakable audio could be synthesized for this chapter.")
     except Exception as e:
         chapter.status = "error"
         chapter.error = str(e)
@@ -1924,6 +2046,8 @@ async def progress_stream(book_id: str, request: Request):
             if book_id in _PROGRESS_SUBSCRIBERS:
                 if queue in _PROGRESS_SUBSCRIBERS[book_id]:
                     _PROGRESS_SUBSCRIBERS[book_id].remove(queue)
+                if not _PROGRESS_SUBSCRIBERS[book_id]:
+                    _PROGRESS_SUBSCRIBERS.pop(book_id, None)
                     
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 

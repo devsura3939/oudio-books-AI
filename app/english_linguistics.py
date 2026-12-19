@@ -292,9 +292,27 @@ def clean_english_ocr(text: str) -> str:
     for pat, repl in ENGLISH_OCR_CONFUSIONS:
         t = pat.sub(repl, t)
 
-    # Spacing around punctuation
+    # Spacing around punctuation (preserve dotted abbreviations like e.g., i.e., U.S.A., a.m., Ph.D., and domains)
     t = re.sub(r'\s+([,.;:!?])', r'\1', t)
-    t = re.sub(r'([,.;:!?])(?=[A-Za-z])', r'\1 ', t)
+    t = re.sub(r'([,;:!?])(?=[A-Za-z])', r'\1 ', t)
+    _COMMON_TLDS = {
+        "com", "org", "net", "edu", "gov", "io", "co", "uk", "ge", "de",
+        "fr", "ai", "app", "dev", "info", "me", "tv", "us", "eu", "ca",
+    }
+    def _space_dotted_token(m):
+        segs = m.group(0).split(".")
+        out = segs[0]
+        for idx in range(len(segs) - 1):
+            left, right = segs[idx], segs[idx + 1]
+            keep_joined = (
+                (len(left) == 1 and len(right) == 1 and left.isalpha() and right.isalpha())
+                or (left in ("Ph", "Ed") and right in ("D", "M"))
+                or (left.islower() and right.islower() and right in _COMMON_TLDS)
+                or (left.lower() == "www" and right.islower())
+            )
+            out += ("." if keep_joined else ". ") + right
+        return out
+    t = re.sub(r'(?<![A-Za-z0-9])[A-Za-z0-9]+(?:\.[A-Za-z]+)+', _space_dotted_token, t)
     t = re.sub(r'[ \t]{2,}', ' ', t)
 
     return t.strip()

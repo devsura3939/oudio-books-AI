@@ -90,10 +90,17 @@
                 if (!indexedDB) return reject(new Error('Cache unavailable'));
                 const request = indexedDB.open('EngbotLibraryRevisions',1);
                 request.onupgradeneeded = ()=>request.result.createObjectStore('snapshots');
-                request.onsuccess = ()=>resolve(request.result);
+                request.onsuccess = ()=>{
+                    const db = request.result;
+                    if (db) {
+                        db.onversionchange = ()=>{ try { db.close(); } catch(_){} database = null; };
+                        db.onclose = ()=>{ database = null; };
+                    }
+                    resolve(db);
+                };
                 request.onerror = ()=>reject(request.error);
                 request.onblocked = ()=>reject(new Error('Cache busy'));
-            });
+            }).catch(error=>{database = null; throw error;});
             return database;
         }
         async function transact(user, value, write) {

@@ -78,7 +78,7 @@
         async function chunk(source, sourceLang, targetLang, signal, options = {}) {
             const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto', provider: null, model: null };
             const glossSig = options?.glossary ? (Array.isArray(options.glossary) ? options.glossary.length : Object.keys(options.glossary).length) : 0;
-            const key = JSON.stringify([sourceLang, targetLang, adminRoute.id, glossSig, source]);
+            const key = JSON.stringify([sourceLang, targetLang, adminRoute.id, options?.prefer_engine || '', options?.book_id || '', glossSig, source]);
             const cached = cache.get(key);
             if (cached && Date.now() - cached.at < 600000) { onEngine('cache'); return cached.text; }
             if (inFlight.has(key) && !signal?.aborted) {
@@ -147,9 +147,11 @@
                 if (payload.prefer_engine) headers['X-Prefer-Engine'] = String(payload.prefer_engine);
                 if (payload.task_tier) headers['X-Task-Tier'] = String(payload.task_tier);
                 if (!forceServer) try {
-                    const sessionApiKey = options?.api_key || (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' ? (localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key') || localStorage.getItem('openRouterApiKey') || localStorage.getItem('lumina_saved_openrouter_key') || '') : '') || (typeof globalThis !== 'undefined' && globalThis.geminiApiKey) || (typeof window !== 'undefined' && window.geminiApiKey) || '';
-                    if (sessionApiKey) {
-                        const cleanKey = sessionApiKey.trim();
+                    const rawSessionKey = options?.api_key || (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' ? (localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key') || '') : '') || (typeof globalThis !== 'undefined' && globalThis.geminiApiKey) || (typeof window !== 'undefined' && window.geminiApiKey) || '';
+                    const cleanKey = String(rawSessionKey || '').trim();
+                    // Only forward genuine Gemini keys to /api/server-translate; never shadow server GEMINI_API_KEY with OpenRouter/Groq/OpenAI keys.
+                    const isNonGeminiKey = /^(?:sk-or-|gsk_|sk-proj-|sk-ant-)/i.test(cleanKey);
+                    if (cleanKey && !isNonGeminiKey) {
                         payload.api_key = cleanKey;
                         headers['X-Goog-Api-Key'] = cleanKey;
                         headers['X-Gemini-Key'] = cleanKey;

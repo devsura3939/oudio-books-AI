@@ -5342,6 +5342,11 @@ const EngbotAdminAiRoute = (function () {
         visionModel: '',
         enModel: 'qwen3.5:4b',
         kaModel: 'kona2-small-3.8B:latest',
+        nllbAvailable: false,
+        nllbBackend: '',
+        nllbModel: 'facebook/nllb-200-distilled-600M',
+        translategemmaAvailable: false,
+        translategemmaModel: '',
     };
     let inflightFetch = null;
 
@@ -5398,6 +5403,9 @@ const EngbotAdminAiRoute = (function () {
         }
         if (id === 'server:auto') return { id, kind: 'server', provider: 'auto', model: null };
         if (id === 'server:google') return { id, kind: 'server', provider: 'google', model: null };
+        if (id === 'server:nllb') return { id, kind: 'server', provider: 'nllb', model: 'nllb-200-600m' };
+        if (id === 'server:hybrid_nllb_kona') return { id, kind: 'server', provider: 'hybrid_nllb_kona', model: 'hybrid_nllb_kona' };
+        if (id === 'server:translategemma_hybrid') return { id, kind: 'server', provider: 'translategemma_hybrid', model: 'translategemma_hybrid' };
         if (id === 'server:tesseract') return { id, kind: 'server', provider: 'tesseract', model: null };
         if (id.startsWith('server:vision:')) {
             return { id, kind: 'server', provider: 'vision', model: id.slice(14) || null };
@@ -5481,13 +5489,30 @@ const EngbotAdminAiRoute = (function () {
             opts.push({ value: 'browser:tesseract', label: '📱 Browser Offline OCR (Tesseract.js)' });
         } else {
             opts.push({ value: 'server:auto', label: '🖥️ Server LLM · Auto (Smart Dual-Model)' });
+            if (op === 'translate' && serverStatus.nllbAvailable) {
+                opts.push({ value: 'server:hybrid_nllb_kona', label: '🚀 Server Power-Up · NLLB-200 + Kona2 Literary Polish' });
+                opts.push({ value: 'server:nllb', label: `⚡ Server NMT · NLLB-200 600M (${serverStatus.nllbBackend || 'int8'})` });
+            }
             for (const m of env.installed) {
                 const lower = m.toLowerCase();
-                const role = lower.includes('qwen3.5') ? 'EN + Vision' : lower.includes('kona') ? 'Georgian' : lower.includes('gemma') ? 'Multilingual' : 'Server';
+                // TranslateGemma is translation-only opt-in; never expose in recap/repair/OCR
+                if (lower.includes('translategemma') && op !== 'translate') continue;
+                const role = lower.includes('translategemma')
+                    ? 'EN↔KA Opt-In'
+                    : lower.includes('qwen3.5')
+                        ? 'EN + Vision'
+                        : lower.includes('kona')
+                            ? 'Georgian'
+                            : lower.includes('gemma')
+                                ? 'Multilingual'
+                                : 'Server';
                 const ram = isLoaded(m) ? ' · RAM' : '';
                 opts.push({ value: `server:model:${m}`, label: `🖥️ Server · ${m} (${role}${ram})` });
             }
             if (op === 'translate') {
+                if (serverStatus.translategemmaAvailable || env.installed.some(m => m.toLowerCase().includes('translategemma'))) {
+                    opts.push({ value: 'server:translategemma_hybrid', label: '🖥️ Server Hybrid · TranslateGemma + Kona2 Polish' });
+                }
                 opts.push({ value: 'server:google', label: '🖥️ Server Neural · Google + KA Morphology' });
             }
         }
@@ -5556,6 +5581,11 @@ const EngbotAdminAiRoute = (function () {
                         visionModel: data.vision_model || '',
                         enModel: data.en_model || 'qwen3.5:4b',
                         kaModel: data.ka_model || 'kona2-small-3.8B:latest',
+                        nllbAvailable: Boolean(data.nllb_available),
+                        nllbBackend: data.nllb_backend || '',
+                        nllbModel: data.nllb_model || 'facebook/nllb-200-distilled-600M',
+                        translategemmaAvailable: Boolean(data.translategemma_available),
+                        translategemmaModel: data.translategemma_model || '',
                     };
                 }
             } catch (_) {
@@ -10266,6 +10296,14 @@ function detectTextLang(text) {
     return EngbotCore.detectLanguage(text);
 }
 
+let activeChapterContextBrief = '';
+let activeChapterBriefObj = null;
+
+function getActiveChapterContextBlock(chapterBrief = '') {
+    const raw = String(chapterBrief || activeChapterContextBrief || '').trim();
+    return raw ? `\n\n${raw}` : '';
+}
+
 function getBookGlossaryBlock(book = null) {
     const b = book || activeTranslationBook || currentBook;
     if (!b) return '';
@@ -10341,7 +10379,7 @@ async function geminiDraftTranslate(text, targetLang, contextBefore = '', contex
 - Direct speech: use standard English punctuation ("Hello," he said) with appropriate quotation marks.
 === END ENGLISH RULES ===` : '';
 
-    const glossaryBlock = getBookGlossaryBlock() + '\n' + (window.EngbotPack?.promptAddendum(targetLang, text) || '');
+    const glossaryBlock = getBookGlossaryBlock() + getActiveChapterContextBlock() + '\n' + (window.EngbotPack?.promptAddendum(targetLang, text) || '');
     const titleFidelityBlock = getTitleFidelityBlock(text, targetLang);
     const systemPrompt = `You are an elite literary translator (${srcLangName} → ${targetLangName}). Your translations read like the book was originally written in ${targetLangName} — the register of a respected literary publishing house, not a machine.${kaBlock}${enStyleGuide}${titleFidelityBlock}${glossaryBlock}`;
 
@@ -10551,7 +10589,7 @@ async function translateWithGeminiAIBatch(text, targetLang, contextBefore = '', 
 - Direct speech: use standard English punctuation ("Hello," he said) with appropriate quotation marks.
 === END ENGLISH RULES ===` : '';
 
-    const glossaryBlock = getBookGlossaryBlock() + '\n' + (window.EngbotPack?.promptAddendum(targetLang, text) || '');
+    const glossaryBlock = getBookGlossaryBlock() + getActiveChapterContextBlock() + '\n' + (window.EngbotPack?.promptAddendum(targetLang, text) || '');
     const titleFidelityBlock = getTitleFidelityBlock(text, targetLang);
     const systemPrompt = `You are an elite literary translator (${srcLangName} → ${targetLangName}). Translate faithfully, preserving literary register and character voice.${kaBlock}${enStyleGuide}${titleFidelityBlock}${glossaryBlock}`;
 
@@ -10818,16 +10856,55 @@ async function verifyAndRepairChapterBeforeFinish(chunks, outputs, targetLang, t
         }
     }
 
+    // 1.75. Post-Chapter Terminology, Polyseme & Entity Cohesion Audit + Safe Auto-Unification
+    const cohesionIssuesByIndex = new Map();
+    if (typeof window !== 'undefined' && window.EngbotChapterContext && typeof window.EngbotChapterContext.auditChapterCohesion === 'function' && verified.length >= 2) {
+        try {
+            const cohesion = window.EngbotChapterContext.auditChapterCohesion(chunks, verified, {
+                chapterBrief: activeChapterBriefObj,
+                bookGlossary: glossary,
+                targetLang,
+                autoUnify: true,
+            });
+            if (cohesion && Array.isArray(cohesion.unifiedParagraphs) && cohesion.unifiedParagraphs.length === verified.length) {
+                for (let ci = 0; ci < verified.length; ci++) {
+                    if (cohesion.unifiedParagraphs[ci] !== verified[ci] && assessTranslation(chunks[ci], cohesion.unifiedParagraphs[ci], targetLang).ok) {
+                        verified[ci] = cohesion.unifiedParagraphs[ci];
+                        issuesFixed++;
+                    }
+                }
+            }
+            if (cohesion && Array.isArray(cohesion.issues)) {
+                for (const cit of cohesion.issues) {
+                    if (!cit.autoFixed && cit.severity === 'major') {
+                        const idx = cit.paragraphIndex;
+                        if (!cohesionIssuesByIndex.has(idx)) cohesionIssuesByIndex.set(idx, []);
+                        cohesionIssuesByIndex.get(idx).push(cit);
+                    }
+                }
+            }
+        } catch (cohErr) {
+            console.warn('[Chapter Cohesion Audit] non-fatal notice:', cohErr);
+        }
+    }
+
     if (typeof diagnoseGeorgianQuality !== 'function') {
         return { outputs: verified, checked: verified.length, flagged: 0, repaired: 0, issuesFixed };
     }
 
-    // 2. Score every chunk in the chapter/page before finishing
+    // 2. Score every chunk in the chapter/page before finishing (merging unresolved cohesion drifts)
     const flaggedItems = [];
     for (let i = 0; i < chunks.length; i++) {
         const out = verified[i];
         if (!out) continue;
         const diag = diagnoseGeorgianQuality(chunks[i], out, glossary);
+        const cohList = cohesionIssuesByIndex.get(i) || [];
+        if (cohList.length) {
+            diag.issues = [...(diag.issues || []), ...cohList];
+            diag.majorCount = (diag.majorCount || 0) + cohList.length;
+            diag.score = Math.max(0, (diag.score || 100) - cohList.length * 16);
+            diag.needsRepair = true;
+        }
         if (diag.needsRepair && diag.issues.length) {
             flaggedItems.push({ index: i, diag });
         }
@@ -11926,7 +12003,7 @@ function getPhaseTranslator() {
         phaseTranslatorOwner = owner;
         phaseTranslatorPref = effectiveKey;
         phaseTranslator = window.EngbotTranslationPhases.create({
-            machine: (source, target) => deterministicTranslateChunk(source, target),
+            machine: (source, target, _sig, meta) => deterministicTranslateChunk(source, target, meta?.before || '', meta?.after || '', meta?.chapterBrief || ''),
             local: async (prompt, options) => {
                 const t0 = Date.now();
                 try {
@@ -11978,7 +12055,16 @@ function translationMachine() {
         machineTranslator = window.EngbotTranslationMachine.create({
             assess: assessTranslation, server: serverTarget,
             onEngine: engine => {
-                if (engine && (engine.includes('kona') || engine.includes('3.8B'))) {
+                if (engine && engine.includes('hybrid_nllb')) {
+                    setTranslationStage(`Server Power-Up (${engine})`);
+                    recordEngineUse('kona2');
+                } else if (engine && engine.includes('nllb')) {
+                    setTranslationStage(`Server NMT (${engine})`);
+                    recordEngineUse('kona2');
+                } else if (engine && engine.includes('translategemma')) {
+                    setTranslationStage(`Server AI (${engine})`);
+                    recordEngineUse('kona2');
+                } else if (engine && (engine.includes('kona') || engine.includes('3.8B'))) {
                     setTranslationStage(`Server AI (${engine})`);
                     recordEngineUse('kona2');
                 } else if (engine && (engine.includes('qwen') || engine.includes('gemma') || engine === 'server')) {
@@ -12024,15 +12110,24 @@ function finishMachineTranslation(source, output, targetLang) {
     }
     return assessTranslation(source, refined, targetLang).ok ? refined : assessTranslation(source, output, targetLang).ok ? output : null;
 }
-async function translateChunkLocal(clean, targetLang, contextBefore = '', contextAfter = '') {
+async function translateChunkLocal(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '') {
     const signal = translationRequestController?.signal;
     const bookRef = activeTranslationBook || currentBook;
-    const translated = await translationMachine().translate(clean, detectTextLang(clean), targetLang, signal, {
-        context_before: contextBefore,
+    const effectiveBrief = String(chapterBrief || (typeof activeChapterContextBrief !== 'undefined' ? activeChapterContextBrief : '') || '').trim();
+    const combinedBefore = (effectiveBrief && !String(contextBefore || '').includes('[Chapter Context Brief]'))
+        ? (contextBefore ? `${effectiveBrief}\n\n${contextBefore}` : effectiveBrief)
+        : contextBefore;
+    const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto', provider: null };
+    const extraOpts = {
+        context_before: combinedBefore,
         context_after: contextAfter,
         glossary: Array.isArray(bookRef?.glossary) && bookRef.glossary.length ? bookRef.glossary : undefined,
         book_id: bookRef?.id || undefined,
-    });
+    };
+    if (adminRoute.kind === 'server' && ['nllb', 'hybrid_nllb_kona', 'translategemma_hybrid'].includes(adminRoute.provider)) {
+        extraOpts.prefer_engine = adminRoute.provider;
+    }
+    const translated = await translationMachine().translate(clean, detectTextLang(clean), targetLang, signal, extraOpts);
     signal?.throwIfAborted();
     if (!translated) {
         recordEngineUse('failed');
@@ -12046,8 +12141,8 @@ async function translateChunkLocal(clean, targetLang, contextBefore = '', contex
 // The local tier is the source of truth for bulk work. It may use the small
 // server translator or Google/MyMemory,
 // but it always returns before an optional provider correction is considered.
-async function deterministicTranslateChunk(clean, targetLang, contextBefore = '', contextAfter = '') {
-    const local = await translateChunkLocal(clean, targetLang, contextBefore, contextAfter);
+async function deterministicTranslateChunk(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '') {
+    const local = await translateChunkLocal(clean, targetLang, contextBefore, contextAfter, chapterBrief);
     if (local && assessTranslation(clean, local, targetLang).ok) return local;
 
     return null;
@@ -12216,16 +12311,18 @@ window.isComplexOrHighValueSegment = isComplexOrHighValueSegment;
 // accepted baseline. Tier A is an optional correction pass for difficult
 // chunks; provider failure, quota exhaustion, malformed review, or timeout
 // simply leaves the baseline in place and never pauses the book.
-async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', contextAfter = '') {
+async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', contextAfter = '', chapterBrief = '') {
     if (!text || !text.trim()) return '';
     const clean = text.trim();
     // Preserve standalone Roman numeral headings ("I", "II", "III", "IV") verbatim so "I" is never mistranslated as "მე"
     if (/^[IVXLCDM]{1,6}\.?$/.test(clean)) return clean;
+    const effectiveBrief = String(chapterBrief || (typeof activeChapterContextBrief !== 'undefined' ? activeChapterContextBrief : '') || '').trim();
     const score = scoreChunkComplexity(clean);
     if (window.EngbotTranslationPhases) {
         const translated = await getPhaseTranslator().translate(clean, targetLang, {
             before:contextBefore, after:contextAfter, complexity:score, mode:translationBudgetMode,
             glossary:typeof getBookGlossaryBlock === 'function' ? getBookGlossaryBlock() : '',
+            chapterBrief: effectiveBrief,
             signal:translationRequestController?.signal,
         });
         if (translated && assessTranslation(clean, translated, targetLang).ok) {
@@ -12956,17 +13053,34 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             if (DOM.wbChapterLabel) {
                 DOM.wbChapterLabel.textContent = `Translating Chapter ${index + 1} of ${job.totalChapters}: ${chapter.title || 'Chapter ' + (index + 1)}`;
             }
+            // Whole-Chapter Discourse Context Analysis BEFORE paragraph 1 (KV-cached once per chapter!)
+            const preparedChapterSource = prepareSourceForTranslation(source);
+            activeChapterBriefObj = (typeof window !== 'undefined' && window.EngbotChapterContext?.buildChapterContextBrief)
+                ? window.EngbotChapterContext.buildChapterContextBrief(preparedChapterSource, sourceLang, targetLang, targetBook.title || '', targetBook.glossary || [])
+                : null;
+            activeChapterContextBrief = activeChapterBriefObj?.briefText || '';
+            const rollingMemory = (typeof window !== 'undefined' && window.EngbotChapterContext?.createRollingDiscourseMemory)
+                ? window.EngbotChapterContext.createRollingDiscourseMemory({ sourceLang, targetLang, windowSize: 2 })
+                : null;
+
             // Bounded sliding-window pipelining: up to 3 concurrent chunks on fast Cloud APIs,
             // strictly 1 on Server Kona2 CPU / Local LM Studio to protect single-slot inference!
             const activeConcurrency = pipelineProfile.concurrency;
             const inFlightChunks = new Map();
             const buildContinuityContext = (idx) => {
+                if (rollingMemory && rollingMemory.getLastPair()) {
+                    return rollingMemory.formatAnchor();
+                }
                 const prevSrc = idx > 0 ? String(chunks[idx - 1] || '').slice(-220) : '';
                 let prevTr = '';
                 for (let j = idx - 1; j >= 0; j--) {
                     if (checkpoint.outputs[j]) { prevTr = String(checkpoint.outputs[j]).slice(-260); break; }
                 }
-                if (prevTr && prevSrc) return `${prevSrc}\n[Previous translated continuity]: ${prevTr}`;
+                if (prevTr && prevSrc) {
+                    const srcLbl = String(sourceLang || 'en').toUpperCase();
+                    const tgtLbl = String(targetLang || 'ka').toUpperCase();
+                    return `[Previous ${srcLbl} -> ${tgtLbl} Anchor — reference only, do NOT translate or repeat]:\n${srcLbl}: ${prevSrc}\n${tgtLbl}: ${prevTr}`;
+                }
                 return prevTr || prevSrc;
             };
             const launchChunk = (idx) => {
@@ -12975,7 +13089,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                 const beforeCtx = buildContinuityContext(idx);
                 const startedAt = Date.now();
                 const promise = (typeof translateChunkSmart === 'function'
-                    ? translateChunkSmart(chunks[idx], targetLang, beforeCtx, chunks[idx + 1] || '')
+                    ? translateChunkSmart(chunks[idx], targetLang, beforeCtx, chunks[idx + 1] || '', activeChapterContextBrief)
                     : translateChunkAI(chunks[idx], targetLang, beforeCtx, chunks[idx + 1] || '', true)
                 ).catch(err => ({ __chunkErr: err }));
                 inFlightChunks.set(idx, { promise, startedAt });
@@ -12990,7 +13104,10 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                 if (cancelTranslationFlag) { inFlightChunks.clear(); break; }
                 if (typeof yieldMainThread === 'function') await yieldMainThread();
                 if (DOM.wbSentenceCounter) DOM.wbSentenceCounter.textContent = `Accepted segments: ${checkpoint.outputs.filter(Boolean).length} / ${chunks.length}`;
-                if (checkpoint.outputs[i] && assessTranslation(chunks[i], checkpoint.outputs[i], targetLang).ok) continue;
+                if (checkpoint.outputs[i] && assessTranslation(chunks[i], checkpoint.outputs[i], targetLang).ok) {
+                    rollingMemory?.record(chunks[i], checkpoint.outputs[i]);
+                    continue;
+                }
                 if (typeof currentChunkEngines !== 'undefined' && currentChunkEngines) currentChunkEngines.clear();
                 lastTranslationFailure = '';
                 window.EngbotProviders?.reset();
@@ -13014,7 +13131,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                 } else {
                     const beforeCtx = buildContinuityContext(i);
                     chunkPromise = (typeof translateChunkSmart === 'function'
-                        ? translateChunkSmart(chunks[i], targetLang, beforeCtx, chunks[i + 1] || '')
+                        ? translateChunkSmart(chunks[i], targetLang, beforeCtx, chunks[i + 1] || '', activeChapterContextBrief)
                         : translateChunkAI(chunks[i], targetLang, beforeCtx, chunks[i + 1] || '', true));
                 }
 
@@ -13283,6 +13400,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                     throw new Error(`Chapter ${index + 1}, segment ${i + 1}. ${lastTranslationFailure || window.EngbotProviders?.getFailure()?.message || 'The result failed translation quality checks. Retry this segment.'}`);
                 }
                 checkpoint.outputs[i] = output;
+                rollingMemory?.record(chunks[i], output);
                 await saveTranslationJob(job);
                 if (!cancelTranslationFlag && activeConcurrency > 1 && i + 1 < chunks.length) {
                     fillWindow(i + 1);
@@ -13472,6 +13590,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             activeTranslationTimeTracker = null;
         }
         activeTranslationBook = null;
+        activeChapterContextBrief = '';
+        activeChapterBriefObj = null;
         if (typeof activeTranslationJob !== 'undefined') activeTranslationJob = null;
         translationRequestController = null;
         isTranslatingWholeBook = false;

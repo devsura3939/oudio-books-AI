@@ -759,34 +759,36 @@ def generate_new_training_key(label: str = "User Generated Key", language: str =
 
 
 def load_active_pack(language: str) -> Dict[str, Any]:
-    """Load active rule pack for language with thread-safe mtime_ns RAM cache (~100x faster)."""
+    """Load active rule pack for language with thread-safe (mtime_ns, size) RAM cache (~100x faster)."""
     global _STORAGE_INITIALIZED
     filepath = ACTIVE_PACK_KA_FILE if language == "ka" else ACTIVE_PACK_EN_FILE
     if not _STORAGE_INITIALIZED or not filepath.exists():
         init_training_storage()
         _STORAGE_INITIALIZED = True
     try:
-        mtime_ns = filepath.stat().st_mtime_ns
+        st = filepath.stat()
+        cache_sig = (str(filepath), st.st_mtime_ns, st.st_size)
         with _PACK_CACHE_LOCK:
             cached = _PACK_FILE_CACHE.get(language)
-            if cached is not None and cached[0] == mtime_ns:
+            if cached is not None and cached[0] == cache_sig:
                 return cached[1]
         data = json.loads(filepath.read_text(encoding="utf-8"))
         with _PACK_CACHE_LOCK:
-            _PACK_FILE_CACHE[language] = (mtime_ns, data)
+            _PACK_FILE_CACHE[language] = (cache_sig, data)
         return data
     except Exception:
         return {"version": 1, "language": language, "items": [], "score": None, "enabled": True}
 
 
 def save_active_pack(language: str, pack: Dict[str, Any]):
-    """Save active rule pack for language and refresh in-memory mtime cache."""
+    """Save active rule pack for language and refresh in-memory mtime/size cache."""
     filepath = ACTIVE_PACK_KA_FILE if language == "ka" else ACTIVE_PACK_EN_FILE
     filepath.write_text(json.dumps(pack, indent=2, ensure_ascii=False), encoding="utf-8")
     try:
-        mtime_ns = filepath.stat().st_mtime_ns
+        st = filepath.stat()
+        cache_sig = (str(filepath), st.st_mtime_ns, st.st_size)
         with _PACK_CACHE_LOCK:
-            _PACK_FILE_CACHE[language] = (mtime_ns, pack)
+            _PACK_FILE_CACHE[language] = (cache_sig, pack)
     except Exception:
         with _PACK_CACHE_LOCK:
             _PACK_FILE_CACHE.pop(language, None)
@@ -962,11 +964,14 @@ def propose_training_rules(
     new_version = pack.get("version", 1)
     if verdict_ok:
         new_version = pack.get("version", 1) + 1
-        pack["version"] = new_version
-        pack["items"] = candidate_items
-        pack["score"] = after["score"]
-        pack["updated_at"] = datetime.now(timezone.utc).isoformat()
-        save_active_pack(language, pack)
+        updated_pack = {
+            **pack,
+            "version": new_version,
+            "items": list(candidate_items),
+            "score": after["score"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        save_active_pack(language, updated_pack)
 
         session["accepted"] = session.get("accepted", 0) + 1
         session["current_score"] = after["score"]

@@ -84,21 +84,33 @@
       : null;
   }
 
-  function purgeStorageQuotaPressure() {
+  function purgeStorageQuotaPressure(aggressive) {
     try {
       var keysToRemove = [];
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
         if (!k) continue;
-        if (k.indexOf("lumina_tjob_") === 0 || k.indexOf("engbot_pack_") === 0 || k.indexOf("temp_") === 0 || k.indexOf("cached_") === 0) {
+        var val = null;
+        try { val = localStorage.getItem(k); } catch (e) {}
+        if (k.indexOf("lumina_tjob_") === 0) {
+          // Preserve compact active resumable translation job pointers (full checkpoints live in IndexedDB).
+          // Only purge legacy bloated pre-IndexedDB blobs (> 8KB) or corrupt/non-running stale entries.
+          var keepJob = false;
+          if (val && val.length <= 8000) {
+            try {
+              var parsedJob = JSON.parse(val);
+              if (parsedJob && parsedJob.status === "running" && (!aggressive || val.length <= 1024)) {
+                keepJob = true;
+              }
+            } catch (_) {}
+          }
+          if (!keepJob) keysToRemove.push(k);
+        } else if (k.indexOf("temp_") === 0 || k.indexOf("cached_") === 0 || (aggressive && k.indexOf("engbot_pack_") === 0)) {
           keysToRemove.push(k);
         } else {
-          try {
-            var val = localStorage.getItem(k);
-            if (val && val.length > 40000 && k.indexOf("sb-") !== 0 && k.indexOf("lumina_account_settings_") !== 0 && k.indexOf("lumina_saved_") !== 0 && k.indexOf("gemini") === -1 && k.indexOf("groq") === -1 && k.indexOf("openrouter") === -1 && k.indexOf("mistral") === -1 && k.indexOf("custom") === -1 && k.indexOf("lumina_el_") === -1) {
-              keysToRemove.push(k);
-            }
-          } catch (e) {}
+          if (val && val.length > 40000 && k.indexOf("sb-") !== 0 && k.indexOf("lumina_account_settings_") !== 0 && k.indexOf("lumina_saved_") !== 0 && k.indexOf("gemini") === -1 && k.indexOf("groq") === -1 && k.indexOf("openrouter") === -1 && k.indexOf("mistral") === -1 && k.indexOf("custom") === -1 && k.indexOf("lumina_el_") === -1) {
+            keysToRemove.push(k);
+          }
         }
       }
       for (var j = 0; j < keysToRemove.length; j++) {
@@ -111,8 +123,8 @@
       console.warn("[Storage] Purge error:", e);
     }
   }
-  // Immediately free any quota bloat
-  purgeStorageQuotaPressure();
+  // Immediately free any quota bloat without discarding compact active translation job pointers
+  purgeStorageQuotaPressure(false);
   window.purgeStorageQuotaPressure = purgeStorageQuotaPressure;
 
   function createResilientAuthStorage() {
@@ -135,7 +147,7 @@
           return;
         } catch (e) {
           console.warn("[LuminaStore] localStorage.setItem hit quota limit — auto-purging bloated keys...", e);
-          purgeStorageQuotaPressure();
+          purgeStorageQuotaPressure(true);
           try {
             localStorage.setItem(k, v);
             return;
@@ -307,7 +319,7 @@
       }
       if (res.error && res.error.message && (res.error.message.indexOf("quota") !== -1 || res.error.message.indexOf("setItem") !== -1)) {
         console.warn("[LuminaStore] signIn returned quota error — auto-purging storage and retrying...");
-        purgeStorageQuotaPressure();
+        purgeStorageQuotaPressure(true);
         res = await c.auth.signInWithPassword({
           email: cleanEmail,
           password: password || ""
@@ -321,7 +333,7 @@
     } catch (err) {
       if (err && err.message && (err.message.indexOf("quota") !== -1 || err.message.indexOf("setItem") !== -1)) {
         console.warn("[LuminaStore] signIn caught quota exception — auto-purging storage and retrying...");
-        purgeStorageQuotaPressure();
+        purgeStorageQuotaPressure(true);
         try {
           var retryRes = await c.auth.signInWithPassword({
             email: cleanEmail,
@@ -982,6 +994,24 @@
     return run;
   }
 
+  var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  function isUuidString(val) {
+    return UUID_RE.test(String(val || "").trim());
+  }
+
+  /**
+   * Matches a book by studio slug or UUID row id without passing non-UUID slugs into
+   * PostgreSQL's UUID `id` column (which fails with SQLSTATE 22P02).
+   */
+  function filterBookById(query, studioId) {
+    var sid = String(studioId || "").trim();
+    if (isUuidString(sid)) {
+      return query.or("slug.eq." + sid + ",id.eq." + sid);
+    }
+    return query.eq("slug", sid);
+  }
+
   /**
    * Delete by studio id (slug or id) — chapters cascade, storage files purged.
    * True deletion removes DB records and cleans up storage buckets (book-pdfs, book-audio, book-files).
@@ -993,12 +1023,13 @@
     var pdfPath = null;
 
     try {
-      var findRes = await client
-        .from("books")
-        .select("id, slug, pdf_path")
-        .eq("user_id", userId)
-        .or("slug.eq." + sid + ",id.eq." + sid)
-        .maybeSingle();
+      var findRes = await filterBookById(
+        client
+          .from("books")
+          .select("id, slug, pdf_path")
+          .eq("user_id", userId),
+        sid
+      ).maybeSingle();
       if (findRes && findRes.data) {
         rowId = findRes.data.id;
         pdfPath = findRes.data.pdf_path;
@@ -1013,10 +1044,13 @@
         await client.from("books").delete().eq("user_id", userId).eq("id", rowId);
       }
       await client.from("books").delete().eq("user_id", userId).eq("slug", sid);
-      await client.from("books").delete().eq("user_id", userId).eq("id", sid);
+      if (isUuidString(sid)) {
+        await client.from("books").delete().eq("user_id", userId).eq("id", sid);
+      }
     } catch (eDel) {
       console.warn("[supabase-store] delete book row warning:", eDel);
     }
+    if (incrementalLibrary) incrementalLibrary.invalidate();
 
     // 2. Real storage purge: remove PDFs, scans, and synthesized audio files
     var targetIds = [sid];
@@ -1116,12 +1150,13 @@
     if (!isReady()) return false;
     var sid = String(studioId);
     try {
-      var bookRes = await client
-        .from("books")
-        .select("id, metadata")
-        .eq("user_id", userId)
-        .or("slug.eq." + sid + ",id.eq." + sid)
-        .maybeSingle();
+      var bookRes = await filterBookById(
+        client
+          .from("books")
+          .select("id, metadata")
+          .eq("user_id", userId),
+        sid
+      ).maybeSingle();
       if (!bookRes.error && bookRes.data) {
         var meta = sanitizeForPostgres(Object.assign({}, bookRes.data.metadata || {}));
         if (progressPct !== undefined && progressPct !== null) meta.progressPct = Number(progressPct);
@@ -1171,11 +1206,13 @@
     if (!isReady() || !studioId) return null;
     var sid = String(studioId);
     try {
-      var bookRes = await client
-        .from("books")
-        .select("id, metadata")
-        .eq("user_id", userId)
-        .or("slug.eq." + sid + ",id.eq." + sid)
+      var bookRes = await filterBookById(
+        client
+          .from("books")
+          .select("id, metadata")
+          .eq("user_id", userId),
+        sid
+      )
         .maybeSingle()
         .abortSignal(AbortSignal.timeout(8000));
       if (bookRes.error || !bookRes.data) return null;
@@ -1203,11 +1240,13 @@
     if (!isReady() || !studioId) return null;
     var sid = String(studioId);
     try {
-      var bookRes = await client
-        .from("books")
-        .select("metadata")
-        .eq("user_id", userId)
-        .or("slug.eq." + sid + ",id.eq." + sid)
+      var bookRes = await filterBookById(
+        client
+          .from("books")
+          .select("metadata")
+          .eq("user_id", userId),
+        sid
+      )
         .maybeSingle()
         .abortSignal(AbortSignal.timeout(8000));
       if (bookRes.error || !bookRes.data) return null;
@@ -1226,11 +1265,13 @@
   async function syncBookGlossary(studioId, glossary) {
     if (!isReady() || !studioId || !glossary || typeof glossary !== "object") return false;
     try {
-      var bookRes = await client
-        .from("books")
-        .select("id, metadata")
-        .eq("user_id", userId)
-        .eq("slug", String(studioId))
+      var bookRes = await filterBookById(
+        client
+          .from("books")
+          .select("id, metadata")
+          .eq("user_id", userId),
+        studioId
+      )
         .maybeSingle()
         .abortSignal(AbortSignal.timeout(8000));
       if (bookRes.error || !bookRes.data) return false;
@@ -1298,7 +1339,10 @@
   async function createJob(bookId, kind, total, message) {
     if (!isReady()) return null;
     try {
-      var bookRow = await client.from("books").select("id").eq("user_id", userId).eq("slug", String(bookId)).maybeSingle();
+      var bookRow = await filterBookById(
+        client.from("books").select("id").eq("user_id", userId),
+        bookId
+      ).maybeSingle();
       var ins = await client.from("jobs").insert({
         user_id: userId,
         book_id: bookRow.data ? bookRow.data.id : null,

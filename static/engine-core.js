@@ -61,7 +61,7 @@
         if (longestWordRun(out) >= 4 && longestWordRun(out) > longestWordRun(src)) return { ok: false, reason: 'repeated_word_loop' };
         const counts = scriptCounts(out);
         if (!counts.total && scriptCounts(src).total) return { ok:false, reason:'missing_text' };
-        if (target === 'ka' && /[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/u.test(out)) {
+        if (target === 'ka' && /[\u0400-\u04FF\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/u.test(out)) {
             return { ok: false, reason: 'foreign_script_leak' };
         }
         if (target === 'ka' && /(?:[\u10A0-\u10FF][A-Za-z]|(?<![A-Za-z])[a-z]{1,3}[\u10A0-\u10FF])/u.test(out)) {
@@ -302,9 +302,10 @@
         const paragraphs = [];
         let curPara = '';
 
-        const headingPat = /^(?:chapter|part|book|section|volume|prologue|epilogue|preface|foreword|introduction|afterword|conclusion|appendix|თავი|ნაწილი|წიგნი|პროლოგი|ეპილოგი|შესავალი)\b(?:\s+(?:\d+|[ivxlcdm]+|[ა-ჰ]+))?/iu;
+        const headingPat = /^(?:chapter|part|book|section|volume|prologue|epilogue|preface|foreword|introduction|afterword|conclusion|appendix|თავი|ნაწილი|წიგნი|პროლოგი|ეპილოგი|შესავალი)(?![\p{L}\p{N}_])(?:\s+(?:\d+|[ivxlcdm]+|[ა-ჰ]+))?/iu;
         const standaloneRomanPat = /^[IVXLCDM]{1,6}\.?$/;
-        const abbrevPat = /\b(?:Mr|Mrs|Ms|Dr|Prof|Gen|Col|Capt|Lt|Sr|Jr|St|Rev|Hon|No|Vol|Ch|pp?|e\.g|i\.e|vs|etc|ე\.ი|ე\.წ|ა\.შ|სხვ)\.$/iu;
+        const abbrevPat = /(?<![\p{L}\p{N}_])(?:Mr|Mrs|Ms|Dr|Prof|Gen|Col|Capt|Lt|Sr|Jr|St|Rev|Hon|No|Vol|Ch|pp?|e\.g|i\.e|vs|etc|ე\.ი|ე\.წ|ა\.შ|სხვ)\.$/iu;
+        const danglingConjPat = /(?<![\p{L}\p{N}_])(?:the|a|an|and|or|of|to|in|on|at|by|for|with|as|is|was|were|that|this|his|her|its|their|და|თუ|რომ|როგორც|მაგრამ|ხოლო|ან)\s*$/iu;
         const isHeadingLine = (s) => headingPat.test(s) || (s.length <= 7 && standaloneRomanPat.test(s));
         const nextNonEmpty = (startIdx) => {
             for (let j = startIdx; j < lines.length; j++) {
@@ -319,8 +320,7 @@
             if (!line) {
                 if (curPara) {
                     const endsTerminal = /[.!?…჻]["'”’»“\])}]?\s*$/u.test(curPara) && !abbrevPat.test(curPara);
-                    const isDangling = /[,;:—–-]\s*$/u.test(curPara) ||
-                        /\b(?:the|a|an|and|or|of|to|in|on|at|by|for|with|as|is|was|were|that|this|his|her|its|their|და|თუ|რომ|როგორც|მაგრამ|ხოლო|ან)\s*$/iu.test(curPara);
+                    const isDangling = /[,;:—–-]\s*$/u.test(curPara) || danglingConjPat.test(curPara);
                     const nxt = nextNonEmpty(i + 1);
                     const nxtStartsLower = /^[a-z,;:—–-]/.test(nxt);
                     const nxtStartsUpperOrQuote = /^[A-Z„"“'—–\-]/.test(nxt);
@@ -354,8 +354,7 @@
             }
 
             const curEndsTerminal = /[.!?…჻]["'”’»“\])}]?\s*$/u.test(curPara) && !abbrevPat.test(curPara);
-            const curDangling = /[,;:—–-]\s*$/u.test(curPara) ||
-                /\b(?:the|a|an|and|or|of|to|in|on|at|by|for|with|as|is|was|were|that|this|his|her|its|their|და|თუ|რომ|როგორც|მაგრამ|ხოლო|ან)\s*$/iu.test(curPara);
+            const curDangling = /[,;:—–-]\s*$/u.test(curPara) || danglingConjPat.test(curPara);
             const lineStartsLower = /^[\p{Ll}\p{Lo},;:—–-]/u.test(line);
 
             if (!curEndsTerminal || curDangling || lineStartsLower) {

@@ -22,7 +22,7 @@ CHAPTER_PATTERNS = [
 ]
 
 PAGE_NUMBER_PATTERN = re.compile(r'^\s*(?:page\s+)?(?:\d+|[ivxlcdm]+)(?:\s+of\s+\d+)?\s*$', re.IGNORECASE)
-HYPHENATED_LINE_BREAK = re.compile(r'(\b\w+)-\n(\w+\b)')
+HYPHENATED_LINE_BREAK = re.compile(r'(\b\w+)-\s*\r?\n\s*(\w+\b)')
 TOC_DOTTED_LINE_RE = re.compile(r'\.{3,}\s*\d+\s*$|…\s*\d+\s*$')
 
 ACAD_NUSX_MAP = str.maketrans({
@@ -178,12 +178,17 @@ def _split_text_cleanly(text: str, target_words: int = 1800) -> List[str]:
     return parts or [text]
 
 def clean_page_text(text: str) -> str:
-    """Clean common PDF extraction artifacts from a single page's text using English linguistics."""
+    """Clean common PDF extraction artifacts from a single page's text using language-aware linguistics."""
     if not text:
         return ""
     
+    ka_count = len(re.findall(r'[\u10A0-\u10FF\u1C90-\u1CBF]', text))
+    en_count = len(re.findall(r'[A-Za-z]', text))
+    is_ka_page = ka_count > en_count and ka_count >= 5
+
     from app.english_linguistics import clean_english_ocr, reconstruct_spaced_headings
-    text = reconstruct_spaced_headings(text)
+    if not is_ka_page:
+        text = reconstruct_spaced_headings(text)
     text = HYPHENATED_LINE_BREAK.sub(r'\1\2', text)
     lines = text.splitlines()
     cleaned_lines = []
@@ -202,7 +207,11 @@ def clean_page_text(text: str) -> str:
     
     result = "\n".join(cleaned_lines)
     result = re.sub(r'\n{3,}', '\n\n', result)
-    result = clean_english_ocr(result)
+    if is_ka_page:
+        from app.transcription_engine import clean_georgian_ocr_and_transcript
+        result = clean_georgian_ocr_and_transcript(result)
+    else:
+        result = clean_english_ocr(result)
     return result.strip()
 
 def _extract_outline_items(reader: PdfReader, outline: Any) -> List[Tuple[str, int]]:
@@ -270,12 +279,21 @@ def extract_pdf_data(pdf_path: Path) -> BookData:
         raw_outline = reader.outline
         flat_outline = _extract_outline_items(reader, raw_outline)
         
-        valid_outline = []
+        # Deduplicate same-page outline entries (e.g. "Part I" + "Chapter 1" on page 1)
+        # so no page is ever extracted twice into separate chapters.
+        by_page: Dict[int, str] = {}
         for o_title, o_page in flat_outline:
             if 1 <= o_page <= total_pages and o_title:
-                valid_outline.append((o_title, o_page))
-                
-        valid_outline.sort(key=lambda x: x[1])
+                if o_page not in by_page:
+                    by_page[o_page] = o_title
+                else:
+                    existing_title = by_page[o_page]
+                    if re.match(r'^(?:part|book|volume|ნაწილი|ტომი)\b', existing_title, re.IGNORECASE) and o_title != existing_title:
+                        by_page[o_page] = f"{existing_title} — {o_title}"
+                    else:
+                        by_page[o_page] = o_title
+
+        valid_outline = sorted(((t, p) for p, t in by_page.items()), key=lambda x: x[1])
         
         if valid_outline:
             for i, (chap_title, start_page) in enumerate(valid_outline):

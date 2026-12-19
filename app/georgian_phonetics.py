@@ -417,6 +417,9 @@ def verbalize_georgian_for_tts(text: str) -> str:
         return ""
 
     out = normalize_mtavruli_to_mkhedruli(unicodedata.normalize("NFC", text))
+    # Strip bracketed numeric footnotes like [1], [23] before number verbalization
+    # so they are not turned into "[ერთი]" and spoken aloud by Edge-TTS.
+    out = re.sub(r"\[\s*\d+\s*\]", "", out)
 
     # 1. Roman Numerals in Headings, Centuries, Monarchs & Suffixed Forms
     # A. Headings: "თავი IV" -> "თავი მეოთხე"
@@ -467,7 +470,7 @@ def verbalize_georgian_for_tts(text: str) -> str:
         return f"{name} {ROMAN_TO_ORDINAL_KA.get(rom, rom)}"
 
     out = re.sub(
-        rf"([{KA_CHARS}]+)\s+([IVXLCDM]+)(?![a-zA-Z{KA_CHARS}])",
+        rf"([{KA_CHARS}]+)\s+([IVXLCDM]+)(?![a-zA-Z0-9{KA_CHARS}])",
         _replace_roman_monarch,
         out
     )

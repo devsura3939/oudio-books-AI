@@ -11435,8 +11435,8 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
     if (cyr) {
         add('critical', 'cyrillic_leak', `Cyrillic characters leaked into Georgian text (${cyr.slice(0, 3).join(', ')}).`, 'Replace every Cyrillic word with natural Georgian Mkhedruli.', cyr[0]);
     }
-    if (/[\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(cand)) {
-        add('critical', 'foreign_script_leak', 'Non-Georgian CJK/Arabic script leaked into output.', 'Remove foreign script and translate into Georgian.');
+    if (/[\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(cand)) {
+        add('critical', 'foreign_script_leak', 'Non-Georgian foreign script (Arabic/Armenian/Indic/CJK) leaked into output.', 'Remove foreign script and translate into pure Georgian Mkhedruli.');
     }
     const mixedM = cand.match(/[A-Za-z\u10A0-\u10FF]*(?:[\u10A0-\u10FF][A-Za-z]|(?<![A-Za-z])[a-z]{1,3}[\u10A0-\u10FF])[A-Za-z\u10A0-\u10FF]*/);
     if (mixedM) {

@@ -260,10 +260,14 @@ class EmbeddingGemmaEngine:
         """
         target_doc = None
 
-        # 1. Match by doc_id in index_records first
-        for rec in self.index_records:
+        # 1. Match by doc_id in index_records first (thread-safe snapshot)
+        in_index = False
+        with self._lock:
+            records_snapshot = list(self.index_records)
+        for rec in records_snapshot:
             if rec["doc_id"] == query_or_doc_id:
                 target_doc = rec
+                in_index = True
                 break
 
         # Check DEFAULT_CORPUS for canonical doc
@@ -339,12 +343,13 @@ class EmbeddingGemmaEngine:
                 logger.error(f"Server translation engine error: {e}")
                 translated_text = ""
 
-            # Cache the newly generated Georgian translation
+            # Cache the newly generated Georgian translation (only persist index if record belongs to index)
             if translated_text and re.search(r'[\u10A0-\u10FF]', translated_text):
                 if "translations" not in target_doc:
                     target_doc["translations"] = {}
                 target_doc["translations"]["ka"] = translated_text
-                self._save_index()
+                if in_index:
+                    self._save_index()
             else:
                 # Absolute safety fallback for Georgian
                 translated_text = f"[ქართული თარგმანი დამუშავების პროცესშია...]: {transcription}"
@@ -455,7 +460,40 @@ class EmbeddingGemmaEngine:
         if not source_text or not source_text.strip():
             return {"prompt_hint": "", "matches": []}
 
-        matches = self.search(source_text[:300], top_k=top_k)
+        # When book_id is specified, scope RAG memory strictly to that book so unrelated
+        # books or demo corpus items (invoices, prescriptions) never leak into translation prompts.
+        bid = str(book_id).strip() if book_id is not None else ""
+        if bid:
+            with self._lock:
+                book_records = [
+                    r for r in self.index_records
+                    if r.get("doc_id") == bid
+                    or str(r.get("doc_id") or "").startswith(f"{bid}_")
+                    or str(r.get("doc_id") or "").startswith(f"{bid}:")
+                    or str(r.get("book_id") or "") == bid
+                ]
+            if not book_records:
+                return {"prompt_hint": "", "matches": []}
+            q_vec = np.array(self.encode_text(source_text[:300], is_query=True, dim=self.target_dim), dtype=np.float32)
+            norm_q = np.linalg.norm(q_vec)
+            if norm_q > 1e-9:
+                q_vec /= norm_q
+            scored = []
+            for rec in book_records:
+                vec = np.array(rec["vector"], dtype=np.float32)
+                min_d = min(len(q_vec), len(vec))
+                s_q, s_v = q_vec[:min_d], vec[:min_d]
+                norm_v = np.linalg.norm(s_v)
+                if norm_v > 1e-9:
+                    s_v = s_v / norm_v
+                res = dict(rec)
+                res.pop("vector", None)
+                res["similarity_score"] = round(float(np.dot(s_q, s_v)), 4)
+                scored.append(res)
+            scored.sort(key=lambda x: x["similarity_score"], reverse=True)
+            matches = scored[:top_k]
+        else:
+            matches = self.search(source_text[:300], top_k=top_k)
         if not matches:
             return {"prompt_hint": "", "matches": []}
 

@@ -221,9 +221,25 @@
             t = t.replace(pat, repl);
         }
 
-        // Spacing around punctuation
+        // Spacing around punctuation (preserve dotted abbreviations like e.g., i.e., U.S.A., a.m., Ph.D., and domains)
         t = t.replace(/\s+([,.;:!?])/g, '$1');
-        t = t.replace(/([,.;:!?])(?=[A-Za-z])/g, '$1 ');
+        t = t.replace(/([,;:!?])(?=[A-Za-z])/g, '$1 ');
+        const commonTlds = new Set(['com', 'org', 'net', 'edu', 'gov', 'io', 'co', 'uk', 'ge', 'de', 'fr', 'ai', 'app', 'dev', 'info', 'me', 'tv', 'us', 'eu', 'ca']);
+        t = t.replace(/(?<![A-Za-z0-9])[A-Za-z0-9]+(?:\.[A-Za-z]+)+/g, function (token) {
+            const segs = token.split('.');
+            let out = segs[0];
+            for (let i = 0; i < segs.length - 1; i++) {
+                const left = segs[i];
+                const right = segs[i + 1];
+                const keepJoined =
+                    (left.length === 1 && right.length === 1 && /^[A-Za-z]$/.test(left) && /^[A-Za-z]$/.test(right)) ||
+                    ((left === 'Ph' || left === 'Ed') && (right === 'D' || right === 'M')) ||
+                    (left === left.toLowerCase() && right === right.toLowerCase() && commonTlds.has(right)) ||
+                    (left.toLowerCase() === 'www' && right === right.toLowerCase());
+                out += (keepJoined ? '.' : '. ') + right;
+            }
+            return out;
+        });
         t = t.replace(/[ \t]{2,}/g, ' ');
 
         return t.trim();

@@ -618,12 +618,21 @@
     if (i < 0) return;
     URL.revokeObjectURL(state.pages[i].url);
     state.pages.splice(i, 1);
-    render("pages");
+    if (document.getElementById("scanVideo")) {
+      const badge = document.getElementById("scanShotCount");
+      if (badge) badge.textContent = `Page ${state.pages.length + 1}`;
+      renderStrip();
+    } else {
+      render("pages");
+    }
   }
 
   function rotatePage(id) {
     const p = state.pages.find((x) => x.id === id);
-    if (p) p.rotation = (p.rotation + 90) % 360;
+    if (p) {
+      p.rotation = (p.rotation + 90) % 360;
+      p._base = null;
+    }
     renderGrid();
   }
 
@@ -995,9 +1004,10 @@
     }
     return new Promise((resolve, reject) => {
       const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = reject;
-      img.src = URL.createObjectURL(blob);
+      const objUrl = URL.createObjectURL(blob);
+      img.onload = () => { URL.revokeObjectURL(objUrl); resolve(img); };
+      img.onerror = (err) => { URL.revokeObjectURL(objUrl); reject(err); };
+      img.src = objUrl;
     });
   }
 
@@ -1272,6 +1282,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
   async function runScan() {
     if (!state.pages.length || state.running) return;
     state.running = true;
+    state._interactiveScan = true;
     state.cancel = false;
     render("progress");
 
@@ -1293,11 +1304,14 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
       }
     };
 
-    // Local OCR is single-threaded per worker; keep concurrency at 1 there.
-    const lanes = state.tier0 === false ? 1 : CONCURRENCY;
-    await Promise.all(Array.from({ length: Math.min(lanes, total) }, worker));
-
-    state.running = false;
+    try {
+      // Local OCR is single-threaded per worker; keep concurrency at 1 there.
+      const lanes = state.tier0 === false ? 1 : CONCURRENCY;
+      await Promise.all(Array.from({ length: Math.min(lanes, total) }, worker));
+    } finally {
+      state.running = false;
+      state._interactiveScan = false;
+    }
     if (state.cancel) {
       render("pages");
       return;
@@ -2151,8 +2165,9 @@ ${text.slice(0, 10000)}`;
   // Small JPEG of a captured page — used as the book cover when the cover page
   // was photographed, so the shelf shows the real book.
   async function pageDataUrl(page, maxEdge) {
+    let bitmap = null;
     try {
-      const bitmap = await blobToBitmap(page.blob);
+      bitmap = await blobToBitmap(page.blob);
       const rot = page.rotation % 360;
       const swap = rot === 90 || rot === 270;
       const srcW = swap ? bitmap.height : bitmap.width;
@@ -2171,6 +2186,8 @@ ${text.slice(0, 10000)}`;
     } catch (err) {
       console.warn("[scanner] cover thumbnail failed:", err);
       return null;
+    } finally {
+      if (bitmap && typeof bitmap.close === "function") bitmap.close();
     }
   }
 
@@ -2267,22 +2284,36 @@ ${text.slice(0, 10000)}`;
   }
 
   async function transcribeBlob(blob, lang = 'auto') {
-    if (state.running) throw new Error('Finish the current scan before importing another document.');
-    state.running = true; state.cancel = false;
-    const page = { id: 'pdf-ocr', blob, url: URL.createObjectURL(blob), rotation: 0, text: '', status: 'pending' };
-    try {
-      await scanOnePage(page, lang);
-      if (state.cancel || page.status === 'pending') throw new Error('Page recognition was cancelled. No partial book was saved.');
-      const isUnreadable = page.status === 'unreadable' || page.status === 'error';
-      return {
-        text: page.text || '',
-        quality: page.quality || 0,
-        engine: page.engine || 'none',
-        status: page.status,
-        warning: page.warning || page.error,
-        unreadable: isUnreadable
-      };
-    } finally { URL.revokeObjectURL(page.url); state.running = false; }
+    if (state._interactiveScan || (state.running && !state._blobOcrActive)) {
+      throw new Error('Finish the current scan before importing another document.');
+    }
+    const prev = state._blobOcrQueue || Promise.resolve();
+    const run = prev.catch(() => {}).then(async () => {
+      if (state._interactiveScan) throw new Error('Finish the current scan before importing another document.');
+      state.running = true;
+      state._blobOcrActive = true;
+      state.cancel = false;
+      const page = { id: 'pdf-ocr', blob, url: URL.createObjectURL(blob), rotation: 0, text: '', status: 'pending' };
+      try {
+        await scanOnePage(page, lang);
+        if (state.cancel || page.status === 'pending') throw new Error('Page recognition was cancelled. No partial book was saved.');
+        const isUnreadable = page.status === 'unreadable' || page.status === 'error';
+        return {
+          text: page.text || '',
+          quality: page.quality || 0,
+          engine: page.engine || 'none',
+          status: page.status,
+          warning: page.warning || page.error,
+          unreadable: isUnreadable
+        };
+      } finally {
+        URL.revokeObjectURL(page.url);
+        state.running = false;
+        state._blobOcrActive = false;
+      }
+    });
+    state._blobOcrQueue = run.catch(() => {});
+    return run;
   }
 
   async function searchVisualPages(query, topK = 5) {

@@ -96,9 +96,19 @@ def verify_supabase_jwt(token: str) -> Optional[Dict[str, Any]]:
                     if len(_TOKEN_VERIFY_CACHE) > 256:
                         _TOKEN_VERIFY_CACHE.clear()
                 return claims
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            with _TOKEN_VERIFY_LOCK:
+                if len(_TOKEN_VERIFY_CACHE) >= 256:
+                    _TOKEN_VERIFY_CACHE.clear()
+                _TOKEN_VERIFY_CACHE[token_hash] = (now + 10.0, None)
+        return None
     except Exception:
-        pass
+        # Never poison negative cache on transient network timeouts / 5xx outages
+        return None
     with _TOKEN_VERIFY_LOCK:
+        if len(_TOKEN_VERIFY_CACHE) >= 256:
+            _TOKEN_VERIFY_CACHE.clear()
         _TOKEN_VERIFY_CACHE[token_hash] = (now + 10.0, None)
     return None
 

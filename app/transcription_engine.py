@@ -201,9 +201,10 @@ def transcribe_audio_bytes(
                 result_text = response.text.strip()
                 result_text = clean_verbatim(result_text)
                 detected = detect_language(result_text)
-                if detected == "en" or lang in ("en", "eng"):
+                effective_audio_lang = detected if detected != "auto" else lang
+                if effective_audio_lang in ("en", "eng"):
                     result_text = clean_english_ocr(result_text)
-                elif detected == "ka" or lang in ("ka", "kat"):
+                elif effective_audio_lang in ("ka", "kat"):
                     result_text = refine_georgian_with_kona(result_text, task="audio_punctuation")
                 try:
                     active_pack = load_active_pack(detected if detected != "auto" else lang)
@@ -418,6 +419,8 @@ def transcribe_image_bytes(
         except Exception as e:
             print(f"[transcription_engine] HTTP Gemini vision fallback failed: {e}")
 
+    gemini_succeeded = bool(result_text)
+
     # Explicit Server Vision LLM override (admin testing of qwen3.5:4b / gemma4 direct Vision OCR)
     if force_server_vision and not result_text:
         try:
@@ -461,8 +464,8 @@ def transcribe_image_bytes(
             print(f"[transcription_engine] local Tesseract fallback unavailable: {e}")
 
     # Tier 2.5: Selective Local Vision LLM rescue (qwen3.5:4b / gemma4, think=False)
-    # Triggered ONLY in auto/server mode when Cloud Vision wasn't used AND Tesseract was missing or low confidence (< 0.72)
-    if fe in ("auto", "server", "server_auto") and (not result_text or tess_quality < 0.72) and not effective_key:
+    # Triggered ONLY in auto/server mode when Cloud Vision did not succeed AND Tesseract was missing or low confidence (< 0.72)
+    if fe in ("auto", "server", "server_auto") and (not result_text or tess_quality < 0.72) and not gemini_succeeded:
         try:
             from app.ollama_client import ollama_vision_ocr
             v_text, v_eng = ollama_vision_ocr(
@@ -515,9 +518,10 @@ def transcribe_image_bytes(
 
     result_text = clean_verbatim(result_text)
     detected_lang = detect_language(result_text)
-    if detected_lang == "en" or lang in ("en", "eng"):
+    effective_img_lang = detected_lang if detected_lang != "auto" else lang
+    if effective_img_lang in ("en", "eng"):
         result_text = clean_english_ocr(result_text)
-    elif detected_lang == "ka" or lang in ("ka", "kat"):
+    elif effective_img_lang in ("ka", "kat"):
         result_text = clean_georgian_ocr_and_transcript(result_text)
     # Trained editorial rules are suggestions, never destructive OCR post-processing.
     repair_proposal = None

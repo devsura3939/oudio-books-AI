@@ -335,7 +335,8 @@ async def synthesize_text_to_file(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     
     temp_path = output_path.with_suffix(".tmp.mp3")
-    
+    wrote_audio = False
+
     try:
         with open(temp_path, "wb") as outfile:
             for idx, chunk in enumerate(chunks):
@@ -344,7 +345,7 @@ async def synthesize_text_to_file(
                     progress_callback(prog, f"Synthesizing chunk {idx + 1}/{total_chunks}...")
                 
                 is_ka = bool(KA_SCRIPT_RE.search(chunk)) or voice.startswith("ka-")
-                spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(chunk)) if is_ka else chunk
+                spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(chunk)) if is_ka else prepare_en_tts_utterance(chunk)
                 if not spoken_text.strip():
                     continue
 
@@ -366,9 +367,14 @@ async def synthesize_text_to_file(
                     raise RuntimeError(f"Voice returned no audio for chunk {idx + 1}; chapter was not published")
                 
                 outfile.write(bytes(chunk_bytes))
+                wrote_audio = True
                 
                 await asyncio.sleep(0.01)
-        
+
+        if not wrote_audio:
+            temp_path.unlink(missing_ok=True)
+            return False
+
         if temp_path.exists():
             temp_path.replace(output_path)
             
@@ -637,10 +643,18 @@ async def synthesize_single_speech(
     # Coalesce concurrent requests (e.g. foreground + prefetch) for the exact same utterance
     existing = _IN_FLIGHT_TTS.get(hash_key)
     if existing is not None and not existing.done():
-        return await asyncio.shield(existing)
+        try:
+            return await asyncio.shield(existing)
+        except asyncio.CancelledError:
+            cur_task = asyncio.current_task()
+            if not existing.cancelled() or (cur_task is not None and getattr(cur_task, "cancelling", lambda: 0)() > 0):
+                raise
+            # Owner task was cancelled while this caller is still active: fall through and synthesize fresh
 
     loop = asyncio.get_running_loop()
     fut: asyncio.Future = loop.create_future()
+    # Prevent "Future exception was never retrieved" warnings when no coalesced waiter exists
+    fut.add_done_callback(lambda f: None if f.cancelled() else f.exception())
     _IN_FLIGHT_TTS[hash_key] = fut
     try:
         communicate = edge_tts.Communicate(
@@ -661,7 +675,9 @@ async def synthesize_single_speech(
         raw_bytes = bytes(audio_data)
         audio_bytes = await asyncio.to_thread(trim_speech_silence, raw_bytes, 25, 145 if is_ka else 160, is_ka, is_female)
         try:
-            cache_path.write_bytes(audio_bytes)
+            tmp_cache_path = TTS_CACHE_DIR / f".{hash_key}.{os.getpid()}.{id(fut)}.tmp"
+            tmp_cache_path.write_bytes(audio_bytes)
+            os.replace(tmp_cache_path, cache_path)
             _TTS_CACHE_WRITES += 1
             if _TTS_CACHE_WRITES % 100 == 0:
                 await asyncio.to_thread(_prune_tts_cache_if_needed, TTS_CACHE_DIR)
@@ -671,7 +687,11 @@ async def synthesize_single_speech(
         if not fut.done():
             fut.set_result(audio_bytes)
         return audio_bytes
-    except Exception as exc:
+    except asyncio.CancelledError:
+        if not fut.done():
+            fut.cancel()
+        raise
+    except BaseException as exc:
         if not fut.done():
             fut.set_exception(exc)
         raise

@@ -13,7 +13,7 @@
     function create({storage,fetchImpl,owner,document}){
         let controller=null;
         const key=()=>{const id=owner();return id?'engbot_neural_server:'+id:null;};
-        function settings(){try{return JSON.parse(storage.getItem(key())||'null');}catch{return null;}}
+        function settings(){try{const k=key();return k?JSON.parse(storage.getItem(k)||'null'):null;}catch{return null;}}
         function status(message){const el=document?.getElementById('localTranslationStatus');if(el)el.textContent=message;}
         function fillSettings(){const saved=settings();for(const [id,value]of [['localTranslationEndpoint',saved?.url||'http://127.0.0.1:8766'],['localTranslationToken',saved?.token||'']]){const el=document?.getElementById(id);if(el)el.value=value;}status(saved?'Connected server saved for this account on this device.':'Optional: connect your running translation server.');}
         async function connect(url,token){
@@ -21,6 +21,7 @@
             const endpoint=normalizeEndpoint(url);
             const tokenClean=String(token||'').trim();
             let isLlm=false;
+            let detectedModel='';
             let healthy=false;
             try{
                 const response=await fetchImpl(endpoint+'/health',{headers:{...(tokenClean?{Authorization:'Bearer '+tokenClean}:{})},signal:AbortSignal.timeout(6000)});
@@ -41,9 +42,12 @@
                     const probe=await fetchImpl(modelsUrl,{headers:{...(tokenClean?{Authorization:'Bearer '+tokenClean}:{})},signal:AbortSignal.timeout(6000)});
                     if(probe.ok){
                         const mData=await probe.json();
-                        if(Array.isArray(mData?.data)||Array.isArray(mData?.models)){
+                        const rows=Array.isArray(mData?.data)?mData.data:(Array.isArray(mData?.models)?mData.models:null);
+                        if(rows){
                             healthy=true;
                             isLlm=true;
+                            const firstChat=rows.find(r=>{const id=typeof r==='string'?r:(r?.id||r?.name||r?.model||'');return id && !/embedding|rerank|whisper|tts/i.test(id);});
+                            detectedModel=typeof firstChat==='string'?firstChat:(firstChat?.id||firstChat?.name||firstChat?.model||'');
                         }
                     }
                 }catch(_){}
@@ -52,7 +56,7 @@
                 throw Error('Cannot connect or model not ready. Install and start the translation server, check address, ensure CORS is enabled, or verify connection token.');
             }
             if(key()!==account)throw Error('Account changed. Connect again from your current account.');
-            storage.setItem(account,JSON.stringify({url:endpoint,token:tokenClean,type:isLlm?'llm':'argos'}));
+            storage.setItem(account,JSON.stringify({url:endpoint,token:tokenClean,type:isLlm?'llm':'argos',...(detectedModel?{model:detectedModel}:{})}));
             status(isLlm?'Connected local LLM. Free translation ready without API credits.':'Connected. Local neural translation can run without API credits.');
         }
         async function enable(){const button=document?.getElementById('enableLocalTranslation');if(button)button.disabled=true;status('Checking translation server…');try{await connect(document.getElementById('localTranslationEndpoint').value,document.getElementById('localTranslationToken').value);}catch(error){status(error.message);}finally{if(button)button.disabled=false;}}
@@ -75,6 +79,7 @@
                         method:'POST',
                         headers:{'Content-Type':'application/json',...(saved.token?{Authorization:'Bearer '+saved.token}:{})},
                         body:JSON.stringify({
+                            ...(saved.model?{model:saved.model}:{}),
                             messages:[{role:'user',content:prompt}],
                             temperature:0.1,
                             max_tokens:Math.min(8192,Math.max(1024,text.length*3))

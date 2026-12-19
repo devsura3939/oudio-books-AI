@@ -28,7 +28,9 @@
         const next = { ...local };
         for (const row of remote) {
             const current = next[row.slot];
-            if (!current || Date.parse(row.observed_at) > Date.parse(current.observed_at) ||
+            const remoteTs = Date.parse(row.observed_at) || 0;
+            const currentTs = Date.parse(current?.observed_at) || 0;
+            if (!current || remoteTs > currentTs ||
                 (!current.pending && row.observed_at === current.observed_at)) next[row.slot] = { ...row, pending: false };
         }
         return next;

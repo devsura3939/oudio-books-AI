@@ -1214,7 +1214,7 @@ _LITERARY_KA_SYSTEM_PROMPT = (
 )
 
 _CYRILLIC_RE = re.compile(r'[\u0400-\u04FF]')
-_CJK_ARABIC_RE = re.compile(r'[\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]')
+_CJK_ARABIC_RE = re.compile(r'[\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]')
 _INTRA_WORD_MIXED_SCRIPT_RE = re.compile(r'[\u10A0-\u10FF][A-Za-z]|(?<![A-Za-z])[a-z]{1,3}[\u10A0-\u10FF]')
 _ENGLISH_LEAK_STOPWORDS = {
     "the", "and", "that", "this", "with", "from", "have", "they", "their", "there", "where",
@@ -1278,7 +1278,7 @@ def diagnose_georgian_translation(
         sample_cyr = "".join(cyr[:8])
         add("critical", "cyrillic_leak", f"Cyrillic characters leaked into Georgian text ({sample_cyr}).", "Replace every Cyrillic word/character with natural Georgian Mkhedruli.", sample_cyr)
     if _CJK_ARABIC_RE.search(cand):
-        add("critical", "foreign_script_leak", "Non-Georgian CJK/Arabic script leaked into output.", "Remove all non-Georgian characters and translate the phrase into Georgian.")
+        add("critical", "foreign_script_leak", "Non-Georgian foreign script (Arabic/Armenian/Indic/CJK) leaked into output.", "Remove all non-Georgian characters and translate the phrase into pure Georgian Mkhedruli.")
     mixed_m = _INTRA_WORD_MIXED_SCRIPT_RE.search(cand)
     if mixed_m:
         # Grab full corrupted token for diagnostic clarity (e.g. "საკუთari", "იღვrებოდა")
@@ -1522,6 +1522,8 @@ def translate_with_gemini(
     context_after: str = "",
     compact_prompt: bool = False,
     glossary_hint: str = "",
+    chapter_brief: str = "",
+    reference_draft: str = "",
 ) -> Optional[str]:
     """
     Direct Frontier AI translation using Google Gemini 2.5 Flash.
@@ -1540,13 +1542,22 @@ def translate_with_gemini(
         )
     )
     sys_inst = (_COMPACT_KA_SYSTEM_PROMPT if target_lang == "ka" else _COMPACT_EN_SYSTEM_PROMPT) if compact_prompt else full_sys_inst
+    if chapter_brief:
+        sys_inst = sys_inst + "\n\n" + chapter_brief
     user_parts = []
     if glossary_hint:
         user_parts.append(glossary_hint)
     if context_before:
-        user_parts.append(f"[Preceding Context — reference only, do NOT translate or include]:\n{context_before[-600:]}")
+        if "[Previous " in context_before:
+            user_parts.append(context_before[-720:])
+        else:
+            user_parts.append(f"[Preceding Context — reference only, do NOT translate or include]:\n{context_before[-600:]}")
     if context_after:
         user_parts.append(f"[Following Context — reference only, do NOT translate or include]:\n{context_after[:400]}")
+    if reference_draft:
+        user_parts.append(
+            f"[NLLB-200 Semantic Reference — verify exact facts/numbers, produce superior natural literary prose obeying Chapter Context Brief]:\n{reference_draft}"
+        )
     user_parts.append(f"Text to translate:\n{text}\n\nTranslation:")
     user_content = "\n\n".join(user_parts)
 
@@ -1727,10 +1738,14 @@ def translate_with_kona(
     wait_timeout: float = 1.2,
     model_override: Optional[str] = None,
     glossary_hint: str = "",
+    chapter_brief: str = "",
+    reference_draft: str = "",
 ) -> Optional[str]:
     """
     Translates text between English and Georgian using native server-side Ollama models
-    (tbilisi-ai-lab/kona2-small-3.8B / gemma4 / qwen3.5:4b).
+    (tbilisi-ai-lab/kona2-small-3.8B / gemma4 / qwen3.5:4b, or explicitly forced translategemma).
+    Places the chapter-stable `[Chapter Context Brief]` + book glossary in the system prefix
+    so Ollama KV-caches them ONCE per chapter (0ms extra prompt eval after paragraph 1).
     Bulkhead acquisition is performed cleanly ONCE (by ollama_chat on the native path, avoiding
     any nested BoundedSemaphore self-deadlock, and by LOCAL_LLM_BULKHEAD on the fallback path).
     """
@@ -1741,38 +1756,76 @@ def translate_with_kona(
         if not force and _kona_circuit["degraded_until"] > now:
             return None
     try:
+        from app.ollama_client import (
+            DEFAULT_OLLAMA_NUM_CTX,
+            format_translategemma_prompt,
+            is_translategemma_model,
+            ollama_chat,
+            select_local_model,
+        )
         acquire_timeout = 8.0 if force else max(0.2, float(wait_timeout))
         url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
         model_name = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
-        if target_lang == "ka":
-            # Crisp ~195-token literary system prompt + book-stable glossary so Ollama KV-caches
-            # the entire prefix once per book (~9x faster prompt eval with 0.00s model reload!).
+        override_clean = model_override.strip() if isinstance(model_override, str) and model_override.strip() else ""
+        use_tg_prompt = is_translategemma_model(override_clean)
+
+        if use_tg_prompt:
+            tg_prompt = format_translategemma_prompt(
+                text,
+                src_lang=source_lang,
+                tgt_lang=target_lang,
+                chapter_brief=chapter_brief,
+                glossary_hint=glossary_hint,
+                prev_anchor=context_before,
+            )
+            messages = [{"role": "user", "content": tg_prompt}]
+        elif target_lang == "ka":
+            # Crisp ~195-token literary system prompt + book-stable glossary + chapter-stable brief
+            # so Ollama KV-caches the ENTIRE prefix once per chapter (0ms extra prompt eval after para 1!).
             sys_msg = (
                 "You are an expert English-to-Georgian literary translator. Translate EVERY sentence and paragraph break faithfully into natural, vivid literary Georgian (ქართული სამწერლო ენა). Output ONLY Georgian.\n"
                 "Rules: Ergative -მა/-მ for transitive aorist subjects (მეცნიერმა გააღო, ქარმა დაუბერა); Dative for experiencers & Series III (მას უნდა/უყვარს/ეშინია, ავტორს დაუწერია); "
                 "singular nouns after numerals & negative/universal quantifiers (სამი წიგნი, არცერთი სახელი); accurate Georgian vigesimals (fifty-nine=ორმოცდაცხრამეტი, NOT ორმოცდაცხრა); prohibitive ნუ (ნუ წახვალ, ნუ გეშინია); animate ჰყავს vs inanimate აქვს; reflexive თავისი; "
-                "drop -ი on oblique adjectives (დიდ ქალაქში) but keep -ი before genitives (ძველი სადგურისკენ, შორეული სამყაროებისკენ); synthetic passives (დაიწერა, never იქნა); transliterate ALL names including ALL-CAPS names (never translate a name literally); natural idioms (never calques or false friends like genially≠გენიალურად, quack≠ყაჩაღი, antiwar≠ომისწინა); „…“ quotes; ZERO Latin/Cyrillic/Arabic leaks inside Georgian words.\n"
+                "drop -ი on oblique adjectives (დიდ ქალაქში) but keep -ი before genitives (ძველი სადგურისკენ, შორეული სამყაროებისკენ); synthetic passives (დაიწერა, never იქნა); transliterate ALL names including ALL-CAPS names (never translate a name literally); natural idioms (never calques or false friends like genially≠გენიალურად, quack≠ყაჩაღი, antiwar≠ომისწინა); „…“ quotes; ZERO Latin/Cyrillic/Arabic/Indic/Armenian leaks inside Georgian words.\n"
                 "Example: \"The scientist opened the old notebook and smiled. Do not be afraid; he has two loyal dogs.\" -> \"მეცნიერმა ძველი რვეული გადაშალა და გაიღიმა. ნუ გეშინია — მას ორი ერთგული ძაღლი ჰყავს.\""
             )
             if glossary_hint:
                 sys_msg = sys_msg + "\n" + glossary_hint
+            if chapter_brief:
+                sys_msg = sys_msg + "\n" + chapter_brief
             user_parts = []
             if context_before:
-                user_parts.append(f"[Context — reference only]: {context_before[-320:]}")
+                if "[Previous " in context_before:
+                    user_parts.append(context_before[-560:])
+                else:
+                    user_parts.append(f"[Context — reference only]: {context_before[-320:]}")
             if context_after:
                 user_parts.append(f"[Next — reference only]: {context_after[:200]}")
+            if reference_draft:
+                user_parts.append(
+                    f"[NLLB-200 Semantic Reference — verify exact meaning/numbers, elevate into natural literary Georgian obeying Chapter Context Brief]:\n{reference_draft}"
+                )
             user_parts.append(f"Translate to Georgian (preserve blank lines):\n{text}")
             messages = [
                 {"role": "system", "content": sys_msg},
                 {"role": "user", "content": "\n\n".join(user_parts)}
             ]
         else:
-            sys_msg = _COMPACT_EN_SYSTEM_PROMPT + (f"\n{glossary_hint}" if glossary_hint else "")
+            sys_msg = _COMPACT_EN_SYSTEM_PROMPT
+            if glossary_hint:
+                sys_msg = sys_msg + "\n" + glossary_hint
+            if chapter_brief:
+                sys_msg = sys_msg + "\n" + chapter_brief
             user_parts = []
             if context_before:
-                user_parts.append(f"[Context — reference only]: {context_before[-320:]}")
+                if "[Previous " in context_before:
+                    user_parts.append(context_before[-560:])
+                else:
+                    user_parts.append(f"[Context — reference only]: {context_before[-320:]}")
             if context_after:
                 user_parts.append(f"[Next — reference only]: {context_after[:200]}")
+            if reference_draft:
+                user_parts.append(f"[Semantic Reference — verify accuracy, write fluent literary English]:\n{reference_draft}")
             user_parts.append(f"Translate to English (preserve blank lines):\n{text}")
             messages = [
                 {"role": "system", "content": sys_msg},
@@ -1784,9 +1837,7 @@ def translate_with_kona(
         # Production path: use native Ollama `/api/chat` with `"think": false` + uniform num_ctx KV-cache.
         # NOTE: ollama_chat acquires LOCAL_LLM_BULKHEAD internally via acquire_llm_slot(),
         # so we MUST NOT hold LOCAL_LLM_BULKHEAD outside this call (prevents self-deadlock!).
-        override_clean = model_override.strip() if isinstance(model_override, str) and model_override.strip() else ""
         if httpx.post is _ORIG_HTTPX_POST:
-            from app.ollama_client import DEFAULT_OLLAMA_NUM_CTX, ollama_chat, select_local_model
             chosen = override_clean or select_local_model(language=target_lang, task_type="translate") or model_name
             cand, _eng = ollama_chat(
                 messages,
@@ -1878,6 +1929,7 @@ def audit_with_final_checker(
     glossary_hint: str = "",
     allow_ollama_repair: bool = False,
     force_model: Optional[str] = None,
+    chapter_brief: str = "",
 ) -> Optional[str]:
     """
     Tier 2: Pre-Completion Quality Auditor & Surgical Proofreader.
@@ -1897,11 +1949,12 @@ def audit_with_final_checker(
             lines.append(f"{idx}. [{sev}] {msg}" + (f" -> Fix: {fix}" if fix else ""))
         diag_block = "\n\nDETECTED DEFECTS TO FIX (mandatory):\n" + "\n".join(lines)
     gloss_block = f"\n\n{glossary_hint}" if glossary_hint else ""
+    brief_block = f"\n\n{chapter_brief}" if chapter_brief else ""
 
     ka_sys_msg = (
         "You are an elite Georgian literary proofreader and bilingual copy editor. "
         "Re-check the Georgian DRAFT sentence by sentence against the English SOURCE.\n"
-        "Fix ALL word mistakes, mistranslations, omissions, leaked English/Cyrillic words, "
+        "Fix ALL word mistakes, mistranslations, omissions, leaked English/Cyrillic/foreign-script words, "
         "case/verb agreement errors (Ergative -მა in Series II aorist, Dative experiencers, Series III Dative, "
         "singular nouns after numerals, prohibitive ნუ, animate ჰყავს vs inanimate აქვს, reflexive თავისი, "
         "oblique adjective -ი truncation), false friends, and unnatural calques.\n"
@@ -1913,7 +1966,7 @@ def audit_with_final_checker(
         "Audit the draft translation against the source text. Fix omissions, grammar errors, and unnatural phrasing "
         "while preserving every fact, name, number, and paragraph break. Output ONLY the final verified translation."
     )
-    sys_msg = ka_sys_msg if tgt == "ka" else en_sys_msg
+    sys_msg = (ka_sys_msg if tgt == "ka" else en_sys_msg) + brief_block
     user_msg = (
         f"SOURCE ({src}):\n{source_text}\n\n"
         f"DRAFT TRANSLATION ({tgt}):\n{draft_text}"
@@ -1986,8 +2039,17 @@ def audit_with_final_checker(
     # 3. Server-side Ollama Georgian Proofreader (only when explicitly enabled on flagged drafts)
     if allow_ollama_repair and httpx.post is _ORIG_HTTPX_POST and not is_testing_env():
         try:
-            from app.ollama_client import DEFAULT_OLLAMA_NUM_CTX, ollama_chat, select_local_model
-            chosen = (force_model.strip() if isinstance(force_model, str) and force_model.strip() else "") or select_local_model(language=tgt, task_type="proofread")
+            from app.ollama_client import (
+                DEFAULT_OLLAMA_NUM_CTX,
+                is_translategemma_model,
+                ollama_chat,
+                select_local_model,
+            )
+            fm_clean = force_model.strip() if isinstance(force_model, str) and force_model.strip() else ""
+            # Never send copy-editing/proofreading prompts to TranslateGemma; route proofread to Kona2/specialist
+            if is_translategemma_model(fm_clean):
+                fm_clean = ""
+            chosen = fm_clean or select_local_model(language=tgt, task_type="proofread")
             if chosen:
                 cand, _eng = ollama_chat(
                     [
@@ -2423,11 +2485,69 @@ def _translate_text_impl(
     requested_tier = str(req_ctx.get("task_tier") or "auto").lower()
     force_server = bool(req_ctx.get("force_server", False))
     force_model = str(req_ctx.get("force_model") or "").strip() or None
+    # Normalize virtual server engine tokens passed via force_model (e.g. Admin AI Switcher)
+    if force_model and force_model.lower() in ("nllb", "nllb-200", "nllb-200-600m", "hybrid_nllb_kona", "nllb_hybrid", "translategemma_hybrid"):
+        prefer_engine = force_model.lower()
+        force_model = None
     checker_url_cfg = req_ctx.get("checker_url") or os.environ.get("PC_LM_STUDIO_URL")
     checker_model_cfg = req_ctx.get("checker_model") or os.environ.get("PC_LM_STUDIO_MODEL", "default")
-    if force_server or force_model or prefer_engine in ("google", "server_google", "neural_google"):
+    from app.ollama_client import is_translategemma_model as _is_tg_model
+    _explicit_local_engine = (
+        prefer_engine in (
+            "google", "server_google", "neural_google",
+            "nllb", "nllb-200", "nllb-200-600m", "nllb_200", "server_nllb",
+            "hybrid_nllb_kona", "nllb_hybrid", "nllb+kona", "nllb+kona2",
+            "translategemma", "translategemma:4b", "translategemma_hybrid",
+        )
+        or _is_tg_model(force_model)
+    )
+    if force_server or force_model or _explicit_local_engine:
         correction_key = None
         checker_url_cfg = None
+
+    # Whole-Page / Whole-Chapter Discourse Context Brief (computed ONCE per chapter -> 100% Ollama KV-cache reuse!)
+    from app.chapter_context import (
+        RollingDiscourseMemory,
+        audit_chapter_cohesion,
+        build_chapter_context_brief,
+        format_chapter_context_brief,
+        split_chapter_brief_and_anchor,
+    )
+    embedded_brief, req_before_rest = split_chapter_brief_and_anchor(req_ctx.get("before", ""))
+    chapter_brief_obj: Optional[Dict[str, Any]] = None
+    chapter_brief_text = ""
+    raw_ch_ctx = req_ctx.get("chapter_context")
+    if isinstance(raw_ch_ctx, dict):
+        chapter_brief_obj = raw_ch_ctx
+        chapter_brief_text = str(raw_ch_ctx.get("brief_text") or format_chapter_context_brief(raw_ch_ctx)).strip()
+    elif isinstance(raw_ch_ctx, str) and raw_ch_ctx.strip():
+        chapter_brief_text = raw_ch_ctx.strip()
+    elif isinstance(req_ctx.get("full_chapter_sample"), str) and req_ctx["full_chapter_sample"].strip():
+        chapter_brief_obj = build_chapter_context_brief(
+            req_ctx["full_chapter_sample"],
+            source_lang=src,
+            target_lang=tgt,
+            book_title=str(req_ctx.get("book_title") or ""),
+            book_glossary=req_ctx.get("glossary"),
+        )
+        chapter_brief_text = chapter_brief_obj.get("brief_text", "")
+    elif embedded_brief:
+        chapter_brief_text = embedded_brief
+    elif src == "en" and tgt == "ka" and (len(paragraphs) >= 2 or len(text.strip()) >= 180):
+        chapter_brief_obj = build_chapter_context_brief(
+            text,
+            source_lang=src,
+            target_lang=tgt,
+            book_title=str(req_ctx.get("book_title") or ""),
+            book_glossary=req_ctx.get("glossary"),
+        )
+        chapter_brief_text = chapter_brief_obj.get("brief_text", "")
+
+    # Rolling Bilingual Discourse Anchor Window (tracks accepted EN -> KA pairs sequentially across paragraphs)
+    discourse_memory = RollingDiscourseMemory(source_lang=src, target_lang=tgt, window_size=2)
+    if req_ctx.get("prev_en") and req_ctx.get("prev_ka"):
+        discourse_memory.record(str(req_ctx["prev_en"]), str(req_ctx["prev_ka"]))
+    discourse_lock = threading.Lock()
 
     # Smart Short-Paragraph Coalescing: group short dialogue/narrative paragraphs into
     # coherent batches so Kona2/Gemini process multiple short paragraphs in ONE KV-cached pass.
@@ -2458,7 +2578,12 @@ def _translate_text_impl(
         if re.fullmatch(r'[IVXLCDM]{1,6}\.?', p.strip()):
             return p.strip(), "roman_heading_preserved", {"checked": True, "repaired": False, "score": 100, "issues_remaining": 0}
 
-        before_ctx = chunks[chunk_index - 1] if chunk_index > 0 else req_ctx.get("before", "")
+        with discourse_lock:
+            rolling_anchor = discourse_memory.format_anchor()
+        if rolling_anchor:
+            before_ctx = rolling_anchor
+        else:
+            before_ctx = chunks[chunk_index - 1] if chunk_index > 0 else req_before_rest
         after_ctx = chunks[chunk_index + 1] if chunk_index + 1 < len(chunks) else req_ctx.get("after", "")
 
         glossary_hint = _format_glossary_prompt_hint(req_ctx.get("glossary"))
@@ -2515,15 +2640,102 @@ def _translate_text_impl(
                 print(f"[translation_engine] active_pack pre-check error: {e_pack}")
 
         force_google = prefer_engine in ("google", "server_google", "neural_google")
-        force_kona = (not force_google) and (
+        force_nllb = (not force_google) and prefer_engine in ("nllb", "nllb-200", "nllb-200-600m", "nllb_200", "server_nllb")
+        force_hybrid = (not force_google) and (
+            prefer_engine in ("hybrid", "hybrid_nllb_kona", "nllb_hybrid", "nllb+kona", "nllb+kona2")
+            or bool(req_ctx.get("hybrid_polish"))
+        )
+        force_translategemma = (not force_google) and (
+            prefer_engine in ("translategemma", "translategemma:4b", "translategemma_hybrid")
+            or _is_tg_model(force_model)
+        )
+        force_kona = (not force_google) and (not force_nllb) and (not force_hybrid) and (
             bool(force_model)
             or force_server
             or prefer_engine in ("kona", "kona2", "server_kona", "server", "server_auto")
         )
 
+        # Optional Stage-1 NLLB-200 semantic reference helper
+        def _try_nllb_draft() -> Optional[str]:
+            try:
+                from app.nllb_translator import is_nllb_available, translate_with_nllb
+                if not is_nllb_available():
+                    return None
+                nllb_out = translate_with_nllb(p, source_lang=src, target_lang=tgt)
+                if nllb_out and tgt == "ka":
+                    nllb_out = repair_source_aligned_georgian(p, clean_georgian_morphology(synthesize_georgian_morphology(nllb_out)))
+                if nllb_out and translation_is_valid(p, nllb_out, tgt):
+                    return nllb_out
+            except Exception as e_nllb:
+                print(f"[translation_engine] NLLB-200 stage skipped: {e_nllb}")
+            return None
+
+        nllb_stage1_ref = ""
+        use_auto_nllb_ref = bool(
+            req_ctx.get("use_nllb_reference")
+            or os.environ.get("ENGBOT_NLLB_STAGE1_REFERENCE", "").strip().lower() in ("1", "true", "yes")
+        )
+
+        # Route A: Explicit NLLB-200-600M fast pure-Georgian neural engine
+        if force_nllb and not p_trans:
+            nllb_cand = _try_nllb_draft()
+            if nllb_cand:
+                p_trans = nllb_cand
+                engine = "nllb-200-600m"
+
+        # Route B: Two-Stage Open-Source Power-Up Pipeline (Stage 1 NLLB-200 semantic reference -> Stage 2 Chapter-Context Literary Polish via Kona2/Gemini)
+        if force_hybrid and not p_trans:
+            nllb_stage1_ref = _try_nllb_draft() or ""
+            if correction_key and prefer_engine == "hybrid" and not force_server:
+                p_trans = translate_with_gemini(
+                    p, src, tgt, correction_key,
+                    context_before=before_ctx,
+                    context_after=after_ctx,
+                    compact_prompt=False,
+                    glossary_hint=glossary_hint,
+                    chapter_brief=chapter_brief_text,
+                    reference_draft=nllb_stage1_ref,
+                )
+                if p_trans:
+                    engine = "hybrid_nllb_gemini" if nllb_stage1_ref else "gemini-2.5-flash"
+            if not p_trans:
+                p_trans = translate_with_kona(
+                    p, src, tgt,
+                    context_before=before_ctx,
+                    context_after=after_ctx,
+                    force=True,
+                    model_override=force_model,
+                    glossary_hint=glossary_hint,
+                    chapter_brief=chapter_brief_text,
+                    reference_draft=nllb_stage1_ref,
+                )
+                if p_trans:
+                    engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+            if not p_trans and nllb_stage1_ref:
+                p_trans = nllb_stage1_ref
+                engine = "nllb-200-600m"
+
+        # Route C: Explicit Admin Opt-In TranslateGemma (NEVER auto-selected for Georgian)
+        if force_translategemma and not p_trans:
+            from app.ollama_client import get_installed_translategemma_model
+            tg_model = force_model if _is_tg_model(force_model) else (get_installed_translategemma_model() or "translategemma:4b")
+            p_trans = translate_with_kona(
+                p, src, tgt,
+                context_before=before_ctx,
+                context_after=after_ctx,
+                force=True,
+                model_override=tg_model,
+                glossary_hint=glossary_hint,
+                chapter_brief=chapter_brief_text,
+            )
+            if p_trans:
+                engine = tg_model.split(":")[0]
+
         # Smart Small-vs-Big Orchestration:
-        # 1. Explicit Server LLM / Kona / forced model preference -> run local Ollama first
+        # 1. Explicit Server LLM / Kona / forced model preference -> run local Ollama first (with optional NLLB reference)
         if force_kona and not p_trans:
+            if use_auto_nllb_ref and not nllb_stage1_ref:
+                nllb_stage1_ref = _try_nllb_draft() or ""
             p_trans = translate_with_kona(
                 p, src, tgt,
                 context_before=before_ctx,
@@ -2531,13 +2743,15 @@ def _translate_text_impl(
                 force=True,
                 model_override=force_model,
                 glossary_hint=glossary_hint,
+                chapter_brief=chapter_brief_text,
+                reference_draft=nllb_stage1_ref,
             )
             if p_trans:
-                engine = (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+                engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
 
         # 2. Small-tier fast-path (routine/simple segments when no explicit big-tier override & no Gemini key):
         #    Try lightweight local Kona2 ONLY if a bulkhead slot is immediately free (<= 0.6s), else spill over fast.
-        if not p_trans and not force_kona and not force_google and effective_tier == "small" and not correction_key and not checker_url_cfg:
+        if not p_trans and not force_kona and not force_google and not force_nllb and not force_hybrid and effective_tier == "small" and not correction_key and not checker_url_cfg:
             p_trans = translate_with_kona(
                 p, src, tgt,
                 context_before=before_ctx,
@@ -2545,26 +2759,30 @@ def _translate_text_impl(
                 force=False,
                 wait_timeout=0.6,
                 glossary_hint=glossary_hint,
+                chapter_brief=chapter_brief_text,
             )
             if p_trans:
                 engine = "kona2-small-3.8B"
 
         # Tier 0A: Frontier Gemini API (adapts prompt size to complexity tier: compact for small, full literary for big)
-        if not p_trans and correction_key and not force_kona and not force_google:
+        if not p_trans and correction_key and not force_kona and not force_google and not force_nllb and not force_hybrid:
             p_trans = translate_with_gemini(
                 p, src, tgt, correction_key,
                 context_before=before_ctx, context_after=after_ctx,
                 compact_prompt=use_compact_prompt,
                 glossary_hint=glossary_hint,
+                chapter_brief=chapter_brief_text,
+                reference_draft=nllb_stage1_ref,
             )
             if p_trans:
                 engine = "gemini-2.5-flash" if not use_compact_prompt else "gemini-2.5-flash-fast"
 
         # Tier 0B: Local / PC LM Studio endpoint if configured
-        if not p_trans and checker_url_cfg and not force_kona and not force_google:
+        if not p_trans and checker_url_cfg and not force_kona and not force_google and not force_nllb and not force_hybrid:
+            ctx_prefix = "\n".join(x for x in (chapter_brief_text, glossary_hint, before_ctx) if x).strip()
             p_trans = translate_with_local_llm(
                 p, src, tgt, checker_url_cfg, checker_model_cfg,
-                context_before=((glossary_hint + "\n" + before_ctx).strip() if glossary_hint else before_ctx),
+                context_before=ctx_prefix,
                 context_after=after_ctx,
                 compact_prompt=use_compact_prompt,
             )
@@ -2573,6 +2791,8 @@ def _translate_text_impl(
 
         # Tier 0C: Native server LLM translation via tbilisi-ai-lab/kona2-small-3.8B
         if not p_trans and not force_google:
+            if use_auto_nllb_ref and not nllb_stage1_ref:
+                nllb_stage1_ref = _try_nllb_draft() or ""
             p_trans = translate_with_kona(
                 p, src, tgt,
                 context_before=before_ctx,
@@ -2580,9 +2800,18 @@ def _translate_text_impl(
                 force=force_kona,
                 model_override=force_model,
                 glossary_hint=glossary_hint,
+                chapter_brief=chapter_brief_text,
+                reference_draft=nllb_stage1_ref,
             )
             if p_trans:
-                engine = (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+                engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+
+        # Tier 0D: Local NLLB-200-600M fast offline fallback ahead of raw Google MT when local server/offline is preferred
+        if not p_trans and not force_google:
+            nllb_fb = nllb_stage1_ref or _try_nllb_draft()
+            if nllb_fb:
+                p_trans = nllb_fb
+                engine = "nllb-200-600m"
 
         # Tier 1: Direct Google Neural translation fallback (0.1s ultra-fast, pooled connection)
         if not p_trans:
@@ -2631,6 +2860,13 @@ def _translate_text_impl(
             except Exception as e:
                 print(f"[translation_engine] Tier 2 GoogleTranslator failed: {e}")
 
+        # Tier 2.5: Meta NLLB-200-600M offline neural fallback (ahead of legacy Marian opus-en-ka)
+        if not p_trans:
+            nllb_offline = nllb_stage1_ref or _try_nllb_draft()
+            if nllb_offline:
+                p_trans = nllb_offline
+                engine = "nllb-200-600m"
+
         # Tier 3: Marian opus-en-ka local neural fallback (offline safety net)
         if not p_trans:
             try:
@@ -2645,9 +2881,9 @@ def _translate_text_impl(
         # Tiered Morphosyntactic Post-Processing Guardrails:
         # - Frontier LLMs (Gemini / LM Studio) already write natural literary Georgian; apply
         #   non-destructive typographic cleanup so regex MT-repairs don't overwrite idiomatic prose.
-        # - Machine translation & compact local models (Google MT / Marian / Kona2) benefit from
+        # - Machine translation & compact local models (Google MT / NLLB / Marian / Kona2) benefit from
         #   full morphosyntactic case/verb/postposition synthesis + cleanup.
-        _is_frontier_llm = engine in ("gemini-2.5-flash", "gemini-2.5-flash-fast", "local_llm")
+        _is_frontier_llm = engine in ("gemini-2.5-flash", "gemini-2.5-flash-fast", "hybrid_nllb_gemini", "local_llm")
         if p_trans and tgt == "ka":
             if not _is_frontier_llm:
                 p_trans = synthesize_georgian_morphology(p_trans)
@@ -2689,19 +2925,22 @@ def _translate_text_impl(
             chunk_qa["issues_remaining"] = len(orig_diag["issues"])
 
             is_raw_mt = engine in ("server_neural_google", "deep_translator_google", "opus-en-ka")
+            want_tg_polish = prefer_engine == "translategemma_hybrid" and _is_tg_model(engine)
             has_verifier = bool(checker_url_cfg or correction_key)
             can_ollama_repair = (
                 not force_google
+                and not force_nllb
                 and not is_testing_env()
                 and httpx.post is _ORIG_HTTPX_POST
-                and (orig_diag["needs_repair"] or is_raw_mt)
+                and (orig_diag["needs_repair"] or is_raw_mt or want_tg_polish)
             )
             # Silent MT Fallback Guard: NEVER let a mid-chapter silent fallback to raw Google MT
             # bypass AI proofreading when a Cloud/External/Ollama verifier is available!
             should_audit = bool(
                 (orig_diag["needs_repair"] and (has_verifier or can_ollama_repair))
+                or (want_tg_polish and (has_verifier or can_ollama_repair))
                 or (checker_url_cfg and (effective_tier == "big" or is_raw_mt))
-                or (correction_key and not force_server and not force_google and is_raw_mt)
+                or (correction_key and not force_server and not force_google and not force_nllb and is_raw_mt)
                 or (is_raw_mt and can_ollama_repair)
             )
             if should_audit:
@@ -2717,11 +2956,13 @@ def _translate_text_impl(
                     glossary_hint=glossary_hint,
                     allow_ollama_repair=can_ollama_repair and not has_verifier,
                     force_model=force_model,
+                    chapter_brief=chapter_brief_text,
                 )
                 if audited:
                     candidate_repaired = clean_georgian_morphology(audited)
                     if not _is_frontier_llm and not correction_key:
                         candidate_repaired = clean_georgian_morphology(synthesize_georgian_morphology(candidate_repaired))
+                    candidate_repaired = repair_source_aligned_georgian(p, candidate_repaired)
                     if active_pack and apply_pack and active_pack.get("enabled", True) and not _is_frontier_llm:
                         try:
                             candidate_repaired = apply_pack(candidate_repaired, active_pack.get("items", []), kind="translate")
@@ -2730,7 +2971,7 @@ def _translate_text_impl(
                     if _repair_improves_georgian(
                         p, p_trans, candidate_repaired, orig_diag,
                         glossary=req_ctx.get("glossary"),
-                        allow_equal_stylistic=bool(checker_url_cfg),
+                        allow_equal_stylistic=bool(checker_url_cfg or want_tg_polish),
                     ):
                         p_trans = candidate_repaired
                         new_diag = diagnose_georgian_translation(p, p_trans, req_ctx.get("glossary"))
@@ -2738,7 +2979,7 @@ def _translate_text_impl(
                         chunk_qa["score"] = new_diag["score"]
                         chunk_qa["issues_remaining"] = len(new_diag["issues"])
                         engine = f"{engine}+verified"
-        elif p_trans and tgt == "en" and checker_url_cfg and (effective_tier == "big" or engine in ("server_neural_google", "deep_translator_google", "opus-en-ka")):
+        elif p_trans and tgt == "en" and checker_url_cfg and (effective_tier == "big" or engine in ("server_neural_google", "deep_translator_google", "opus-en-ka", "nllb-200-600m")):
             audited = audit_with_final_checker(
                 source_text=p,
                 draft_text=p_trans,
@@ -2748,6 +2989,7 @@ def _translate_text_impl(
                 checker_url=checker_url_cfg,
                 checker_model=checker_model_cfg,
                 glossary_hint=glossary_hint,
+                chapter_brief=chapter_brief_text,
             )
             if audited and translation_is_valid(p, audited, tgt):
                 p_trans = audited
@@ -2758,13 +3000,19 @@ def _translate_text_impl(
                     pass
                 engine = f"{engine}+final_checker"
 
+        if p_trans and translation_is_valid(p, p_trans, tgt):
+            with discourse_lock:
+                discourse_memory.record(p, p_trans)
+
         return p_trans, engine, chunk_qa
 
     def _translate_single_chunk(chunk_index: int, p: str):
         if use_server_cache and not checker_url_cfg:
+            import zlib
             gloss_raw = _format_glossary_prompt_hint(req_ctx.get("glossary"))
-            gloss_tag = f"g{hash(gloss_raw) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
-            tier_tag = f"v5qa:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}"
+            gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
+            brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
+            tier_tag = f"v6ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}:{brief_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 
@@ -2775,6 +3023,9 @@ def _translate_text_impl(
                 return t_val, eng_val
 
             p_trans, engine = TRANSLATION_CACHE.get_or_compute(ckey, _compute_cached_pair)
+            if p_trans:
+                with discourse_lock:
+                    discourse_memory.record(p, p_trans)
             if computed_qa:
                 chunk_qa = computed_qa
             elif p_trans and tgt == "ka":
@@ -2791,14 +3042,19 @@ def _translate_text_impl(
         p_trans, engine, chunk_qa = _compute_single_chunk(chunk_index, p)
         return chunk_index, p_trans, engine, chunk_qa
 
-    # Bounded parallel chunk execution for multi-paragraph cloud requests (keeps local CPU sequential to avoid contention)
+    # Bounded parallel chunk execution for multi-paragraph cloud requests (keeps local CPU sequential to avoid contention & maintain RollingDiscourseMemory)
     can_parallelize = (
         len(chunks) >= 3
         and httpx.get is _ORIG_HTTPX_GET
         and httpx.post is _ORIG_HTTPX_POST
         and not force_server
         and not force_model
-        and prefer_engine not in ("kona", "kona2", "server_kona", "server", "server_auto")
+        and prefer_engine not in (
+            "kona", "kona2", "server_kona", "server", "server_auto",
+            "nllb", "nllb-200", "nllb-200-600m", "nllb_200", "server_nllb",
+            "hybrid", "hybrid_nllb_kona", "nllb_hybrid", "nllb+kona", "nllb+kona2",
+            "translategemma", "translategemma:4b", "translategemma_hybrid",
+        )
         and (bool(correction_key) or not get_kona_circuit_status()["active"])
     )
     if can_parallelize:
@@ -2859,6 +3115,8 @@ def _translate_text_impl(
                 # Paragraph count drifted inside a coalesced batch — fall back per-paragraph losslessly
                 sub_ctx = dict(req_ctx)
                 sub_ctx["_no_coalesce"] = True
+                if chapter_brief_text and not sub_ctx.get("chapter_context"):
+                    sub_ctx["chapter_context"] = chapter_brief_text
                 recovered_all = True
                 recovered_parts: List[str] = []
                 for single_para in para_batches[b_idx]:
@@ -2880,7 +3138,30 @@ def _translate_text_impl(
                     translated_paragraphs.append(joined_group)
         else:
             translated_paragraphs.append(joined_group)
-    return {
+
+    # Post-Chapter Terminology & Entity Cohesion Audit + Safe Auto-Unification
+    cohesion_summary: Optional[Dict[str, Any]] = None
+    if tgt == "ka" and len(translated_paragraphs) >= 2 and len(translated_paragraphs) == len(paragraphs):
+        cohesion_res = audit_chapter_cohesion(
+            paragraphs,
+            translated_paragraphs,
+            chapter_brief=chapter_brief_obj,
+            book_glossary=req_ctx.get("glossary"),
+            target_lang=tgt,
+            auto_unify=True,
+        )
+        unified_list = cohesion_res.get("unified_paragraphs") or translated_paragraphs
+        for idx_c in range(len(translated_paragraphs)):
+            if unified_list[idx_c] != translated_paragraphs[idx_c] and translation_is_valid(paragraphs[idx_c], unified_list[idx_c], tgt):
+                translated_paragraphs[idx_c] = unified_list[idx_c]
+        cohesion_summary = {
+            "cohesive": bool(cohesion_res.get("cohesive", True)),
+            "score": int(cohesion_res.get("score", 100)),
+            "issues_count": len(cohesion_res.get("issues", [])),
+            "auto_unified_count": int(cohesion_res.get("auto_unified_count", 0)),
+        }
+
+    result_payload: Dict[str, Any] = {
         "translated": "\n\n".join(translated_paragraphs),
         "engine": engine_used,
         "success": True,
@@ -2889,5 +3170,9 @@ def _translate_text_impl(
         "qa_repaired_chunks": qa_repaired_count,
         "qa_score": int(round(sum(qa_scores) / len(qa_scores))) if qa_scores else 100,
         "qa_issues_remaining": qa_issues_total,
+        "chapter_context_used": bool(chapter_brief_text),
     }
+    if cohesion_summary is not None:
+        result_payload["cohesion_audit"] = cohesion_summary
+    return result_payload
 

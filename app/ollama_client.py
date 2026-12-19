@@ -129,6 +129,77 @@ def _match_model_prefix(candidates: Set[str], prefixes: List[str]) -> Optional[s
     return None
 
 
+def is_translategemma_model(model_name: Optional[str]) -> bool:
+    """Return True if the Ollama model tag refers to a Google TranslateGemma model."""
+    if not model_name:
+        return False
+    low = str(model_name).strip().lower()
+    return "translategemma" in low or low.startswith("translate-gemma")
+
+
+def get_installed_translategemma_model() -> Optional[str]:
+    """Return an installed/loaded TranslateGemma model tag if present in Ollama, else None."""
+    prefs = ["translategemma:4b", "translategemma:12b", "translategemma"]
+    return (
+        _match_model_prefix(get_loaded_ollama_models(), prefs)
+        or _match_model_prefix(get_installed_ollama_models(), prefs)
+    )
+
+
+_TG_LANG_NAMES: Dict[str, Tuple[str, str]] = {
+    "en": ("English", "en"),
+    "ka": ("Georgian", "ka"),
+    "de": ("German", "de"),
+    "fr": ("French", "fr"),
+    "es": ("Spanish", "es"),
+    "ru": ("Russian", "ru"),
+}
+
+
+def format_translategemma_prompt(
+    text: str,
+    src_lang: str = "en",
+    tgt_lang: str = "ka",
+    chapter_brief: str = "",
+    glossary_hint: str = "",
+    prev_anchor: str = "",
+) -> str:
+    """
+    Build Google TranslateGemma's official Ollama prompt template, preserving the
+    mandatory TWO blank lines (`\\n\\n\\n`) immediately before `{TEXT}`.
+    Optional chapter/glossary/anchor hints stay compactly inside the instruction block
+    before the closing directive so TranslateGemma never echoes reference text.
+    """
+    s_code = str(src_lang or "en").strip().lower()[:2]
+    t_code = str(tgt_lang or "ka").strip().lower()[:2]
+    src_name, src_iso = _TG_LANG_NAMES.get(s_code, ("English", s_code or "en"))
+    tgt_name, tgt_iso = _TG_LANG_NAMES.get(t_code, ("Georgian", t_code or "ka"))
+
+    header = (
+        f"You are a professional {src_name} ({src_iso}) to {tgt_name} ({tgt_iso}) translator. "
+        f"Your goal is to accurately convey the meaning and nuances of the original {src_name} text "
+        f"while adhering to {tgt_name} grammar, vocabulary, and cultural sensitivities."
+    )
+    ref_lines: List[str] = []
+    if chapter_brief and chapter_brief.strip():
+        compact_brief = re.sub(r"\s+", " ", chapter_brief.strip())[:420]
+        ref_lines.append(f"Context reference (do not translate or output): {compact_brief}")
+    if glossary_hint and glossary_hint.strip():
+        compact_gloss = re.sub(r"\s+", " ", glossary_hint.strip())[:320]
+        ref_lines.append(f"Terminology reference (do not translate or output): {compact_gloss}")
+    if prev_anchor and prev_anchor.strip():
+        compact_anchor = re.sub(r"\s+", " ", prev_anchor.strip())[:280]
+        ref_lines.append(f"Preceding continuity (do not translate or repeat): {compact_anchor}")
+
+    directive = (
+        f"Produce only the {tgt_name} translation, without any additional explanations or commentary. "
+        f"Please translate the following {src_name} text into {tgt_name}:"
+    )
+    middle = ("\n" + "\n".join(ref_lines) + "\n") if ref_lines else "\n"
+    # Official TranslateGemma template requires EXACTLY TWO blank lines before {TEXT}
+    return f"{header}{middle}{directive}\n\n\n{text}"
+
+
 def select_local_model(
     language: str = "en",
     task_type: str = "general",
@@ -190,9 +261,11 @@ def select_local_model(
         if installed_en:
             return installed_en
 
-    # 3. Otherwise stay on whichever model is already hot (usually kona2-small-3.8B) to avoid 40s swaps
-    if loaded:
-        return next(iter(loaded))
+    # 3. Otherwise stay on whichever non-TranslateGemma model is already hot (usually kona2-small-3.8B)
+    #    TranslateGemma is strictly opt-in via explicit requested_model and never auto-selected for chat/KA.
+    non_tg_loaded = [m for m in loaded if not is_translategemma_model(m)]
+    if non_tg_loaded:
+        return non_tg_loaded[0]
     return ka_default
 
 
