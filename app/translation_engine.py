@@ -1594,11 +1594,11 @@ def diagnose_georgian_translation(
         (r'\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ტყვიას\s+(?:არ\s+)?(?:უკბინ|დაკბენ|უკბენ|კბენ|დაკბინ)|ტყვიის\s+კბენ|უკბინა\s+ტყვიას|ტყვია\s+ჩაკბიჩ)', "Literal calque for 'bite the bullet'.", "Use 'კბილი კბილს დააჭირა და გაბედა' / 'გამბედაობას მოიკრებ'."),
         (r'\bcold\s+feet\b', r'\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b', r'(?<![\u10A0-\u10FF])ცივი\s+ფეხ(?:ებ|ი\s+(?:მქონდა|ჰქონდა|გქონდა))', "Literal calque 'ცივი ფეხები' for idiom 'cold feet'.", "Use 'ბოლო წუთს შეშინდა' / 'ბოლო წუთს დაფრთხობა'."),
         (r'\bhit(?:ting|s)?\s+the\s+nail\s+on\s+the\s+head\b', r'\b(?:hammer|carpenter|wood|board)\b', r'(?<![\u10A0-\u10FF])(?:ლურსმანს\s+თავ(?:ში|ზე)|ლურსმან(?:ი|ს)\s+(?:დაარტყა|დაარტყი|არტყამს)\s+თავ(?:ში|ზე)|თავ(?:ში|ზე)\s+დაარტყა\s+ლურსმანს)', "Literal calque for 'hit the nail on the head'.", "Use 'ზუსტად მიზანში მოარტყა' / 'ზუსტად გამოიცნო'."),
-        (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:უქაჩავ|ექაჩებ|ქაჩავ|მოქაჩ|გექაჩებ|მიქაჩავ|მექაჩებ|მიჭერ|გიჭერ|უჭერს)', "Literal calque for 'pulling someone's leg'.", "Use 'ეხუმრება' / 'მეხუმრები' / 'აშაყირებს'."),
+        (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])(?:ჩემს\s+ფეხს\s+იპარავ|ფეხ(?:ს|ზე)\s+(?:უქაჩავ|ექაჩებ|ქაჩავ|მოქაჩ|გექაჩებ|მიქაჩავ|მექაჩებ|მიჭერ|გიჭერ|უჭერს|იპარავ))', "Literal calque for 'pulling someone's leg'.", "Use 'ეხუმრება' / 'მეხუმრები' / 'აშაყირებს'."),
         (r'\bspill(?:ed|ing|t|s)?\s+the\s+beans\b', r'\b(?:kitchen|pot|soup|bowl|table|floor)\b', r'(?<![\u10A0-\u10FF])(?:ლობიო\s+(?:დაღვარ|დაყარ|დაფანტ|დაასხ)|ლობიოს\s+(?:დაღვრ|დაყრ))', "Literal calque for 'spill the beans'.", "Use 'საიდუმლო გასცა' / 'საიდუმლო გასცე'."),
         (r'\bunder\s+the\s+weather\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ამინდის\s+ქვეშ|ამინდში\s+(?:ვგრძნობ|გრძნობ|გრძნობდა|ვიგრძენი)\s+თავს)', "Literal calque for 'under the weather'.", "Use 'შეუძლოდ' / 'უგუნებოდ'."),
         (r'\bon\s+the\s+same\s+page\b', r'\b(?:book|chapter|paragraph|printed|footnote|line\s+\d+)\b', r'(?<![\u10A0-\u10FF])(?:ერთსა\s+და\s+)?იმავე\s+გვერდზე', "Literal calque 'იმავე გვერდზე' for idiom 'on the same page'.", "Use 'ერთ აზრზე'."),
-        (r'\bcost(?:s|ing)?\s+an\s+arm\s+and\s+a\s+leg\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ხელი\s+და\s+ფეხი|ხელ-ფეხი|მკლავსა?\s+და\s+ფეხს|ხელისა?\s+და\s+ფეხის)', "Literal calque for 'cost an arm and a leg'.", "Use 'ცეცხლის ფასი ღირს/დაუჯდა'."),
+        (r'\bcost(?:s|ing)?\s+an\s+arm\s+and\s+a\s+leg\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ხელი\s+და\s+ფეხი|ხელ-ფეხი|(?:ერთი\s+)?მკლავ(?:ი|ს|სა)?\s+და\s+(?:ერთი\s+)?ფეხ(?:ი|ს)|ხელისა?\s+და\s+ფეხის)', "Literal calque for 'cost an arm and a leg'.", "Use 'ცეცხლის ფასი ღირს/დაუჯდა'."),
         (r'\bcall(?:ed|ing|s)?\s+it\s+a\s+day\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:დღე\s+(?:უწოდ|დაარქვ|ვუწოდ|დავარქვ)|დღედ\s+გამოაცხად)', "Literal calque for 'call it a day'.", "Use 'დღეისთვის დავამთავროთ' / 'დღეისთვის საკმარისია'."),
         (r'\bspeak\s+of\s+the\s+devil\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ეშმაკზე\s+(?:ლაპარაკ|საუბარ)|ეშმაკი\s+ახსენ|ელაპარაკე\s+ეშმაკს|ესაუბრე\s+ეშმაკს)', "Literal calque for 'speak of the devil'.", "Use 'ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო' / 'ახსენე და გამოჩნდაო'."),
         (r'\bbreak\s+a\s+leg\b', r'\b(?:bone|cast|hospital|fall|stairs)\b', r'(?<![\u10A0-\u10FF])ფეხი\s+(?:მოიტეხ|გაიტეხ)', "Literal calque for theatrical idiom 'break a leg'.", "Use 'წარმატებებს გისურვებ' / 'აბა შენ იცი'."),
@@ -2057,7 +2057,7 @@ def translate_with_kona(
                 if len(part1) >= 40 and len(part2) >= 40:
                     res1 = translate_with_kona(
                         part1, source_lang, target_lang,
-                        context_before=context_before, context_after=part2[:180],
+                        context_before="", context_after="",
                         force=force, wait_timeout=wait_timeout, model_override=model_override,
                         glossary_hint=glossary_hint, chapter_brief=chapter_brief,
                         _sub_split=True,
@@ -2065,7 +2065,7 @@ def translate_with_kona(
                     if res1:
                         res2 = translate_with_kona(
                             part2, source_lang, target_lang,
-                            context_before=part1[-180:], context_after=context_after,
+                            context_before="", context_after="",
                             force=force, wait_timeout=wait_timeout, model_override=model_override,
                             glossary_hint=glossary_hint, chapter_brief=chapter_brief,
                             _sub_split=True,
@@ -2925,7 +2925,7 @@ def repair_source_aligned_georgian(
         (r'\bcold\s+feet\b', r'\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b', r'(?<![\u10A0-\u10FF])ცივი\s+ფეხი\s+მქონდა(?![ა-ჰ])', 'ბოლო წუთს შემეშინდა'),
         (r'\bcold\s+feet\b', r'\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b', r'(?<![\u10A0-\u10FF])ცივი\s+ფეხები(?![ა-ჰ])', 'ბოლო წუთს დაფრთხობა'),
         (r'\bhit(?:ting|s)?\s+the\s+nail\s+on\s+the\s+head\b', r'\b(?:hammer|carpenter|wood|board)\b', r'(?<![\u10A0-\u10FF])(?:ლურსმანს\s+თავ(?:ში|ზე)\s+დაარტყა|ლურსმან(?:ი|ს)\s+(?:დაარტყა|დაარტყი)\s+თავ(?:ში|ზე)|თავ(?:ში|ზე)\s+დაარტყა\s+ლურსმანს)(?![ა-ჰ])', 'ზუსტად მიზანში მოარტყა'),
-        (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:მიჭერ|მექაჩები)(?![ა-ჰ])', 'მეხუმრები'),
+        (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])(?:ჩემს\s+ფეხს\s+იპარავ|ფეხ(?:ს|ზე)\s+(?:მიჭერ|მექაჩები|იპარავ))(?![ა-ჰ])', 'მეხუმრები'),
         (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:უქაჩავს|ექაჩება|მიქაჩავს|გექაჩება|უჭერს|გიჭერ)(?![ა-ჰ])', 'ეხუმრება'),
         (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:ქაჩავდა|ექაჩებოდა|მოქაჩა)(?![ა-ჰ])', 'ეხუმრებოდა'),
         (r'\bspill(?:ed|ing|t|s)?\s+the\s+beans\b', r'\b(?:kitchen|pot|soup|bowl|table|floor)\b', r'(?<![\u10A0-\u10FF])ლობიო\s+(?:დაასხი|დაღვარო|დაყარო|დაფანტო)(?![ა-ჰ])', 'საიდუმლო გასცე'),
@@ -2934,7 +2934,7 @@ def repair_source_aligned_georgian(
         (r'\bunder\s+the\s+weather\b', r'^\Z', r'(?<![\u10A0-\u10FF])ამინდში\s+(ვგრძნობ|გრძნობ|გრძნობდა|ვიგრძენი)\s+თავს(?![ა-ჰ])', r'შეუძლოდ \1 თავს'),
         (r'\bunder\s+the\s+weather\b', r'^\Z', r'(?<![\u10A0-\u10FF])ამინდის\s+ქვეშ(?![ა-ჰ])', 'შეუძლოდ'),
         (r'\bon\s+the\s+same\s+page\b', r'\b(?:book|chapter|paragraph|printed|footnote|line\s+\d+)\b', r'(?<![\u10A0-\u10FF])(?:ერთსა\s+და\s+)?იმავე\s+გვერდზე(?![ა-ჰ])', 'ერთ აზრზე'),
-        (r'\bcost(?:s|ing)?\s+an\s+arm\s+and\s+a\s+leg\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ხელი\s+და\s+ფეხი|ხელ-ფეხი|მკლავსა?\s+და\s+ფეხს|ხელისა?\s+და\s+ფეხის\s+ფასი)(?![ა-ჰ])', 'ცეცხლის ფასი'),
+        (r'\bcost(?:s|ing)?\s+an\s+arm\s+and\s+a\s+leg\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ხელი\s+და\s+ფეხი|ხელ-ფეხი|(?:ერთი\s+)?მკლავ(?:ი|ს|სა)?\s+და\s+(?:ერთი\s+)?ფეხ(?:ი|ს)|ხელისა?\s+და\s+ფეხის\s+ფასი)(?![ა-ჰ])', 'ცეცხლის ფასი'),
         (r'\bcall(?:ed|ing|s)?\s+it\s+a\s+day\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ამას\s+)?დღე\s+(?:დავარქვათ|ვუწოდოთ)(?![ა-ჰ])', 'დღეისთვის დავამთავროთ'),
         (r'\bcall(?:ed|ing|s)?\s+it\s+a\s+day\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ამას\s+)?დღე\s+(?:უწოდა|დაარქვა)(?![ა-ჰ])', 'დღეისთვის მორჩა'),
         (r'\bspeak\s+of\s+the\s+devil\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ეშმაკზე\s+(?:ლაპარაკი|საუბრისას)|ეშმაკი\s+ახსენე|ელაპარაკე\s+ეშმაკს|ესაუბრე\s+ეშმაკს)(?![ა-ჰ])', 'ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო'),
@@ -3837,7 +3837,7 @@ def _translate_text_impl(
             gloss_raw = _format_glossary_prompt_hint(req_ctx.get("glossary"))
             gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
             brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
-            tier_tag = f"v7ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}:{brief_tag}"
+            tier_tag = f"v8ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}:{brief_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 
@@ -3848,6 +3848,14 @@ def _translate_text_impl(
                 return t_val, eng_val
 
             p_trans, engine = TRANSLATION_CACHE.get_or_compute(ckey, _compute_cached_pair)
+            if p_trans and not computed_qa:
+                if tgt == "ka":
+                    d_pre = diagnose_georgian_translation(p, p_trans, req_ctx.get("glossary"))
+                    if d_pre.get("needs_repair"):
+                        p_trans = repair_source_aligned_georgian(p, p_trans, chapter_context=chapter_brief_obj)
+                elif src == "ka" and tgt == "en":
+                    from app.english_linguistics import clean_ka_to_en_translation
+                    p_trans = clean_ka_to_en_translation(p, p_trans)
             if p_trans:
                 with discourse_lock:
                     discourse_memory.record(p, p_trans)
@@ -3860,6 +3868,15 @@ def _translate_text_impl(
                     "repaired": "+verified" in str(engine or ""),
                     "score": d_cached["score"],
                     "issues_remaining": len(d_cached["issues"]),
+                }
+            elif p_trans and src == "ka" and tgt == "en":
+                from app.english_linguistics import diagnose_english_translation
+                d_en_cached = diagnose_english_translation(p, p_trans)
+                chunk_qa = {
+                    "checked": True,
+                    "repaired": "+verified" in str(engine or ""),
+                    "score": d_en_cached["score"],
+                    "issues_remaining": len(d_en_cached["issues"]),
                 }
             else:
                 chunk_qa = {"checked": False, "repaired": False, "score": 100, "issues_remaining": 0}
