@@ -333,6 +333,247 @@
         return localCleaned;
     }
 
+    // ── Bidirectional KA -> EN Quality Diagnostics & Deterministic Cleanup ──
+    const KA_TO_EN_PREAMBLE_RE = /^\s*(?:here\s+is\s+the\s+(?:english\s+)?translation|english\s+translation|translation|revised\s+translation|corrected\s+translation|result|answer|output)\s*:\s*/i;
+    const KA_SCRIPT_IN_EN_RE = /[\u10A0-\u10FF\u1C90-\u1CBF]+/g;
+    const FOREIGN_SCRIPT_IN_EN_RE = /[\u0400-\u04FF\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+    const KA_PARTICLE_LEAKS = [
+        ['თურმე', /(?<![\u10A0-\u10FF])თურმე(?![ა-ჰ])|\bturme\b/i, 'apparently', "Untranslated Georgian evidential particle 'თურმე' leaked into English output.", "Render 'თურმე' idiomatically as 'apparently', 'evidently', or 'it turned out'."],
+        ['ხომ', /(?<![\u10A0-\u10FF])ხომ(?![ა-ჰ])|\bkhom\b/i, '', "Untranslated Georgian rhetorical particle 'ხომ' leaked into English output.", "Express 'ხომ' naturally via English tag questions ('didn't you?', 'isn't it?') or 'surely/after all'."],
+        ['ნეტავ', /(?<![\u10A0-\u10FF])ნეტავ(?![ა-ჰ])|\bnetav\b/i, 'I wonder', "Untranslated Georgian optative particle 'ნეტავ' leaked into English output.", "Render 'ნეტავ' naturally as 'I wonder' or 'if only'."],
+        ['მგონი', /(?<![\u10A0-\u10FF])მგონი(?![ა-ჰ])|\bmgoni\b/i, 'I think', "Untranslated Georgian epistemic particle 'მგონი' leaked into English output.", "Render 'მგონი' as 'I think' or 'perhaps'."],
+        ['ჰოდა', /(?<![\u10A0-\u10FF])ჰოდა(?![ა-ჰ])|\bhoda\b/i, 'so', "Untranslated Georgian discourse particle 'ჰოდა' leaked into English output.", "Render 'ჰოდა' naturally as 'so' or 'well then'."],
+    ];
+
+    const KA_CANONICAL_TRANSLITERATIONS = [
+        ['თბილის', /\b(?:Tbilissi|Tbilisy|Tbilis|Thbilisi|Tblisi|Tibilisi|Tiflis\s+city)\b/gi, 'Tbilisi'],
+        ['მცხეთ', /\b(?:Mtskheti|Mcheta|Mtsketa|Mcxeta|Mckheta|Mtsheta|Mskheta|Mtxeta|Mtskhet)\b/gi, 'Mtskheta'],
+        ['სვანეთ', /\b(?:Svanetia|Svanety|Svanet|Suaneti|Svanethi)\b/gi, 'Svaneti'],
+        ['სვეტიცხოველ', /\b(?:Svetickhoveli|Sveticxoveli|Svetitskoveli|Svetitskhovel|Svetischoveli|Svetishoveli|Svetitskhoueli)\b/gi, 'Svetitskhoveli'],
+        ['ვაჟა', /\b(?:Vaja[\s-]Pshavela|Vazha\s+Pshavela|Vazha[\s-]Fshavela|Vaja[\s-]Fshavela|Vazha[\s-]Pshavel)\b/gi, 'Vazha-Pshavela'],
+        ['რუსთაველ', /\b(?:Roustaveli|Rustaweli|Rustavel)\b/gi, 'Rustaveli'],
+        ['ქუთაის', /\b(?:Kutaissi|Kutaisy|Qutaisi|Kutais)\b/gi, 'Kutaisi'],
+        ['ბათუმ', /\b(?:Batumy|Batoumi)\b/gi, 'Batumi'],
+        ['კახეთ', /\b(?:Kaheti|Kakhetia|Kakhety|Kaxeti)\b/gi, 'Kakheti'],
+        ['ყაზბეგ', /\b(?:Qazbegi|Kazbeg|Yazbegi)\b/gi, 'Kazbegi'],
+        ['თუშეთ', /\b(?:Tushetia|Tushety)\b/gi, 'Tusheti'],
+        ['ხევსურეთ', /\b(?:Hevsureti|Xevsureti|Khevsuretia)\b/gi, 'Khevsureti'],
+        ['ფიროსმან', /\b(?:Firosmani|Piroshmani|Pirosman)\b/gi, 'Pirosmani'],
+        ['ჭავჭავაძ', /\b(?:Tchavtchavadze|Chavchavadz)\b/gi, 'Chavchavadze'],
+        ['საქართველო', /\b(?:Gruzia|Gruziya|Gruzija)\b/gi, 'Georgia'],
+    ];
+
+    const SOVIET_EN_CALQUES = [
+        [/\bGruzi(?:a|ya|ja)\b/gi, 'Georgia', "Soviet/Russian exonym 'Gruzia' used instead of 'Georgia'.", "Use 'Georgia'."],
+        [/\bfor\s+today(?:'s|’s)?\s+day\b/gi, 'today', "Soviet-era calque 'for today's day' (დღევანდელი დღისთვის).", "Use 'today' or 'as of today'."],
+        [/\bat\s+the\s+given\s+moment\b/gi, 'at the moment', "Soviet-era calque 'at the given moment' (მოცემულ მომენტში).", "Use 'at the moment' or 'currently'."],
+        [/\bin\s+the\s+frames\s+of\b/gi, 'within', "Soviet-era calque 'in the frames of'.", "Use 'within' or 'as part of'."],
+        [/\bon\s+the\s+territory\s+of\b/gi, 'in', "Awkward Soviet-era calque 'on the territory of'.", "Use 'in' or 'across'."],
+        [/\bcarry\s+out\s+a\s+meeting\b/gi, 'hold a meeting', "Soviet-era calque 'carry out a meeting'.", "Use 'hold a meeting'."],
+        [/\bcarried\s+out\s+a\s+meeting\b/gi, 'held a meeting', "Soviet-era calque 'carried out a meeting'.", "Use 'held a meeting'."],
+        [/\baccording\s+to\s+the\s+words\s+of\b/gi, 'according to', "Stiff calque 'according to the words of'.", "Use 'according to'."],
+        [/\bin\s+the\s+sphere\s+of\b/gi, 'in the field of', "Soviet-era calque 'in the sphere of'.", "Use 'in the field of'."],
+        [/\b(?:pay|make)\s+big\s+attention\s+to\b/gi, 'pay close attention to', "Awkward calque 'pay/make big attention to'.", "Use 'pay close attention to'."],
+        [/\bfrom\s+the\s+side\s+of\b/gi, 'from', "Stiff calque 'from the side of' (მხრიდან).", "Use 'from' or 'by'."],
+        [/\bquestion\s+stands\s+(?:before|in\s+front\s+of)\b/gi, 'issue faces', "Soviet-era calque 'question stands before' (საკითხი დგას).", "Use 'issue faces' or 'question confronts'."],
+        [/\brealize\s+(a|the)\s+project\b/gi, 'implement $1 project', "Soviet-era false friend 'realize a project'.", "Use 'implement a project'."],
+        [/\bmake\s+(?:a\s+)?control\s+over\b/gi, 'oversee', "Soviet-era calque 'make control over'.", "Use 'oversee' or 'supervise'."],
+        [/\bby\s+the\s+way\s+of\s+example\b/gi, 'for example', "Awkward calque 'by the way of example'.", "Use 'for example'."],
+    ];
+
+    const KA_TO_EN_IDIOM_CALQUES = [
+        [/სული\s+მოითქვ/, /(?!)^/, /\bspoke\s+(his|her|their|my)\s+soul\b/gi, 'caught $1 breath', "Literal calque 'spoke ... soul' for Georgian idiom 'სული მოითქვა'.", "Translate 'სული მოითქვა' as 'caught her/his breath'."],
+        [/ენით\s+დაკოდილ/, /(?!)^/, /\bwhose\s+tongue\s+was\s+gagged\b/gi, 'wounded by harsh words', "Mistranslation 'whose tongue was gagged' for Georgian idiom 'ენით დაკოდილი'.", "Translate 'ენით დაკოდილი' as 'wounded/stung by harsh words'."],
+        [/ბებია/, /(?:დეიდა|მამიდა|ბიცოლ)/, /\bAuntie\b/g, 'Grandmother', "Kinship mistranslation 'Auntie' for Georgian 'ბებია' (grandmother).", "Translate 'ბებია' as 'Grandmother' or 'Grandma'."],
+    ];
+
+    function _preserveCaseReplaceEn(re, repl, text) {
+        const gRe = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+        return String(text || '').replace(gRe, (...args) => {
+            const orig = args[0];
+            let expanded = repl;
+            for (let idx = 1; idx < args.length - 2; idx++) {
+                expanded = expanded.replace(new RegExp(`\\$${idx}`, 'g'), args[idx] || '');
+            }
+            if (orig && /[A-Z]/.test(orig[0]) && expanded && /[a-z]/.test(expanded[0])) {
+                return expanded[0].toUpperCase() + expanded.slice(1);
+            }
+            return expanded;
+        });
+    }
+
+    function diagnoseEnglishTranslation(source, candidate, glossary = null) {
+        const issues = [];
+        const src = String(source || '').trim();
+        const cand = String(candidate || '').trim();
+        if (!cand) {
+            return {
+                score: 0,
+                issues: [{ severity: 'critical', rule: 'empty_output', span: '', message: 'English translation is empty.', fix: 'Translate the Georgian source completely into natural English.' }],
+                criticalCount: 1, critical_count: 1,
+                majorCount: 0, major_count: 0,
+                minorCount: 0, minor_count: 0,
+                needsRepair: true, needs_repair: true,
+            };
+        }
+
+        const add = (severity, rule, message, fix, span = '') => {
+            issues.push({ severity, rule, span, message, fix });
+        };
+
+        if (/```|<\/?(?:think|tool_call|output|translation)\b/i.test(cand) || KA_TO_EN_PREAMBLE_RE.test(cand)) {
+            add('critical', 'markup_or_preamble_leak', 'Model wrapper or preamble leaked into English translation.', 'Output ONLY clean English prose with no headers, tags, or fences.');
+        }
+
+        for (const [kaPart, pat, , msg, fix] of KA_PARTICLE_LEAKS) {
+            const m = cand.match(pat);
+            if (m) {
+                const isKaScript = /[\u10A0-\u10FF\u1C90-\u1CBF]/.test(m[0]);
+                if (isKaScript || !src || src.includes(kaPart)) {
+                    add('major', 'untranslated_ka_particle', msg, fix, m[0]);
+                }
+            }
+        }
+
+        const kaHits = cand.match(KA_SCRIPT_IN_EN_RE);
+        if (kaHits) {
+            const sample = [...new Set(kaHits)].slice(0, 4).join(', ');
+            add('critical', 'georgian_script_leak', `Georgian characters leaked into English translation (${sample}).`, 'Translate or transliterate every Georgian word into pure English.', sample);
+        }
+
+        if (FOREIGN_SCRIPT_IN_EN_RE.test(cand)) {
+            add('critical', 'foreign_script_leak', 'Foreign non-Latin script leaked into English translation.', 'Remove non-Latin characters and write clean English prose.');
+        }
+
+        for (const [kaStem, badRe, canonical] of KA_CANONICAL_TRANSLITERATIONS) {
+            if (!src || src.includes(kaStem)) {
+                const reClone = new RegExp(badRe.source, badRe.flags.replace('g', ''));
+                const m = cand.match(reClone);
+                if (m) {
+                    add('major', 'georgian_name_transliteration', `Broken transliteration "${m[0]}" for Georgian name "${kaStem}…".`, `Use canonical English spelling "${canonical}".`, m[0]);
+                }
+            }
+        }
+
+        for (const [calRe, , msg, fix] of SOVIET_EN_CALQUES) {
+            const reClone = new RegExp(calRe.source, calRe.flags.replace('g', ''));
+            const m = cand.match(reClone);
+            if (m) {
+                add('major', 'soviet_english_calque', `${msg} Found: "${m[0]}"`, fix, m[0]);
+            }
+        }
+
+        if (src) {
+            for (const [kaRe, kaGuard, enBad, , msg, fix] of KA_TO_EN_IDIOM_CALQUES) {
+                if (kaRe.test(src) && !kaGuard.test(src)) {
+                    const reClone = new RegExp(enBad.source, enBad.flags.replace('g', ''));
+                    const m = cand.match(reClone);
+                    if (m) {
+                        add('major', 'ka_to_en_idiom_calque', `${msg} Found: "${m[0]}"`, fix, m[0]);
+                    }
+                }
+            }
+        }
+
+        if (src && src.length >= 120) {
+            const srcSents = src.split(/[.!?…]+/).filter(s => s.trim().length >= 8);
+            const candSents = cand.split(/[.!?…]+/).filter(s => s.trim().length >= 6);
+            if (srcSents.length >= 3 && candSents.length <= Math.floor(srcSents.length * 0.67)) {
+                add('major', 'sentence_omission', `Georgian source has ${srcSents.length} sentences, but English draft has only ${candSents.length} (possible dropped sentence).`, 'Translate every single Georgian sentence completely with nothing omitted.');
+            }
+            if (cand.length < src.length * 0.55) {
+                add('major', 'short_output_ratio', 'English translation is suspiciously short compared to Georgian source.', 'Restore any omitted clauses or sentences from the Georgian source.');
+            }
+        }
+
+        if (glossary && src) {
+            const pairs = [];
+            if (Array.isArray(glossary)) {
+                for (const g of glossary) {
+                    if (g && typeof g.en === 'string' && typeof g.ka === 'string' && g.en.trim().length >= 2 && g.ka.trim().length >= 2) {
+                        pairs.push([g.en.trim(), g.ka.trim()]);
+                    }
+                }
+            } else if (typeof glossary === 'object') {
+                const map = glossary.mappings && typeof glossary.mappings === 'object' ? glossary.mappings : glossary;
+                for (const [k, v] of Object.entries(map)) {
+                    if (typeof k === 'string' && typeof v === 'string' && k.trim().length >= 2 && v.trim().length >= 2 && !['title', 'tone', 'engine', 'target_lang'].includes(k)) {
+                        pairs.push([k.trim(), v.trim()]);
+                    }
+                }
+            }
+            for (const [enTerm, kaTerm] of pairs.slice(0, 18)) {
+                const kaToks = kaTerm.match(/[ა-ჰ]{3,}/g) || [];
+                if (kaToks.length && kaToks.some(t => src.includes((t.length >= 5 && /[იაეოუ]$/.test(t)) ? t.slice(0, -1) : t))) {
+                    const esc = enTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    if (!new RegExp(`\\b${esc}\\b`, 'i').test(cand)) {
+                        add('major', 'glossary_drift', `Glossary term "${kaTerm}" should be rendered as "${enTerm}".`, `Use "${enTerm}" consistently for "${kaTerm}".`, enTerm);
+                    }
+                }
+            }
+        }
+
+        const criticalCount = issues.filter(i => i.severity === 'critical').length;
+        const majorCount = issues.filter(i => i.severity === 'major').length;
+        const minorCount = issues.filter(i => i.severity === 'minor').length;
+        const score = Math.max(0, 100 - criticalCount * 35 - majorCount * 16 - minorCount * 4);
+        const needsRepair = criticalCount > 0 || majorCount > 0;
+        return {
+            score,
+            issues,
+            criticalCount, critical_count: criticalCount,
+            majorCount, major_count: majorCount,
+            minorCount, minor_count: minorCount,
+            needsRepair, needs_repair: needsRepair,
+        };
+    }
+
+    function cleanKaToEnTranslation(source, candidate) {
+        if (!candidate || typeof candidate !== 'string') return '';
+        const src = String(source || '');
+        let out = candidate.trim();
+
+        out = out.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+        out = out.replace(/<\/?think>/gi, '').trim();
+        out = out.replace(/^```[a-zA-Z0-9_-]*\s*/, '');
+        out = out.replace(/\s*```$/, '').trim();
+        out = out.replace(KA_TO_EN_PREAMBLE_RE, '').trim();
+
+        for (const [kaStem, badRe, canonical] of KA_CANONICAL_TRANSLITERATIONS) {
+            if (!src || src.includes(kaStem)) {
+                out = out.replace(badRe, canonical);
+            }
+        }
+
+        for (const [calRe, repl] of SOVIET_EN_CALQUES) {
+            out = _preserveCaseReplaceEn(calRe, repl, out);
+        }
+
+        if (src) {
+            for (const [kaRe, kaGuard, enBad, enRepl] of KA_TO_EN_IDIOM_CALQUES) {
+                if (kaRe.test(src) && !kaGuard.test(src)) {
+                    out = _preserveCaseReplaceEn(enBad, enRepl, out);
+                }
+            }
+        }
+
+        for (const [kaPart, pat, repl] of KA_PARTICLE_LEAKS) {
+            if (!src || src.includes(kaPart) || /[\u10A0-\u10FF]/.test(out)) {
+                if (repl) {
+                    out = _preserveCaseReplaceEn(pat, repl, out);
+                } else {
+                    const delRe = new RegExp(`(?:,\\s*)?(?:${pat.source})(?:\\s*,)?`, 'gi');
+                    out = out.replace(delRe, ' ');
+                }
+            }
+        }
+
+        out = out.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,;:!?])/g, '$1');
+        out = cleanEnglishOcr(out);
+        return out.trim();
+    }
+
     return {
         cleanEnglishOcr,
         fixEnglishLigatures,
@@ -342,6 +583,8 @@
         isCleanEnglishHeading,
         scoreEnglishText,
         refineWithServerAi,
+        diagnoseEnglishTranslation,
+        cleanKaToEnTranslation,
         COMMON_ENGLISH_WORDS,
         SPACED_HEADINGS,
         ENGLISH_OCR_CONFUSIONS

@@ -588,6 +588,11 @@ def prepare_en_tts_utterance(text: str) -> str:
     except Exception:
         pass
     out = re.sub(r"\[\s*\d+\s*\]", "", out)
+    # Expand common scientific/editorial symbols for crisp English narration
+    out = re.sub(r"(\d+(?:\.\d+)?)\s*°\s*C\b", r"\1 degrees Celsius", out)
+    out = re.sub(r"(\d+(?:\.\d+)?)\s*°\s*F\b", r"\1 degrees Fahrenheit", out)
+    out = re.sub(r"\be\.g\.(?:\s*,)?", "for example,", out, flags=re.IGNORECASE)
+    out = re.sub(r"\bi\.e\.(?:\s*,)?", "that is,", out, flags=re.IGNORECASE)
     out = re.sub(r"[*_#~|]", "", out)
     out = re.sub(r"\.{4,}", "...", out)
     out = re.sub(r"(?<=\w)--+(?=\w)", ", ", out)
@@ -632,8 +637,8 @@ async def synthesize_single_speech(
     spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(text)) if is_ka else prepare_en_tts_utterance(text)
     is_female = ("eka" in chosen_voice.lower()) or any(k in clean_preset for k in ("female", "soft", "modern"))
 
-    # Compute cache key (v6_r7 includes v7 KA/EN utterance shaping, spaced "და ა. შ.", -დ Latin suffix, M13 codes & EN OCR rescue)
-    key = f"v6_r7_{chosen_voice}_{rate_str}_{pitch_str}_{spoken_text.strip()}"
+    # Compute cache key (v6_r8 includes KA decimal/currency/percent/°C/ratio/B2B/year-range/mg & EN °C/e.g. verbalization)
+    key = f"v6_r8_{chosen_voice}_{rate_str}_{pitch_str}_{spoken_text.strip()}"
     hash_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
     cache_path = TTS_CACHE_DIR / f"{hash_key}.mp3"
 

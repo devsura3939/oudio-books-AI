@@ -9449,6 +9449,7 @@ function correctGeorgianMorphology(text, opts = {}) {
     out = out.replace(/\bthem\b/gi, 'მათ');
     out = out.replace(/\bthey\b/gi, 'ისინი');
     out = out.replace(/\uE000(\d+)\uE001/g, (m, i) => savedContr[+i]);
+    out = dedupeAdjacentGeorgianWords(out);
 
     return out;
 }
@@ -11408,6 +11409,39 @@ function translateOfflineEnToKa(text) {
     return translatedParas.filter(Boolean).join('\n\n');
 }
 
+const _KA_PREAMBLE_LEAK_RE = /^\s*(?:here\s+is\s+the\s+translation|translation|georgian\s+translation|revised\s+translation|ქართული\s+თარგმანი|თარგმანი|მზადაა|შედეგი|გასწორებული(?:\s+(?:ტექსტი|ვერსია))?|პასუხი)\s*:\s*/i;
+const _ONE_WORD_KA_PREAMBLE_RE = /^\s*(?:მზადაა|შედეგი|გასწორებული(?:\s+(?:ტექსტი|ვერსია))?|პასუხი)\s*:/;
+const _EN_HEADER_MIRROR_RE = /^\s*(?:ready|result|results|corrected|revised|answer|output)\s*:/i;
+
+const KA_VALID_REDUPLICATIONS = new Set([
+    'არა', 'დიახ', 'ვაი', 'კარგი', 'ნელა', 'ჩქარა', 'ცოტა', 'ბევრი', 'დიდი', 'პატარა',
+    'შორი', 'ახლო', 'თითო', 'ძალიან', 'მაღლა', 'დაბლა', 'უკან', 'მალე', 'სულ',
+    'უფრო', 'მეტად', 'ვერა', 'აღარ', 'თურმე', 'კვლავ', 'ისევ',
+]);
+const KA_ADJACENT_DUP_RE = /(?<![\u10A0-\u10FF-])([ა-ჰ]{3,})[ \t]+\1(?![\u10A0-\u10FF-])/g;
+
+function stripTranslationWrappers(text) {
+    if (!text || typeof text !== 'string') return '';
+    let out = text.trim();
+    out = out.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    out = out.replace(/<\/?think>/gi, '').trim();
+    out = out.replace(/^```[a-zA-Z0-9_-]*\s*/, '');
+    out = out.replace(/\s*```$/, '').trim();
+    out = out.replace(_KA_PREAMBLE_LEAK_RE, '').trim();
+    return out;
+}
+
+function dedupeAdjacentGeorgianWords(text) {
+    if (!text || typeof text !== 'string') return text || '';
+    let out = text;
+    for (let pass = 0; pass < 3; pass++) {
+        const next = out.replace(KA_ADJACENT_DUP_RE, (m, w) => (KA_VALID_REDUPLICATIONS.has(w) ? m : w));
+        if (next === out) break;
+        out = next;
+    }
+    return out;
+}
+
 // ── 5.5 SOURCE-ALIGNED GEORGIAN QUALITY AUDITOR (PRE-COMPLETION QA GATE) ─────
 // Detects concrete word, grammar, script-leak, omission, numeric, calque, false-friend,
 // and glossary consistency mistakes BEFORE any translated phrase/chunk/page is finalized.
@@ -11444,7 +11478,11 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
     }
 
     // 2. Model markup, Georgian chatbot preamble, or unprompted meta-list leaks
-    if (/```|<\/?(?:think|tool_call|output|translation)\b/i.test(cand) || /^(?:here is the translation|translation|georgian translation|revised translation|ქართული თარგმანი|თარგმანი)\s*:/i.test(cand)) {
+    let hasPreamble = _KA_PREAMBLE_LEAK_RE.test(cand);
+    if (hasPreamble && _ONE_WORD_KA_PREAMBLE_RE.test(cand) && _EN_HEADER_MIRROR_RE.test(src)) {
+        hasPreamble = false;
+    }
+    if (/```|<\/?(?:think|tool_call|output|translation)\b/i.test(cand) || hasPreamble) {
         add('critical', 'markup_or_preamble_leak', 'Model wrapper or preamble leaked into Georgian text.', 'Output ONLY clean Georgian prose with no tags or headers.');
     }
     const kaChatbotRe = /(?:^|\n)\s*(?:მცოდნეო[,!:\s]|აი,?\s*როგორ\s+ჟღერს|შევფუთვა\s*:|იმისათვის,?\s*რომ\s+ეს\s+ტექსტი|ქვემოთ\s+(?:მოცემულია|წარმოდგენილია)\s+(?:თარგმანი|ვერსია)|აქ\s+არის\s+(?:ქართული\s+)?თარგმანი|რჩევები\s+თარგმანისთვის)/i;
@@ -11532,10 +11570,12 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         }
     }
 
-    // 5. Numeric / year fidelity (3+ digit figures/years)
+    // 5. Numeric / year fidelity (3+ digit figures/years; normalize comma-grouped thousands like 3,000 -> 3000)
     if (src) {
-        const srcNums = new Set(src.match(/\b\d{3,}\b/g) || []);
-        const candNums = new Set(cand.match(/\b\d{3,}\b/g) || []);
+        const normSrcNums = src.replace(/(\d),(\d{3})\b/g, '$1$2').replace(/(\d),(\d{3})\b/g, '$1$2');
+        const normCandNums = cand.replace(/(\d)[,\s](\d{3})\b/g, '$1$2').replace(/(\d)[,\s](\d{3})\b/g, '$1$2');
+        const srcNums = new Set(normSrcNums.match(/\b\d{3,}\b/g) || []);
+        const candNums = new Set(normCandNums.match(/\b\d{3,}\b/g) || []);
         const missing = [...srcNums].filter(n => !candNums.has(n));
         if (missing.length && srcNums.size <= 12) {
             add('major', 'missing_number', `Numeric fact(s) from source missing in draft: ${missing.slice(0, 4).join(', ')}.`, `Preserve exact digits (${missing.slice(0, 4).join(', ')}).`, missing.slice(0, 4).join(', '));
@@ -11602,7 +11642,28 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         if (sRe.test(srcLow) && kRe.test(cand)) add('major', 'false_friend', msg, fix);
     }
 
-    // 7b. Georgian vigesimal off-by-10 spelled-out number fidelity check
+    // 7a2. Colloquial English idioms -> literal Georgian calque detection (source-verified!)
+    const colloquialIdiomChecks = [
+        [/\bpiece\s+of\s+cake\b/, /\b(?:bakery|frosting|slice\s+of|dessert)\b/, /(?<![\u10A0-\u10FF])(?:ნამცხვრის|ტორტის)\s+ნაჭერ/, "Literal calque for 'piece of cake'.", "Use 'უმარტივესი საქმე' / 'სულ ადვილი საქმე'."],
+        [/\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:ტყვიას\s+(?:არ\s+)?(?:უკბინ|დაკბენ|უკბენ|კბენ|დაკბინ)|ტყვიის\s+კბენ|უკბინა\s+ტყვიას|ტყვია\s+ჩაკბიჩ)/, "Literal calque for 'bite the bullet'.", "Use 'კბილი კბილს დააჭირა და გაბედა' / 'გამბედაობას მოიკრებ'."],
+        [/\bcold\s+feet\b/, /\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b/, /(?<![\u10A0-\u10FF])ცივი\s+ფეხ(?:ებ|ი\s+(?:მქონდა|ჰქონდა|გქონდა))/, "Literal calque 'ცივი ფეხები' for idiom 'cold feet'.", "Use 'ბოლო წუთს შეშინდა' / 'ბოლო წუთს დაფრთხობა'."],
+        [/\bhit(?:ting|s)?\s+the\s+nail\s+on\s+the\s+head\b/, /\b(?:hammer|carpenter|wood|board)\b/, /(?<![\u10A0-\u10FF])(?:ლურსმანს\s+თავ(?:ში|ზე)|ლურსმან(?:ი|ს)\s+(?:დაარტყა|დაარტყი|არტყამს)\s+თავ(?:ში|ზე)|თავ(?:ში|ზე)\s+დაარტყა\s+ლურსმანს)/, "Literal calque for 'hit the nail on the head'.", "Use 'ზუსტად მიზანში მოარტყა' / 'ზუსტად გამოიცნო'."],
+        [/\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b/, /\b(?:doctor|fracture|knee|ankle)\b/, /(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:უქაჩავ|ექაჩებ|ქაჩავ|მოქაჩ|გექაჩებ|მიქაჩავ|მექაჩებ|მიჭერ|გიჭერ|უჭერს)/, "Literal calque for 'pulling someone's leg'.", "Use 'ეხუმრება' / 'მეხუმრები' / 'აშაყირებს'."],
+        [/\bspill(?:ed|ing|t|s)?\s+the\s+beans\b/, /\b(?:kitchen|pot|soup|bowl|table|floor)\b/, /(?<![\u10A0-\u10FF])(?:ლობიო\s+(?:დაღვარ|დაყარ|დაფანტ|დაასხ)|ლობიოს\s+(?:დაღვრ|დაყრ))/, "Literal calque for 'spill the beans'.", "Use 'საიდუმლო გასცა' / 'საიდუმლო გასცე'."],
+        [/\bunder\s+the\s+weather\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:ამინდის\s+ქვეშ|ამინდში\s+(?:ვგრძნობ|გრძნობ|გრძნობდა|ვიგრძენი)\s+თავს)/, "Literal calque for 'under the weather'.", "Use 'შეუძლოდ' / 'უგუნებოდ'."],
+        [/\bon\s+the\s+same\s+page\b/, /\b(?:book|chapter|paragraph|printed|footnote|line\s+\d+)\b/, /(?<![\u10A0-\u10FF])(?:ერთსა\s+და\s+)?იმავე\s+გვერდზე/, "Literal calque 'იმავე გვერდზე' for idiom 'on the same page'.", "Use 'ერთ აზრზე'."],
+        [/\bcost(?:s|ing)?\s+an\s+arm\s+and\s+a\s+leg\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:ხელი\s+და\s+ფეხი|ხელ-ფეხი|მკლავსა?\s+და\s+ფეხს|ხელისა?\s+და\s+ფეხის)/, "Literal calque for 'cost an arm and a leg'.", "Use 'ცეცხლის ფასი ღირს/დაუჯდა'."],
+        [/\bcall(?:ed|ing|s)?\s+it\s+a\s+day\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:დღე\s+(?:უწოდ|დაარქვ|ვუწოდ|დავარქვ)|დღედ\s+გამოაცხად)/, "Literal calque for 'call it a day'.", "Use 'დღეისთვის დავამთავროთ' / 'დღეისთვის საკმარისია'."],
+        [/\bspeak\s+of\s+the\s+devil\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:ეშმაკზე\s+(?:ლაპარაკ|საუბარ)|ეშმაკი\s+ახსენ|ელაპარაკე\s+ეშმაკს|ესაუბრე\s+ეშმაკს)/, "Literal calque for 'speak of the devil'.", "Use 'ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო' / 'ახსენე და გამოჩნდაო'."],
+        [/\bbreak\s+a\s+leg\b/, /\b(?:bone|cast|hospital|fall|stairs)\b/, /(?<![\u10A0-\u10FF])ფეხი\s+(?:მოიტეხ|გაიტეხ)/, "Literal calque for theatrical idiom 'break a leg'.", "Use 'წარმატებებს გისურვებ' / 'აბა შენ იცი'."],
+        [/\bfair\s+enough\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:საკმარისად|საკმაოდ)\s+(?:სამართლიან|პატიოსან)/, "Literal calque for 'fair enough'.", "Use 'კარგი, მართალია' / 'მისაღებია'."],
+        [/\bbeats\s+me\b/, /\b(?:fight|hit|punch|chess|game|race)\b/, /(?<![\u10A0-\u10FF])(?:მცემს|მცემეს|მირტყამს|მაჯობა)(?![ა-ჰ])/, "Literal calque for colloquial 'beats me'.", "Use 'აზრზე არა ვარ' / 'წარმოდგენა არა მაქვს'."],
+    ];
+    for (const [sRe, gRe, kRe, msg, fix] of colloquialIdiomChecks) {
+        if (sRe.test(srcLow) && !gRe.test(srcLow) && kRe.test(cand)) add('major', 'colloquial_idiom_calque', msg, fix);
+    }
+
+    // 7b. Georgian vigesimal off-by-10 spelled-out number & ordinal fidelity check
     if (srcLow) {
         const vigUnits = [
             ['one', 'ერთ', 'თერთმეტ', '1'], ['two', 'ორ', 'თორმეტ', '2'], ['three', 'სამ', 'ცამეტ', '3'],
@@ -11629,10 +11690,61 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
             }
         }
 
-        // 7b2. Spelled-out number magnitude drift (e.g. "seventy-three" -> "შვიდი", "forty" -> "ოთხი/ოთხმოც")
+        // 7b1. Georgian vigesimal off-by-10 ORDINALS (31st..39th, 51st..59th, 71st..79th, 91st..99th)
+        const vigOrdinals = [
+            ['first', 'მეერთ', 'მეთერთმეტ', '1', 'st'],
+            ['second', 'მეორ', 'მეთორმეტ', '2', 'nd'],
+            ['third', 'მესამ', 'მეცამეტ', '3', 'rd'],
+            ['fourth', 'მეოთხ', 'მეთოთხმეტ', '4', 'th'],
+            ['fifth', 'მეხუთ', 'მეთხუთმეტ', '5', 'th'],
+            ['sixth', 'მეექვს', 'მეთექვსმეტ', '6', 'th'],
+            ['seventh', 'მეშვიდ', 'მეჩვიდმეტ', '7', 'th'],
+            ['eighth', 'მერვ', 'მეთვრამეტ', '8', 'th'],
+            ['ninth', 'მეცხრ', 'მეცხრამეტ', '9', 'th'],
+        ];
+        const vigOrdDecades = [
+            ['thirty', 'twenty', '3', '2', 'ოცდა'],
+            ['fifty', 'forty', '5', '4', 'ორმოცდა'],
+            ['seventy', 'sixty', '7', '6', 'სამოცდა'],
+            ['ninety', 'eighty', '9', '8', 'ოთხმოცდა'],
+        ];
+        for (const [oddDec, evenDec, oddDig, evenDig, kaBase] of vigOrdDecades) {
+            if (!srcLow.includes(oddDec) && !new RegExp(`\\b${oddDig}[1-9](?:st|nd|rd|th)\\b`).test(srcLow)) continue;
+            for (const [enOrd, kaOrdLow, kaOrdTeen, uDig, ordSuf] of vigOrdinals) {
+                if (new RegExp(`\\b(?:${oddDec}[\\s-]${enOrd}|${oddDig}${uDig}${ordSuf})\\b`).test(srcLow)) {
+                    if (!new RegExp(`\\b(?:${evenDec}[\\s-]${enOrd}|${evenDig}${uDig}${ordSuf})\\b`).test(srcLow)) {
+                        const altFirst = enOrd === 'first' ? `|${kaBase}პირველ[ა-ჰ]*` : '';
+                        const wrongOrdRe = new RegExp(`(?<![\\u10A0-\\u10FF])(?:${kaBase}${kaOrdLow}(?!ა?მეტ)[ა-ჰ]*${altFirst})`);
+                        if (wrongOrdRe.test(cand) && !cand.includes(`${kaBase}${kaOrdTeen}`)) {
+                            add('major', 'vigesimal_ordinal_error', `Georgian vigesimal ordinal off by 10 for "${oddDec}-${enOrd}" (found "${kaBase}${kaOrdLow}ე").`, `Translate "${oddDec}-${enOrd}" accurately as "${kaBase}${kaOrdTeen}ე".`, `${oddDec}-${enOrd}`);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7b1b. Corrupt NLLB pseudo-ordinals & cardinal collapse
+        const corruptOrdM = cand.match(/(?<![\u10A0-\u10FF])(?:შვიდმოცდა|ცხრამეორ|ოცდამეცმეტ|შვიდმეტმეტ|ხუთმოცდა|სამმოცდა)[ა-ჰ]*/);
+        if (corruptOrdM) {
+            add('major', 'vigesimal_ordinal_error', `Corrupt Georgian pseudo-ordinal "${corruptOrdM[0]}" detected.`, 'Use valid Georgian vigesimal ordinals.', corruptOrdM[0]);
+        }
+        if (/\bfifty[\s-]third\b/.test(srcLow) && !/\b(?:fifteen|15)\b/.test(srcLow)) {
+            if (/(?<![\u10A0-\u10FF])თხუთმეტ(?:ი|მა|ს|ის)?(?![ა-ჰ])/.test(cand) && !cand.includes('ორმოცდამეცამეტ')) {
+                add('major', 'vigesimal_ordinal_error', 'Ordinal "fifty-third" collapsed to cardinal "თხუთმეტი" (15).', 'Translate "fifty-third" accurately as "ორმოცდამეცამეტე".', 'fifty-third');
+            }
+        }
+
+        // 7b2. Spelled-out number magnitude drift (standalone AND compound decades collapsing to single digits)
+        const guardSrc = srcLow.replace(/\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b/g, '');
         const magChecks = [
             [/\bseventy[\s-]three\b/, /\b(?:seven|7)\b/, /(?:სამოცდაცამეტ|73)/, /(?<![\u10A0-\u10FF])შვიდ(?:ი|მა|ს|ის)?(?![ა-ჰ])/, 'seventy-three', 'სამოცდაცამეტი (73)'],
+            [/\bthirty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b/, /\b(?:three|3)\b/, /(?:ოცდა|3\d)/, /(?<![\u10A0-\u10FF])სამ(?:ი|მა|ს|ის)?(?![ა-ჰ])/, 'thirty-X', 'ოცდა… (30s)'],
+            [/\bforty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b/, /\b(?:four|4)\b/, /(?:ორმოცდა|4\d)/, /(?<![\u10A0-\u10FF])ოთხ(?:ი|მა|ს|ის)?(?![ა-ჰ])/, 'forty-X', 'ორმოცდა… (40s)'],
+            [/\bfifty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b/, /\b(?:five|5)\b/, /(?:ორმოცდა|5\d)/, /(?<![\u10A0-\u10FF])ხუთ(?:ი|მა|ს|ის)?(?![ა-ჰ])/, 'fifty-X', 'ორმოცდა… (50s)'],
+            [/\bsixty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b/, /\b(?:six|6)\b/, /(?:სამოცდა|6\d)/, /(?<![\u10A0-\u10FF])ექვს(?:ი|მა|ს|ის)?(?![ა-ჰ])/, 'sixty-X', 'სამოცდა… (60s)'],
             [/\bseventy[\s-](?:one|two|four|five|six|seven|eight|nine)\b/, /\b(?:seven|7)\b/, /(?:სამოცდა|7\d)/, /(?<![\u10A0-\u10FF])შვიდ(?:ი|მა|ს|ის)?(?![ა-ჰ])/, 'seventy-X', 'სამოცდა… (70s)'],
+            [/\beighty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b/, /\b(?:eight|8)\b/, /(?:ოთხმოცდა|8\d)/, /(?<![\u10A0-\u10FF])რვა(?:ს|მ|ის)?(?![ა-ჰ])/, 'eighty-X', 'ოთხმოცდა… (80s)'],
+            [/\bninety[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b/, /\b(?:nine|9)\b/, /(?:ოთხმოცდა|9\d)/, /(?<![\u10A0-\u10FF])ცხრა(?:ს|მ|ის)?(?![ა-ჰ])/, 'ninety-X', 'ოთხმოცდა… (90s)'],
             [/\bforty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)/, /\b(?:four|4|eighty|80)\b/, /(?:ორმოც(?!და)|40)/, /(?<![\u10A0-\u10FF])(?:ოთხ(?:ი|მა|ს|ის)?|ოთხმოც[ა-ჰ]*)(?![ა-ჰ])/, 'forty', 'ორმოცი (40)'],
             [/\bthirty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)/, /\b(?:three|3)\b/, /(?:ოცდაათ|30)/, /(?<![\u10A0-\u10FF])სამ(?:ი|მა|ს|ის)?(?![ა-ჰ])/, 'thirty', 'ოცდაათი (30)'],
             [/\bfifty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)/, /\b(?:five|5)\b/, /(?:ორმოცდაათ|50)/, /(?<![\u10A0-\u10FF])ხუთ(?:ი|მა|ს|ის)?(?![ა-ჰ])/, 'fifty', 'ორმოცდაათი (50)'],
@@ -11642,7 +11754,7 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
             [/\bninety\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)/, /\b(?:nine|9)\b/, /(?:ოთხმოცდაათ|90)/, /(?<![\u10A0-\u10FF])ცხრა(?:ს|მ|ის)?(?![ა-ჰ])/, 'ninety', 'ოთხმოცდაათი (90)'],
         ];
         for (const [sRe, guardRe, okRe, badRe, enLbl, kaLbl] of magChecks) {
-            if (sRe.test(srcLow) && !guardRe.test(srcLow)) {
+            if (sRe.test(srcLow) && !guardRe.test(guardSrc)) {
                 if (!okRe.test(cand) && badRe.test(cand)) {
                     add('major', 'number_magnitude_drift', `Spelled-out number magnitude drift for "${enLbl}" (expected ${kaLbl}).`, `Translate "${enLbl}" accurately as ${kaLbl}.`, enLbl);
                 }
@@ -11664,9 +11776,15 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         }
     }
 
-    // 8. Adjacent word duplication & straight/unbalanced quotes
-    const dup = cand.match(/(?<![\u10A0-\u10FF])([ა-ჰ]{3,})\s+\1(?![\u10A0-\u10FF])/);
-    if (dup) add('major', 'adjacent_word_duplication', `Duplicate adjacent Georgian word "${dup[0]}".`, 'Remove the accidental duplicate word.', dup[0]);
+    // 8. Adjacent word duplication (excluding valid Georgian reduplications) & straight/unbalanced quotes
+    const dupRe = new RegExp(KA_ADJACENT_DUP_RE.source, 'g');
+    let dupM;
+    while ((dupM = dupRe.exec(cand)) !== null) {
+        if (!KA_VALID_REDUPLICATIONS.has(dupM[1])) {
+            add('major', 'adjacent_word_duplication', `Duplicate adjacent Georgian word "${dupM[0]}".`, 'Remove the accidental duplicate word.', dupM[0]);
+            break;
+        }
+    }
     if (/"/.test(cand)) add('minor', 'straight_quotes', 'Straight ASCII quotes (") found in Georgian text.', 'Use Georgian quotation marks „…“.');
     const openQ = (cand.match(/„/g) || []).length;
     const closeQ = (cand.match(/“/g) || []).length;
@@ -11816,6 +11934,60 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
         }
     }
 
+    // 1b. Vigesimal off-by-10 ORDINAL repairs (e.g. "seventy-fourth": სამოცდამეოთხე -> სამოცდამეთოთხმეტე)
+    const vigOrdinals = [
+        ['first', 'მეერთ', 'მეთერთმეტ', '1', 'st'],
+        ['second', 'მეორ', 'მეთორმეტ', '2', 'nd'],
+        ['third', 'მესამ', 'მეცამეტ', '3', 'rd'],
+        ['fourth', 'მეოთხ', 'მეთოთხმეტ', '4', 'th'],
+        ['fifth', 'მეხუთ', 'მეთხუთმეტ', '5', 'th'],
+        ['sixth', 'მეექვს', 'მეთექვსმეტ', '6', 'th'],
+        ['seventh', 'მეშვიდ', 'მეჩვიდმეტ', '7', 'th'],
+        ['eighth', 'მერვ', 'მეთვრამეტ', '8', 'th'],
+        ['ninth', 'მეცხრ', 'მეცხრამეტ', '9', 'th'],
+    ];
+    const vigOrdDecades = [
+        ['thirty', 'twenty', '3', '2', 'ოცდა'],
+        ['fifty', 'forty', '5', '4', 'ორმოცდა'],
+        ['seventy', 'sixty', '7', '6', 'სამოცდა'],
+        ['ninety', 'eighty', '9', '8', 'ოთხმოცდა'],
+    ];
+    for (const [oddDec, evenDec, oddDig, evenDig, kaBase] of vigOrdDecades) {
+        if (!srcLow.includes(oddDec) && !new RegExp(`\\b${oddDig}[1-9](?:st|nd|rd|th)\\b`).test(srcLow)) continue;
+        for (const [enOrd, kaOrdLow, kaOrdTeen, uDig, ordSuf] of vigOrdinals) {
+            if (!new RegExp(`\\b(?:${oddDec}[\\s-]${enOrd}|${oddDig}${uDig}${ordSuf})\\b`).test(srcLow)) continue;
+            if (new RegExp(`\\b(?:${evenDec}[\\s-]${enOrd}|${evenDig}${uDig}${ordSuf})\\b`).test(srcLow)) continue;
+            if (out.includes(`${kaBase}${kaOrdTeen}`)) continue;
+            out = out.replace(
+                new RegExp(`(?<![\\u10A0-\\u10FF])${kaBase}${kaOrdLow}(?!ა?მეტ)([ა-ჰ]*)`, 'g'),
+                (_, suf) => `${kaBase}${kaOrdTeen}${suf || 'ე'}`
+            );
+            if (enOrd === 'first') {
+                out = out.replace(
+                    new RegExp(`(?<![\\u10A0-\\u10FF])${kaBase}პირველ(?:ი|მა|ს|ის|ით)?(?![ა-ჰ])`, 'g'),
+                    `${kaBase}${kaOrdTeen}ე`
+                );
+            }
+        }
+    }
+
+    // 1b2. Corrupt NLLB pseudo-ordinal repairs
+    if (/\b(?:seventy[\s-]fourth|74th)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])შვიდმოცდა(?:მე)?ოთხმეტ([ა-ჰ]*)/g, (_, suf) => `სამოცდამეთოთხმეტ${suf || 'ე'}`);
+    }
+    if (/\b(?:ninety[\s-]second|92nd)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ცხრამეორ([ა-ჰ]*)/g, (_, suf) => `ოთხმოცდამეთორმეტ${suf || 'ე'}`);
+    }
+    if (/\b(?:thirty[\s-]eighth|38th)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ოცდამეცმეტ([ა-ჰ]*)/g, (_, suf) => `ოცდამეთვრამეტ${suf || 'ე'}`);
+    }
+    if (/\b(?:fifty[\s-]third|53rd)\b/.test(srcLow) && !/\b(?:fifteen|15)\b/.test(srcLow) && !out.includes('ორმოცდამეცამეტ')) {
+        out = out.replace(/(?<![\u10A0-\u10FF])თხუთმეტ(?:ი|მა|ს|ის)?(?![ა-ჰ])/g, 'ორმოცდამეცამეტე');
+    }
+
+    // 1c. Safe deterministic adjacent duplicate Georgian word cleanup (preserving valid reduplications)
+    out = dedupeAdjacentGeorgianWords(out);
+
     // 2. Broken prohibitives & calques (unconditionally safe in Georgian)
     const safeGramFixes = [
         [/(?<![\u10A0-\u10FF])არ\s+გეშინი(?![ა-ჰ])/g, 'ნუ გეშინია'],
@@ -11833,20 +12005,110 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
 
     // 3. Source-verified false-friend repairs
     const ffRepairs = [
-        [/\bgenial(?:ly)?\b/, /(?<![\u10A0-\u10FF])გენიალურად(?![ა-ჰ])/g, 'გულთბილად'],
-        [/\bgenial(?:ly)?\b/, /(?<![\u10A0-\u10FF])გენიალურ(ი|მა|ს|ის|ით)?(?![ა-ჰ])/g, 'გულთბილ$1'],
-        [/\bquack(?:s|ery)?\b/, /(?<![\u10A0-\u10FF])ყაჩაღ(ი|მა|ს|ის|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])/g, 'შარლატან$1'],
-        [/\bsympathetic(?:ally)?\b/, /(?<![\u10A0-\u10FF])სიმპათიურ(ი|ად|მა|ს|ის|ით)?(?![ა-ჰ])/g, 'თანამგრძნობ$1'],
-        [/\banti-?war\b/, /(?<![\u10A0-\u10FF])ომისწინა(?![ა-ჰ])/g, 'ანტისაომარი'],
-        [/\bglancing\b/, /(?<![\u10A0-\u10FF])თვალწარმტაცად(?![ა-ჰ])/g, 'გაკვრით'],
-        [/\bglancing\b/, /(?<![\u10A0-\u10FF])თვალწარმტაც(?:ი|მა|ს)?(?![ა-ჰ])/g, 'ზერელე'],
-        [/\bcoy(?:ly)?\b/, /(?<![\u10A0-\u10FF])თავხედ(?:ურად|ად)(?![ა-ჰ])/g, 'მორცხვად'],
-        [/\bcoy(?:ly)?\b/, /(?<![\u10A0-\u10FF])თავხედ(ი|მა|ს)?(?![ა-ჰ])/g, 'მორცხვ$1'],
-        [/\bpreservatives?\b/, /(?<![\u10A0-\u10FF])პრეზერვატივ([ა-ჰ]*)/g, 'კონსერვანტ$1'],
-        [/\bbillions?\b/, /(?<![\u10A0-\u10FF])ბილიონ([ა-ჰ]*)/g, 'მილიარდ$1'],
+        [/\bgenial(?:ly)?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])გენიალურად(?![ა-ჰ])/g, 'გულთბილად'],
+        [/\bgenial(?:ly)?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])გენიალურ(ი|მა|ს|ის|ით)?(?![ა-ჰ])/g, 'გულთბილ$1'],
+        [/\bquack(?:s|ery)?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])ყაჩაღ(ი|მა|ს|ის|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])/g, 'შარლატან$1'],
+        [/\bsympathetic(?:ally)?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])სიმპათიურ(ი|ად|მა|ს|ის|ით)?(?![ა-ჰ])/g, 'თანამგრძნობ$1'],
+        [/\banti-?war\b/, /(?!)^/, /(?<![\u10A0-\u10FF])ომისწინა(?![ა-ჰ])/g, 'ანტისაომარი'],
+        [/\bglancing\b/, /(?!)^/, /(?<![\u10A0-\u10FF])თვალწარმტაცად(?![ა-ჰ])/g, 'გაკვრით'],
+        [/\bglancing\b/, /(?!)^/, /(?<![\u10A0-\u10FF])თვალწარმტაც(?:ი|მა|ს)?(?![ა-ჰ])/g, 'ზერელე'],
+        [/\bcoy(?:ly)?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])თავხედ(?:ურად|ად)(?![ა-ჰ])/g, 'მორცხვად'],
+        [/\bcoy(?:ly)?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])თავხედ(ი|მა|ს)?(?![ა-ჰ])/g, 'მორცხვ$1'],
+        [/\bpreservatives?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])პრეზერვატივ([ა-ჰ]*)/g, 'კონსერვანტ$1'],
+        [/\bbillions?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])ბილიონ([ა-ჰ]*)/g, 'მილიარდ$1'],
+        [/\bactual(?:ly)?\b/, /\btopical\b/, /(?<![\u10A0-\u10FF])აქტუალურ(ი|ად|მა|ს|ის|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])/g, 'რეალურ$1'],
+        [/\baccurate(?:ly)?\b/, /\b(?:neat|tidy)\b/, /(?<![\u10A0-\u10FF])აკურატულ(ი|ად|მა|ს|ის|ით)?(?![ა-ჰ])/g, 'ზუსტ$1'],
     ];
-    for (const [sRe, kaRe, kaRepl] of ffRepairs) {
-        if (sRe.test(srcLow)) out = out.replace(kaRe, kaRepl);
+    for (const [sRe, gRe, kaRe, kaRepl] of ffRepairs) {
+        if (sRe.test(srcLow) && !gRe.test(srcLow)) out = out.replace(kaRe, kaRepl);
+    }
+
+    // 3a. Declension-aware false-friend repairs (decade, complexion, meeting, data, magazine)
+    if (/\bdecades?\b/.test(srcLow)) {
+        const decMap = { ა: 'ათწლეული', ამ: 'ათწლეულმა', ას: 'ათწლეულს', ის: 'ათწლეულის', აში: 'ათწლეულში', აზე: 'ათწლეულზე', ით: 'ათწლეულით', იდან: 'ათწლეულიდან', ად: 'ათწლეულად', ისთვის: 'ათწლეულისთვის' };
+        out = out.replace(/(?<![\u10A0-\u10FF])დეკად(ებ[ა-ჰ]*|ისთვის|იდან|აში|აზე|ამ|ას|ის|ით|ად|ა)(?![ა-ჰ])/g, (_, suf) => suf.startsWith('ებ') ? 'ათწლეულ' + suf : (decMap[suf] || 'ათწლეულ' + suf));
+    }
+    if (/\bcomplexions?\b/.test(srcLow)) {
+        const compMap = { ა: 'სახის ფერი', ამ: 'სახის ფერმა', ას: 'სახის ფერს', ის: 'სახის ფერის', ით: 'სახის ფერით', აში: 'სახის ფერში' };
+        out = out.replace(/(?<![\u10A0-\u10FF])კომპლექცი(აში|ამ|ას|ის|ით|ა)(?![ა-ჰ])/g, (_, suf) => compMap[suf] || 'სახის ფერი');
+        out = out.replace(/(?<![\u10A0-\u10FF])((?:თბილი|წითელი|ჯანსაღი|ვარდისფერი)\s+ფერი\s+დაუბრუნდა\s+(?:მის|თავის)\s+)ფერს(?![ა-ჰ])/g, '$1სახეს');
+    }
+    if (/\bmeetings?\b/.test(srcLow) && !/\b(?:rally|protest|demonstration)\b/.test(srcLow)) {
+        const meetMap = { ი: 'შეხვედრა', მა: 'შეხვედრამ', ს: 'შეხვედრას', ის: 'შეხვედრის', ზე: 'შეხვედრაზე', ში: 'შეხვედრაში', ით: 'შეხვედრით', იდან: 'შეხვედრიდან', ისთვის: 'შეხვედრისთვის', ამდე: 'შეხვედრამდე' };
+        out = out.replace(/(?<![\u10A0-\u10FF])მიტინგ(ებ[ა-ჰ]*|ისთვის|იდან|ამდე|მა|ის|ზე|ში|ით|ი|ს)(?![ა-ჰ])/g, (_, suf) => suf.startsWith('ებ') ? 'შეხვედრ' + suf : (meetMap[suf] || 'შეხვედრა'));
+    }
+    if (/\bdata\b/.test(srcLow) && !/\bdates?\b/.test(srcLow)) {
+        const dataMap = { ა: 'მონაცემები', ამ: 'მონაცემებმა', ას: 'მონაცემებს', ის: 'მონაცემების', აში: 'მონაცემებში', აზე: 'მონაცემებზე', ით: 'მონაცემებით', ადან: 'მონაცემებიდან', იდან: 'მონაცემებიდან', ისთვის: 'მონაცემებისთვის' };
+        out = out.replace(/(?<![\u10A0-\u10FF])დატ(ისთვის|ადან|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])/g, (_, suf) => dataMap[suf] || 'მონაცემები');
+    }
+    if (/\bmagazines?\b/.test(srcLow) && !/\b(?:shops?|stores?|boutiques?|markets?|grocer(?:y|ies))\b/.test(srcLow)) {
+        const magMap = { ა: 'ჟურნალი', ამ: 'ჟურნალმა', ას: 'ჟურნალს', ის: 'ჟურნალის', აში: 'ჟურნალში', აზე: 'ჟურნალზე', ით: 'ჟურნალით', იდან: 'ჟურნალიდან', ისთვის: 'ჟურნალისთვის' };
+        out = out.replace(/(?<![\u10A0-\u10FF])მაღაზი(ებ[ა-ჰ]*|ისთვის|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])/g, (_, suf) => suf.startsWith('ებ') ? 'ჟურნალ' + suf : (magMap[suf] || 'ჟურნალი'));
+    }
+
+    // 3b. Colloquial English idioms -> natural Georgian deterministic repairs
+    const idiomRepairs = [
+        [/\bpiece\s+of\s+cake\b/, /\b(?:bakery|frosting|slice\s+of|dessert)\b/, /(?<![\u10A0-\u10FF])(?:ნამცხვრის|ტორტის)\s+ნაჭერ(?:ი|ია|ს|მა)?(?![ა-ჰ])/g, 'უმარტივესი საქმე'],
+        [/\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:ტყვიას\s+უკბინა|უკბინა\s+ტყვიას|ტყვია\s+ჩაკბიჩა)(?![ა-ჰ])/g, 'კბილი კბილს დააჭირა და გაბედა'],
+        [/\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b/, /(?!)^/, /(?<![\u10A0-\u10FF])ტყვიას\s+არ\s+(?:დაკბენ|უკბენ|კბენ)(?![ა-ჰ])/g, 'გამბედაობას არ მოიკრებ'],
+        [/\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b/, /(?!)^/, /(?<![\u10A0-\u10FF])ტყვიას\s+(?:დაკბენ|უკბენ|კბენ)(?![ა-ჰ])/g, 'გამბედაობას მოიკრებ'],
+        [/\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b/, /(?!)^/, /(?<![\u10A0-\u10FF])ტყვიის\s+კბენა(?![ა-ჰ])/g, 'გამბედაობის მოკრება'],
+        [/\bcold\s+feet\b/, /\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b/, /(?<![\u10A0-\u10FF])ცივი\s+ფეხები\s+(?:მიიღო|დაემართა|ჰქონდა|გაუხდა)(?![ა-ჰ])/g, 'ბოლო წუთს შეშინდა'],
+        [/\bcold\s+feet\b/, /\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b/, /(?<![\u10A0-\u10FF])ცივი\s+ფეხი\s+მქონდა(?![ა-ჰ])/g, 'ბოლო წუთს შემეშინდა'],
+        [/\bcold\s+feet\b/, /\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b/, /(?<![\u10A0-\u10FF])ცივი\s+ფეხები(?![ა-ჰ])/g, 'ბოლო წუთს დაფრთხობა'],
+        [/\bhit(?:ting|s)?\s+the\s+nail\s+on\s+the\s+head\b/, /\b(?:hammer|carpenter|wood|board)\b/, /(?<![\u10A0-\u10FF])(?:ლურსმანს\s+თავ(?:ში|ზე)\s+დაარტყა|ლურსმან(?:ი|ს)\s+(?:დაარტყა|დაარტყი)\s+თავ(?:ში|ზე)|თავ(?:ში|ზე)\s+დაარტყა\s+ლურსმანს)(?![ა-ჰ])/g, 'ზუსტად მიზანში მოარტყა'],
+        [/\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b/, /\b(?:doctor|fracture|knee|ankle)\b/, /(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:მიჭერ|მექაჩები)(?![ა-ჰ])/g, 'მეხუმრები'],
+        [/\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b/, /\b(?:doctor|fracture|knee|ankle)\b/, /(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:უქაჩავს|ექაჩება|მიქაჩავს|გექაჩება|უჭერს|გიჭერ)(?![ა-ჰ])/g, 'ეხუმრება'],
+        [/\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b/, /\b(?:doctor|fracture|knee|ankle)\b/, /(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:ქაჩავდა|ექაჩებოდა|მოქაჩა)(?![ა-ჰ])/g, 'ეხუმრებოდა'],
+        [/\bspill(?:ed|ing|t|s)?\s+the\s+beans\b/, /\b(?:kitchen|pot|soup|bowl|table|floor)\b/, /(?<![\u10A0-\u10FF])ლობიო\s+(?:დაასხი|დაღვარო|დაყარო|დაფანტო)(?![ა-ჰ])/g, 'საიდუმლო გასცე'],
+        [/\bspill(?:ed|ing|t|s)?\s+the\s+beans\b/, /\b(?:kitchen|pot|soup|bowl|table|floor)\b/, /(?<![\u10A0-\u10FF])ლობიო\s+(?:დაღვარა|დაყარა|დაფანტა)(?![ა-ჰ])/g, 'საიდუმლო გასცა'],
+        [/\bspill(?:ed|ing|t|s)?\s+the\s+beans\b/, /\b(?:kitchen|pot|soup|bowl|table|floor)\b/, /(?<![\u10A0-\u10FF])ლობიოს\s+(?:დაღვრა|დაყრა)(?![ა-ჰ])/g, 'საიდუმლოს გაცემა'],
+        [/\bunder\s+the\s+weather\b/, /(?!)^/, /(?<![\u10A0-\u10FF])ამინდში\s+(ვგრძნობ|გრძნობ|გრძნობდა|ვიგრძენი)\s+თავს(?![ა-ჰ])/g, 'შეუძლოდ $1 თავს'],
+        [/\bunder\s+the\s+weather\b/, /(?!)^/, /(?<![\u10A0-\u10FF])ამინდის\s+ქვეშ(?![ა-ჰ])/g, 'შეუძლოდ'],
+        [/\bon\s+the\s+same\s+page\b/, /\b(?:book|chapter|paragraph|printed|footnote|line\s+\d+)\b/, /(?<![\u10A0-\u10FF])(?:ერთსა\s+და\s+)?იმავე\s+გვერდზე(?![ა-ჰ])/g, 'ერთ აზრზე'],
+        [/\bcost(?:s|ing)?\s+an\s+arm\s+and\s+a\s+leg\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:ხელი\s+და\s+ფეხი|ხელ-ფეხი|მკლავსა?\s+და\s+ფეხს|ხელისა?\s+და\s+ფეხის\s+ფასი)(?![ა-ჰ])/g, 'ცეცხლის ფასი'],
+        [/\bcall(?:ed|ing|s)?\s+it\s+a\s+day\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:ამას\s+)?დღე\s+(?:დავარქვათ|ვუწოდოთ)(?![ა-ჰ])/g, 'დღეისთვის დავამთავროთ'],
+        [/\bcall(?:ed|ing|s)?\s+it\s+a\s+day\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:ამას\s+)?დღე\s+(?:უწოდა|დაარქვა)(?![ა-ჰ])/g, 'დღეისთვის მორჩა'],
+        [/\bspeak\s+of\s+the\s+devil\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:ეშმაკზე\s+(?:ლაპარაკი|საუბრისას)|ეშმაკი\s+ახსენე|ელაპარაკე\s+ეშმაკს|ესაუბრე\s+ეშმაკს)(?![ა-ჰ])/g, 'ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო'],
+        [/\bbreak\s+a\s+leg\b/, /\b(?:bone|cast|hospital|fall|stairs)\b/, /(?<![\u10A0-\u10FF])ფეხი\s+(?:მოიტეხე|გაიტეხე)(?![ა-ჰ])/g, 'წარმატებებს გისურვებ'],
+        [/\bfair\s+enough\b/, /(?!)^/, /(?<![\u10A0-\u10FF])(?:საკმარისად|საკმაოდ)\s+(?:სამართლიანია|სამართლიანი|პატიოსანი)(?![ა-ჰ])/g, 'კარგი, მართალია'],
+        [/\bbeats\s+me\b/, /\b(?:fight|hit|punch|chess|game|race)\b/, /(?<![\u10A0-\u10FF])(?:მცემს|მცემეს|მირტყამს|მაჯობა)(?![ა-ჰ])/g, 'აზრზე არა ვარ'],
+    ];
+    for (const [sRe, gRe, kaRe, kaRepl] of idiomRepairs) {
+        if (sRe.test(srcLow) && !gRe.test(srcLow)) out = out.replace(kaRe, kaRepl);
+    }
+
+    // 3b2. Standalone conversational "Deal." -> "შევთანხმდით." & vocative "მისტერ დევისი," -> "მისტერ დევის,"
+    if (/(?:^|[„“"'—\s])Deal[.!](?:$|[„“"'\s])/.test(srcStr)) {
+        out = out.replace(/(?:(?<=^)|(?<=[„“"'—\s]))გარიგება(?=[.!])/g, 'შევთანხმდით');
+    }
+    out = out.replace(/(?<![\u10A0-\u10FF])(მისტერ\s+[ა-ჰ]{3,})ი(?=,)/g, '$1');
+
+    // 3b3. Historical/diplomatic & medical phrase-level repairs
+    if (/\bsubjects?\s+of\s+the\s+(?:realm|empire|king|queen|crown|shah|sultan|throne)\b|\b(?:loyal|royal)\s+subjects?\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])სუბიექტ(ებ[ა-ჰ]*|იდან|ისთვის|ში|ზე|თან|მა|ის|ით|ი|ს)?(?![ა-ჰ])/g, 'ქვეშევრდომ$1');
+    }
+    if (/\bmerchant\s+estate\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])სავაჭრო\s+(?:საკუთრებ|ქონებ)(ა|ას|ის|ამ|ით|აში)?(?![ა-ჰ])/g, (_, suf) => `ვაჭართა წოდებ${suf || 'ა'}`);
+    }
+    if (/\b(?:fighting|battling)\s+(?:a\s+)?(?:stubborn\s+|bad\s+|lingering\s+)?(?:winter\s+|summer\s+)?cold\b|\b(?:catch|caught|common|stubborn)\s+(?:a\s+)?(?:winter\s+)?cold\b/.test(srcLow) && !/\b(?:frost|snow|ice|freezing|blizzard|bitter\s+wind)\b/.test(srcLow)) {
+        const coldMap = { ე: 'გაციება', ეს: 'გაციებას', ის: 'გაციების', ემ: 'გაციებამ', ით: 'გაციებით', ეში: 'გაციებაში' };
+        out = out.replace(/(?<![\u10A0-\u10FF])სიცივ(ეში|ეს|ის|ემ|ით|ე)(?![ა-ჰ])/g, (_, suf) => coldMap[suf] || 'გაციება');
+    }
+
+    // 3c. Courtroom ordinal count repair (e.g. "first count" -> ბრალდების პირველი პუნქტი, never პირველმა გრაფმა)
+    if (/\b(?:first|second|third|fourth|fifth)\s+count\b/.test(srcLow) && !/\bCount\s+[A-Z][a-z]+\b/.test(srcStr)) {
+        const courtCountFixes = [
+            [/(?<![\u10A0-\u10FF])(?:პირველმა\s+გრაფმა|პირველი\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების პირველი პუნქტი'],
+            [/(?<![\u10A0-\u10FF])(?:მეორე\s+გრაფმა|მეორე\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების მეორე პუნქტი'],
+            [/(?<![\u10A0-\u10FF])(?:მესამე\s+გრაფმა|მესამე\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების მესამე პუნქტი'],
+            [/(?<![\u10A0-\u10FF])(?:მეოთხე\s+გრაფმა|მეოთხე\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების მეოთხე პუნქტი'],
+            [/(?<![\u10A0-\u10FF])(?:მეხუთე\s+გრაფმა|მეხუთე\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების მეხუთე პუნქტი'],
+            [/(?<![\u10A0-\u10FF])პირველი\s+გრაფის(?![ა-ჰ])/g, 'ბრალდების პირველი პუნქტის'],
+            [/(?<![\u10A0-\u10FF])მეორე\s+გრაფის(?![ა-ჰ])/g, 'ბრალდების მეორე პუნქტის'],
+            [/(?<![\u10A0-\u10FF])მესამე\s+გრაფის(?![ა-ჰ])/g, 'ბრალდების მესამე პუნქტის'],
+        ];
+        for (const [re, repl] of courtCountFixes) out = out.replace(re, repl);
     }
 
     // 4. Chapter-context-locked polyseme deterministic repairs (source-guarded)
@@ -11881,6 +12143,33 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
                 return cellMap[suf] || ('საკან' + suf);
             });
         }
+        if (locked.cell === 'უჯრედი' && /\bcells?\b/.test(srcLow) && !/\b(?:prison|jail|dungeon|warden|inmate|bars)\b/.test(srcLow)) {
+            const bioCellMap = { ანი: 'უჯრედი', ანმა: 'უჯრედმა', ანს: 'უჯრედს', ნის: 'უჯრედის', ანში: 'უჯრედში', ანზე: 'უჯრედზე', ანთან: 'უჯრედთან', ნიდან: 'უჯრედიდან', ნით: 'უჯრედით' };
+            out = out.replace(/(?<![\u10A0-\u10FF])საკ(ნებ[ა-ჰ]*|ნიდან|ანთან|ანში|ანზე|ანმა|ანი|ანს|ნის|ნით)(?![ა-ჰ])/g, (_, suf = '') => {
+                if (suf.startsWith('ნებ')) return 'უჯრედ' + suf.slice(1);
+                return bioCellMap[suf] || 'უჯრედი';
+            });
+        }
+        if (locked.vessel === 'სისხლძარღვი' && /\bvessels?\b/.test(srcLow) && !/\b(?:ship|boat|barge|sail|harbor|harbour|sea|captain|crew|deck|hull|clay|jar|pot|cup)\b/.test(srcLow)) {
+            out = out.replace(/(?<![\u10A0-\u10FF])(?:ხომალდ|გემ)(ებ[ა-ჰ]*|იდან|ისთვის|ში|ზე|თან|მა|ის|ით|ი|ს)(?![ა-ჰ])/g, 'სისხლძარღვ$1');
+            const churMap = { ელი: 'სისხლძარღვი', ელმა: 'სისხლძარღვმა', ელს: 'სისხლძარღვს', ლის: 'სისხლძარღვის', ელში: 'სისხლძარღვში', ელზე: 'სისხლძარღვზე', ელთან: 'სისხლძარღვთან', ლიდან: 'სისხლძარღვიდან', ლით: 'სისხლძარღვით' };
+            out = out.replace(/(?<![\u10A0-\u10FF])ჭურჭ(ლებ[ა-ჰ]*|ელთან|ლიდან|ელში|ელზე|ელმა|ელი|ელს|ლის|ლით)(?![ა-ჰ])/g, (_, suf) => suf.startsWith('ლებ') ? 'სისხლძარღვ' + suf.slice(1) : (churMap[suf] || 'სისხლძარღვი'));
+        }
+        if (locked.cold === 'გაციება' && /\bcold\b/.test(srcLow) && !/\b(?:frost|snow|ice|freezing|blizzard|bitter\s+wind|cold\s+stone|cold\s+iron)\b/.test(srcLow)) {
+            const coldMap2 = { ე: 'გაციება', ეს: 'გაციებას', ის: 'გაციების', ემ: 'გაციებამ', ით: 'გაციებით', ეში: 'გაციებაში' };
+            out = out.replace(/(?<![\u10A0-\u10FF])სიცივ(ეში|ეს|ის|ემ|ით|ე)(?![ა-ჰ])/g, (_, suf) => coldMap2[suf] || 'გაციება');
+        }
+        if (locked.subject === 'ქვეშევრდომი' && /\bsubjects?\b/.test(srcLow) && !/\b(?:topic|grammar|experiment|research\s+subject)\b/.test(srcLow)) {
+            out = out.replace(/(?<![\u10A0-\u10FF])სუბიექტ(ებ[ა-ჰ]*|იდან|ისთვის|ში|ზე|თან|მა|ის|ით|ი|ს)?(?![ა-ჰ])/g, 'ქვეშევრდომ$1');
+        }
+        if ((locked.figure === 'რიცხვი' || locked.figure === 'რიცხვი/მაჩვენებელი') && /\bfigures?\b/.test(srcLow) && !/\b(?:shadow|dark|tall|hooded|cloaked|silhouette|statue|public\s+figure)\b/.test(srcLow)) {
+            const figMap = { ა: 'მაჩვენებელი', ამ: 'მაჩვენებელმა', ას: 'მაჩვენებელს', ის: 'მაჩვენებლის', აში: 'მაჩვენებელში', აზე: 'მაჩვენებელზე', ით: 'მაჩვენებლით', იდან: 'მაჩვენებლიდან' };
+            out = out.replace(/(?<![\u10A0-\u10FF])ფიგურ(ებ[ა-ჰ]*|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])/g, (_, suf) => suf.startsWith('ებ') ? 'მაჩვენებლ' + suf : (figMap[suf] || 'მაჩვენებელი'));
+        }
+        if (locked.court === 'სამეფო კარი' && /\bcourts?\b/.test(srcLow) && !/\b(?:judge|magistrate|jury|verdict|prosecutor|defendant|indictment|lawsuit|lawyer|courtyard)\b/.test(srcLow)) {
+            const royalCourtMap = { ში: 'სამეფო კარზე', დან: 'სამეფო კარიდან', სთან: 'სამეფო კართან', ს: 'სამეფო კარის', მ: 'სამეფო კარმა', '': 'სამეფო კარი' };
+            out = out.replace(/(?<![\u10A0-\u10FF])სასამართლო(სთან|დან|ში|ს|მ)?(?![ა-ჰ])/g, (_, suf = '') => royalCourtMap[suf] || 'სამეფო კარი');
+        }
     }
 
     // 5. ALL-CAPS person name phonetic transliteration fallback (e.g. "ARTHUR V. HALE" -> "ართურ ვ. ჰეილი")
@@ -11913,6 +12202,8 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
 if (typeof window !== 'undefined') {
     window.diagnoseGeorgianQuality = diagnoseGeorgianQuality;
     window.repairSourceAlignedGeorgian = repairSourceAlignedGeorgian;
+    window.stripTranslationWrappers = stripTranslationWrappers;
+    window.dedupeAdjacentGeorgianWords = dedupeAdjacentGeorgianWords;
     window.translateOfflineEnToKa = translateOfflineEnToKa;
     window.synthesizeGeorgianMorphology = synthesizeGeorgianMorphology;
     window.correctGeorgianMorphology = correctGeorgianMorphology;
@@ -12036,6 +12327,8 @@ if (typeof module !== 'undefined' && module.exports) {
         validateGeorgianTranslation,
         diagnoseGeorgianQuality,
         repairSourceAlignedGeorgian,
+        stripTranslationWrappers,
+        dedupeAdjacentGeorgianWords,
         correctGeorgianMorphology,
         GEORGIAN_KNOWLEDGE_VERSION,
         GEORGIAN_KNOWLEDGE_STATS

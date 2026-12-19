@@ -147,12 +147,17 @@ def reset_nllb_cache() -> None:
 def sanitize_text_for_nllb(text: str) -> str:
     """
     Prevent NLLB-200 truncation at em-dashes / en-dashes (` — `, `—`, ` – `, ` -- `)
-    by normalizing parenthetical/clause dashes into commas before tokenization while
-    leaving hyphenated compounds (e.g. `fifty-nine`, `well-known`, `anti-war`) untouched.
+    and nested curly/Georgian quotation marks while preserving numeric/year ranges
+    (e.g. `1918–1921` -> `1918-1921`, NEVER `1918, 1921`) and hyphenated compounds.
     """
     if not text:
         return ""
-    out = re.sub(r"\s*(?:—|–|--+)\s*", ", ", text)
+    # Preserve numeric/year ranges (e.g. 1918–1921, 10—20) as ASCII hyphen BEFORE clause-dash cleanup
+    out = re.sub(r"(\d)\s*[–—]\s*(\d)", r"\1-\2", text)
+    # Normalize curly / Georgian / guillemet quotes to plain ASCII quotes so NLLB-200 doesn't garble nested quotes
+    out = out.replace("„", '"').replace("“", '"').replace("”", '"').replace("«", '"').replace("»", '"')
+    out = out.replace("‘", "'").replace("’", "'")
+    out = re.sub(r"\s*(?:—|–|--+)\s*", ", ", out)
     # Clean up accidental double punctuation introduced around commas/periods
     out = re.sub(r",\s*,+", ", ", out)
     out = re.sub(r"([.!?…])\s*,\s*", r"\1 ", out)
@@ -161,38 +166,33 @@ def sanitize_text_for_nllb(text: str) -> str:
 
 
 def _split_for_nllb(text: str, max_chars: int = 420) -> List[str]:
-    """Split long paragraphs on sentence boundaries so NLLB-200 never truncates at 512 tokens."""
+    """
+    Split paragraphs into individual sentences so sentence-level NLLB-200 NEVER emits </s> early
+    and silently drops trailing sentences or exceeds 512 tokens.
+    """
     clean = sanitize_text_for_nllb(text)
     if not clean:
         return []
-    if len(clean) <= max_chars:
+    sentences = [s.strip() for s in re.split(r'(?<=[.!?…])\s+|(?<=[.!?…]["”»’\'])\s+', clean) if s.strip()]
+    if not sentences:
         return [clean]
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?…])\s+", clean) if s.strip()]
-    if len(sentences) <= 1:
-        # Word-boundary fallback for unpunctuated long strings
-        parts: List[str] = []
-        cur = ""
-        for word in clean.split():
-            if cur and len(cur) + 1 + len(word) > max_chars:
-                parts.append(cur)
-                cur = word
-            else:
-                cur = (cur + " " + word).strip()
-        if cur:
-            parts.append(cur)
-        return parts
 
-    batches: List[str] = []
-    cur = ""
+    segments: List[str] = []
     for sent in sentences:
-        if cur and len(cur) + 1 + len(sent) > max_chars:
-            batches.append(cur)
-            cur = sent
+        if len(sent) <= max_chars:
+            segments.append(sent)
         else:
-            cur = (cur + " " + sent).strip()
-    if cur:
-        batches.append(cur)
-    return batches
+            # Word-boundary fallback for ultra-long single sentences
+            cur = ""
+            for word in sent.split():
+                if cur and len(cur) + 1 + len(word) > max_chars:
+                    segments.append(cur)
+                    cur = word
+                else:
+                    cur = (cur + " " + word).strip()
+            if cur:
+                segments.append(cur)
+    return segments
 
 
 def _translate_ct2(

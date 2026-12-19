@@ -279,8 +279,20 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "ka": "სისხლძარღვი",
                 "label": "anatomy",
                 "ka_stems": ["სისხლძარღვ"],
-                "strong_phrases": [r"\bblood\s+vessels?\b"],
-                "signals": ["blood", "artery", "vein", "pulse", "surgeon", "medical", "bleed"],
+                "strong_phrases": [
+                    r"\bblood\s+vessels?\b", r"\bcoronary\s+vessels?\b", r"\bcapillary\s+vessels?\b",
+                    r"\bpulmonary\s+vessels?\b", r"\bvessel\s+walls?\b", r"\bruptured\s+vessels?\b",
+                    r"\bconstricted\s+vessels?\b", r"\bdilated\s+vessels?\b", r"\bvascular\s+vessels?\b",
+                    r"\bnarrow\s+vessels?\b",
+                ],
+                "signals": [
+                    "blood", "artery", "arteries", "vein", "veins", "pulse", "surgeon", "medical",
+                    "medicine", "bleed", "bleeding", "patient", "patients", "hospital", "clinic",
+                    "clinical", "heart", "cardiac", "cardiology", "coronary", "vascular", "capillary",
+                    "aorta", "oxygen", "circulation", "clot", "aneurysm", "tissue", "organ", "cell",
+                    "cells", "doctor", "physician", "diagnosis", "hemorrhage", "biopsy", "pathology",
+                    "spasm", "lesion", "benign", "antiviral", "aspirin", "mg", "fever", "strain",
+                ],
             },
         ],
     },
@@ -429,11 +441,18 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "ka_stems": ["სამეფო კარ", "კარისკაც"],
                 "strong_phrases": [
                     r"\broyal\s+court\b", r"\bking(?:'s)?\s+court\b", r"\bimperial\s+court\b",
+                    r"\bpalace\s+court\b", r"\bducal\s+court\b", r"\bdiplomatic\s+court\b",
+                    r"\bcourt\s+intrigue\b", r"\bcourt\s+etiquette\b", r"\bcourt\s+ceremony\b",
+                    r"\bcourt\s+of\s+(?:versailles|vienna|the\s+king|the\s+queen|the\s+emperor|the\s+tsar)\b",
                     r"\bat\s+court\b",
                 ],
                 "signals": [
-                    "king", "queen", "palace", "throne", "noble", "lord", "duke",
-                    "courtiers", "crown", "royal", "monarch", "prince", "chamberlain",
+                    "king", "queen", "palace", "throne", "noble", "nobles", "nobility", "lord",
+                    "duke", "duchess", "courtier", "courtiers", "crown", "royal", "monarch",
+                    "prince", "princess", "chamberlain", "emperor", "empress", "ambassador",
+                    "envoy", "diplomat", "diplomatic", "treaty", "chancellor", "sovereign",
+                    "aristocracy", "baron", "count", "earl", "dynasty", "coronation", "realm",
+                    "subject", "subjects", "estate", "estates", "imperial",
                 ],
             },
             {
@@ -632,15 +651,19 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
             },
             {
                 "id": "number_figure",
-                "ka": "რიცხვი/მაჩვენებელი",
+                "ka": "რიცხვი",
                 "label": "number",
                 "ka_stems": ["რიცხვ", "მაჩვენებელ", "ციფრ"],
                 "strong_phrases": [
-                    r"\bexact\s+figure\b", r"\bsales\s+figures\b", r"\btotal\s+figure\b",
+                    r"\bexact\s+figures?\b", r"\bsales\s+figures?\b", r"\btotal\s+figures?\b",
+                    r"\brevenue\s+figures?\b", r"\bquarterly\s+figures?\b", r"\bfinancial\s+figures?\b",
+                    r"\bannual\s+figures?\b", r"\boutput\s+figures?\b",
                 ],
                 "signals": [
-                    "sum", "total", "ledger", "percent", "profit", "cost", "million",
-                    "thousand", "calculate", "account", "statistics", "data", "budget",
+                    "sum", "total", "ledger", "percent", "percentage", "profit", "cost", "million",
+                    "billion", "thousand", "calculate", "account", "statistics", "data", "budget",
+                    "revenue", "margin", "equity", "shares", "capital", "valuation", "quarterly",
+                    "earnings", "fiscal", "finance", "financial", "growth", "investor", "market",
                 ],
             },
         ],
@@ -716,10 +739,17 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "ka_stems": ["უჯრედ"],
                 "strong_phrases": [
                     r"\bblood\s+cells?\b", r"\bliving\s+cells?\b", r"\bcell\s+membrane\b",
+                    r"\bstem\s+cells?\b", r"\bcancer\s+cells?\b", r"\btumor\s+cells?\b",
+                    r"\bimmune\s+cells?\b", r"\bwhite\s+blood\s+cells?\b", r"\bred\s+blood\s+cells?\b",
+                    r"\b[tb]-cells?\b", r"\bcell\s+(?:wall|division|culture|cultures|count|line|lines|death|growth|nucleus)\b",
                 ],
                 "signals": [
-                    "microscope", "tissue", "blood", "biology", "organism", "nucleus",
-                    "membrane", "dna", "lab", "laboratory", "divide",
+                    "microscope", "tissue", "blood", "biology", "biological", "organism", "nucleus",
+                    "membrane", "dna", "rna", "genome", "protein", "lab", "laboratory", "divide",
+                    "patient", "patients", "clinic", "clinical", "hospital", "doctor", "physician",
+                    "surgeon", "medical", "medicine", "virus", "viral", "bacteria", "bacterial",
+                    "pathogen", "immune", "tumor", "cancer", "biopsy", "pathology", "vaccine",
+                    "culture", "cultures", "strain", "strains", "organ", "specimen", "vessel", "vessels",
                 ],
             },
         ],
@@ -733,12 +763,16 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "label": "factory",
                 "ka_stems": ["ქარხან", "ქარხნ"],
                 "strong_phrases": [
-                    r"\bpower\s+plant\b", r"\bsteel\s+plant\b", r"\bindustrial\s+plant\b",
-                    r"\bmanufacturing\s+plant\b", r"\bnuclear\s+plant\b",
+                    r"\bpower\s+plants?\b", r"\bsteel\s+plants?\b", r"\bindustrial\s+plants?\b",
+                    r"\bmanufacturing\s+plants?\b", r"\bnuclear\s+plants?\b", r"\bassembly\s+plants?\b",
+                    r"\bchemical\s+plants?\b", r"\bchip\s+plants?\b", r"\bsemiconductor\s+plants?\b",
                 ],
                 "signals": [
                     "factory", "steel", "power", "industrial", "worker", "workers",
                     "machinery", "chimney", "coal", "assembly", "production", "turbine",
+                    "manufacturing", "semiconductor", "fabrication", "chip", "facility",
+                    "capacity", "output", "supply", "capital", "revenue", "margin",
+                    "equity", "shares", "quarterly", "operating", "finance", "financial",
                 ],
             },
             {
@@ -796,11 +830,16 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "ka_stems": ["კაპიტალ"],
                 "strong_phrases": [
                     r"\bventure\s+capital\b", r"\bworking\s+capital\b", r"\braise\s+capital\b",
+                    r"\bcapital\s+(?:markets?|expenditure|allocation|investment|gains?|flows?|reserves?)\b",
+                    r"\bseed\s+capital\b", r"\bhuman\s+capital\b",
                 ],
                 "signals": [
-                    "investment", "investor", "venture", "market", "bank", "profit",
-                    "asset", "fund", "economy", "labor", "return", "debt", "equity",
-                    "wealth", "interest", "business", "monopoly",
+                    "investment", "investor", "investors", "venture", "market", "bank", "profit",
+                    "asset", "assets", "fund", "funds", "economy", "labor", "return", "debt", "equity",
+                    "wealth", "interest", "business", "monopoly", "startup", "valuation", "margin",
+                    "margins", "shares", "shareholder", "revenue", "quarterly", "earnings", "fiscal",
+                    "dividend", "portfolio", "stock", "stocks", "funding", "liquidity", "tech",
+                    "software", "figure", "figures", "finance", "financial", "plant",
                 ],
             },
             {
@@ -1057,11 +1096,11 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "ka_stems": ["სასწორ"],
                 "strong_phrases": [
                     r"\bweighing\s+scales?\b", r"\bbrass\s+scales?\b", r"\btip\s+the\s+scales?\b",
-                    r"\bscales?\s+of\s+justice\b",
+                    r"\bscales?\s+of\s+justice\b", r"\bbalance\s+beam\b",
                 ],
                 "signals": [
-                    "weigh", "weight", "balance", "gold", "coin", "gram", "merchant",
-                    "pan", "justice", "counter", "brass",
+                    "weigh", "weight", "counterweight", "gold", "coin", "gram",
+                    "pan", "justice", "brass",
                 ],
             },
             {
@@ -1072,10 +1111,15 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "strong_phrases": [
                     r"\blarge\s+scale\b", r"\bgrand\s+scale\b", r"\bsmall\s+scale\b",
                     r"\bfull\s+scale\b", r"\bon\s+a\s+scale\b",
+                    r"\b(?:commercial|industrial|global|economic|enterprise)\s+scales?\b",
+                    r"\b(?:at|to|reach(?:ing)?)\s+scale\b",
+                    r"\bscale\s+(?:up|out|of\s+production|of\s+operations)\b",
                 ],
                 "signals": [
-                    "map", "size", "proportion", "massive", "industrial", "global",
-                    "economy", "ratio", "level", "empire",
+                    "map", "size", "proportion", "massive", "industrial", "global", "commercial",
+                    "economy", "ratio", "level", "empire", "revenue", "margin", "capital",
+                    "shares", "equity", "growth", "company", "startup", "production", "plant",
+                    "enterprise", "quarterly", "market",
                 ],
             },
         ],
@@ -1183,9 +1227,18 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "ka_stems": ["გაციებ"],
                 "strong_phrases": [
                     r"\bcatch\s+a\s+cold\b", r"\bcaught\s+a\s+cold\b", r"\bbad\s+cold\b",
+                    r"\bcommon\s+cold\b", r"\bhead\s+cold\b", r"\bchest\s+cold\b",
+                    r"\bsevere\s+cold\b", r"\bhad\s+a\s+cold\b", r"\bwith\s+a\s+cold\b",
+                    r"\b(?:fighting|battling)\s+(?:a\s+)?(?:stubborn\s+|bad\s+|lingering\s+)?(?:winter\s+|summer\s+)?cold\b",
+                    r"\bstubborn\s+(?:winter\s+|summer\s+)?cold\b", r"\bwinter\s+cold\b",
                 ],
                 "signals": [
-                    "cough", "sneeze", "fever", "doctor", "nose", "throat", "medicine", "bed",
+                    "cough", "sneeze", "fever", "doctor", "physician", "nurse", "nose", "throat",
+                    "medicine", "medical", "bed", "patient", "patients", "clinic", "clinical",
+                    "hospital", "symptom", "symptoms", "virus", "viral", "infection",
+                    "respiratory", "treatment", "ward", "strain", "discharge", "trial",
+                    "stubborn", "fighting", "antiviral", "aspirin", "cardiology", "coronary",
+                    "lesion", "benign", "mg",
                 ],
             },
         ],
@@ -1386,6 +1439,390 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
             },
         ],
     },
+    "culture": {
+        "pattern": r"\bcultures?\b",
+        "senses": [
+            {
+                "id": "bio_culture",
+                "ka": "კულტურა",
+                "label": "microbiology",
+                "ka_stems": ["კულტურ"],
+                "strong_phrases": [
+                    r"\bbacterial\s+cultures?\b", r"\bcell\s+cultures?\b", r"\btissue\s+cultures?\b",
+                    r"\bblood\s+cultures?\b", r"\blab(?:oratory)?\s+cultures?\b", r"\bthroat\s+cultures?\b",
+                    r"\bpetri\s+dish\b", r"\bincubat(?:ed|ing)\s+(?:the\s+)?cultures?\b",
+                ],
+                "signals": [
+                    "bacteria", "bacterial", "microscope", "petri", "agar", "lab", "laboratory",
+                    "specimen", "sample", "strain", "strains", "pathogen", "cell", "cells",
+                    "incubate", "colony", "clinical", "hospital", "antibiotic", "swab", "assay",
+                    "patient", "medical", "medicine", "virus", "biology", "biological",
+                ],
+            },
+            {
+                "id": "societal_culture",
+                "ka": "კულტურა/ტრადიცია",
+                "label": "society",
+                "ka_stems": ["კულტურ", "ტრადიცი"],
+                "strong_phrases": [
+                    r"\bpopular\s+culture\b", r"\bwestern\s+culture\b", r"\bnational\s+culture\b",
+                    r"\bancient\s+culture\b", r"\bliterary\s+culture\b", r"\bcorporate\s+culture\b",
+                ],
+                "signals": [
+                    "art", "music", "literature", "tradition", "society", "history", "language",
+                    "heritage", "festival", "customs", "civilization",
+                ],
+            },
+        ],
+    },
+    "strain": {
+        "pattern": r"\bstrains?\b",
+        "senses": [
+            {
+                "id": "bio_strain",
+                "ka": "შტამი",
+                "label": "microbiology",
+                "ka_stems": ["შტამ"],
+                "strong_phrases": [
+                    r"\bviral\s+strains?\b", r"\bbacterial\s+strains?\b", r"\bmutant\s+strains?\b",
+                    r"\bresistant\s+strains?\b", r"\bnew\s+strains?\b", r"\bflu\s+strains?\b",
+                    r"\bpathogen\s+strains?\b", r"\bisolated\s+(?:a|the)\s+strain\b",
+                ],
+                "signals": [
+                    "virus", "viral", "bacteria", "bacterial", "pathogen", "vaccine", "antibiotic",
+                    "resistant", "mutation", "genome", "culture", "cultures", "patient", "patients",
+                    "infection", "epidemic", "outbreak", "lab", "laboratory", "clinical", "cell",
+                    "cells", "hospital", "doctor", "physician", "medical", "medicine", "biology",
+                ],
+            },
+            {
+                "id": "physical_strain",
+                "ka": "დაძაბვა/დატვირთვა",
+                "label": "tension",
+                "ka_stems": ["დაძაბვ", "დატვირთვ", "დაჭიმვ"],
+                "strong_phrases": [
+                    r"\bunder\s+(?:great\s+|heavy\s+)?strain\b", r"\bmuscle\s+strain\b",
+                    r"\bmental\s+strain\b", r"\bfinancial\s+strain\b", r"\bstrain\s+on\b",
+                ],
+                "signals": [
+                    "rope", "cable", "bridge", "weight", "pressure", "stress", "nerves",
+                    "fatigue", "heavy", "tension", "pull",
+                ],
+            },
+        ],
+    },
+    "discharge": {
+        "pattern": r"\bdischarg(?:e|ed|es|ing)\b",
+        "senses": [
+            {
+                "id": "medical_discharge",
+                "ka": "გაწერა",
+                "label": "hospital_release",
+                "ka_stems": ["გაწერ"],
+                "strong_phrases": [
+                    r"\bdischarg(?:ed|ing)\s+(?:from|the\s+patient)\b", r"\bhospital\s+discharge\b",
+                    r"\bdischarge\s+(?:summary|papers|notes|date)\b", r"\bpatient\s+(?:was\s+)?discharged\b",
+                    r"\bready\s+for\s+discharge\b", r"\bafter\s+discharge\b",
+                ],
+                "signals": [
+                    "patient", "patients", "hospital", "ward", "clinic", "clinical", "doctor",
+                    "physician", "nurse", "recovery", "recovered", "admitted", "treatment",
+                    "medication", "stable", "condition", "medical", "medicine", "trial", "fever",
+                ],
+            },
+            {
+                "id": "energy_or_weapon_discharge",
+                "ka": "განმუხტვა/გასროლა",
+                "label": "release",
+                "ka_stems": ["განმუხტვ", "გასროლ"],
+                "strong_phrases": [
+                    r"\belectric(?:al)?\s+discharge\b", r"\bstatic\s+discharge\b",
+                    r"\baccidental\s+discharge\b", r"\bdischarge\s+(?:a|the)\s+(?:weapon|rifle|gun|pistol)\b",
+                ],
+                "signals": [
+                    "voltage", "spark", "electric", "capacitor", "battery", "rifle",
+                    "gun", "pistol", "weapon", "bullet", "trigger", "cannon",
+                ],
+            },
+        ],
+    },
+    "trial": {
+        "pattern": r"\btrials?\b",
+        "senses": [
+            {
+                "id": "clinical_trial",
+                "ka": "კლინიკური კვლევა",
+                "label": "clinical",
+                "ka_stems": ["კლინიკურ", "კვლევ", "ცდ"],
+                "strong_phrases": [
+                    r"\bclinical\s+trials?\b", r"\bphase\s+(?:i|ii|iii|1|2|3)\s+trials?\b",
+                    r"\bdouble-?blind\s+trials?\b", r"\bplacebo-?controlled\s+trials?\b",
+                    r"\bdrug\s+trials?\b", r"\bvaccine\s+trials?\b", r"\bhuman\s+trials?\b",
+                ],
+                "signals": [
+                    "patient", "patients", "placebo", "drug", "vaccine", "dosage", "dose",
+                    "therapy", "treatment", "efficacy", "hospital", "clinic", "clinical",
+                    "doctor", "physician", "cohort", "medical", "medicine", "protocol",
+                    "biopsy", "blood", "cell", "cells", "strain", "culture", "discharge",
+                ],
+            },
+            {
+                "id": "legal_trial",
+                "ka": "სასამართლო პროცესი",
+                "label": "law",
+                "ka_stems": ["სასამართლო", "პროცეს"],
+                "strong_phrases": [
+                    r"\bstand\s+trial\b", r"\bon\s+trial\b", r"\bfair\s+trial\b",
+                    r"\bcriminal\s+trial\b", r"\bpublic\s+trial\b", r"\bput\s+on\s+trial\b",
+                    r"\btrial\s+by\s+jury\b",
+                ],
+                "signals": [
+                    "judge", "magistrate", "court", "courtroom", "jury", "verdict", "sentence",
+                    "charge", "charges", "prosecutor", "defendant", "witness", "lawyer",
+                    "guilty", "innocent", "prison", "indictment", "bailiff",
+                ],
+            },
+        ],
+    },
+    "subject": {
+        "pattern": r"\bsubjects?\b",
+        "senses": [
+            {
+                "id": "royal_subject",
+                "ka": "ქვეშევრდომი",
+                "label": "vassal",
+                "ka_stems": ["ქვეშევრდომ"],
+                "strong_phrases": [
+                    r"\bloyal\s+subjects?\b", r"\broyal\s+subjects?\b", r"\bking(?:'s)?\s+subjects?\b",
+                    r"\bcrown(?:'s)?\s+subjects?\b", r"\bemperor(?:'s)?\s+subjects?\b",
+                    r"\b(?:his|her)\s+majesty(?:'s)?\s+subjects?\b",
+                    r"\bsubjects?\s+of\s+the\s+(?:crown|king|queen|realm|empire|throne)\b",
+                ],
+                "signals": [
+                    "king", "queen", "monarch", "emperor", "empress", "throne", "crown", "palace",
+                    "realm", "kingdom", "empire", "noble", "nobles", "nobility", "lord", "duke",
+                    "count", "baron", "courtier", "courtiers", "allegiance", "fealty", "sovereign",
+                    "tribute", "decree", "edict", "royal", "imperial", "diplomatic", "treaty",
+                    "ambassador", "envoy", "chancellor", "estate", "estates",
+                ],
+            },
+            {
+                "id": "topic_subject",
+                "ka": "თემა/საგანი",
+                "label": "topic",
+                "ka_stems": ["თემ", "საგან", "საგნ"],
+                "strong_phrases": [
+                    r"\bchange(?:d)?\s+the\s+subject\b", r"\bon\s+the\s+subject\s+of\b",
+                    r"\bsubject\s+matter\b", r"\bschool\s+subjects?\b",
+                ],
+                "signals": [
+                    "topic", "discussion", "essay", "lecture", "book", "conversation",
+                    "study", "research", "science", "mathematics", "debate",
+                ],
+            },
+        ],
+    },
+    "estate": {
+        "pattern": r"\bestates?\b",
+        "senses": [
+            {
+                "id": "historical_estate",
+                "ka": "წოდება/მამული",
+                "label": "nobility_manor",
+                "ka_stems": ["წოდებ", "მამულ", "ადგილ-მამულ"],
+                "strong_phrases": [
+                    r"\bcountry\s+estates?\b", r"\bfamily\s+estates?\b", r"\broyal\s+estates?\b",
+                    r"\bnoble\s+estates?\b", r"\bthird\s+estate\b", r"\bfourth\s+estate\b",
+                    r"\bestates?\s+general\b", r"\bthree\s+estates\b", r"\bhereditary\s+estates?\b",
+                    r"\bancestral\s+estates?\b", r"\bmerchant\s+estate\b", r"\bfeudal\s+estate\b",
+                ],
+                "signals": [
+                    "king", "queen", "noble", "nobles", "nobility", "aristocracy", "clergy",
+                    "duke", "duchess", "count", "baron", "lord", "manor", "palace", "crown",
+                    "realm", "feudal", "vassal", "chancellor", "diplomat", "diplomatic",
+                    "ambassador", "envoy", "treaty", "courtier", "courtiers", "heir",
+                    "inheritance", "royal", "imperial", "monarch", "emperor", "subject",
+                    "subjects", "throne", "chateau", "shah", "vizier", "tribute", "provincial",
+                    "sovereign", "decree", "dynasty", "monastic", "archive", "dispatch",
+                ],
+            },
+            {
+                "id": "real_estate_property",
+                "ka": "უძრავი ქონება",
+                "label": "property",
+                "ka_stems": ["უძრავ", "ქონებ"],
+                "strong_phrases": [
+                    r"\breal\s+estate\b", r"\bestate\s+agent\b", r"\bestate\s+tax\b",
+                ],
+                "signals": [
+                    "mortgage", "broker", "market", "commercial", "residential",
+                    "housing", "property", "investment", "developer",
+                ],
+            },
+        ],
+    },
+    "count": {
+        "pattern": r"\bcounts?\b",
+        "senses": [
+            {
+                "id": "noble_count",
+                "ka": "გრაფი",
+                "label": "nobility",
+                "ka_stems": ["გრაფ"],
+                "title_case_bonus": 7,
+                "strong_phrases": [
+                    r"\bCount\s+[A-Z][a-z]+\b", r"\bthe\s+Count\b", r"\bCount(?:'s|s')\b",
+                    r"\bCount\s+of\b",
+                ],
+                "signals": [
+                    "king", "queen", "palace", "throne", "court", "courtier", "courtiers",
+                    "duke", "duchess", "baron", "lord", "lady", "noble", "nobles", "nobility",
+                    "ambassador", "envoy", "diplomat", "diplomatic", "treaty", "chancellor",
+                    "emperor", "realm", "estate", "estates", "royal", "imperial", "subject", "subjects",
+                ],
+            },
+            {
+                "id": "legal_count",
+                "ka": "ბრალდების პუნქტი",
+                "label": "indictment_point",
+                "ka_stems": ["ბრალდებ", "პუნქტ", "მუხლ"],
+                "strong_phrases": [
+                    r"\b(?:first|second|third|fourth|fifth|final|each|every|single|multiple|two|three|four|five|\d+)\s+counts?\s+(?:of|against)\b",
+                    r"\b(?:first|second|third|fourth|fifth)\s+count\b",
+                    r"\bcounts?\s+of\s+(?:treason|murder|fraud|theft|conspiracy|perjury|embezzlement|bribery|espionage|assault|forgery)\b",
+                    r"\b(?:not\s+)?guilty\s+on\s+(?:all|every|the\s+\w+)\s+counts?\b",
+                    r"\bindicted\s+on\s+\w+\s+counts?\b",
+                ],
+                "signals": [
+                    "court", "courtroom", "judge", "magistrate", "jury", "trial", "verdict",
+                    "indictment", "prosecutor", "defendant", "charge", "charges", "guilty",
+                    "acquit", "acquitted", "sentence", "testimony", "lawyer", "counsel", "bailiff",
+                ],
+            },
+            {
+                "id": "tally_count",
+                "ka": "თვლა/რაოდენობა",
+                "label": "tally",
+                "ka_stems": ["თვლ", "რაოდენობ", "მაჩვენებელ"],
+                "strong_phrases": [
+                    r"\bblood\s+count\b", r"\bcell\s+count\b", r"\bwhite\s+blood\s+cell\s+count\b",
+                    r"\bword\s+count\b", r"\bhead\s+count\b", r"\blost\s+count\b", r"\bkeep\s+count\b",
+                ],
+                "signals": [
+                    "total", "number", "tally", "sum", "microscope", "blood", "cells", "census", "votes",
+                ],
+            },
+        ],
+    },
+    "equity": {
+        "pattern": r"\bequit(?:y|ies)\b",
+        "senses": [
+            {
+                "id": "financial_equity",
+                "ka": "კაპიტალი/წილი",
+                "label": "finance",
+                "ka_stems": ["კაპიტალ", "წილ", "აქცი"],
+                "strong_phrases": [
+                    r"\bprivate\s+equity\b", r"\breturn\s+on\s+equity\b", r"\bhome\s+equity\b",
+                    r"\bshareholders?(?:'|’)?\s+equity\b",
+                    r"\bequity\s+(?:stake|market|markets|fund|funds|capital|financing|value|valuation|investors?|holders?|grants?|options?)\b",
+                ],
+                "signals": [
+                    "capital", "shares", "margin", "margins", "revenue", "profit", "investor",
+                    "investors", "venture", "valuation", "startup", "stock", "stocks", "dividend",
+                    "debt", "bond", "market", "fund", "portfolio", "balance", "earnings", "quarter",
+                    "quarterly", "fiscal", "finance", "financial", "company", "corporate", "ipo",
+                    "figure", "figures", "plant", "tech", "software",
+                ],
+            },
+            {
+                "id": "fairness_equity",
+                "ka": "სამართლიანობა",
+                "label": "fairness",
+                "ka_stems": ["სამართლიანობ", "თანასწორობ"],
+                "strong_phrases": [
+                    r"\bsocial\s+equity\b", r"\bhealth\s+equity\b", r"\beducational\s+equity\b",
+                    r"\bequity\s+and\s+inclusion\b", r"\bcourt\s+of\s+equity\b",
+                ],
+                "signals": [
+                    "fairness", "justice", "equality", "inclusion", "diversity", "rights",
+                    "community", "access", "social",
+                ],
+            },
+        ],
+    },
+    "shares": {
+        "pattern": r"\bshares?\b",
+        "senses": [
+            {
+                "id": "financial_shares",
+                "ka": "აქციები",
+                "label": "stocks",
+                "ka_stems": ["აქცი"],
+                "strong_phrases": [
+                    r"\bcommon\s+shares\b", r"\bpreferred\s+shares\b", r"\bcompany\s+shares\b",
+                    r"\bshare\s+price\b", r"\bmarket\s+share\b", r"\bearnings\s+per\s+share\b",
+                    r"\bissued\s+shares\b", r"\bbuyback\s+of\s+shares\b",
+                    r"\bshares?\s+(?:rose|fell|surged|dropped|plunged|rallied|traded|closed)\b",
+                ],
+                "signals": [
+                    "stock", "stocks", "equity", "capital", "margin", "margins", "dividend",
+                    "investor", "investors", "market", "exchange", "valuation", "revenue",
+                    "profit", "earnings", "quarter", "quarterly", "ipo", "portfolio", "broker",
+                    "finance", "financial", "figure", "figures", "plant", "tech", "startup",
+                ],
+            },
+            {
+                "id": "portion_shares",
+                "ka": "წილი/ნაწილი",
+                "label": "portion",
+                "ka_stems": ["წილ", "ნაწილ"],
+                "strong_phrases": [
+                    r"\bfair\s+share\b", r"\blion(?:'s)?\s+share\b", r"\bequal\s+shares?\b",
+                ],
+                "signals": [
+                    "divide", "divided", "split", "portion", "harvest", "food",
+                    "bread", "inheritance", "burden", "blame",
+                ],
+            },
+        ],
+    },
+    "margin": {
+        "pattern": r"\bmargins?\b",
+        "senses": [
+            {
+                "id": "financial_margin",
+                "ka": "მარჟა",
+                "label": "finance",
+                "ka_stems": ["მარჟ"],
+                "strong_phrases": [
+                    r"\bprofit\s+margins?\b", r"\bgross\s+margins?\b", r"\boperating\s+margins?\b",
+                    r"\bnet\s+margins?\b", r"\bmargin\s+(?:expansion|compression|call|debt|trading)\b",
+                    r"\bthin\s+margins?\b", r"\bwide\s+margins?\b",
+                ],
+                "signals": [
+                    "revenue", "profit", "cost", "costs", "capital", "equity", "shares",
+                    "earnings", "quarter", "quarterly", "sales", "figure", "figures", "percent",
+                    "percentage", "finance", "financial", "investor", "market", "valuation",
+                    "pricing", "plant", "tech", "software", "startup",
+                ],
+            },
+            {
+                "id": "page_margin",
+                "ka": "ველი/არშია",
+                "label": "page_edge",
+                "ka_stems": ["ველ", "არში", "კიდ"],
+                "strong_phrases": [
+                    r"\bin\s+the\s+margins?\b", r"\bpage\s+margins?\b",
+                    r"\bnotes?\s+in\s+the\s+margin\b", r"\bscribbled\s+in\s+the\s+margin\b",
+                ],
+                "signals": [
+                    "page", "book", "manuscript", "notebook", "ink", "pencil",
+                    "handwriting", "scribbled", "annotation", "text", "paper", "column",
+                ],
+            },
+        ],
+    },
 }
 
 
@@ -1418,7 +1855,32 @@ _DOMAIN_SIGNALS: Dict[str, List[str]] = {
     "financial_nonfiction": [
         "vault", "ledger", "merchant", "interest", "credit", "loan", "capital",
         "currency", "profit", "monopoly", "market", "startup", "venture", "investor",
-        "revenue", "equity", "debt", "shares", "dividend", "tariff", "economy", "guild",
+        "investors", "revenue", "equity", "debt", "shares", "dividend", "tariff",
+        "economy", "guild", "margin", "margins", "valuation", "quarterly", "earnings",
+        "fiscal", "stock", "stocks", "shareholder", "plant", "manufacturing",
+        "semiconductor", "figure", "figures", "billion", "tech", "technology", "software",
+    ],
+    "medical_science": [
+        "patient", "patients", "hospital", "clinic", "clinical", "doctor", "physician",
+        "surgeon", "nurse", "blood", "cell", "cells", "tissue", "organ", "artery",
+        "arteries", "vein", "veins", "vessel", "vessels", "diagnosis", "symptom",
+        "symptoms", "fever", "virus", "viral", "bacteria", "bacterial", "pathogen",
+        "strain", "strains", "culture", "cultures", "laboratory", "microscope", "dna",
+        "rna", "genome", "protein", "antibody", "vaccine", "trial", "dose", "dosage",
+        "therapy", "treatment", "ward", "discharge", "discharged", "infection", "immune",
+        "pathology", "biopsy", "mutation", "membrane", "biology", "biological",
+        "medicine", "medical", "specimen", "cardiology", "coronary", "lesion", "benign",
+        "antiviral", "aspirin", "mg", "spasm", "stenosis", "systolic", "diastolic",
+    ],
+    "historical_diplomatic": [
+        "king", "queen", "monarch", "emperor", "empress", "throne", "palace", "crown",
+        "kingdom", "empire", "dynasty", "treaty", "ambassador", "envoy", "diplomat",
+        "diplomatic", "courtier", "courtiers", "noble", "nobles", "nobility",
+        "aristocracy", "duke", "duchess", "baron", "earl", "count", "countess",
+        "prince", "princess", "chancellor", "regent", "realm", "subject", "subjects",
+        "vassal", "feudal", "estate", "estates", "manor", "decree", "edict",
+        "coronation", "sovereign", "imperial", "royal", "chamberlain", "shah", "vizier",
+        "tribute", "monastic", "archive", "dispatch", "clergy", "provincial", "chronicle",
     ],
     "clockwork_craft": [
         "clockmaker", "watchmaker", "watch", "clock", "mainspring", "spring",
@@ -1443,6 +1905,8 @@ _DOMAIN_REGISTER_MAP: Dict[str, str] = {
     "philosophical_literary": "philosophical_literary",
     "satirical_scifi": "satirical_scifi",
     "financial_nonfiction": "analytical_nonfiction",
+    "medical_science": "scientific_medical",
+    "historical_diplomatic": "historical_diplomatic",
     "clockwork_craft": "literary_historical",
     "military_conflict": "dramatic_historical",
     "domestic_drama": "intimate_domestic_literary",
@@ -1498,6 +1962,12 @@ _NAME_STOPWORDS = {
     "suddenly", "finally", "slowly", "quietly", "inside", "outside", "neither", "either",
     "yet", "but", "and", "for", "nor", "not", "yes", "now", "all", "his", "her", "its",
     "our", "your", "she", "him", "who", "whom", "whose",
+    # Common cities, countries, regions & demonyms (never extract as character names)
+    "boston", "london", "paris", "rome", "vienna", "berlin", "moscow", "tokyo", "athens",
+    "chicago", "madrid", "lisbon", "venice", "florence", "tbilisi", "mtskheta", "svaneti",
+    "persian", "ottoman", "russian", "french", "british", "english", "german", "georgian",
+    "greek", "roman", "european", "american", "asian", "spanish", "italian", "turkish",
+    "byzantine", "venetian", "scottish", "irish", "dutch", "polish", "austrian",
 }
 
 _ALLCAPS_EXCLUDED = {
@@ -1958,6 +2428,12 @@ def format_chapter_context_brief(brief: Dict[str, Any], max_chars: int = 680) ->
         if sense_items:
             lines.append("Word Senses: " + "; ".join(sense_items))
 
+    ka_canonical_names = brief.get("ka_canonical_names") or []
+    if ka_canonical_names and brief.get("source_lang") == "ka" and brief.get("target_lang") == "en":
+        lines.append("Canonical Names: " + "; ".join(f"{ka}=>{en}" for ka, en in ka_canonical_names[:10]))
+    if brief.get("source_lang") == "ka" and brief.get("target_lang") == "en" and brief.get("evidential_cues"):
+        lines.append("KA->EN Nuance: preserve Series III evidentials (თურმე => apparently/evidently/it turned out) and natural idiomatic English.")
+
     lines.append("[/Chapter Context Brief]")
     rendered = "\n".join(lines)
     if len(rendered) > max_chars:
@@ -2011,6 +2487,50 @@ def build_chapter_context_brief(
     dom_info = detect_domain_and_register(text, book_title=book_title)
     char_info = extract_characters_and_formality(text, book_glossary=book_glossary)
     polysemes = disambiguate_chapter_polysemes(text, book_title=book_title) if src == "en" else []
+    ka_canonical_names: List[Tuple[str, str]] = []
+    if src == "ka":
+        _ka_evidential = bool(re.search(r"(?<![\u10A0-\u10FF])(?:თურმე|ალბათ|როგორც\s+ჩანს|თითქოს)(?![ა-ჰ])", text))
+        _ka_first_p = len(re.findall(r"(?<![\u10A0-\u10FF])(?:მე|ჩემი|ჩემს|ჩვენ|ჩვენი)(?![ა-ჰ])", text))
+        if _ka_first_p >= 2:
+            pov_info["pov"] = "first_person"
+            pov_info["pov_tense"] = f"first_person_{pov_info['tense']}"
+        if _ka_evidential:
+            pov_info["evidential_cues"] = True
+        _ka_domain_map = [
+            ("medical_science", "scientific_medical", ("პაციენტ", "უჯრედ", "სისხლძარღვ", "კლინიკ", "ექიმ", "შტამ", "დიაგნოზ", "ვირუს", "საავადმყოფ")),
+            ("legal_courtroom", "formal_legal_dramatic", ("სასამართლო", "მოსამართლ", "განაჩენ", "ბრალდებ", "პროკურორ", "ადვოკატ", "საკან")),
+            ("historical_diplomatic", "historical_diplomatic", ("მეფე", "სამეფო", "დედოფალ", "ტახტ", "ელჩ", "ზავ", "ქვეშევრდომ", "თავად", "სვეტიცხოველ", "მცხეთ")),
+            ("financial_nonfiction", "analytical_nonfiction", ("კაპიტალ", "აქციებ", "მარჟ", "ბაზარ", "ბანკ", "ინვესტიცი", "შემოსავალ", "ბიუჯეტ")),
+        ]
+        for dom_k, reg_k, stems in _ka_domain_map:
+            hits = sum(1 for st in stems if st in text)
+            if hits >= 2:
+                dom_info["domain"] = dom_k
+                dom_info["register"] = reg_k
+                break
+        _ka_famous = [
+            ("თბილის", "თბილისი", "Tbilisi"),
+            ("მცხეთ", "მცხეთა", "Mtskheta"),
+            ("სვანეთ", "სვანეთი", "Svaneti"),
+            ("სვეტიცხოველ", "სვეტიცხოველი", "Svetitskhoveli"),
+            ("ვაჟა-ფშაველ", "ვაჟა-ფშაველა", "Vazha-Pshavela"),
+            ("ვაჟა ფშაველ", "ვაჟა-ფშაველა", "Vazha-Pshavela"),
+            ("რუსთაველ", "რუსთაველი", "Rustaveli"),
+            ("ქუთაის", "ქუთაისი", "Kutaisi"),
+            ("ბათუმ", "ბათუმი", "Batumi"),
+            ("კახეთ", "კახეთი", "Kakheti"),
+            ("ყაზბეგ", "ყაზბეგი", "Kazbegi"),
+            ("თუშეთ", "თუშეთი", "Tusheti"),
+            ("ხევსურეთ", "ხევსურეთი", "Khevsureti"),
+            ("ფიროსმან", "ფიროსმანი", "Pirosmani"),
+            ("ჭავჭავაძ", "ილია ჭავჭავაძე", "Ilia Chavchavadze"),
+            ("საქართველო", "საქართველო", "Georgia"),
+        ]
+        seen_en = set()
+        for stem, ka_lbl, en_lbl in _ka_famous:
+            if stem in text and en_lbl not in seen_en:
+                ka_canonical_names.append((ka_lbl, en_lbl))
+                seen_en.add(en_lbl)
 
     brief: Dict[str, Any] = {
         "version": CHAPTER_CONTEXT_VERSION,
@@ -2033,6 +2553,7 @@ def build_chapter_context_brief(
         "tv_guidance": char_info["tv_guidance"],
         "glossary_hits": char_info["glossary_hits"],
         "polysemes": polysemes,
+        "ka_canonical_names": ka_canonical_names,
     }
     brief["brief_text"] = format_chapter_context_brief(brief)
     return brief
@@ -2246,6 +2767,66 @@ _SAFE_COURT_SWAPS = [
     (r"(?<![\u10A0-\u10FF])ეზო(?![ა-ჰ])", "სასამართლო"),
 ]
 
+_SAFE_BIO_CELL_SWAPS = [
+    # საკანი -> უჯრედი (when biology/medical cell locked and NOT prison context)
+    (r"(?<![\u10A0-\u10FF])საკნ(ებ[ა-ჰ]*)(?![ა-ჰ])", r"უჯრედ\1"),
+    (r"(?<![\u10A0-\u10FF])საკანში(?![ა-ჰ])", "უჯრედში"),
+    (r"(?<![\u10A0-\u10FF])საკნიდან(?![ა-ჰ])", "უჯრედიდან"),
+    (r"(?<![\u10A0-\u10FF])საკნის(?![ა-ჰ])", "უჯრედის"),
+    (r"(?<![\u10A0-\u10FF])საკანს(?![ა-ჰ])", "უჯრედს"),
+    (r"(?<![\u10A0-\u10FF])საკანმა(?![ა-ჰ])", "უჯრედმა"),
+    (r"(?<![\u10A0-\u10FF])საკნით(?![ა-ჰ])", "უჯრედით"),
+    (r"(?<![\u10A0-\u10FF])საკანი(?![ა-ჰ])", "უჯრედი"),
+]
+
+_SAFE_BLOOD_VESSEL_SWAPS = [
+    # ხომალდი / გემი / ჭურჭელი -> სისხლძარღვი (when blood vessel locked and NOT nautical/container context)
+    (r"(?<![\u10A0-\u10FF])ხომალდ(ებ[ა-ჰ]*)(?![ა-ჰ])", r"სისხლძარღვ\1"),
+    (r"(?<![\u10A0-\u10FF])ხომალდში(?![ა-ჰ])", "სისხლძარღვში"),
+    (r"(?<![\u10A0-\u10FF])ხომალდიდან(?![ა-ჰ])", "სისხლძარღვიდან"),
+    (r"(?<![\u10A0-\u10FF])ხომალდის(?![ა-ჰ])", "სისხლძარღვის"),
+    (r"(?<![\u10A0-\u10FF])ხომალდს(?![ა-ჰ])", "სისხლძარღვს"),
+    (r"(?<![\u10A0-\u10FF])ხომალდმა(?![ა-ჰ])", "სისხლძარღვმა"),
+    (r"(?<![\u10A0-\u10FF])ხომალდით(?![ა-ჰ])", "სისხლძარღვით"),
+    (r"(?<![\u10A0-\u10FF])ხომალდი(?![ა-ჰ])", "სისხლძარღვი"),
+    (r"(?<![\u10A0-\u10FF])გემ(ებ[ა-ჰ]*)(?![ა-ჰ])", r"სისხლძარღვ\1"),
+    (r"(?<![\u10A0-\u10FF])გემში(?![ა-ჰ])", "სისხლძარღვში"),
+    (r"(?<![\u10A0-\u10FF])გემიდან(?![ა-ჰ])", "სისხლძარღვიდან"),
+    (r"(?<![\u10A0-\u10FF])გემის(?![ა-ჰ])", "სისხლძარღვის"),
+    (r"(?<![\u10A0-\u10FF])გემს(?![ა-ჰ])", "სისხლძარღვს"),
+    (r"(?<![\u10A0-\u10FF])გემმა(?![ა-ჰ])", "სისხლძარღვმა"),
+    (r"(?<![\u10A0-\u10FF])გემით(?![ა-ჰ])", "სისხლძარღვით"),
+    (r"(?<![\u10A0-\u10FF])გემი(?![ა-ჰ])", "სისხლძარღვი"),
+    (r"(?<![\u10A0-\u10FF])ჭურჭლ(ებ[ა-ჰ]*)(?![ა-ჰ])", r"სისხლძარღვ\1"),
+    (r"(?<![\u10A0-\u10FF])ჭურჭელში(?![ა-ჰ])", "სისხლძარღვში"),
+    (r"(?<![\u10A0-\u10FF])ჭურჭლიდან(?![ა-ჰ])", "სისხლძარღვიდან"),
+    (r"(?<![\u10A0-\u10FF])ჭურჭლის(?![ა-ჰ])", "სისხლძარღვის"),
+    (r"(?<![\u10A0-\u10FF])ჭურჭელს(?![ა-ჰ])", "სისხლძარღვს"),
+    (r"(?<![\u10A0-\u10FF])ჭურჭელმა(?![ა-ჰ])", "სისხლძარღვმა"),
+    (r"(?<![\u10A0-\u10FF])ჭურჭლით(?![ა-ჰ])", "სისხლძარღვით"),
+    (r"(?<![\u10A0-\u10FF])ჭურჭელი(?![ა-ჰ])", "სისხლძარღვი"),
+]
+
+_SAFE_ROYAL_COURT_SWAPS = [
+    # სასამართლო -> სამეფო კარი (when royal/diplomatic court locked and NOT legal context)
+    (r"(?<![\u10A0-\u10FF])სასამართლოში(?![ა-ჰ])", "სამეფო კარზე"),
+    (r"(?<![\u10A0-\u10FF])სასამართლოდან(?![ა-ჰ])", "სამეფო კარიდან"),
+    (r"(?<![\u10A0-\u10FF])სასამართლოსთან(?![ა-ჰ])", "სამეფო კართან"),
+    (r"(?<![\u10A0-\u10FF])სასამართლოს(?![ა-ჰ])", "სამეფო კარის"),
+    (r"(?<![\u10A0-\u10FF])სასამართლო(?![ა-ჰ])", "სამეფო კარი"),
+]
+
+_SAFE_LEGAL_COUNT_SWAPS = [
+    (r"(?<![\u10A0-\u10FF])(?:პირველმა\s+გრაფმა|პირველი\s+გრაფი)(?![ა-ჰ])", "ბრალდების პირველი პუნქტი"),
+    (r"(?<![\u10A0-\u10FF])(?:მეორე\s+გრაფმა|მეორე\s+გრაფი)(?![ა-ჰ])", "ბრალდების მეორე პუნქტი"),
+    (r"(?<![\u10A0-\u10FF])(?:მესამე\s+გრაფმა|მესამე\s+გრაფი)(?![ა-ჰ])", "ბრალდების მესამე პუნქტი"),
+    (r"(?<![\u10A0-\u10FF])(?:მეოთხე\s+გრაფმა|მეოთხე\s+გრაფი)(?![ა-ჰ])", "ბრალდების მეოთხე პუნქტი"),
+    (r"(?<![\u10A0-\u10FF])(?:მეხუთე\s+გრაფმა|მეხუთე\s+გრაფი)(?![ა-ჰ])", "ბრალდების მეხუთე პუნქტი"),
+    (r"(?<![\u10A0-\u10FF])პირველი\s+გრაფის(?![ა-ჰ])", "ბრალდების პირველი პუნქტის"),
+    (r"(?<![\u10A0-\u10FF])მეორე\s+გრაფის(?![ა-ჰ])", "ბრალდების მეორე პუნქტის"),
+    (r"(?<![\u10A0-\u10FF])მესამე\s+გრაფის(?![ა-ჰ])", "ბრალდების მესამე პუნქტის"),
+]
+
 
 def _apply_swap_table(text: str, swaps: List[Tuple[str, str]]) -> Tuple[str, bool]:
     out = text
@@ -2451,6 +3032,30 @@ def audit_chapter_cohesion(
                             auto_unified_count += 1
                     elif lemma == "court" and poly["sense_id"] == "courtroom_legal" and found_stem == "ეზო" and not re.search(r"\b(?:yard|courtyard)\b", p_src, re.I):
                         new_cand, did = _apply_swap_table(p_tr, _SAFE_COURT_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "cell" and poly["sense_id"] == "bio_cell" and found_stem in ("საკან", "საკნ") and not re.search(r"\b(?:prison|jail|dungeon|warden|inmate)\b", p_src, re.I):
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_BIO_CELL_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "vessel" and poly["sense_id"] == "blood_vessel" and found_stem in ("ხომალდ", "გემ", "ჭურჭელ", "ჭურჭლ") and not re.search(r"\b(?:ship|boat|barge|sail|harbor|harbour|sea|captain|crew|clay|jar|pot|cup)\b", p_src, re.I):
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_BLOOD_VESSEL_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "court" and poly["sense_id"] == "royal_court" and found_stem == "სასამართლო" and not re.search(r"\b(?:judge|magistrate|jury|verdict|prosecutor|defendant|lawsuit)\b", p_src, re.I):
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_ROYAL_COURT_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "count" and poly["sense_id"] == "legal_count" and found_stem == "გრაფ" and not re.search(r"\bCount\s+[A-Z][a-z]+\b", p_src):
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_LEGAL_COUNT_SWAPS)
                         if did:
                             unified[idx] = new_cand
                             auto_fixed = True

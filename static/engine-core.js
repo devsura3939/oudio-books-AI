@@ -72,6 +72,9 @@
             if (/(?:^|\n)\s*შევფუთვა\s*:|(?<![\u10A0-\u10FF])(?:მცოდნეო\s*,|აი,?\s*როგორ\s+ჟღერს\s+ეს\s*:|აი,?\s*(?:თქვენი\s+)?თარგმანი\s*:|თარგმანი\s+ქართულად\s*:|იმისათვის,?\s*რომ\s+ეს\s+ტექსტი(?:\s+ქართულად)?\s+(?:გადაითარგმნოს|ითარგმნოს|ვთარგმნოთ))/u.test(out)) {
                 return { ok: false, reason: 'chatbot_meta_preamble' };
             }
+            if (/^\s*(?:მზადაა|შედეგი|გასწორებული(?:\s+(?:ტექსტი|ვერსია))?|პასუხი)\s*:/u.test(out) && !/^\s*(?:ready|result|results|corrected|revised|answer|output)\s*:/i.test(src)) {
+                return { ok: false, reason: 'model_preamble_leak' };
+            }
             const srcNumbered = (src.match(/(?:^|\n)\s*\d{1,2}\.\s+\S/g) || []).length;
             const outNumbered = (out.match(/(?:^|\n)\s*\d{1,2}\.\s+\S/g) || []).length;
             if (outNumbered >= 3 && srcNumbered === 0) {

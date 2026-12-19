@@ -573,11 +573,79 @@ def verbalize_georgian_for_tts(text: str) -> str:
 
     out = re.sub(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", _replace_clock_time, out)
 
-    # 3. Percentages & Fractions & Symbols
+    # Helper: format decimal whole+fraction in natural Georgian ("ოთხი მთელი ორი")
+    def _format_ka_decimal(whole_str: str, frac_str: str) -> str:
+        whole_words = georgian_number_to_words(int(whole_str))
+        if frac_str.startswith("0") and len(frac_str) > 1:
+            zero_pad = " ".join("ნული" for _ in re.match(r"^0+", frac_str).group(0))
+            rem = int(frac_str.lstrip("0") or "0")
+            frac_words = f"{zero_pad} {georgian_number_to_words(rem)}" if rem else zero_pad
+        else:
+            frac_words = georgian_number_to_words(int(frac_str))
+        return f"{whole_words} მთელი {frac_words}"
+
+    # 3. Temperatures, Scaled/Decimal Currencies, Percentages & Symbols (BEFORE generic decimals!)
     out = re.sub(
-        r"(\b\d{1,9})\s*%",
-        lambda m: georgian_number_to_words(int(m.group(1))) + " პროცენტი",
-        out
+        r"(\b\d{1,9})[.,](\d{1,4})\s*°\s*C\b",
+        lambda m: f"{_format_ka_decimal(m.group(1), m.group(2))} გრადუსი ცელსიუსით",
+        out,
+    )
+    out = re.sub(
+        r"(\b\d{1,9})[.,](\d{1,4})\s*°\s*F\b",
+        lambda m: f"{_format_ka_decimal(m.group(1), m.group(2))} გრადუსი ფარენჰაიტით",
+        out,
+    )
+    out = re.sub(
+        r"(\b\d{1,9})\s*°\s*C\b",
+        lambda m: f"{georgian_number_to_words(int(m.group(1)))} გრადუსი ცელსიუსით",
+        out,
+    )
+    out = re.sub(
+        r"(\b\d{1,9})\s*°\s*F\b",
+        lambda m: f"{georgian_number_to_words(int(m.group(1)))} გრადუსი ფარენჰაიტით",
+        out,
+    )
+
+    # Currencies with decimals & optional scale word (e.g. "$4.2 მილიარდი" -> "ოთხი მთელი ორი მილიარდი დოლარი")
+    _SCALE_WORDS_RE = r"(მილიარდ[ა-ჰ]*|მილიონ[ა-ჰ]*|ათას[ა-ჰ]*)"
+    for sym, unit in ((r"\$", "დოლარი"), ("€", "ევრო"), ("£", "ფუნტი"), ("₾", "ლარი")):
+        out = re.sub(
+            rf"{sym}\s*(\d{{1,9}})[.,](\d{{1,4}})\s*{_SCALE_WORDS_RE}",
+            lambda m, _u=unit: f"{_format_ka_decimal(m.group(1), m.group(2))} {m.group(3)} {_u}",
+            out,
+        )
+        out = re.sub(
+            rf"{sym}\s*(\d{{1,9}})[.,](\d{{1,4}})\b",
+            lambda m, _u=unit: f"{_format_ka_decimal(m.group(1), m.group(2))} {_u}",
+            out,
+        )
+        out = re.sub(
+            rf"{sym}\s*(\d+[\d,]*)\s*{_SCALE_WORDS_RE}",
+            lambda m, _u=unit: f"{georgian_number_to_words(int(m.group(1).replace(',', '')))} {m.group(2)} {_u}",
+            out,
+        )
+
+    # Percentages (decimal & integer, including Georgian hyphenated suffixes like "37,5%-მდე" -> "ოცდაჩვიდმეტი მთელი ხუთი პროცენტამდე")
+    _PCT_SUFFIX_MAP = {
+        "მდე": "პროცენტამდე",
+        "ით": "პროცენტით",
+        "ზე": "პროცენტზე",
+        "ში": "პროცენტში",
+        "ის": "პროცენტის",
+        "ს": "პროცენტს",
+        "დან": "პროცენტიდან",
+        "იდან": "პროცენტიდან",
+        "ად": "პროცენტად",
+    }
+    out = re.sub(
+        r"(\b\d{1,9})[.,](\d{1,4})\s*%(?:-(იდან|მდე|ით|ზე|ში|ის|დან|ად|ს))?(?![ა-ჰ])",
+        lambda m: f"{_format_ka_decimal(m.group(1), m.group(2))} {_PCT_SUFFIX_MAP.get(m.group(3) or '', 'პროცენტი')}",
+        out,
+    )
+    out = re.sub(
+        r"(\b\d{1,9})\s*%(?:-(იდან|მდე|ით|ზე|ში|ის|დან|ად|ს))?(?![ა-ჰ])",
+        lambda m: f"{georgian_number_to_words(int(m.group(1)))} {_PCT_SUFFIX_MAP.get(m.group(2) or '', 'პროცენტი')}",
+        out,
     )
     out = re.sub(
         r"№\s*(\d{1,9})\b",
@@ -604,19 +672,22 @@ def verbalize_georgian_for_tts(text: str) -> str:
     out = re.sub(r"(?<!\d)1\s+1/2(?!\d)", "ერთ-ნახევარი", out)
     out = re.sub(r"(?<!\d)2\s+1/2(?!\d)", "ორ-ნახევარი", out)
 
-    # Decimals (dot or comma with no space after comma; preserve leading zeros like 3.05 -> ნული ხუთი)
-    def _replace_decimal(m):
-        whole_words = georgian_number_to_words(int(m.group(1)))
-        frac_str = m.group(2)
-        if frac_str.startswith("0") and len(frac_str) > 1:
-            zero_pad = " ".join("ნული" for _ in re.match(r"^0+", frac_str).group(0))
-            rem = int(frac_str.lstrip("0") or "0")
-            frac_words = f"{zero_pad} {georgian_number_to_words(rem)}" if rem else zero_pad
-        else:
-            frac_words = georgian_number_to_words(int(frac_str))
-        return f"{whole_words} მთელი {frac_words}"
+    # General numeric ratios / blood pressure (e.g. "120/80" -> "ას ოცი ოთხმოცზე")
+    def _replace_ratio(m):
+        n1, n2 = int(m.group(1)), int(m.group(2))
+        w1 = georgian_number_to_words(n1)
+        w2 = georgian_number_to_words(n2)
+        w2_stem = w2[:-1] if w2.endswith("ი") else w2
+        return f"{w1} {w2_stem}ზე"
 
-    out = re.sub(r"(\b\d{1,9})[.,](\d{1,4})\b", _replace_decimal, out)
+    out = re.sub(r"(?<!\d)(\d{1,4})/(\d{1,4})(?!\d)", _replace_ratio, out)
+
+    # Decimals (dot or comma with no space after comma; preserve leading zeros like 3.05 -> ნული ხუთი)
+    out = re.sub(
+        r"(\b\d{1,9})[.,](\d{1,4})\b",
+        lambda m: _format_ka_decimal(m.group(1), m.group(2)),
+        out,
+    )
 
     # Space-separated thousands: 10 000 -> ათი ათასი
     out = re.sub(
@@ -656,9 +727,27 @@ def verbalize_georgian_for_tts(text: str) -> str:
         lambda m: f"{georgian_number_to_words(int(m.group(1)))} მილიმეტრი",
         out
     )
+    out = re.sub(
+        rf"(\b\d{{1,9}})\s*(მგ|მილიგრამი){KA_SUFFIX}",
+        lambda m: f"{georgian_number_to_words(int(m.group(1)))} მილიგრამი",
+        out
+    )
+    out = re.sub(
+        rf"(\b\d{{1,9}})\s*(მკგ|მიკროგრამი){KA_SUFFIX}",
+        lambda m: f"{georgian_number_to_words(int(m.group(1)))} მიკროგრამი",
+        out
+    )
+    out = re.sub(
+        rf"(\b\d{{1,9}})\s*(მლ|მილილიტრი){KA_SUFFIX}",
+        lambda m: f"{georgian_number_to_words(int(m.group(1)))} მილილიტრი",
+        out
+    )
     out = re.sub(rf"(?<=[{KA_CHARS}\d])\s*კგ{KA_SUFFIX}", " კილოგრამი", out)
     out = re.sub(rf"(?<=[{KA_CHARS}\d])\s*კმ{KA_SUFFIX}", " კილომეტრი", out)
     out = re.sub(rf"(?<=[{KA_CHARS}\d])\s*სმ{KA_SUFFIX}", " სანტიმეტრი", out)
+    out = re.sub(rf"(?<=[{KA_CHARS}\d])\s*მგ{KA_SUFFIX}", " მილიგრამი", out)
+    out = re.sub(rf"(?<=[{KA_CHARS}\d])\s*მკგ{KA_SUFFIX}", " მიკროგრამი", out)
+    out = re.sub(rf"(?<=[{KA_CHARS}\d])\s*მლ{KA_SUFFIX}", " მილილიტრი", out)
     out = re.sub(rf"(?<=[{KA_CHARS}\d])\s*სთ\.?{KA_SUFFIX}", " საათი", out)
     out = re.sub(
         r"(\b\d{1,9})\s*°F\b",
@@ -755,7 +844,7 @@ def verbalize_georgian_for_tts(text: str) -> str:
     # Strip dot from single-letter Georgian initials before surnames: ი. ჭავჭავაძე -> ი ჭავჭავაძე
     out = re.sub(r"(^|\s)([ა-ჰ])\.\s*(?=[ა-ჰ])", r"\1\2 ", out)
 
-    # 8. Year Ranges: 1939-1945 -> ათას ცხრაას ოცდაცხრამეტიდან ათას ცხრაას ორმოცდახუთ წლამდე
+    # 8. Year Ranges: 1939-1945 [წლებში] -> ათას ცხრაას ოცდაცხრამეტიდან ათას ცხრაას ორმოცდახუთ წლამდე (no "*წლამდე წლებში" stutter!)
     def _replace_year_range(m):
         y1, y2 = int(m.group(1)), int(m.group(2))
         if 1000 <= y1 <= 2100 and 1000 <= y2 <= 2100:
@@ -766,7 +855,7 @@ def verbalize_georgian_for_tts(text: str) -> str:
             return f"{from1} {to2} წლამდე"
         return m.group(0)
 
-    out = re.sub(r"(\b\d{4})\s*[-–—]\s*(\d{4}\b)", _replace_year_range, out)
+    out = re.sub(rf"(\b\d{{4}})\s*[-–—]\s*(\d{{4}}\b)(?:\s+(?:წლებში|წლამდე|წელს|წლის|წლები){KA_SUFFIX})?", _replace_year_range, out)
 
     # 9. Standalone Years: 1920 წელს -> ათას ცხრაას ოც წელს
     def _replace_standalone_year(m):
@@ -794,7 +883,12 @@ def verbalize_georgian_for_tts(text: str) -> str:
         out
     )
 
-    # 9b. Alphanumeric catalog/astronomy/model codes (e.g. M13 -> ემ ცამეტი, B2 -> ბი ორი)
+    # 9b. Alphanumeric catalog/business/model codes (e.g. B2B -> ბი ორი ბი, M13 -> ემ ცამეტი, B2 -> ბი ორი)
+    out = re.sub(
+        r"\b([A-Z])(\d{1,2})([A-Z])\b",
+        lambda m: f"{LATIN_LETTER_KA.get(m.group(1), m.group(1))} {georgian_number_to_words(int(m.group(2)))} {LATIN_LETTER_KA.get(m.group(3), m.group(3))}",
+        out,
+    )
     out = re.sub(
         r"\b([A-Z])(\d{1,3})\b",
         lambda m: f"{LATIN_LETTER_KA.get(m.group(1), m.group(1))} {georgian_number_to_words(int(m.group(2)))}",
@@ -819,7 +913,7 @@ def verbalize_georgian_for_tts(text: str) -> str:
         r')'
     )
     verbs_ending_in_s = r'(?:არის|ჩანს|გადის|შედის|იცის|აქვს|ჰყავს|უნდა|იტყვის|ხედავს|წერს|ამბობს|მოდის|მიდის|ხდება|უყვარს|ახსოვს|სჭირდება|ესმის|დგას|ზის|წევს|ჰქვია|ჰგავს|მუშაობს|ფიქრობს|ცხოვრობს|დადის|ყიდის|იღებს|იწყებს|გრძნობს|ლაპარაკობს)'
-    oblique_noun_pattern = rf'(?!{verbs_ending_in_s}(?![{KA_CHARS}]))(?:[{KA_CHARS}]+(?:ს|ით|ად|დან|თან|კენ|ზე|ში|ისთვის|მდე))'
+    oblique_noun_pattern = rf'(?!{verbs_ending_in_s}(?![{KA_CHARS}]))(?!{cardinal_stems}ზე(?![{KA_CHARS}]))(?:[{KA_CHARS}]+(?:ს|ით|ად|დან|თან|კენ|ზე|ში|ისთვის|მდე))'
     out = re.sub(
         rf"{KA_PREFIX}({cardinal_stems})ი\s+({oblique_noun_pattern}){KA_SUFFIX}",
         r"\g<1> \g<2>",

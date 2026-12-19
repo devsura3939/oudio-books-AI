@@ -109,8 +109,8 @@
                 },
                 {
                     id: 'blood_vessel', ka: 'სისხლძარღვი', label: 'anatomy', kaStems: ['სისხლძარღვ'],
-                    strongPhrases: [/\bblood\s+vessels?\b/gi],
-                    signals: ['blood', 'artery', 'vein', 'pulse', 'surgeon', 'medical', 'bleed'],
+                    strongPhrases: [/\bblood\s+vessels?\b/gi, /\bcoronary\s+vessels?\b/gi, /\bcapillary\s+vessels?\b/gi, /\bpulmonary\s+vessels?\b/gi, /\bvessel\s+walls?\b/gi, /\bruptured\s+vessels?\b/gi, /\bconstricted\s+vessels?\b/gi, /\bdilated\s+vessels?\b/gi, /\bvascular\s+vessels?\b/gi, /\bnarrow\s+vessels?\b/gi],
+                    signals: ['blood', 'artery', 'arteries', 'vein', 'veins', 'pulse', 'surgeon', 'medical', 'medicine', 'bleed', 'bleeding', 'patient', 'patients', 'hospital', 'clinic', 'clinical', 'heart', 'cardiac', 'cardiology', 'coronary', 'vascular', 'capillary', 'aorta', 'oxygen', 'circulation', 'clot', 'aneurysm', 'tissue', 'organ', 'cell', 'cells', 'doctor', 'physician', 'diagnosis', 'hemorrhage', 'biopsy', 'pathology', 'spasm', 'lesion', 'benign', 'antiviral', 'aspirin', 'mg', 'fever', 'strain'],
                 },
             ],
         },
@@ -174,8 +174,8 @@
                 },
                 {
                     id: 'royal_court', ka: 'სამეფო კარი', label: 'royal', kaStems: ['სამეფო კარ', 'კარისკაც'],
-                    strongPhrases: [/\broyal\s+court\b/gi, /\bking(?:'s)?\s+court\b/gi, /\bimperial\s+court\b/gi, /\bat\s+court\b/gi],
-                    signals: ['king', 'queen', 'palace', 'throne', 'noble', 'lord', 'duke', 'courtiers', 'crown', 'royal', 'monarch', 'prince', 'chamberlain'],
+                    strongPhrases: [/\broyal\s+court\b/gi, /\bking(?:'s)?\s+court\b/gi, /\bimperial\s+court\b/gi, /\bpalace\s+court\b/gi, /\bducal\s+court\b/gi, /\bdiplomatic\s+court\b/gi, /\bcourt\s+intrigue\b/gi, /\bcourt\s+etiquette\b/gi, /\bcourt\s+ceremony\b/gi, /\bcourt\s+of\s+(?:versailles|vienna|the\s+king|the\s+queen|the\s+emperor|the\s+tsar)\b/gi, /\bat\s+court\b/gi],
+                    signals: ['king', 'queen', 'palace', 'throne', 'noble', 'nobles', 'nobility', 'lord', 'duke', 'duchess', 'courtier', 'courtiers', 'crown', 'royal', 'monarch', 'prince', 'princess', 'chamberlain', 'emperor', 'empress', 'ambassador', 'envoy', 'diplomat', 'diplomatic', 'treaty', 'chancellor', 'sovereign', 'aristocracy', 'baron', 'count', 'earl', 'dynasty', 'coronation', 'realm', 'subject', 'subjects', 'estate', 'estates', 'imperial'],
                 },
                 {
                     id: 'courtyard', ka: 'ეზო', label: 'yard', kaStems: ['ეზო'],
@@ -263,9 +263,9 @@
                     signals: ['shadow', 'hooded', 'cloaked', 'doorway', 'fog', 'mist', 'stood', 'emerged', 'slender', 'silhouette', 'cloak', 'lantern'],
                 },
                 {
-                    id: 'number_figure', ka: 'რიცხვი/მაჩვენებელი', label: 'number', kaStems: ['რიცხვ', 'მაჩვენებელ', 'ციფრ'],
-                    strongPhrases: [/\bexact\s+figure\b/gi, /\bsales\s+figures\b/gi, /\btotal\s+figure\b/gi],
-                    signals: ['sum', 'total', 'ledger', 'percent', 'profit', 'cost', 'million', 'thousand', 'calculate', 'account', 'statistics', 'data', 'budget'],
+                    id: 'number_figure', ka: 'რიცხვი', label: 'number', kaStems: ['რიცხვ', 'მაჩვენებელ', 'ციფრ'],
+                    strongPhrases: [/\bexact\s+figures?\b/gi, /\bsales\s+figures?\b/gi, /\btotal\s+figures?\b/gi, /\brevenue\s+figures?\b/gi, /\bquarterly\s+figures?\b/gi, /\bfinancial\s+figures?\b/gi, /\bannual\s+figures?\b/gi, /\boutput\s+figures?\b/gi],
+                    signals: ['sum', 'total', 'ledger', 'percent', 'percentage', 'profit', 'cost', 'million', 'billion', 'thousand', 'calculate', 'account', 'statistics', 'data', 'budget', 'revenue', 'margin', 'equity', 'shares', 'capital', 'valuation', 'quarterly', 'earnings', 'fiscal', 'finance', 'financial', 'growth', 'investor', 'market'],
                 },
             ],
         },
@@ -299,8 +299,8 @@
                 },
                 {
                     id: 'bio_cell', ka: 'უჯრედი', label: 'biology', kaStems: ['უჯრედ'],
-                    strongPhrases: [/\bblood\s+cells?\b/gi, /\bliving\s+cells?\b/gi, /\bcell\s+membrane\b/gi],
-                    signals: ['microscope', 'tissue', 'blood', 'biology', 'organism', 'nucleus', 'membrane', 'dna', 'lab', 'laboratory', 'divide'],
+                    strongPhrases: [/\bblood\s+cells?\b/gi, /\bliving\s+cells?\b/gi, /\bcell\s+membrane\b/gi, /\bstem\s+cells?\b/gi, /\bcancer\s+cells?\b/gi, /\btumor\s+cells?\b/gi, /\bimmune\s+cells?\b/gi, /\bwhite\s+blood\s+cells?\b/gi, /\bred\s+blood\s+cells?\b/gi, /\b[tb]-cells?\b/gi, /\bcell\s+(?:wall|division|culture|cultures|count|line|lines|death|growth|nucleus)\b/gi],
+                    signals: ['microscope', 'tissue', 'blood', 'biology', 'biological', 'organism', 'nucleus', 'membrane', 'dna', 'rna', 'genome', 'protein', 'lab', 'laboratory', 'divide', 'patient', 'patients', 'clinic', 'clinical', 'hospital', 'doctor', 'physician', 'surgeon', 'medical', 'medicine', 'virus', 'viral', 'bacteria', 'bacterial', 'pathogen', 'immune', 'tumor', 'cancer', 'biopsy', 'pathology', 'vaccine', 'culture', 'cultures', 'strain', 'strains', 'organ', 'specimen', 'vessel', 'vessels'],
                 },
             ],
         },
@@ -309,8 +309,8 @@
             senses: [
                 {
                     id: 'factory_plant', ka: 'ქარხანა', label: 'factory', kaStems: ['ქარხან', 'ქარხნ'],
-                    strongPhrases: [/\bpower\s+plant\b/gi, /\bsteel\s+plant\b/gi, /\bindustrial\s+plant\b/gi, /\bmanufacturing\s+plant\b/gi, /\bnuclear\s+plant\b/gi],
-                    signals: ['factory', 'steel', 'power', 'industrial', 'worker', 'workers', 'machinery', 'chimney', 'coal', 'assembly', 'production', 'turbine'],
+                    strongPhrases: [/\bpower\s+plants?\b/gi, /\bsteel\s+plants?\b/gi, /\bindustrial\s+plants?\b/gi, /\bmanufacturing\s+plants?\b/gi, /\bnuclear\s+plants?\b/gi, /\bassembly\s+plants?\b/gi, /\bchemical\s+plants?\b/gi, /\bchip\s+plants?\b/gi, /\bsemiconductor\s+plants?\b/gi],
+                    signals: ['factory', 'steel', 'power', 'industrial', 'worker', 'workers', 'machinery', 'chimney', 'coal', 'assembly', 'production', 'turbine', 'manufacturing', 'semiconductor', 'fabrication', 'chip', 'facility', 'capacity', 'output', 'supply', 'capital', 'revenue', 'margin', 'equity', 'shares', 'quarterly', 'operating', 'finance', 'financial'],
                 },
                 {
                     id: 'botanical_plant', ka: 'მცენარე', label: 'botany', kaStems: ['მცენარ'],
@@ -339,8 +339,8 @@
             senses: [
                 {
                     id: 'financial_capital', ka: 'კაპიტალი', label: 'finance', kaStems: ['კაპიტალ'],
-                    strongPhrases: [/\bventure\s+capital\b/gi, /\bworking\s+capital\b/gi, /\braise\s+capital\b/gi],
-                    signals: ['investment', 'investor', 'venture', 'market', 'bank', 'profit', 'asset', 'fund', 'economy', 'labor', 'return', 'debt', 'equity', 'wealth', 'interest', 'business', 'monopoly'],
+                    strongPhrases: [/\bventure\s+capital\b/gi, /\bworking\s+capital\b/gi, /\braise\s+capital\b/gi, /\bcapital\s+(?:markets?|expenditure|allocation|investment|gains?|flows?|reserves?)\b/gi, /\bseed\s+capital\b/gi, /\bhuman\s+capital\b/gi],
+                    signals: ['investment', 'investor', 'investors', 'venture', 'market', 'bank', 'profit', 'asset', 'assets', 'fund', 'funds', 'economy', 'labor', 'return', 'debt', 'equity', 'wealth', 'interest', 'business', 'monopoly', 'startup', 'valuation', 'margin', 'margins', 'shares', 'shareholder', 'revenue', 'quarterly', 'earnings', 'fiscal', 'dividend', 'portfolio', 'stock', 'stocks', 'funding', 'liquidity', 'tech', 'software', 'figure', 'figures', 'finance', 'financial', 'plant'],
                 },
                 {
                     id: 'capital_letters', ka: 'მთავრული ასოები', label: 'letters', kaStems: ['მთავრულ', 'ასო'],
@@ -459,13 +459,13 @@
             senses: [
                 {
                     id: 'balance_scale', ka: 'სასწორი', label: 'balance', kaStems: ['სასწორ'],
-                    strongPhrases: [/\bweighing\s+scales?\b/gi, /\bbrass\s+scales?\b/gi, /\btip\s+the\s+scales?\b/gi, /\bscales?\s+of\s+justice\b/gi],
-                    signals: ['weigh', 'weight', 'balance', 'gold', 'coin', 'gram', 'merchant', 'pan', 'justice', 'counter', 'brass'],
+                    strongPhrases: [/\bweighing\s+scales?\b/gi, /\bbrass\s+scales?\b/gi, /\btip\s+the\s+scales?\b/gi, /\bscales?\s+of\s+justice\b/gi, /\bbalance\s+beam\b/gi],
+                    signals: ['weigh', 'weight', 'counterweight', 'gold', 'coin', 'gram', 'pan', 'justice', 'brass'],
                 },
                 {
                     id: 'magnitude_scale', ka: 'მასშტაბი', label: 'magnitude', kaStems: ['მასშტაბ'],
-                    strongPhrases: [/\blarge\s+scale\b/gi, /\bgrand\s+scale\b/gi, /\bsmall\s+scale\b/gi, /\bfull\s+scale\b/gi, /\bon\s+a\s+scale\b/gi],
-                    signals: ['map', 'size', 'proportion', 'massive', 'industrial', 'global', 'economy', 'ratio', 'level', 'empire'],
+                    strongPhrases: [/\blarge\s+scale\b/gi, /\bgrand\s+scale\b/gi, /\bsmall\s+scale\b/gi, /\bfull\s+scale\b/gi, /\bon\s+a\s+scale\b/gi, /\b(?:commercial|industrial|global|economic|enterprise)\s+scales?\b/gi, /\b(?:at|to|reach(?:ing)?)\s+scale\b/gi, /\bscale\s+(?:up|out|of\s+production|of\s+operations)\b/gi],
+                    signals: ['map', 'size', 'proportion', 'massive', 'industrial', 'global', 'commercial', 'economy', 'ratio', 'level', 'empire', 'revenue', 'margin', 'capital', 'shares', 'equity', 'growth', 'company', 'startup', 'production', 'plant', 'enterprise', 'quarterly', 'market'],
                 },
             ],
         },
@@ -514,8 +514,8 @@
                 },
                 {
                     id: 'illness_cold', ka: 'გაციება', label: 'illness', kaStems: ['გაციებ'],
-                    strongPhrases: [/\bcatch\s+a\s+cold\b/gi, /\bcaught\s+a\s+cold\b/gi, /\bbad\s+cold\b/gi],
-                    signals: ['cough', 'sneeze', 'fever', 'doctor', 'nose', 'throat', 'medicine', 'bed'],
+                    strongPhrases: [/\bcatch\s+a\s+cold\b/gi, /\bcaught\s+a\s+cold\b/gi, /\bbad\s+cold\b/gi, /\bcommon\s+cold\b/gi, /\bhead\s+cold\b/gi, /\bchest\s+cold\b/gi, /\bsevere\s+cold\b/gi, /\bhad\s+a\s+cold\b/gi, /\bwith\s+a\s+cold\b/gi, /\b(?:fighting|battling)\s+(?:a\s+)?(?:stubborn\s+|bad\s+|lingering\s+)?(?:winter\s+|summer\s+)?cold\b/gi, /\bstubborn\s+(?:winter\s+|summer\s+)?cold\b/gi, /\bwinter\s+cold\b/gi],
+                    signals: ['cough', 'sneeze', 'fever', 'doctor', 'physician', 'nurse', 'nose', 'throat', 'medicine', 'medical', 'bed', 'patient', 'patients', 'clinic', 'clinical', 'hospital', 'symptom', 'symptoms', 'virus', 'viral', 'infection', 'respiratory', 'treatment', 'ward', 'strain', 'discharge', 'trial', 'stubborn', 'fighting', 'antiviral', 'aspirin', 'cardiology', 'coronary', 'lesion', 'benign', 'mg'],
                 },
             ],
         },
@@ -609,6 +609,161 @@
                 },
             ],
         },
+        culture: {
+            pattern: /\bcultures?\b/gi,
+            senses: [
+                {
+                    id: 'bio_culture', ka: 'კულტურა', label: 'microbiology', kaStems: ['კულტურ'],
+                    strongPhrases: [/\bbacterial\s+cultures?\b/gi, /\bcell\s+cultures?\b/gi, /\btissue\s+cultures?\b/gi, /\bblood\s+cultures?\b/gi, /\blab(?:oratory)?\s+cultures?\b/gi, /\bthroat\s+cultures?\b/gi, /\bpetri\s+dish\b/gi, /\bincubat(?:ed|ing)\s+(?:the\s+)?cultures?\b/gi],
+                    signals: ['bacteria', 'bacterial', 'microscope', 'petri', 'agar', 'lab', 'laboratory', 'specimen', 'sample', 'strain', 'strains', 'pathogen', 'cell', 'cells', 'incubate', 'colony', 'clinical', 'hospital', 'antibiotic', 'swab', 'assay', 'patient', 'medical', 'medicine', 'virus', 'biology', 'biological'],
+                },
+                {
+                    id: 'societal_culture', ka: 'კულტურა/ტრადიცია', label: 'society', kaStems: ['კულტურ', 'ტრადიცი'],
+                    strongPhrases: [/\bpopular\s+culture\b/gi, /\bwestern\s+culture\b/gi, /\bnational\s+culture\b/gi, /\bancient\s+culture\b/gi, /\bliterary\s+culture\b/gi, /\bcorporate\s+culture\b/gi],
+                    signals: ['art', 'music', 'literature', 'tradition', 'society', 'history', 'language', 'heritage', 'festival', 'customs', 'civilization'],
+                },
+            ],
+        },
+        strain: {
+            pattern: /\bstrains?\b/gi,
+            senses: [
+                {
+                    id: 'bio_strain', ka: 'შტამი', label: 'microbiology', kaStems: ['შტამ'],
+                    strongPhrases: [/\bviral\s+strains?\b/gi, /\bbacterial\s+strains?\b/gi, /\bmutant\s+strains?\b/gi, /\bresistant\s+strains?\b/gi, /\bnew\s+strains?\b/gi, /\bflu\s+strains?\b/gi, /\bpathogen\s+strains?\b/gi, /\bisolated\s+(?:a|the)\s+strain\b/gi],
+                    signals: ['virus', 'viral', 'bacteria', 'bacterial', 'pathogen', 'vaccine', 'antibiotic', 'resistant', 'mutation', 'genome', 'culture', 'cultures', 'patient', 'patients', 'infection', 'epidemic', 'outbreak', 'lab', 'laboratory', 'clinical', 'cell', 'cells', 'hospital', 'doctor', 'physician', 'medical', 'medicine', 'biology'],
+                },
+                {
+                    id: 'physical_strain', ka: 'დაძაბვა/დატვირთვა', label: 'tension', kaStems: ['დაძაბვ', 'დატვირთვ', 'დაჭიმვ'],
+                    strongPhrases: [/\bunder\s+(?:great\s+|heavy\s+)?strain\b/gi, /\bmuscle\s+strain\b/gi, /\bmental\s+strain\b/gi, /\bfinancial\s+strain\b/gi, /\bstrain\s+on\b/gi],
+                    signals: ['rope', 'cable', 'bridge', 'weight', 'pressure', 'stress', 'nerves', 'fatigue', 'heavy', 'tension', 'pull'],
+                },
+            ],
+        },
+        discharge: {
+            pattern: /\bdischarg(?:e|ed|es|ing)\b/gi,
+            senses: [
+                {
+                    id: 'medical_discharge', ka: 'გაწერა', label: 'hospital_release', kaStems: ['გაწერ'],
+                    strongPhrases: [/\bdischarg(?:ed|ing)\s+(?:from|the\s+patient)\b/gi, /\bhospital\s+discharge\b/gi, /\bdischarge\s+(?:summary|papers|notes|date)\b/gi, /\bpatient\s+(?:was\s+)?discharged\b/gi, /\bready\s+for\s+discharge\b/gi, /\bafter\s+discharge\b/gi],
+                    signals: ['patient', 'patients', 'hospital', 'ward', 'clinic', 'clinical', 'doctor', 'physician', 'nurse', 'recovery', 'recovered', 'admitted', 'treatment', 'medication', 'stable', 'condition', 'medical', 'medicine', 'trial', 'fever'],
+                },
+                {
+                    id: 'energy_or_weapon_discharge', ka: 'განმუხტვა/გასროლა', label: 'release', kaStems: ['განმუხტვ', 'გასროლ'],
+                    strongPhrases: [/\belectric(?:al)?\s+discharge\b/gi, /\bstatic\s+discharge\b/gi, /\baccidental\s+discharge\b/gi, /\bdischarge\s+(?:a|the)\s+(?:weapon|rifle|gun|pistol)\b/gi],
+                    signals: ['voltage', 'spark', 'electric', 'capacitor', 'battery', 'rifle', 'gun', 'pistol', 'weapon', 'bullet', 'trigger', 'cannon'],
+                },
+            ],
+        },
+        trial: {
+            pattern: /\btrials?\b/gi,
+            senses: [
+                {
+                    id: 'clinical_trial', ka: 'კლინიკური კვლევა', label: 'clinical', kaStems: ['კლინიკურ', 'კვლევ', 'ცდ'],
+                    strongPhrases: [/\bclinical\s+trials?\b/gi, /\bphase\s+(?:i|ii|iii|1|2|3)\s+trials?\b/gi, /\bdouble-?blind\s+trials?\b/gi, /\bplacebo-?controlled\s+trials?\b/gi, /\bdrug\s+trials?\b/gi, /\bvaccine\s+trials?\b/gi, /\bhuman\s+trials?\b/gi],
+                    signals: ['patient', 'patients', 'placebo', 'drug', 'vaccine', 'dosage', 'dose', 'therapy', 'treatment', 'efficacy', 'hospital', 'clinic', 'clinical', 'doctor', 'physician', 'cohort', 'medical', 'medicine', 'protocol', 'biopsy', 'blood', 'cell', 'cells', 'strain', 'culture', 'discharge'],
+                },
+                {
+                    id: 'legal_trial', ka: 'სასამართლო პროცესი', label: 'law', kaStems: ['სასამართლო', 'პროცეს'],
+                    strongPhrases: [/\bstand\s+trial\b/gi, /\bon\s+trial\b/gi, /\bfair\s+trial\b/gi, /\bcriminal\s+trial\b/gi, /\bpublic\s+trial\b/gi, /\bput\s+on\s+trial\b/gi, /\btrial\s+by\s+jury\b/gi],
+                    signals: ['judge', 'magistrate', 'court', 'courtroom', 'jury', 'verdict', 'sentence', 'charge', 'charges', 'prosecutor', 'defendant', 'witness', 'lawyer', 'guilty', 'innocent', 'prison', 'indictment', 'bailiff'],
+                },
+            ],
+        },
+        subject: {
+            pattern: /\bsubjects?\b/gi,
+            senses: [
+                {
+                    id: 'royal_subject', ka: 'ქვეშევრდომი', label: 'vassal', kaStems: ['ქვეშევრდომ'],
+                    strongPhrases: [/\bloyal\s+subjects?\b/gi, /\broyal\s+subjects?\b/gi, /\bking(?:'s)?\s+subjects?\b/gi, /\bcrown(?:'s)?\s+subjects?\b/gi, /\bemperor(?:'s)?\s+subjects?\b/gi, /\b(?:his|her)\s+majesty(?:'s)?\s+subjects?\b/gi, /\bsubjects?\s+of\s+the\s+(?:crown|king|queen|realm|empire|throne)\b/gi],
+                    signals: ['king', 'queen', 'monarch', 'emperor', 'empress', 'throne', 'crown', 'palace', 'realm', 'kingdom', 'empire', 'noble', 'nobles', 'nobility', 'lord', 'duke', 'count', 'baron', 'courtier', 'courtiers', 'allegiance', 'fealty', 'sovereign', 'tribute', 'decree', 'edict', 'royal', 'imperial', 'diplomatic', 'treaty', 'ambassador', 'envoy', 'chancellor', 'estate', 'estates'],
+                },
+                {
+                    id: 'topic_subject', ka: 'თემა/საგანი', label: 'topic', kaStems: ['თემ', 'საგან', 'საგნ'],
+                    strongPhrases: [/\bchange(?:d)?\s+the\s+subject\b/gi, /\bon\s+the\s+subject\s+of\b/gi, /\bsubject\s+matter\b/gi, /\bschool\s+subjects?\b/gi],
+                    signals: ['topic', 'discussion', 'essay', 'lecture', 'book', 'conversation', 'study', 'research', 'science', 'mathematics', 'debate'],
+                },
+            ],
+        },
+        estate: {
+            pattern: /\bestates?\b/gi,
+            senses: [
+                {
+                    id: 'historical_estate', ka: 'წოდება/მამული', label: 'nobility_manor', kaStems: ['წოდებ', 'მამულ', 'ადგილ-მამულ'],
+                    strongPhrases: [/\bcountry\s+estates?\b/gi, /\bfamily\s+estates?\b/gi, /\broyal\s+estates?\b/gi, /\bnoble\s+estates?\b/gi, /\bthird\s+estate\b/gi, /\bfourth\s+estate\b/gi, /\bestates?\s+general\b/gi, /\bthree\s+estates\b/gi, /\bhereditary\s+estates?\b/gi, /\bancestral\s+estates?\b/gi, /\bmerchant\s+estate\b/gi, /\bfeudal\s+estate\b/gi],
+                    signals: ['king', 'queen', 'noble', 'nobles', 'nobility', 'aristocracy', 'clergy', 'duke', 'duchess', 'count', 'baron', 'lord', 'manor', 'palace', 'crown', 'realm', 'feudal', 'vassal', 'chancellor', 'diplomat', 'diplomatic', 'ambassador', 'envoy', 'treaty', 'courtier', 'courtiers', 'heir', 'inheritance', 'royal', 'imperial', 'monarch', 'emperor', 'subject', 'subjects', 'throne', 'chateau', 'shah', 'vizier', 'tribute', 'provincial', 'sovereign', 'decree', 'dynasty', 'monastic', 'archive', 'dispatch'],
+                },
+                {
+                    id: 'real_estate_property', ka: 'უძრავი ქონება', label: 'property', kaStems: ['უძრავ', 'ქონებ'],
+                    strongPhrases: [/\breal\s+estate\b/gi, /\bestate\s+agent\b/gi, /\bestate\s+tax\b/gi],
+                    signals: ['mortgage', 'broker', 'market', 'commercial', 'residential', 'housing', 'property', 'investment', 'developer'],
+                },
+            ],
+        },
+        count: {
+            pattern: /\bcounts?\b/gi,
+            senses: [
+                {
+                    id: 'noble_count', ka: 'გრაფი', label: 'nobility', kaStems: ['გრაფ'], titleCaseBonus: 7,
+                    strongPhrases: [/\bCount\s+[A-Z][a-z]+\b/g, /\bthe\s+Count\b/g, /\bCount(?:'s|s')\b/g, /\bCount\s+of\b/gi],
+                    signals: ['king', 'queen', 'palace', 'throne', 'court', 'courtier', 'courtiers', 'duke', 'duchess', 'baron', 'lord', 'lady', 'noble', 'nobles', 'nobility', 'ambassador', 'envoy', 'diplomat', 'diplomatic', 'treaty', 'chancellor', 'emperor', 'realm', 'estate', 'estates', 'royal', 'imperial', 'subject', 'subjects'],
+                },
+                {
+                    id: 'legal_count', ka: 'ბრალდების პუნქტი', label: 'indictment_point', kaStems: ['ბრალდებ', 'პუნქტ', 'მუხლ'],
+                    strongPhrases: [/\b(?:first|second|third|fourth|fifth|final|each|every|single|multiple|two|three|four|five|\d+)\s+counts?\s+(?:of|against)\b/gi, /\b(?:first|second|third|fourth|fifth)\s+count\b/gi, /\bcounts?\s+of\s+(?:treason|murder|fraud|theft|conspiracy|perjury|embezzlement|bribery|espionage|assault|forgery)\b/gi, /\b(?:not\s+)?guilty\s+on\s+(?:all|every|the\s+\w+)\s+counts?\b/gi, /\bindicted\s+on\s+\w+\s+counts?\b/gi],
+                    signals: ['court', 'courtroom', 'judge', 'magistrate', 'jury', 'trial', 'verdict', 'indictment', 'prosecutor', 'defendant', 'charge', 'charges', 'guilty', 'acquit', 'acquitted', 'sentence', 'testimony', 'lawyer', 'counsel', 'bailiff'],
+                },
+                {
+                    id: 'tally_count', ka: 'თვლა/რაოდენობა', label: 'tally', kaStems: ['თვლ', 'რაოდენობ', 'მაჩვენებელ'],
+                    strongPhrases: [/\bblood\s+count\b/gi, /\bcell\s+count\b/gi, /\bwhite\s+blood\s+cell\s+count\b/gi, /\bword\s+count\b/gi, /\bhead\s+count\b/gi, /\blost\s+count\b/gi, /\bkeep\s+count\b/gi],
+                    signals: ['total', 'number', 'tally', 'sum', 'microscope', 'blood', 'cells', 'census', 'votes'],
+                },
+            ],
+        },
+        equity: {
+            pattern: /\bequit(?:y|ies)\b/gi,
+            senses: [
+                {
+                    id: 'financial_equity', ka: 'კაპიტალი/წილი', label: 'finance', kaStems: ['კაპიტალ', 'წილ', 'აქცი'],
+                    strongPhrases: [/\bprivate\s+equity\b/gi, /\breturn\s+on\s+equity\b/gi, /\bhome\s+equity\b/gi, /\bshareholders?(?:'|’)?\s+equity\b/gi, /\bequity\s+(?:stake|market|markets|fund|funds|capital|financing|value|valuation|investors?|holders?|grants?|options?)\b/gi],
+                    signals: ['capital', 'shares', 'margin', 'margins', 'revenue', 'profit', 'investor', 'investors', 'venture', 'valuation', 'startup', 'stock', 'stocks', 'dividend', 'debt', 'bond', 'market', 'fund', 'portfolio', 'balance', 'earnings', 'quarter', 'quarterly', 'fiscal', 'finance', 'financial', 'company', 'corporate', 'ipo', 'figure', 'figures', 'plant', 'tech', 'software'],
+                },
+                {
+                    id: 'fairness_equity', ka: 'სამართლიანობა', label: 'fairness', kaStems: ['სამართლიანობ', 'თანასწორობ'],
+                    strongPhrases: [/\bsocial\s+equity\b/gi, /\bhealth\s+equity\b/gi, /\beducational\s+equity\b/gi, /\bequity\s+and\s+inclusion\b/gi, /\bcourt\s+of\s+equity\b/gi],
+                    signals: ['fairness', 'justice', 'equality', 'inclusion', 'diversity', 'rights', 'community', 'access', 'social'],
+                },
+            ],
+        },
+        shares: {
+            pattern: /\bshares?\b/gi,
+            senses: [
+                {
+                    id: 'financial_shares', ka: 'აქციები', label: 'stocks', kaStems: ['აქცი'],
+                    strongPhrases: [/\bcommon\s+shares\b/gi, /\bpreferred\s+shares\b/gi, /\bcompany\s+shares\b/gi, /\bshare\s+price\b/gi, /\bmarket\s+share\b/gi, /\bearnings\s+per\s+share\b/gi, /\bissued\s+shares\b/gi, /\bbuyback\s+of\s+shares\b/gi, /\bshares?\s+(?:rose|fell|surged|dropped|plunged|rallied|traded|closed)\b/gi],
+                    signals: ['stock', 'stocks', 'equity', 'capital', 'margin', 'margins', 'dividend', 'investor', 'investors', 'market', 'exchange', 'valuation', 'revenue', 'profit', 'earnings', 'quarter', 'quarterly', 'ipo', 'portfolio', 'broker', 'finance', 'financial', 'figure', 'figures', 'plant', 'tech', 'startup'],
+                },
+                {
+                    id: 'portion_shares', ka: 'წილი/ნაწილი', label: 'portion', kaStems: ['წილ', 'ნაწილ'],
+                    strongPhrases: [/\bfair\s+share\b/gi, /\blion(?:'s)?\s+share\b/gi, /\bequal\s+shares?\b/gi],
+                    signals: ['divide', 'divided', 'split', 'portion', 'harvest', 'food', 'bread', 'inheritance', 'burden', 'blame'],
+                },
+            ],
+        },
+        margin: {
+            pattern: /\bmargins?\b/gi,
+            senses: [
+                {
+                    id: 'financial_margin', ka: 'მარჟა', label: 'finance', kaStems: ['მარჟ'],
+                    strongPhrases: [/\bprofit\s+margins?\b/gi, /\bgross\s+margins?\b/gi, /\boperating\s+margins?\b/gi, /\bnet\s+margins?\b/gi, /\bmargin\s+(?:expansion|compression|call|debt|trading)\b/gi, /\bthin\s+margins?\b/gi, /\bwide\s+margins?\b/gi],
+                    signals: ['revenue', 'profit', 'cost', 'costs', 'capital', 'equity', 'shares', 'earnings', 'quarter', 'quarterly', 'sales', 'figure', 'figures', 'percent', 'percentage', 'finance', 'financial', 'investor', 'market', 'valuation', 'pricing', 'plant', 'tech', 'software', 'startup'],
+                },
+                {
+                    id: 'page_margin', ka: 'ველი/არშია', label: 'page_edge', kaStems: ['ველ', 'არში', 'კიდ'],
+                    strongPhrases: [/\bin\s+the\s+margins?\b/gi, /\bpage\s+margins?\b/gi, /\bnotes?\s+in\s+the\s+margin\b/gi, /\bscribbled\s+in\s+the\s+margin\b/gi],
+                    signals: ['page', 'book', 'manuscript', 'notebook', 'ink', 'pencil', 'handwriting', 'scribbled', 'annotation', 'text', 'paper', 'column'],
+                },
+            ],
+        },
     };
 
     const DOMAIN_SIGNALS = {
@@ -616,7 +771,9 @@
         legal_courtroom: ['court', 'courtroom', 'judge', 'magistrate', 'jury', 'trial', 'verdict', 'sentence', 'charge', 'charges', 'accusation', 'prison', 'cell', 'bars', 'bailiff', 'witness', 'prosecutor', 'defendant', 'indictment', 'testimony', 'arrest', 'dungeon', 'warden', 'gavel', 'custody', 'guilty', 'treason'],
         philosophical_literary: ['pilgrimage', 'brotherhood', 'order', 'speaker', 'spirit', 'soul', 'destiny', 'eternity', 'contemplation', 'chronicle', 'wisdom', 'sacred', 'monastery', 'vow', 'disciple', 'scripture', 'mystic', 'relic', 'conscience'],
         satirical_scifi: ['spaceship', 'spacecraft', 'starship', 'planet', 'martian', 'galaxy', 'orbit', 'teleport', 'rocket', 'colony', 'alien', 'chronosynclastic', 'mars', 'titan', 'mercury', 'interplanetary', 'satellite', 'android', 'cosmos'],
-        financial_nonfiction: ['vault', 'ledger', 'merchant', 'interest', 'credit', 'loan', 'capital', 'currency', 'profit', 'monopoly', 'market', 'startup', 'venture', 'investor', 'revenue', 'equity', 'debt', 'shares', 'dividend', 'tariff', 'economy', 'guild'],
+        financial_nonfiction: ['vault', 'ledger', 'merchant', 'interest', 'credit', 'loan', 'capital', 'currency', 'profit', 'monopoly', 'market', 'startup', 'venture', 'investor', 'investors', 'revenue', 'equity', 'debt', 'shares', 'dividend', 'tariff', 'economy', 'guild', 'margin', 'margins', 'valuation', 'quarterly', 'earnings', 'fiscal', 'stock', 'stocks', 'shareholder', 'plant', 'manufacturing', 'semiconductor', 'figure', 'figures', 'billion', 'tech', 'technology', 'software'],
+        medical_science: ['patient', 'patients', 'hospital', 'clinic', 'clinical', 'doctor', 'physician', 'surgeon', 'nurse', 'blood', 'cell', 'cells', 'tissue', 'organ', 'artery', 'arteries', 'vein', 'veins', 'vessel', 'vessels', 'diagnosis', 'symptom', 'symptoms', 'fever', 'virus', 'viral', 'bacteria', 'bacterial', 'pathogen', 'strain', 'strains', 'culture', 'cultures', 'laboratory', 'microscope', 'dna', 'rna', 'genome', 'protein', 'antibody', 'vaccine', 'trial', 'dose', 'dosage', 'therapy', 'treatment', 'ward', 'discharge', 'discharged', 'infection', 'immune', 'pathology', 'biopsy', 'mutation', 'membrane', 'biology', 'biological', 'medicine', 'medical', 'specimen', 'cardiology', 'coronary', 'lesion', 'benign', 'antiviral', 'aspirin', 'mg', 'spasm', 'stenosis', 'systolic', 'diastolic'],
+        historical_diplomatic: ['king', 'queen', 'monarch', 'emperor', 'empress', 'throne', 'palace', 'crown', 'kingdom', 'empire', 'dynasty', 'treaty', 'ambassador', 'envoy', 'diplomat', 'diplomatic', 'courtier', 'courtiers', 'noble', 'nobles', 'nobility', 'aristocracy', 'duke', 'duchess', 'baron', 'earl', 'count', 'countess', 'prince', 'princess', 'chancellor', 'regent', 'realm', 'subject', 'subjects', 'vassal', 'feudal', 'estate', 'estates', 'manor', 'decree', 'edict', 'coronation', 'sovereign', 'imperial', 'royal', 'chamberlain', 'shah', 'vizier', 'tribute', 'monastic', 'archive', 'dispatch', 'clergy', 'provincial', 'chronicle'],
         clockwork_craft: ['clockmaker', 'watchmaker', 'watch', 'clock', 'mainspring', 'spring', 'escapement', 'gear', 'gears', 'cog', 'pendulum', 'brass', 'workshop', 'workbench', 'lathe', 'plaque', 'engraved', 'lantern', 'parchment', 'wax'],
         military_conflict: ['army', 'regiment', 'soldier', 'soldiers', 'arms', 'weapon', 'weapons', 'rifle', 'cannon', 'musket', 'battle', 'siege', 'trench', 'commander', 'patrol', 'sentry', 'guard', 'guards', 'bayonet', 'fortress', 'garrison', 'antiwar'],
         domestic_drama: ['kitchen', 'parlor', 'parlour', 'hearth', 'supper', 'tea', 'bedroom', 'family', 'sister', 'brother', 'mother', 'father', 'husband', 'wife', 'wedding', 'neighbor', 'cottage', 'garden', 'doorway'],
@@ -628,6 +785,8 @@
         philosophical_literary: 'philosophical_literary',
         satirical_scifi: 'satirical_scifi',
         financial_nonfiction: 'analytical_nonfiction',
+        medical_science: 'scientific_medical',
+        historical_diplomatic: 'historical_diplomatic',
         clockwork_craft: 'literary_historical',
         military_conflict: 'dramatic_historical',
         domestic_drama: 'intimate_domestic_literary',
@@ -655,6 +814,11 @@
         'suddenly', 'finally', 'slowly', 'quietly', 'inside', 'outside', 'neither', 'either',
         'yet', 'but', 'and', 'for', 'nor', 'not', 'yes', 'now', 'all', 'his', 'her', 'its',
         'our', 'your', 'she', 'him', 'who', 'whom', 'whose',
+        'boston', 'london', 'paris', 'rome', 'vienna', 'berlin', 'moscow', 'tokyo', 'athens',
+        'chicago', 'madrid', 'lisbon', 'venice', 'florence', 'tbilisi', 'mtskheta', 'svaneti',
+        'persian', 'ottoman', 'russian', 'french', 'british', 'english', 'german', 'georgian',
+        'greek', 'roman', 'european', 'american', 'asian', 'spanish', 'italian', 'turkish',
+        'byzantine', 'venetian', 'scottish', 'irish', 'dutch', 'polish', 'austrian',
     ]);
 
     const ALLCAPS_EXCLUDED = new Set([
@@ -998,6 +1162,14 @@
             ));
             if (senseItems.length) lines.push('Word Senses: ' + senseItems.join('; '));
         }
+        const kaCanonicalNames = brief.kaCanonicalNames || brief.ka_canonical_names || [];
+        const srcLang = brief.sourceLang || brief.source_lang || 'en';
+        if (kaCanonicalNames.length && srcLang === 'ka' && targetLang === 'en') {
+            lines.push('Canonical Names: ' + kaCanonicalNames.slice(0, 10).map(([ka, en]) => `${ka}=>${en}`).join('; '));
+        }
+        if (srcLang === 'ka' && targetLang === 'en' && (brief.evidentialCues || brief.evidential_cues)) {
+            lines.push('KA->EN Nuance: preserve Series III evidentials (თურმე => apparently/evidently/it turned out) and natural idiomatic English.');
+        }
         lines.push('[/Chapter Context Brief]');
         let rendered = lines.join('\n');
         if (rendered.length > maxChars) {
@@ -1041,6 +1213,59 @@
         const domInfo = detectDomainAndRegister(text, title);
         const charInfo = extractCharactersAndFormality(text, glossary);
         const polysemes = src === 'en' ? disambiguateChapterPolysemes(text, title) : [];
+        const kaCanonicalNames = [];
+        if (src === 'ka') {
+            const kaEvidential = /(?<![\u10A0-\u10FF])(?:თურმე|ალბათ|როგორც\s+ჩანს|თითქოს)(?![ა-ჰ])/.test(text);
+            const kaFirstP = (text.match(/(?<![\u10A0-\u10FF])(?:მე|ჩემი|ჩემს|ჩვენ|ჩვენი)(?![ა-ჰ])/g) || []).length;
+            if (kaFirstP >= 2) {
+                povInfo.pov = 'first_person';
+                povInfo.povTense = `first_person_${povInfo.tense}`;
+                povInfo.pov_tense = povInfo.povTense;
+            }
+            if (kaEvidential) {
+                povInfo.evidentialCues = true;
+                povInfo.evidential_cues = true;
+            }
+            const kaDomainMap = [
+                ['medical_science', 'scientific_medical', ['პაციენტ', 'უჯრედ', 'სისხლძარღვ', 'კლინიკ', 'ექიმ', 'შტამ', 'დიაგნოზ', 'ვირუს', 'საავადმყოფ']],
+                ['legal_courtroom', 'formal_legal_dramatic', ['სასამართლო', 'მოსამართლ', 'განაჩენ', 'ბრალდებ', 'პროკურორ', 'ადვოკატ', 'საკან']],
+                ['historical_diplomatic', 'historical_diplomatic', ['მეფე', 'სამეფო', 'დედოფალ', 'ტახტ', 'ელჩ', 'ზავ', 'ქვეშევრდომ', 'თავად', 'სვეტიცხოველ', 'მცხეთ']],
+                ['financial_nonfiction', 'analytical_nonfiction', ['კაპიტალ', 'აქციებ', 'მარჟ', 'ბაზარ', 'ბანკ', 'ინვესტიცი', 'შემოსავალ', 'ბიუჯეტ']],
+            ];
+            for (const [domK, regK, stems] of kaDomainMap) {
+                const hits = stems.filter(st => text.includes(st)).length;
+                if (hits >= 2) {
+                    domInfo.domain = domK;
+                    domInfo.register = regK;
+                    break;
+                }
+            }
+            const kaFamous = [
+                ['თბილის', 'თბილისი', 'Tbilisi'],
+                ['მცხეთ', 'მცხეთა', 'Mtskheta'],
+                ['სვანეთ', 'სვანეთი', 'Svaneti'],
+                ['სვეტიცხოველ', 'სვეტიცხოველი', 'Svetitskhoveli'],
+                ['ვაჟა-ფშაველ', 'ვაჟა-ფშაველა', 'Vazha-Pshavela'],
+                ['ვაჟა ფშაველ', 'ვაჟა-ფშაველა', 'Vazha-Pshavela'],
+                ['რუსთაველ', 'რუსთაველი', 'Rustaveli'],
+                ['ქუთაის', 'ქუთაისი', 'Kutaisi'],
+                ['ბათუმ', 'ბათუმი', 'Batumi'],
+                ['კახეთ', 'კახეთი', 'Kakheti'],
+                ['ყაზბეგ', 'ყაზბეგი', 'Kazbegi'],
+                ['თუშეთ', 'თუშეთი', 'Tusheti'],
+                ['ხევსურეთ', 'ხევსურეთი', 'Khevsureti'],
+                ['ფიროსმან', 'ფიროსმანი', 'Pirosmani'],
+                ['ჭავჭავაძ', 'ილია ჭავჭავაძე', 'Ilia Chavchavadze'],
+                ['საქართველო', 'საქართველო', 'Georgia'],
+            ];
+            const seenEn = new Set();
+            for (const [stem, kaLbl, enLbl] of kaFamous) {
+                if (text.includes(stem) && !seenEn.has(enLbl)) {
+                    kaCanonicalNames.push([kaLbl, enLbl]);
+                    seenEn.add(enLbl);
+                }
+            }
+        }
 
         const brief = {
             version: VERSION,
@@ -1051,6 +1276,8 @@
             ...domInfo,
             ...charInfo,
             polysemes,
+            kaCanonicalNames,
+            ka_canonical_names: kaCanonicalNames,
         };
         const briefText = formatChapterContextBrief(brief);
         brief.briefText = briefText;
@@ -1190,6 +1417,59 @@
         [/(?<![\u10A0-\u10FF])ეზოსთან(?![ა-ჰ])/g, 'სასამართლოსთან'],
         [/(?<![\u10A0-\u10FF])ეზოს(?![ა-ჰ])/g, 'სასამართლოს'],
         [/(?<![\u10A0-\u10FF])ეზო(?![ა-ჰ])/g, 'სასამართლო'],
+    ];
+    const SAFE_BIO_CELL_SWAPS = [
+        [/(?<![\u10A0-\u10FF])საკნ(ებ[ა-ჰ]*)(?![ა-ჰ])/g, 'უჯრედ$1'],
+        [/(?<![\u10A0-\u10FF])საკანში(?![ა-ჰ])/g, 'უჯრედში'],
+        [/(?<![\u10A0-\u10FF])საკნიდან(?![ა-ჰ])/g, 'უჯრედიდან'],
+        [/(?<![\u10A0-\u10FF])საკნის(?![ა-ჰ])/g, 'უჯრედის'],
+        [/(?<![\u10A0-\u10FF])საკანს(?![ა-ჰ])/g, 'უჯრედს'],
+        [/(?<![\u10A0-\u10FF])საკანმა(?![ა-ჰ])/g, 'უჯრედმა'],
+        [/(?<![\u10A0-\u10FF])საკნით(?![ა-ჰ])/g, 'უჯრედით'],
+        [/(?<![\u10A0-\u10FF])საკანი(?![ა-ჰ])/g, 'უჯრედი'],
+    ];
+    const SAFE_BLOOD_VESSEL_SWAPS = [
+        [/(?<![\u10A0-\u10FF])ხომალდ(ებ[ა-ჰ]*)(?![ა-ჰ])/g, 'სისხლძარღვ$1'],
+        [/(?<![\u10A0-\u10FF])ხომალდში(?![ა-ჰ])/g, 'სისხლძარღვში'],
+        [/(?<![\u10A0-\u10FF])ხომალდიდან(?![ა-ჰ])/g, 'სისხლძარღვიდან'],
+        [/(?<![\u10A0-\u10FF])ხომალდის(?![ა-ჰ])/g, 'სისხლძარღვის'],
+        [/(?<![\u10A0-\u10FF])ხომალდს(?![ა-ჰ])/g, 'სისხლძარღვს'],
+        [/(?<![\u10A0-\u10FF])ხომალდმა(?![ა-ჰ])/g, 'სისხლძარღვმა'],
+        [/(?<![\u10A0-\u10FF])ხომალდით(?![ა-ჰ])/g, 'სისხლძარღვით'],
+        [/(?<![\u10A0-\u10FF])ხომალდი(?![ა-ჰ])/g, 'სისხლძარღვი'],
+        [/(?<![\u10A0-\u10FF])გემ(ებ[ა-ჰ]*)(?![ა-ჰ])/g, 'სისხლძარღვ$1'],
+        [/(?<![\u10A0-\u10FF])გემში(?![ა-ჰ])/g, 'სისხლძარღვში'],
+        [/(?<![\u10A0-\u10FF])გემიდან(?![ა-ჰ])/g, 'სისხლძარღვიდან'],
+        [/(?<![\u10A0-\u10FF])გემის(?![ა-ჰ])/g, 'სისხლძარღვის'],
+        [/(?<![\u10A0-\u10FF])გემს(?![ა-ჰ])/g, 'სისხლძარღვს'],
+        [/(?<![\u10A0-\u10FF])გემმა(?![ა-ჰ])/g, 'სისხლძარღვმა'],
+        [/(?<![\u10A0-\u10FF])გემით(?![ა-ჰ])/g, 'სისხლძარღვით'],
+        [/(?<![\u10A0-\u10FF])გემი(?![ა-ჰ])/g, 'სისხლძარღვი'],
+        [/(?<![\u10A0-\u10FF])ჭურჭლ(ებ[ა-ჰ]*)(?![ა-ჰ])/g, 'სისხლძარღვ$1'],
+        [/(?<![\u10A0-\u10FF])ჭურჭელში(?![ა-ჰ])/g, 'სისხლძარღვში'],
+        [/(?<![\u10A0-\u10FF])ჭურჭლიდან(?![ა-ჰ])/g, 'სისხლძარღვიდან'],
+        [/(?<![\u10A0-\u10FF])ჭურჭლის(?![ა-ჰ])/g, 'სისხლძარღვის'],
+        [/(?<![\u10A0-\u10FF])ჭურჭელს(?![ა-ჰ])/g, 'სისხლძარღვს'],
+        [/(?<![\u10A0-\u10FF])ჭურჭელმა(?![ა-ჰ])/g, 'სისხლძარღვმა'],
+        [/(?<![\u10A0-\u10FF])ჭურჭლით(?![ა-ჰ])/g, 'სისხლძარღვით'],
+        [/(?<![\u10A0-\u10FF])ჭურჭელი(?![ა-ჰ])/g, 'სისხლძარღვი'],
+    ];
+    const SAFE_ROYAL_COURT_SWAPS = [
+        [/(?<![\u10A0-\u10FF])სასამართლოში(?![ა-ჰ])/g, 'სამეფო კარზე'],
+        [/(?<![\u10A0-\u10FF])სასამართლოდან(?![ა-ჰ])/g, 'სამეფო კარიდან'],
+        [/(?<![\u10A0-\u10FF])სასამართლოსთან(?![ა-ჰ])/g, 'სამეფო კართან'],
+        [/(?<![\u10A0-\u10FF])სასამართლოს(?![ა-ჰ])/g, 'სამეფო კარის'],
+        [/(?<![\u10A0-\u10FF])სასამართლო(?![ა-ჰ])/g, 'სამეფო კარი'],
+    ];
+    const SAFE_LEGAL_COUNT_SWAPS = [
+        [/(?<![\u10A0-\u10FF])(?:პირველმა\s+გრაფმა|პირველი\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების პირველი პუნქტი'],
+        [/(?<![\u10A0-\u10FF])(?:მეორე\s+გრაფმა|მეორე\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების მეორე პუნქტი'],
+        [/(?<![\u10A0-\u10FF])(?:მესამე\s+გრაფმა|მესამე\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების მესამე პუნქტი'],
+        [/(?<![\u10A0-\u10FF])(?:მეოთხე\s+გრაფმა|მეოთხე\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების მეოთხე პუნქტი'],
+        [/(?<![\u10A0-\u10FF])(?:მეხუთე\s+გრაფმა|მეხუთე\s+გრაფი)(?![ა-ჰ])/g, 'ბრალდების მეხუთე პუნქტი'],
+        [/(?<![\u10A0-\u10FF])პირველი\s+გრაფის(?![ა-ჰ])/g, 'ბრალდების პირველი პუნქტის'],
+        [/(?<![\u10A0-\u10FF])მეორე\s+გრაფის(?![ა-ჰ])/g, 'ბრალდების მეორე პუნქტის'],
+        [/(?<![\u10A0-\u10FF])მესამე\s+გრაფის(?![ა-ჰ])/g, 'ბრალდების მესამე პუნქტის'],
     ];
 
     function applySwapTable(text, swaps) {
@@ -1353,6 +1633,18 @@
                             if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
                         } else if (poly.lemma === 'court' && poly.senseId === 'courtroom_legal' && foundStem === 'ეზო' && !/\b(?:yard|courtyard)\b/i.test(pSrc)) {
                             const res = applySwapTable(pTr, SAFE_COURT_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'cell' && poly.senseId === 'bio_cell' && (foundStem === 'საკან' || foundStem === 'საკნ') && !/\b(?:prison|jail|dungeon|warden|inmate)\b/i.test(pSrc)) {
+                            const res = applySwapTable(pTr, SAFE_BIO_CELL_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'vessel' && poly.senseId === 'blood_vessel' && ['ხომალდ', 'გემ', 'ჭურჭელ', 'ჭურჭლ'].includes(foundStem) && !/\b(?:ship|boat|barge|sail|harbor|harbour|sea|captain|crew|clay|jar|pot|cup)\b/i.test(pSrc)) {
+                            const res = applySwapTable(pTr, SAFE_BLOOD_VESSEL_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'court' && poly.senseId === 'royal_court' && foundStem === 'სასამართლო' && !/\b(?:judge|magistrate|jury|verdict|prosecutor|defendant|lawsuit)\b/i.test(pSrc)) {
+                            const res = applySwapTable(pTr, SAFE_ROYAL_COURT_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'count' && poly.senseId === 'legal_count' && foundStem === 'გრაფ' && !/\bCount\s+[A-Z][a-z]+\b/.test(pSrc)) {
+                            const res = applySwapTable(pTr, SAFE_LEGAL_COUNT_SWAPS);
                             if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
                         }
                     }

@@ -68,6 +68,11 @@ def translation_is_valid(source, candidate, target):
             candidate,
         ):
             return False
+        # Reject 1-word Georgian model preambles (მზადაა:, შედეგი:, გასწორებული:, პასუხი:) unless mirrored in source
+        if re.match(r"^\s*(?:მზადაა|შედეგი|გასწორებული(?:\s+(?:ტექსტი|ვერსია))?|პასუხი)\s*:", candidate) and not re.match(
+            r"^\s*(?:ready|result|results|corrected|revised|answer|output)\s*:", source, re.I
+        ):
+            return False
         # Reject unprompted numbered multi-step meta-lists when the source prose has no numbered list
         src_numbered = len(re.findall(r"(?:^|\n)\s*\d{1,2}\.\s+\S", source))
         cand_numbered = len(re.findall(r"(?:^|\n)\s*\d{1,2}\.\s+\S", candidate))

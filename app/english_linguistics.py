@@ -457,3 +457,251 @@ def refine_english_with_small_model(text: str, task: str = "ocr_repair") -> str:
             pass
 
     return cleaned
+
+
+# ---------------------------------------------------------------------------
+# Bidirectional KA -> EN Translation Quality Diagnostics & Deterministic Cleanup
+# ---------------------------------------------------------------------------
+_KA_TO_EN_PREAMBLE_RE = re.compile(
+    r'^\s*(?:here\s+is\s+the\s+(?:english\s+)?translation|english\s+translation|translation|revised\s+translation|corrected\s+translation|result|answer|output)\s*:\s*',
+    re.IGNORECASE,
+)
+_KA_SCRIPT_IN_EN_RE = re.compile(r'[\u10A0-\u10FF\u1C90-\u1CBF]+')
+_FOREIGN_SCRIPT_IN_EN_RE = re.compile(r'[\u0400-\u04FF\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]')
+
+# Untranslated Georgian particles (raw Mkhedruli or romanized transliteration leaks)
+_KA_PARTICLE_LEAKS = [
+    ("თურმე", r'(?<![\u10A0-\u10FF])თურმე(?![ა-ჰ])|\bturme\b', "apparently", "Untranslated Georgian evidential particle 'თურმე' leaked into English output.", "Render 'თურმე' idiomatically as 'apparently', 'evidently', or 'it turned out'."),
+    ("ხომ", r'(?<![\u10A0-\u10FF])ხომ(?![ა-ჰ])|\bkhom\b', "", "Untranslated Georgian rhetorical particle 'ხომ' leaked into English output.", "Express 'ხომ' naturally via English tag questions ('didn't you?', 'isn't it?') or 'surely/after all'."),
+    ("ნეტავ", r'(?<![\u10A0-\u10FF])ნეტავ(?![ა-ჰ])|\bnetav\b', "I wonder", "Untranslated Georgian optative particle 'ნეტავ' leaked into English output.", "Render 'ნეტავ' naturally as 'I wonder' or 'if only'."),
+    ("მგონი", r'(?<![\u10A0-\u10FF])მგონი(?![ა-ჰ])|\bmgoni\b', "I think", "Untranslated Georgian epistemic particle 'მგონი' leaked into English output.", "Render 'მგონი' as 'I think' or 'perhaps'."),
+    ("ჰოდა", r'(?<![\u10A0-\u10FF])ჰოდა(?![ა-ჰ])|\bhoda\b', "so", "Untranslated Georgian discourse particle 'ჰოდა' leaked into English output.", "Render 'ჰოდა' naturally as 'so' or 'well then'."),
+]
+
+# Canonical transliterations of famous Georgian places, landmarks, and cultural figures
+# (ka_stem, broken_en_pattern, canonical_en)
+_KA_CANONICAL_TRANSLITERATIONS = [
+    ("თბილის", r'\b(?:Tbilissi|Tbilisy|Tbilis|Thbilisi|Tblisi|Tibilisi|Tiflis\s+city)\b', "Tbilisi"),
+    ("მცხეთ", r'\b(?:Mtskheti|Mcheta|Mtsketa|Mcxeta|Mckheta|Mtsheta|Mskheta|Mtxeta|Mtskhet)\b', "Mtskheta"),
+    ("სვანეთ", r'\b(?:Svanetia|Svanety|Svanet|Suaneti|Svanethi)\b', "Svaneti"),
+    ("სვეტიცხოველ", r'\b(?:Svetickhoveli|Sveticxoveli|Svetitskoveli|Svetitskhovel|Svetischoveli|Svetishoveli|Svetitskhoueli)\b', "Svetitskhoveli"),
+    ("ვაჟა", r'\b(?:Vaja[\s-]Pshavela|Vazha\s+Pshavela|Vazha[\s-]Fshavela|Vaja[\s-]Fshavela|Vazha[\s-]Pshavel)\b', "Vazha-Pshavela"),
+    ("რუსთაველ", r'\b(?:Roustaveli|Rustaweli|Rustavel)\b', "Rustaveli"),
+    ("ქუთაის", r'\b(?:Kutaissi|Kutaisy|Qutaisi|Kutais)\b', "Kutaisi"),
+    ("ბათუმ", r'\b(?:Batumy|Batoumi)\b', "Batumi"),
+    ("კახეთ", r'\b(?:Kaheti|Kakhetia|Kakhety|Kaxeti)\b', "Kakheti"),
+    ("ყაზბეგ", r'\b(?:Qazbegi|Kazbeg|Yazbegi)\b', "Kazbegi"),
+    ("თუშეთ", r'\b(?:Tushetia|Tushety)\b', "Tusheti"),
+    ("ხევსურეთ", r'\b(?:Hevsureti|Xevsureti|Khevsuretia)\b', "Khevsureti"),
+    ("ფიროსმან", r'\b(?:Firosmani|Piroshmani|Pirosman)\b', "Pirosmani"),
+    ("ჭავჭავაძ", r'\b(?:Tchavtchavadze|Chavchavadz)\b', "Chavchavadze"),
+    ("საქართველო", r'\b(?:Gruzia|Gruziya|Gruzija)\b', "Georgia"),
+]
+
+# Soviet-era / Russian-influenced English calques (pattern, replacement, message, fix)
+_SOVIET_EN_CALQUES = [
+    (r'\bGruzi(?:a|ya|ja)\b', "Georgia", "Soviet/Russian exonym 'Gruzia' used instead of 'Georgia'.", "Use 'Georgia'."),
+    (r"\bfor\s+today(?:'s|’s)?\s+day\b", "today", "Soviet-era calque 'for today's day' (დღევანდელი დღისთვის).", "Use 'today' or 'as of today'."),
+    (r'\bat\s+the\s+given\s+moment\b', "at the moment", "Soviet-era calque 'at the given moment' (მოცემულ მომენტში).", "Use 'at the moment' or 'currently'."),
+    (r'\bin\s+the\s+frames\s+of\b', "within", "Soviet-era calque 'in the frames of'.", "Use 'within' or 'as part of'."),
+    (r'\bon\s+the\s+territory\s+of\b', "in", "Awkward Soviet-era calque 'on the territory of'.", "Use 'in' or 'across'."),
+    (r'\bcarry\s+out\s+a\s+meeting\b', "hold a meeting", "Soviet-era calque 'carry out a meeting'.", "Use 'hold a meeting'."),
+    (r'\bcarried\s+out\s+a\s+meeting\b', "held a meeting", "Soviet-era calque 'carried out a meeting'.", "Use 'held a meeting'."),
+    (r'\baccording\s+to\s+the\s+words\s+of\b', "according to", "Stiff calque 'according to the words of'.", "Use 'according to'."),
+    (r'\bin\s+the\s+sphere\s+of\b', "in the field of", "Soviet-era calque 'in the sphere of'.", "Use 'in the field of'."),
+    (r'\b(?:pay|make)\s+big\s+attention\s+to\b', "pay close attention to", "Awkward calque 'pay/make big attention to'.", "Use 'pay close attention to'."),
+    (r'\bfrom\s+the\s+side\s+of\b', "from", "Stiff calque 'from the side of' (მხრიდან).", "Use 'from' or 'by'."),
+    (r'\bquestion\s+stands\s+(?:before|in\s+front\s+of)\b', "issue faces", "Soviet-era calque 'question stands before' (საკითხი დგას).", "Use 'issue faces' or 'question confronts'."),
+    (r'\brealize\s+(a|the)\s+project\b', r"implement \1 project", "Soviet-era false friend 'realize a project'.", "Use 'implement a project'."),
+    (r'\bmake\s+(?:a\s+)?control\s+over\b', "oversee", "Soviet-era calque 'make control over'.", "Use 'oversee' or 'supervise'."),
+    (r'\bby\s+the\s+way\s+of\s+example\b', "for example", "Awkward calque 'by the way of example'.", "Use 'for example'."),
+]
+
+# Source-verified Georgian-to-English idiom & kinship mistranslation checks
+# (ka_source_pattern, ka_guard_pattern, bad_en_pattern, en_replacement, msg, fix)
+_KA_TO_EN_IDIOM_CALQUES = [
+    (r'სული\s+მოითქვ', r'^\Z', r'\bspoke\s+(his|her|their|my)\s+soul\b', r'caught \1 breath', "Literal calque 'spoke ... soul' for Georgian idiom 'სული მოითქვა'.", "Translate 'სული მოითქვა' as 'caught her/his breath'."),
+    (r'ენით\s+დაკოდილ', r'^\Z', r'\bwhose\s+tongue\s+was\s+gagged\b', "wounded by harsh words", "Mistranslation 'whose tongue was gagged' for Georgian idiom 'ენით დაკოდილი'.", "Translate 'ენით დაკოდილი' as 'wounded/stung by harsh words'."),
+    (r'ბებია', r'(?:დეიდა|მამიდა|ბიცოლ)', r'\bAuntie\b', "Grandmother", "Kinship mistranslation 'Auntie' for Georgian 'ბებია' (grandmother).", "Translate 'ბებია' as 'Grandmother' or 'Grandma'."),
+]
+
+
+def _preserve_case_replace(pat: str, repl: str, text: str) -> str:
+    """Apply case-insensitive regex replacement while preserving initial capitalization."""
+    def _cb(m):
+        orig = m.group(0)
+        expanded = m.expand(repl)
+        if orig and orig[0].isupper() and expanded and expanded[0].islower():
+            return expanded[0].upper() + expanded[1:]
+        return expanded
+    return re.sub(pat, _cb, text, flags=re.IGNORECASE)
+
+
+def diagnose_english_translation(
+    source: str,
+    candidate: str,
+    glossary: Any = None,
+) -> Dict[str, Any]:
+    """
+    Bidirectional KA -> EN quality diagnostics.
+    Detects Georgian script leaks, untranslated Georgian discourse particles (თურმე, ხომ...),
+    broken transliterations of famous Georgian places/names, and awkward Soviet-era English calques.
+    Returns {'score': 0..100, 'issues': [...], 'critical_count': int, 'major_count': int, 'minor_count': int, 'needs_repair': bool}.
+    """
+    issues = []
+    src = (source or "").strip()
+    cand = (candidate or "").strip()
+
+    if not cand:
+        return {
+            "score": 0,
+            "issues": [{"severity": "critical", "rule": "empty_output", "span": "", "message": "English translation is empty.", "fix": "Translate the Georgian source completely into natural English."}],
+            "critical_count": 1,
+            "major_count": 0,
+            "minor_count": 0,
+            "needs_repair": True,
+        }
+
+    def add(severity: str, rule: str, message: str, fix: str, span: str = ""):
+        issues.append({"severity": severity, "rule": rule, "span": span, "message": message, "fix": fix})
+
+    # 1. Model markup / preamble leak
+    if re.search(r'```|</?(?:think|tool_call|output|translation)\b', cand, re.I) or _KA_TO_EN_PREAMBLE_RE.search(cand):
+        add("critical", "markup_or_preamble_leak", "Model wrapper or preamble leaked into English translation.", "Output ONLY clean English prose with no headers, tags, or fences.")
+
+    # 2. Untranslated Georgian particles (explicitly reported even when also flagged as Georgian script)
+    for ka_part, pat, _repl, msg, fix in _KA_PARTICLE_LEAKS:
+        m_part = re.search(pat, cand, re.IGNORECASE)
+        if m_part:
+            is_ka_script = bool(_KA_SCRIPT_IN_EN_RE.search(m_part.group(0)))
+            if is_ka_script or not src or ka_part in src:
+                add("major", "untranslated_ka_particle", msg, fix, m_part.group(0))
+
+    # 3. Georgian script leak in English output
+    ka_hits = _KA_SCRIPT_IN_EN_RE.findall(cand)
+    if ka_hits:
+        sample_ka = ", ".join(dict.fromkeys(ka_hits[:4]))
+        add("critical", "georgian_script_leak", f"Georgian characters leaked into English translation ({sample_ka}).", "Translate or transliterate every Georgian word into pure English.", sample_ka)
+
+    # 4. Foreign script leak (Cyrillic / Arabic / CJK)
+    if _FOREIGN_SCRIPT_IN_EN_RE.search(cand):
+        add("critical", "foreign_script_leak", "Foreign non-Latin script leaked into English translation.", "Remove non-Latin characters and write clean English prose.")
+
+    # 5. Broken transliterations of famous Georgian places/names
+    for ka_stem, bad_pat, canonical in _KA_CANONICAL_TRANSLITERATIONS:
+        if not src or ka_stem in src:
+            m_tr = re.search(bad_pat, cand, re.IGNORECASE)
+            if m_tr:
+                add(
+                    "major",
+                    "georgian_name_transliteration",
+                    f'Broken transliteration "{m_tr.group(0)}" for Georgian name "{ka_stem}…".',
+                    f'Use canonical English spelling "{canonical}".',
+                    m_tr.group(0),
+                )
+
+    # 6. Awkward Soviet-era English calques
+    for pat, _repl, msg, fix in _SOVIET_EN_CALQUES:
+        m_cal = re.search(pat, cand, re.IGNORECASE)
+        if m_cal:
+            add("major", "soviet_english_calque", f'{msg} Found: "{m_cal.group(0)}"', fix, m_cal.group(0))
+
+    # 6b. Source-verified Georgian-to-English idiom & kinship calques
+    if src:
+        for ka_pat, ka_guard, en_bad, _en_repl, msg, fix in _KA_TO_EN_IDIOM_CALQUES:
+            if re.search(ka_pat, src) and not re.search(ka_guard, src):
+                m_id = re.search(en_bad, cand, re.IGNORECASE)
+                if m_id:
+                    add("major", "ka_to_en_idiom_calque", f'{msg} Found: "{m_id.group(0)}"', fix, m_id.group(0))
+
+    # 6c. Completeness: dropped sentences or severe truncation compared to Georgian source
+    if src and len(src) >= 120:
+        src_sents = [s for s in re.split(r'[.!?…]+', src) if len(s.strip()) >= 8]
+        cand_sents = [s for s in re.split(r'[.!?…]+', cand) if len(s.strip()) >= 6]
+        if len(src_sents) >= 3 and len(cand_sents) <= int(len(src_sents) * 0.67):
+            add("major", "sentence_omission", f"Georgian source has {len(src_sents)} sentences, but English draft has only {len(cand_sents)} (possible dropped sentence).", "Translate every single Georgian sentence completely with nothing omitted.")
+        if len(cand) < len(src) * 0.55:
+            add("major", "short_output_ratio", "English translation is suspiciously short compared to Georgian source.", "Restore any omitted clauses or sentences from the Georgian source.")
+
+    # 7. Glossary consistency check (KA -> EN)
+    if glossary and src:
+        pairs = []
+        if isinstance(glossary, dict):
+            src_map = glossary.get("mappings") if isinstance(glossary.get("mappings"), dict) else glossary
+            for k, v in src_map.items():
+                if isinstance(k, str) and isinstance(v, str) and len(k.strip()) >= 2 and len(v.strip()) >= 2:
+                    if k not in ("title", "tone", "engine", "target_lang"):
+                        pairs.append((k.strip(), v.strip()))
+        elif isinstance(glossary, list):
+            for item in glossary:
+                if isinstance(item, dict) and item.get("en") and item.get("ka"):
+                    pairs.append((str(item["en"]).strip(), str(item["ka"]).strip()))
+        for en_term, ka_term in pairs[:18]:
+            ka_toks = re.findall(r'[ა-ჰ]{3,}', ka_term)
+            if ka_toks and any((t[:-1] if len(t) >= 5 and t[-1] in "იაეოუ" else t) in src for t in ka_toks):
+                if not re.search(r'\b' + re.escape(en_term) + r'\b', cand, re.IGNORECASE):
+                    add("major", "glossary_drift", f'Glossary term "{ka_term}" should be rendered as "{en_term}".', f'Use "{en_term}" consistently for "{ka_term}".', en_term)
+
+    critical_count = sum(1 for i in issues if i["severity"] == "critical")
+    major_count = sum(1 for i in issues if i["severity"] == "major")
+    minor_count = sum(1 for i in issues if i["severity"] == "minor")
+    score = max(0, 100 - critical_count * 35 - major_count * 16 - minor_count * 4)
+    return {
+        "score": score,
+        "issues": issues,
+        "critical_count": critical_count,
+        "major_count": major_count,
+        "minor_count": minor_count,
+        "needs_repair": critical_count > 0 or major_count > 0,
+    }
+
+
+def clean_ka_to_en_translation(source: str, candidate: str) -> str:
+    """
+    Deterministic KA -> EN post-processor:
+    1. Strips model preambles, thinking tags, and markdown fences.
+    2. Fixes broken transliterations of famous Georgian places/names (Tbilisi, Mtskheta, Svaneti, Svetitskhoveli, Vazha-Pshavela, ...).
+    3. Replaces awkward Soviet-era English calques with natural idiomatic English.
+    4. Repairs leaked untranslated Georgian discourse particles (თურმე/turme -> apparently, stray ხომ/khom).
+    5. Normalizes punctuation, quotes, and contractions.
+    """
+    if not candidate or not isinstance(candidate, str):
+        return ""
+    src = source or ""
+    out = candidate.strip()
+
+    # 1. Strip wrappers & preambles
+    out = re.sub(r'<think>[\s\S]*?</think>', '', out, flags=re.IGNORECASE).strip()
+    out = re.sub(r'</?think>', '', out, flags=re.IGNORECASE).strip()
+    out = re.sub(r'^```[a-zA-Z0-9_-]*\s*', '', out)
+    out = re.sub(r'\s*```$', '', out).strip()
+    out = _KA_TO_EN_PREAMBLE_RE.sub('', out).strip()
+
+    # 2. Canonical Georgian place/figure transliterations
+    for ka_stem, bad_pat, canonical in _KA_CANONICAL_TRANSLITERATIONS:
+        if not src or ka_stem in src:
+            out = re.sub(bad_pat, canonical, out, flags=re.IGNORECASE)
+
+    # 3. Soviet-era English calque cleanup
+    for pat, repl, _msg, _fix in _SOVIET_EN_CALQUES:
+        out = _preserve_case_replace(pat, repl, out)
+
+    # 3b. Source-verified Georgian-to-English idiom & kinship repairs
+    if src:
+        for ka_pat, ka_guard, en_bad, en_repl, _msg, _fix in _KA_TO_EN_IDIOM_CALQUES:
+            if re.search(ka_pat, src) and not re.search(ka_guard, src):
+                out = _preserve_case_replace(en_bad, en_repl, out)
+
+    # 4. Untranslated Georgian particle cleanup
+    for ka_part, pat, repl, _msg, _fix in _KA_PARTICLE_LEAKS:
+        if not src or ka_part in src or re.search(r'[\u10A0-\u10FF]', out):
+            if repl:
+                out = _preserve_case_replace(pat, repl, out)
+            else:
+                out = re.sub(r'(?:,\s*)?(?:' + pat + r')(?:\s*,)?', ' ', out, flags=re.IGNORECASE)
+
+    # 5. Collapse accidental whitespace & polish English punctuation
+    out = re.sub(r'[ \t]{2,}', ' ', out)
+    out = re.sub(r'\s+([.,;:!?])', r'\1', out)
+    out = clean_english_ocr(out)
+    return out.strip()

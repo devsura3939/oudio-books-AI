@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 import httpx
 from app.text_integrity import normalize_language, detect_language, split_bounded, translation_is_valid, polish_georgian_literary_syntax, reflow_narrative_paragraphs
+from app.english_linguistics import diagnose_english_translation, clean_ka_to_en_translation
 from app.runtime_guard import (
     get_sync_http_client,
     get_genai_client,
@@ -512,8 +513,37 @@ def clean_georgian_morphology(text: str) -> str:
         t
     )
     t = re.sub(r',\s*,+', ',', t)
+    t = _dedupe_adjacent_georgian_words(t)
 
     return t.strip()
+
+
+_KA_VALID_REDUPLICATIONS = frozenset({
+    "არა", "დიახ", "ვაი", "კარგი", "ნელა", "ჩქარა", "ცოტა", "ბევრი", "დიდი", "პატარა",
+    "შორი", "ახლო", "თითო", "ძალიან", "მაღლა", "დაბლა", "უკან", "მალე", "სულ",
+    "უფრო", "მეტად", "ვერა", "აღარ", "თურმე", "კვლავ", "ისევ",
+})
+_KA_ADJACENT_DUP_RE = re.compile(r'(?<![\u10A0-\u10FF-])([ა-ჰ]{3,})[ \t]+\1(?![\u10A0-\u10FF-])')
+
+
+def _dedupe_adjacent_georgian_words(text: str) -> str:
+    """
+    Safely collapse accidental adjacent duplicate Georgian words (e.g. 'რიყის რიყის' -> 'რიყის')
+    while strictly preserving hyphenated reduplications ('ნელ-ნელა'), punctuation-separated
+    interjections ('არა, არა'), and valid expressive reduplications ('დიდი დიდი').
+    """
+    if not text or not isinstance(text, str):
+        return text or ""
+    def _cb(m):
+        w = m.group(1)
+        return m.group(0) if w in _KA_VALID_REDUPLICATIONS else w
+    out = text
+    for _ in range(3):
+        nxt = _KA_ADJACENT_DUP_RE.sub(_cb, out)
+        if nxt == out:
+            break
+        out = nxt
+    return out
 
 
 def synthesize_georgian_morphology(text: str) -> str:
@@ -1059,7 +1089,9 @@ _COMPACT_KA_SYSTEM_PROMPT = (
 
 _COMPACT_EN_SYSTEM_PROMPT = (
     "You are an expert Georgian-to-English literary translator. Translate into natural, fluent literary English prose. "
-    "Preserve all names, digits, facts, and paragraph boundaries. Output ONLY the final translation without commentary."
+    "Translate Georgian idioms idiomatically (e.g. სული მოითქვა -> caught her/his breath; ენით დაკოდილი -> wounded by harsh words; გულთან ახლოს მიიტანა -> took to heart; ბებია -> grandmother; თურმე -> apparently/it turned out) "
+    "and use canonical spellings for Georgian names (Tbilisi, Mtskheta, Svaneti, Svetitskhoveli, Vazha-Pshavela). "
+    "Preserve every sentence, name, digit, and paragraph boundary. Output ONLY the final translation without commentary."
 )
 
 _IDIOM_OR_DIALOGUE_RE = re.compile(
@@ -1207,7 +1239,7 @@ _LITERARY_KA_SYSTEM_PROMPT = (
     "5. REFLEXIVES & ANIMACY: Use reflexive 'თავისი' (oblique 'თავის') whenever the possessor is the clause subject — NEVER '*მისი' for coreferent possession. Animate beings strictly take 'ჰყავს/ჰყავდა' ('მას ჰყავს ძაღლი/შვილი/მეგობარი'); inanimate objects take 'აქვს/ჰქონდა'.\n"
     "6. NUMERALS, QUANTIFIERS & ADJECTIVES: Nouns after cardinals AND negative/universal quantifiers (ორი, სამი, ათი, ბევრი, მრავალი, რამდენიმე, უამრავი, არცერთი, არავითარი, ყოველი, ნებისმიერი) MUST remain SINGULAR ('სამი წიგნი', 'არცერთი სახელი', NEVER '*არცერთი სახელები'). Watch Georgian vigesimal numbers carefully: 31–39 = ოცდათერთმეტი..ოცდაცხრამეტი, 51–59 = ორმოცდათერთმეტი..ორმოცდაცხრამეტი (fifty-nine = ორმოცდაცხრამეტი, NEVER *ორმოცდაცხრა [49]!), 71–79 = სამოცდათერთმეტი..სამოცდაცხრამეტი, 91–99 = ოთხმოცდათერთმეტი..ოთხმოცდაცხრამეტი. Consonant-stem adjectives drop -ი in oblique/postpositional cases ('დიდ ქალაქში') but keep -ი before genitives singular & plural ('ძველი სადგურისკენ', 'შორეული სამყაროებისკენ').\n"
     "7. PROHIBITIVE NEGATION & VERSION MARKERS: Negative commands strictly use 'ნუ' ('ნუ წახვალ', 'ნუ გეშინია', 'ნუ ტირი', 'ნუ დაივიწყებ'), NEVER declarative '*არ წახვიდე'. Prefer synthetic version markers ('დაუწერა', 'აიშენა'), dynamic passives ('დაიწერა', 'გადაწყდა', NEVER '*იქნა'), and synthetic inchoatives ('ატირდა', 'ამღერდა', 'დაფიქრდა').\n"
-    "8. IDIOMS, FALSE FRIENDS & ANTI-CALQUES: Translate English idioms into genuine Georgian idioms (never literal calques like *სუნთქვა დაიჭირა -> სული მოითქვა, *მხრები შეანჯღრია -> მხრები აიჩეჩა, *გააკეთა გადაწყვეტილება -> გადაწყვიტა, *ადგილი ჰქონდა -> მოხდა, *გარე სივრცე -> ღია კოსმოსი). Never misuse false friends (actual -> რეალური not აქტუალური; meeting -> შეხვედრა not მიტინგი; preservative -> კონსერვანტი not პრეზერვატივი; novel -> რომანი not ნოველა; fabric -> ქსოვილი not ფაბრიკა; sympathetic -> თანამგრძნობი not სიმპათიური; genially -> გულთბილად not გენიალურად; quack -> შარლატანი/თაღლითი not ყაჩაღი; antiwar -> ანტისაომარი not ომისწინა; ravenous -> გაგიჟებით მონატრებული/მოწყურებული not სძულდა; glancing -> გაკვრით/ზერელე not თვალწარმტაცი; coy -> მორცხვი/თავშეკავებული not თავხედი).\n"
+    "8. IDIOMS, FALSE FRIENDS & ANTI-CALQUES: Translate English idioms into genuine Georgian idioms (never literal calques like *სუნთქვა დაიჭირა -> სული მოითქვა, *მხრები შეანჯღრია -> მხრები აიჩეჩა, *გააკეთა გადაწყვეტილება -> გადაწყვიტა, *ადგილი ჰქონდა -> მოხდა, *გარე სივრცე -> ღია კოსმოსი; colloquial idioms: piece of cake -> უმარტივესი საქმე, bite the bullet -> კბილი კბილს დააჭირა და გაბედა, cold feet -> ბოლო წუთს შეშინდა, hit the nail on the head -> ზუსტად მიზანში მოარტყა, pulling someone's leg -> ეხუმრება/აშაყირებს, spill the beans -> საიდუმლო გასცა, under the weather -> შეუძლოდ, on the same page -> ერთ აზრზე, cost an arm and a leg -> ცეცხლის ფასი დაუჯდა, call it a day -> დღეისთვის დავამთავროთ, speak of the devil -> ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო, break a leg -> წარმატებებს გისურვებ, fair enough -> კარგი/მისაღებია, beats me -> აზრზე არა ვარ). Never misuse false friends (actual -> რეალური not აქტუალური; accurate -> ზუსტი not აკურატული; meeting -> შეხვედრა not მიტინგი; preservative -> კონსერვანტი not პრეზერვატივი; billion -> მილიარდი not ბილიონი; decade -> ათწლეული not დეკადა; complexion -> სახის ფერი not კომპლექცია; data -> მონაცემები not დატა; magazine -> ჟურნალი not მაღაზია; novel -> რომანი not ნოველა; fabric -> ქსოვილი not ფაბრიკა; sympathetic -> თანამგრძნობი not სიმპათიური; genially -> გულთბილად not გენიალურად; quack -> შარლატანი/თაღლითი not ყაჩაღი; antiwar -> ანტისაომარი not ომისწინა; ravenous -> გაგიჟებით მონატრებული/მოწყურებული not სძულდა; glancing -> გაკვრით/ზერელე not თვალწარმტაცი; coy -> მორცხვი/თავშეკავებული not თავხედი).\n"
     "9. PROPER NAMES & GLOSSARY: Transliterate character/place names (INCLUDING ALL-CAPS names like 'RANSOM K. FERN' -> 'რენსომ კ. ფერნი') phonetically into Georgian and follow any supplied Book Glossary strictly; NEVER translate a person's given name or surname as an ordinary word (e.g. NEVER '*გამოსასყიდი K. FERN'). Never leave standalone Roman chapter numerals like 'I' translated as 'მე'.\n"
     "10. AUDIOBOOK PUNCTUATION & PURE SCRIPT: Use Georgian quotes „…“, em-dash — for dialogue/breaks, commas before მაგრამ, თუმცა, ხოლო, რადგან, როდესაც, რომელიც, and clean single terminal punctuation (. ? ! …, never ',.' or ';.'). NEVER mix Latin, Cyrillic, or Arabic letters inside a Georgian word.\n"
     "Output ONLY the final Georgian translation without notes, preamble, or markdown fences."
@@ -1227,7 +1259,14 @@ _ENGLISH_LEAK_STOPWORDS = {
     "answered", "whispered", "shouted", "thought", "knew", "said", "went", "came", "made",
 }
 _PREAMBLE_LEAK_RE = re.compile(
-    r'^(?:here\s+is\s+the\s+translation|translation|georgian\s+translation|revised\s+translation|ქართული\s+თარგმანი|თარგმანი)\s*:',
+    r'^\s*(?:here\s+is\s+the\s+translation|translation|georgian\s+translation|revised\s+translation|ქართული\s+თარგმანი|თარგმანი|მზადაა|შედეგი|გასწორებული(?:\s+(?:ტექსტი|ვერსია))?|პასუხი)\s*:\s*',
+    re.IGNORECASE,
+)
+_ONE_WORD_KA_PREAMBLE_RE = re.compile(
+    r'^\s*(?:მზადაა|შედეგი|გასწორებული(?:\s+(?:ტექსტი|ვერსია))?|პასუხი)\s*:'
+)
+_EN_HEADER_MIRROR_RE = re.compile(
+    r'^\s*(?:ready|result|results|corrected|revised|answer|output)\s*:',
     re.IGNORECASE,
 )
 _KA_CHATBOT_PREAMBLE_RE = re.compile(
@@ -1409,7 +1448,10 @@ def diagnose_georgian_translation(
         add("critical", "intra_word_mixed_script", f'Mixed Latin+Georgian letters inside one word ("{bad_tok}").', f'Rewrite "{bad_tok}" in pure Georgian Mkhedruli script.', bad_tok)
 
     # 2. Model markup, chatbot/assistant preamble, or unprompted meta-list leakage
-    if re.search(r'```|</?(?:think|tool_call|output|translation)\b', cand, re.I) or _PREAMBLE_LEAK_RE.search(cand):
+    _has_preamble = bool(_PREAMBLE_LEAK_RE.search(cand))
+    if _has_preamble and _ONE_WORD_KA_PREAMBLE_RE.search(cand) and _EN_HEADER_MIRROR_RE.search(src):
+        _has_preamble = False
+    if re.search(r'```|</?(?:think|tool_call|output|translation)\b', cand, re.I) or _has_preamble:
         add("critical", "markup_or_preamble_leak", "Model wrapper/preamble leaked into translation.", "Output ONLY the clean Georgian prose with zero headers, tags, or fences.")
     cb_m = _KA_CHATBOT_PREAMBLE_RE.search(cand)
     if cb_m:
@@ -1473,10 +1515,12 @@ def diagnose_georgian_translation(
         if len(cand) < len(src) * 0.5:
             add("major", "short_output_ratio", "Georgian draft is suspiciously short compared to English source.", "Restore any omitted clauses or sentences from the source.")
 
-    # 5. Multi-digit numeric / year fidelity (e.g., 1999, 2025, 100)
+    # 5. Multi-digit numeric / year fidelity (e.g., 1999, 2025, 3,000 -> 3000)
     if src:
-        src_nums = set(re.findall(r'\b\d{2,}\b', src))
-        cand_nums = set(re.findall(r'\b\d{2,}\b', cand))
+        _norm_src_nums = re.sub(r'(\d),(\d{3})\b', r'\1\2', re.sub(r'(\d),(\d{3})\b', r'\1\2', src))
+        _norm_cand_nums = re.sub(r'(\d)[,\s](\d{3})\b', r'\1\2', re.sub(r'(\d)[,\s](\d{3})\b', r'\1\2', cand))
+        src_nums = set(re.findall(r'\b\d{2,}\b', _norm_src_nums))
+        cand_nums = set(re.findall(r'\b\d{2,}\b', _norm_cand_nums))
         missing_nums = sorted(n for n in (src_nums - cand_nums) if len(n) >= 3 or int(n) >= 20)
         if missing_nums and len(src_nums) <= 12:
             # Allow if Georgian spelled-out numerals appear for small numbers, but 4-digit years/large figures should stay
@@ -1544,23 +1588,34 @@ def diagnose_georgian_translation(
         if re.search(src_pat, src_low) and re.search(ka_pat, cand):
             add("major", "false_friend", msg, fix)
 
-    # 7b. Georgian vigesimal off-by-10 spelled-out number fidelity check
-    # Catches e.g. English "fifty-nine" (59 = ორმოცდაცხრამეტი) mistranslated as "ორმოცდაცხრა" (49)
+    # 7a2. Colloquial English idioms -> literal Georgian calque detection (source-verified!)
+    _colloquial_idiom_checks = [
+        (r'\bpiece\s+of\s+cake\b', r'\b(?:bakery|frosting|slice\s+of|dessert)\b', r'(?<![\u10A0-\u10FF])(?:ნამცხვრის|ტორტის)\s+ნაჭერ', "Literal calque for 'piece of cake'.", "Use 'უმარტივესი საქმე' / 'სულ ადვილი საქმე'."),
+        (r'\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ტყვიას\s+(?:არ\s+)?(?:უკბინ|დაკბენ|უკბენ|კბენ|დაკბინ)|ტყვიის\s+კბენ|უკბინა\s+ტყვიას|ტყვია\s+ჩაკბიჩ)', "Literal calque for 'bite the bullet'.", "Use 'კბილი კბილს დააჭირა და გაბედა' / 'გამბედაობას მოიკრებ'."),
+        (r'\bcold\s+feet\b', r'\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b', r'(?<![\u10A0-\u10FF])ცივი\s+ფეხ(?:ებ|ი\s+(?:მქონდა|ჰქონდა|გქონდა))', "Literal calque 'ცივი ფეხები' for idiom 'cold feet'.", "Use 'ბოლო წუთს შეშინდა' / 'ბოლო წუთს დაფრთხობა'."),
+        (r'\bhit(?:ting|s)?\s+the\s+nail\s+on\s+the\s+head\b', r'\b(?:hammer|carpenter|wood|board)\b', r'(?<![\u10A0-\u10FF])(?:ლურსმანს\s+თავ(?:ში|ზე)|ლურსმან(?:ი|ს)\s+(?:დაარტყა|დაარტყი|არტყამს)\s+თავ(?:ში|ზე)|თავ(?:ში|ზე)\s+დაარტყა\s+ლურსმანს)', "Literal calque for 'hit the nail on the head'.", "Use 'ზუსტად მიზანში მოარტყა' / 'ზუსტად გამოიცნო'."),
+        (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:უქაჩავ|ექაჩებ|ქაჩავ|მოქაჩ|გექაჩებ|მიქაჩავ|მექაჩებ|მიჭერ|გიჭერ|უჭერს)', "Literal calque for 'pulling someone's leg'.", "Use 'ეხუმრება' / 'მეხუმრები' / 'აშაყირებს'."),
+        (r'\bspill(?:ed|ing|t|s)?\s+the\s+beans\b', r'\b(?:kitchen|pot|soup|bowl|table|floor)\b', r'(?<![\u10A0-\u10FF])(?:ლობიო\s+(?:დაღვარ|დაყარ|დაფანტ|დაასხ)|ლობიოს\s+(?:დაღვრ|დაყრ))', "Literal calque for 'spill the beans'.", "Use 'საიდუმლო გასცა' / 'საიდუმლო გასცე'."),
+        (r'\bunder\s+the\s+weather\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ამინდის\s+ქვეშ|ამინდში\s+(?:ვგრძნობ|გრძნობ|გრძნობდა|ვიგრძენი)\s+თავს)', "Literal calque for 'under the weather'.", "Use 'შეუძლოდ' / 'უგუნებოდ'."),
+        (r'\bon\s+the\s+same\s+page\b', r'\b(?:book|chapter|paragraph|printed|footnote|line\s+\d+)\b', r'(?<![\u10A0-\u10FF])(?:ერთსა\s+და\s+)?იმავე\s+გვერდზე', "Literal calque 'იმავე გვერდზე' for idiom 'on the same page'.", "Use 'ერთ აზრზე'."),
+        (r'\bcost(?:s|ing)?\s+an\s+arm\s+and\s+a\s+leg\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ხელი\s+და\s+ფეხი|ხელ-ფეხი|მკლავსა?\s+და\s+ფეხს|ხელისა?\s+და\s+ფეხის)', "Literal calque for 'cost an arm and a leg'.", "Use 'ცეცხლის ფასი ღირს/დაუჯდა'."),
+        (r'\bcall(?:ed|ing|s)?\s+it\s+a\s+day\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:დღე\s+(?:უწოდ|დაარქვ|ვუწოდ|დავარქვ)|დღედ\s+გამოაცხად)', "Literal calque for 'call it a day'.", "Use 'დღეისთვის დავამთავროთ' / 'დღეისთვის საკმარისია'."),
+        (r'\bspeak\s+of\s+the\s+devil\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ეშმაკზე\s+(?:ლაპარაკ|საუბარ)|ეშმაკი\s+ახსენ|ელაპარაკე\s+ეშმაკს|ესაუბრე\s+ეშმაკს)', "Literal calque for 'speak of the devil'.", "Use 'ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო' / 'ახსენე და გამოჩნდაო'."),
+        (r'\bbreak\s+a\s+leg\b', r'\b(?:bone|cast|hospital|fall|stairs)\b', r'(?<![\u10A0-\u10FF])ფეხი\s+(?:მოიტეხ|გაიტეხ)', "Literal calque for theatrical idiom 'break a leg'.", "Use 'წარმატებებს გისურვებ' / 'აბა შენ იცი'."),
+        (r'\bfair\s+enough\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:საკმარისად|საკმაოდ)\s+(?:სამართლიან|პატიოსან)', "Literal calque for 'fair enough'.", "Use 'კარგი, მართალია' / 'მისაღებია'."),
+        (r'\bbeats\s+me\b', r'\b(?:fight|hit|punch|chess|game|race)\b', r'(?<![\u10A0-\u10FF])(?:მცემს|მცემეს|მირტყამს|მაჯობა)(?![ა-ჰ])', "Literal calque for colloquial 'beats me'.", "Use 'აზრზე არა ვარ' / 'წარმოდგენა არა მაქვს'."),
+    ]
+    for s_pat, guard_pat, ka_pat, msg, fix in _colloquial_idiom_checks:
+        if re.search(s_pat, src_low) and not re.search(guard_pat, src_low) and re.search(ka_pat, cand):
+            add("major", "colloquial_idiom_calque", msg, fix)
+
+    # 7b. Georgian vigesimal off-by-10 spelled-out number & ordinal fidelity check
+    # Catches e.g. "fifty-nine" (59 = ორმოცდაცხრამეტი) -> "ორმოცდაცხრა" (49)
+    # AND "seventy-fourth" (74th = სამოცდამეთოთხმეტე) -> "სამოცდამეოთხე" (64th)
     if src_low:
-        _vigesimal_units = [
-            ("one", "ერთ", "თერთმეტ", "1"), ("two", "ორ", "თორმეტ", "2"), ("three", "სამ", "ცამეტ", "3"),
-            ("four", "ოთხ", "თოთხმეტ", "4"), ("five", "ხუთ", "თხუთმეტ", "5"), ("six", "ექვს", "თექვსმეტ", "6"),
-            ("seven", "შვიდ", "ჩვიდმეტ", "7"), ("eight", "რვა", "თვრამეტ", "8"), ("nine", "ცხრა", "ცხრამეტ", "9"),
-        ]
-        _vigesimal_decades = [
-            ("thirty", "twenty", "2", "ოცდა"),
-            ("fifty", "forty", "4", "ორმოცდა"),
-            ("seventy", "sixty", "6", "სამოცდა"),
-            ("ninety", "eighty", "8", "ოთხმოცდა"),
-        ]
-        for odd_dec, even_dec, even_digit, ka_base in _vigesimal_decades:
+        for odd_dec, even_dec, even_digit, ka_base in _VIGESIMAL_DECADES:
             if odd_dec in src_low:
-                for en_u, ka_low, ka_teen, u_dig in _vigesimal_units:
+                for en_u, ka_low, ka_teen, u_dig in _VIGESIMAL_UNITS:
                     if re.search(rf'\b{odd_dec}[\s-]{en_u}\b', src_low):
                         # Only flag if the lower-decade number (e.g. forty-nine / 49) isn't also in the source
                         if not re.search(rf'\b(?:{even_dec}[\s-]{en_u}|{even_digit}{u_dig})\b', src_low):
@@ -1574,10 +1629,58 @@ def diagnose_georgian_translation(
                                     f"{odd_dec}-{en_u}",
                                 )
 
-        # 7b2. Spelled-out number magnitude drift (e.g. "seventy-three" -> "შვიდი" [7], "forty minutes" -> "ოთხი/ოთხმოც წუთი")
+        # 7b1. Georgian vigesimal off-by-10 ORDINALS (31st..39th, 51st..59th, 71st..79th, 91st..99th)
+        for odd_dec, even_dec, odd_dig, even_dig, ka_base in _VIGESIMAL_ORD_DECADES:
+            if odd_dec in src_low or re.search(rf'\b{odd_dig}[1-9](?:st|nd|rd|th)\b', src_low):
+                for en_ord, ka_ord_low, ka_ord_teen, u_dig, ord_suf in _VIGESIMAL_ORDINALS:
+                    if re.search(rf'\b(?:{odd_dec}[\s-]{en_ord}|{odd_dig}{u_dig}{ord_suf})\b', src_low):
+                        if not re.search(rf'\b(?:{even_dec}[\s-]{en_ord}|{even_dig}{u_dig}{ord_suf})\b', src_low):
+                            alt_first = rf'|{ka_base}პირველ[ა-ჰ]*' if en_ord == "first" else ""
+                            wrong_ord_pat = rf'(?<![\u10A0-\u10FF])(?:{ka_base}{ka_ord_low}(?!ა?მეტ)[ა-ჰ]*{alt_first})'
+                            if re.search(wrong_ord_pat, cand) and f"{ka_base}{ka_ord_teen}" not in cand:
+                                add(
+                                    "major",
+                                    "vigesimal_ordinal_error",
+                                    f'Georgian vigesimal ordinal off by 10 for "{odd_dec}-{en_ord}": found "{ka_base}{ka_ord_low}ე" instead of "{ka_base}{ka_ord_teen}ე".',
+                                    f'Translate "{odd_dec}-{en_ord}" accurately as "{ka_base}{ka_ord_teen}ე".',
+                                    f"{odd_dec}-{en_ord}",
+                                )
+
+        # 7b1b. Corrupt NLLB pseudo-ordinals (*შვიდმოცდა..., *ცხრამეორე, *ოცდამეცმეტე, *შვიდმეტმეტ...) & cardinal collapse
+        corrupt_ord_m = re.search(r'(?<![\u10A0-\u10FF])(?:შვიდმოცდა|ცხრამეორ|ოცდამეცმეტ|შვიდმეტმეტ|ხუთმოცდა|სამმოცდა)[ა-ჰ]*', cand)
+        if corrupt_ord_m:
+            add(
+                "major",
+                "vigesimal_ordinal_error",
+                f'Corrupt Georgian pseudo-ordinal "{corrupt_ord_m.group(0)}" detected.',
+                "Use valid Georgian vigesimal ordinals (ოცდამეთვრამეტე, ორმოცდამეცამეტე, სამოცდამეთოთხმეტე, ოთხმოცდამეთორმეტე).",
+                corrupt_ord_m.group(0),
+            )
+        if re.search(r'\bfifty[\s-]third\b', src_low) and not re.search(r'\b(?:fifteen|15)\b', src_low):
+            if re.search(r'(?<![\u10A0-\u10FF])თხუთმეტ(?:ი|მა|ს|ის)?(?![ა-ჰ])', cand) and "ორმოცდამეცამეტ" not in cand:
+                add(
+                    "major",
+                    "vigesimal_ordinal_error",
+                    'Ordinal "fifty-third" collapsed to cardinal "თხუთმეტი" (15).',
+                    'Translate "fifty-third" accurately as "ორმოცდამეცამეტე".',
+                    "fifty-third",
+                )
+
+        # 7b2. Spelled-out number magnitude drift (standalone AND compound decades collapsing to single digits!)
+        guard_src = re.sub(
+            r'\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b',
+            '',
+            src_low,
+        )
         _mag_checks = [
             (r'\bseventy[\s-]three\b', r'\b(?:seven|7)\b', r'(?:სამოცდაცამეტ|73)', r'(?<![\u10A0-\u10FF])შვიდ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "seventy-three", "სამოცდაცამეტი (73)"),
+            (r'\bthirty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b', r'\b(?:three|3)\b', r'(?:ოცდა|3\d)', r'(?<![\u10A0-\u10FF])სამ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "thirty-X", "ოცდა… (30s)"),
+            (r'\bforty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b', r'\b(?:four|4)\b', r'(?:ორმოცდა|4\d)', r'(?<![\u10A0-\u10FF])ოთხ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "forty-X", "ორმოცდა… (40s)"),
+            (r'\bfifty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b', r'\b(?:five|5)\b', r'(?:ორმოცდა|5\d)', r'(?<![\u10A0-\u10FF])ხუთ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "fifty-X", "ორმოცდა… (50s)"),
+            (r'\bsixty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b', r'\b(?:six|6)\b', r'(?:სამოცდა|6\d)', r'(?<![\u10A0-\u10FF])ექვს(?:ი|მა|ს|ის)?(?![ა-ჰ])', "sixty-X", "სამოცდა… (60s)"),
             (r'\bseventy[\s-](?:one|two|four|five|six|seven|eight|nine)\b', r'\b(?:seven|7)\b', r'(?:სამოცდა|7\d)', r'(?<![\u10A0-\u10FF])შვიდ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "seventy-X", "სამოცდა… (70s)"),
+            (r'\beighty[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b', r'\b(?:eight|8)\b', r'(?:ოთხმოცდა|8\d)', r'(?<![\u10A0-\u10FF])რვა(?:ს|მ|ის)?(?![ა-ჰ])', "eighty-X", "ოთხმოცდა… (80s)"),
+            (r'\bninety[\s-](?:one|two|three|four|five|six|seven|eight|nine)\b', r'\b(?:nine|9)\b', r'(?:ოთხმოცდა|9\d)', r'(?<![\u10A0-\u10FF])ცხრა(?:ს|მ|ის)?(?![ა-ჰ])', "ninety-X", "ოთხმოცდა… (90s)"),
             (r'\bforty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:four|4|eighty|80)\b', r'(?:ორმოც(?!და)|40)', r'(?<![\u10A0-\u10FF])(?:ოთხ(?:ი|მა|ს|ის)?|ოთხმოც[ა-ჰ]*)(?![ა-ჰ])', "forty", "ორმოცი (40)"),
             (r'\bthirty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:three|3)\b', r'(?:ოცდაათ|30)', r'(?<![\u10A0-\u10FF])სამ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "thirty", "ოცდაათი (30)"),
             (r'\bfifty\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:five|5)\b', r'(?:ორმოცდაათ|50)', r'(?<![\u10A0-\u10FF])ხუთ(?:ი|მა|ს|ის)?(?![ა-ჰ])', "fifty", "ორმოცდაათი (50)"),
@@ -1587,7 +1690,7 @@ def diagnose_georgian_translation(
             (r'\bninety\b(?![\s-](?:one|two|three|four|five|six|seven|eight|nine)\b)', r'\b(?:nine|9)\b', r'(?:ოთხმოცდაათ|90)', r'(?<![\u10A0-\u10FF])ცხრა(?:ს|მ|ის)?(?![ა-ჰ])', "ninety", "ოთხმოცდაათი (90)"),
         ]
         for s_pat, guard_pat, ok_pat, bad_pat, en_lbl, ka_lbl in _mag_checks:
-            if re.search(s_pat, src_low) and not re.search(guard_pat, src_low):
+            if re.search(s_pat, src_low) and not re.search(guard_pat, guard_src):
                 if not re.search(ok_pat, cand) and re.search(bad_pat, cand):
                     add(
                         "major",
@@ -1610,10 +1713,11 @@ def diagnose_georgian_translation(
                     f"{first_n} {mid_i} {last_n}",
                 )
 
-    # 8. Adjacent word duplication (tautology) & broken/unbalanced quotes
-    dup_m = re.search(r'(?<![\u10A0-\u10FF])([ა-ჰ]{3,})\s+\1(?![\u10A0-\u10FF])', cand)
-    if dup_m:
-        add("major", "adjacent_word_duplication", f'Duplicate adjacent Georgian word "{dup_m.group(0)}".', "Remove the accidental repeated word.", dup_m.group(0))
+    # 8. Adjacent word duplication (tautology, excluding valid Georgian reduplications) & broken/unbalanced quotes
+    for dup_m in _KA_ADJACENT_DUP_RE.finditer(cand):
+        if dup_m.group(1) not in _KA_VALID_REDUPLICATIONS:
+            add("major", "adjacent_word_duplication", f'Duplicate adjacent Georgian word "{dup_m.group(0)}".', "Remove the accidental repeated word.", dup_m.group(0))
+            break
 
     if '"' in cand:
         add("minor", "straight_quotes", 'Straight ASCII quotes (") found in Georgian text.', 'Use Georgian quotation marks „…“.')
@@ -1914,6 +2018,7 @@ def translate_with_kona(
     glossary_hint: str = "",
     chapter_brief: str = "",
     reference_draft: str = "",
+    _sub_split: bool = False,
 ) -> Optional[str]:
     """
     Translates text between English and Georgian using native server-side Ollama models
@@ -1942,6 +2047,31 @@ def translate_with_kona(
         model_name = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
         override_clean = model_override.strip() if isinstance(model_override, str) and model_override.strip() else ""
         use_tg_prompt = is_translategemma_model(override_clean)
+        # Prevent 90s CPU timeouts on >300-char single-paragraph Kona2 calls by splitting cleanly into 2 balanced sentence groups
+        if not _sub_split and not use_tg_prompt and httpx.post is _ORIG_HTTPX_POST and len(text.strip()) > 300 and "\n\n" not in text.strip():
+            sents = [s.strip() for s in re.split(r'(?<=[.!?…])\s+|(?<=[.!?…]["”»’\'])\s+', text.strip()) if s.strip()]
+            if len(sents) >= 2:
+                half_idx = max(1, len(sents) // 2)
+                part1 = " ".join(sents[:half_idx])
+                part2 = " ".join(sents[half_idx:])
+                if len(part1) >= 40 and len(part2) >= 40:
+                    res1 = translate_with_kona(
+                        part1, source_lang, target_lang,
+                        context_before=context_before, context_after=part2[:180],
+                        force=force, wait_timeout=wait_timeout, model_override=model_override,
+                        glossary_hint=glossary_hint, chapter_brief=chapter_brief,
+                        _sub_split=True,
+                    )
+                    if res1:
+                        res2 = translate_with_kona(
+                            part2, source_lang, target_lang,
+                            context_before=part1[-180:], context_after=context_after,
+                            force=force, wait_timeout=wait_timeout, model_override=model_override,
+                            glossary_hint=glossary_hint, chapter_brief=chapter_brief,
+                            _sub_split=True,
+                        )
+                        if res2:
+                            return f"{res1.strip()} {res2.strip()}".strip()
         prev_en_cue, prev_ka_anchor = _extract_prev_anchor_parts(context_before)
 
         if use_tg_prompt:
@@ -2005,7 +2135,7 @@ def translate_with_kona(
                 {"role": "user", "content": "\n\n".join(user_parts)}
             ]
         timeout_val = float(os.environ.get("KONA_TIMEOUT", "90.0"))
-        max_pred = min(640, max(160, int(len(text) * 0.95) + 64))
+        max_pred = min(512, max(140, int(len(text) * 0.85) + 48))
 
         def _accept_kona_candidate(raw_cand: str) -> Optional[str]:
             cand_clean = _strip_translation_wrappers(raw_cand or "")
@@ -2513,6 +2643,23 @@ _VIGESIMAL_DECADES = [
     ("seventy", "sixty", "6", "სამოცდა"),
     ("ninety", "eighty", "8", "ოთხმოცდა"),
 ]
+_VIGESIMAL_ORDINALS = [
+    ("first", "მეერთ", "მეთერთმეტ", "1", "st"),
+    ("second", "მეორ", "მეთორმეტ", "2", "nd"),
+    ("third", "მესამ", "მეცამეტ", "3", "rd"),
+    ("fourth", "მეოთხ", "მეთოთხმეტ", "4", "th"),
+    ("fifth", "მეხუთ", "მეთხუთმეტ", "5", "th"),
+    ("sixth", "მეექვს", "მეთექვსმეტ", "6", "th"),
+    ("seventh", "მეშვიდ", "მეჩვიდმეტ", "7", "th"),
+    ("eighth", "მერვ", "მეთვრამეტ", "8", "th"),
+    ("ninth", "მეცხრ", "მეცხრამეტ", "9", "th"),
+]
+_VIGESIMAL_ORD_DECADES = [
+    ("thirty", "twenty", "3", "2", "ოცდა"),
+    ("fifty", "forty", "5", "4", "ორმოცდა"),
+    ("seventy", "sixty", "7", "6", "სამოცდა"),
+    ("ninety", "eighty", "9", "8", "ოთხმოცდა"),
+]
 
 
 _EN_INITIAL_TO_KA = {
@@ -2633,6 +2780,42 @@ def repair_source_aligned_georgian(
                 out,
             )
 
+    # 1b. Vigesimal off-by-10 ORDINAL repairs (e.g. "seventy-fourth": სამოცდამეოთხე -> სამოცდამეთოთხმეტე)
+    for odd_dec, even_dec, odd_dig, even_dig, ka_base in _VIGESIMAL_ORD_DECADES:
+        if odd_dec not in src_low and not re.search(rf'\b{odd_dig}[1-9](?:st|nd|rd|th)\b', src_low):
+            continue
+        for en_ord, ka_ord_low, ka_ord_teen, u_dig, ord_suf in _VIGESIMAL_ORDINALS:
+            if not re.search(rf'\b(?:{odd_dec}[\s-]{en_ord}|{odd_dig}{u_dig}{ord_suf})\b', src_low):
+                continue
+            if re.search(rf'\b(?:{even_dec}[\s-]{en_ord}|{even_dig}{u_dig}{ord_suf})\b', src_low):
+                continue
+            if f"{ka_base}{ka_ord_teen}" in out:
+                continue
+            out = re.sub(
+                rf'(?<![\u10A0-\u10FF]){ka_base}{ka_ord_low}(?!ა?მეტ)([ა-ჰ]*)',
+                lambda m, _kb=ka_base, _kt=ka_ord_teen: f"{_kb}{_kt}{m.group(1) or 'ე'}",
+                out,
+            )
+            if en_ord == "first":
+                out = re.sub(
+                    rf'(?<![\u10A0-\u10FF]){ka_base}პირველ(?:ი|მა|ს|ის|ით)?(?![ა-ჰ])',
+                    f'{ka_base}{ka_ord_teen}ე',
+                    out,
+                )
+
+    # 1b2. Corrupt NLLB pseudo-ordinal repairs (e.g. *შვიდმოცდაოთხმეტე -> სამოცდამეთოთხმეტე, *ცხრამეორე -> ოთხმოცდამეთორმეტე)
+    if re.search(r'\b(?:seventy[\s-]fourth|74th)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])შვიდმოცდა(?:მე)?ოთხმეტ([ა-ჰ]*)', lambda m: f"სამოცდამეთოთხმეტ{m.group(1) or 'ე'}", out)
+    if re.search(r'\b(?:ninety[\s-]second|92nd)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ცხრამეორ([ა-ჰ]*)', lambda m: f"ოთხმოცდამეთორმეტ{m.group(1) or 'ე'}", out)
+    if re.search(r'\b(?:thirty[\s-]eighth|38th)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ოცდამეცმეტ([ა-ჰ]*)', lambda m: f"ოცდამეთვრამეტ{m.group(1) or 'ე'}", out)
+    if re.search(r'\b(?:fifty[\s-]third|53rd)\b', src_low) and not re.search(r'\b(?:fifteen|15)\b', src_low) and "ორმოცდამეცამეტ" not in out:
+        out = re.sub(r'(?<![\u10A0-\u10FF])თხუთმეტ(?:ი|მა|ს|ის)?(?![ა-ჰ])', 'ორმოცდამეცამეტე', out)
+
+    # 1c. Safe deterministic adjacent duplicate Georgian word cleanup (preserving valid reduplications)
+    out = _dedupe_adjacent_georgian_words(out)
+
     # 2. Broken prohibitives & English calques (unconditionally safe in Georgian)
     _safe_gram_fixes = [
         (r'(?<![\u10A0-\u10FF])არ\s+გეშინი(?![ა-ჰ])', 'ნუ გეშინია'),
@@ -2651,21 +2834,165 @@ def repair_source_aligned_georgian(
 
     # 3. Source-verified false-friend deterministic repairs
     _ff_repairs = [
-        (r'\bgenial(?:ly)?\b', r'(?<![\u10A0-\u10FF])გენიალურად(?![ა-ჰ])', 'გულთბილად'),
-        (r'\bgenial(?:ly)?\b', r'(?<![\u10A0-\u10FF])გენიალურ(ი|მა|ს|ის|ით)?(?![ა-ჰ])', r'გულთბილ\1'),
-        (r'\bquack(?:s|ery)?\b', r'(?<![\u10A0-\u10FF])ყაჩაღ(ი|მა|ს|ის|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'შარლატან\1'),
-        (r'\bsympathetic(?:ally)?\b', r'(?<![\u10A0-\u10FF])სიმპათიურ(ი|ად|მა|ს|ის|ით)?(?![ა-ჰ])', r'თანამგრძნობ\1'),
-        (r'\banti-?war\b', r'(?<![\u10A0-\u10FF])ომისწინა(?![ა-ჰ])', 'ანტისაომარი'),
-        (r'\bglancing\b', r'(?<![\u10A0-\u10FF])თვალწარმტაცად(?![ა-ჰ])', 'გაკვრით'),
-        (r'\bglancing\b', r'(?<![\u10A0-\u10FF])თვალწარმტაც(?:ი|მა|ს)?(?![ა-ჰ])', 'ზერელე'),
-        (r'\bcoy(?:ly)?\b', r'(?<![\u10A0-\u10FF])თავხედ(?:ურად|ად)(?![ა-ჰ])', 'მორცხვად'),
-        (r'\bcoy(?:ly)?\b', r'(?<![\u10A0-\u10FF])თავხედ(ი|მა|ს)?(?![ა-ჰ])', r'მორცხვ\1'),
-        (r'\bpreservatives?\b', r'(?<![\u10A0-\u10FF])პრეზერვატივ([ა-ჰ]*)', r'კონსერვანტ\1'),
-        (r'\bbillions?\b', r'(?<![\u10A0-\u10FF])ბილიონ([ა-ჰ]*)', r'მილიარდ\1'),
+        (r'\bgenial(?:ly)?\b', r'^\Z', r'(?<![\u10A0-\u10FF])გენიალურად(?![ა-ჰ])', 'გულთბილად'),
+        (r'\bgenial(?:ly)?\b', r'^\Z', r'(?<![\u10A0-\u10FF])გენიალურ(ი|მა|ს|ის|ით)?(?![ა-ჰ])', r'გულთბილ\1'),
+        (r'\bquack(?:s|ery)?\b', r'^\Z', r'(?<![\u10A0-\u10FF])ყაჩაღ(ი|მა|ს|ის|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'შარლატან\1'),
+        (r'\bsympathetic(?:ally)?\b', r'^\Z', r'(?<![\u10A0-\u10FF])სიმპათიურ(ი|ად|მა|ს|ის|ით)?(?![ა-ჰ])', r'თანამგრძნობ\1'),
+        (r'\banti-?war\b', r'^\Z', r'(?<![\u10A0-\u10FF])ომისწინა(?![ა-ჰ])', 'ანტისაომარი'),
+        (r'\bglancing\b', r'^\Z', r'(?<![\u10A0-\u10FF])თვალწარმტაცად(?![ა-ჰ])', 'გაკვრით'),
+        (r'\bglancing\b', r'^\Z', r'(?<![\u10A0-\u10FF])თვალწარმტაც(?:ი|მა|ს)?(?![ა-ჰ])', 'ზერელე'),
+        (r'\bcoy(?:ly)?\b', r'^\Z', r'(?<![\u10A0-\u10FF])თავხედ(?:ურად|ად)(?![ა-ჰ])', 'მორცხვად'),
+        (r'\bcoy(?:ly)?\b', r'^\Z', r'(?<![\u10A0-\u10FF])თავხედ(ი|მა|ს)?(?![ა-ჰ])', r'მორცხვ\1'),
+        (r'\bpreservatives?\b', r'^\Z', r'(?<![\u10A0-\u10FF])პრეზერვატივ([ა-ჰ]*)', r'კონსერვანტ\1'),
+        (r'\bbillions?\b', r'^\Z', r'(?<![\u10A0-\u10FF])ბილიონ([ა-ჰ]*)', r'მილიარდ\1'),
+        (r'\bactual(?:ly)?\b', r'\btopical\b', r'(?<![\u10A0-\u10FF])აქტუალურ(ი|ად|მა|ს|ის|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'რეალურ\1'),
+        (r'\baccurate(?:ly)?\b', r'\b(?:neat|tidy)\b', r'(?<![\u10A0-\u10FF])აკურატულ(ი|ად|მა|ს|ის|ით)?(?![ა-ჰ])', r'ზუსტ\1'),
     ]
-    for s_pat, ka_pat, ka_repl in _ff_repairs:
-        if re.search(s_pat, src_low):
+    for s_pat, guard_pat, ka_pat, ka_repl in _ff_repairs:
+        if re.search(s_pat, src_low) and not re.search(guard_pat, src_low):
             out = re.sub(ka_pat, ka_repl, out)
+
+    # 3a. Declension-aware false-friend repairs (decade, complexion, meeting, data, magazine)
+    if re.search(r'\bdecades?\b', src_low):
+        _dec_map = {
+            "ა": "ათწლეული", "ამ": "ათწლეულმა", "ას": "ათწლეულს", "ის": "ათწლეულის",
+            "აში": "ათწლეულში", "აზე": "ათწლეულზე", "ით": "ათწლეულით", "იდან": "ათწლეულიდან",
+            "ად": "ათწლეულად", "ისთვის": "ათწლეულისთვის",
+        }
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])დეკად(ებ[ა-ჰ]*|ისთვის|იდან|აში|აზე|ამ|ას|ის|ით|ად|ა)(?![ა-ჰ])',
+            lambda m: ("ათწლეულ" + m.group(1)) if m.group(1).startswith("ებ") else _dec_map.get(m.group(1), "ათწლეულ" + m.group(1)),
+            out,
+        )
+    if re.search(r'\bcomplexions?\b', src_low):
+        _comp_map = {
+            "ა": "სახის ფერი", "ამ": "სახის ფერმა", "ას": "სახის ფერს",
+            "ის": "სახის ფერის", "ით": "სახის ფერით", "აში": "სახის ფერში",
+        }
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])კომპლექცი(აში|ამ|ას|ის|ით|ა)(?![ა-ჰ])',
+            lambda m: _comp_map.get(m.group(1), "სახის ფერი"),
+            out,
+        )
+        # Avoid tautological "თბილი ფერი დაუბრუნდა მის ფერს" -> "თბილი ფერი დაუბრუნდა მის სახეს"
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])((?:თბილი|წითელი|ჯანსაღი|ვარდისფერი)\s+ფერი\s+დაუბრუნდა\s+(?:მის|თავის)\s+)ფერს(?![ა-ჰ])',
+            r'\1სახეს',
+            out,
+        )
+    if re.search(r'\bmeetings?\b', src_low) and not re.search(r'\b(?:rally|protest|demonstration)\b', src_low):
+        _meet_map = {
+            "ი": "შეხვედრა", "მა": "შეხვედრამ", "ს": "შეხვედრას", "ის": "შეხვედრის",
+            "ზე": "შეხვედრაზე", "ში": "შეხვედრაში", "ით": "შეხვედრით",
+            "იდან": "შეხვედრიდან", "ისთვის": "შეხვედრისთვის", "ამდე": "შეხვედრამდე",
+        }
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])მიტინგ(ებ[ა-ჰ]*|ისთვის|იდან|ამდე|მა|ის|ზე|ში|ით|ი|ს)(?![ა-ჰ])',
+            lambda m: ("შეხვედრ" + m.group(1)) if m.group(1).startswith("ებ") else _meet_map.get(m.group(1), "შეხვედრა"),
+            out,
+        )
+    if re.search(r'\bdata\b', src_low) and not re.search(r'\bdates?\b', src_low):
+        _data_map = {
+            "ა": "მონაცემები", "ამ": "მონაცემებმა", "ას": "მონაცემებს", "ის": "მონაცემების",
+            "აში": "მონაცემებში", "აზე": "მონაცემებზე", "ით": "მონაცემებით", "ადან": "მონაცემებიდან",
+            "იდან": "მონაცემებიდან", "ისთვის": "მონაცემებისთვის",
+        }
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])დატ(ისთვის|ადან|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])',
+            lambda m: _data_map.get(m.group(1), "მონაცემები"),
+            out,
+        )
+    if re.search(r'\bmagazines?\b', src_low) and not re.search(r'\b(?:shops?|stores?|boutiques?|markets?|grocer(?:y|ies))\b', src_low):
+        _mag_map = {
+            "ა": "ჟურნალი", "ამ": "ჟურნალმა", "ას": "ჟურნალს", "ის": "ჟურნალის",
+            "აში": "ჟურნალში", "აზე": "ჟურნალზე", "ით": "ჟურნალით", "იდან": "ჟურნალიდან",
+            "ისთვის": "ჟურნალისთვის",
+        }
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])მაღაზი(ებ[ა-ჰ]*|ისთვის|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])',
+            lambda m: ("ჟურნალ" + m.group(1)) if m.group(1).startswith("ებ") else _mag_map.get(m.group(1), "ჟურნალი"),
+            out,
+        )
+
+    # 3b. Colloquial English idioms -> natural Georgian deterministic repairs (source-verified!)
+    _idiom_repairs = [
+        (r'\bpiece\s+of\s+cake\b', r'\b(?:bakery|frosting|slice\s+of|dessert)\b', r'(?<![\u10A0-\u10FF])(?:ნამცხვრის|ტორტის)\s+ნაჭერ(?:ი|ია|ს|მა)?(?![ა-ჰ])', 'უმარტივესი საქმე'),
+        (r'\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ტყვიას\s+უკბინა|უკბინა\s+ტყვიას|ტყვია\s+ჩაკბიჩა)(?![ა-ჰ])', 'კბილი კბილს დააჭირა და გაბედა'),
+        (r'\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b', r'^\Z', r'(?<![\u10A0-\u10FF])ტყვიას\s+არ\s+(?:დაკბენ|უკბენ|კბენ)(?![ა-ჰ])', 'გამბედაობას არ მოიკრებ'),
+        (r'\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b', r'^\Z', r'(?<![\u10A0-\u10FF])ტყვიას\s+(?:დაკბენ|უკბენ|კბენ)(?![ა-ჰ])', 'გამბედაობას მოიკრებ'),
+        (r'\bbit(?:e|es|ing|ten)?\s+the\s+bullet\b', r'^\Z', r'(?<![\u10A0-\u10FF])ტყვიის\s+კბენა(?![ა-ჰ])', 'გამბედაობის მოკრება'),
+        (r'\bcold\s+feet\b', r'\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b', r'(?<![\u10A0-\u10FF])ცივი\s+ფეხები\s+(?:მიიღო|დაემართა|ჰქონდა|გაუხდა)(?![ა-ჰ])', 'ბოლო წუთს შეშინდა'),
+        (r'\bcold\s+feet\b', r'\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b', r'(?<![\u10A0-\u10FF])ცივი\s+ფეხი\s+მქონდა(?![ა-ჰ])', 'ბოლო წუთს შემეშინდა'),
+        (r'\bcold\s+feet\b', r'\b(?:socks?|shoes?|boots?|snow|frost|floor|blanket)\b', r'(?<![\u10A0-\u10FF])ცივი\s+ფეხები(?![ა-ჰ])', 'ბოლო წუთს დაფრთხობა'),
+        (r'\bhit(?:ting|s)?\s+the\s+nail\s+on\s+the\s+head\b', r'\b(?:hammer|carpenter|wood|board)\b', r'(?<![\u10A0-\u10FF])(?:ლურსმანს\s+თავ(?:ში|ზე)\s+დაარტყა|ლურსმან(?:ი|ს)\s+(?:დაარტყა|დაარტყი)\s+თავ(?:ში|ზე)|თავ(?:ში|ზე)\s+დაარტყა\s+ლურსმანს)(?![ა-ჰ])', 'ზუსტად მიზანში მოარტყა'),
+        (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:მიჭერ|მექაჩები)(?![ა-ჰ])', 'მეხუმრები'),
+        (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:უქაჩავს|ექაჩება|მიქაჩავს|გექაჩება|უჭერს|გიჭერ)(?![ა-ჰ])', 'ეხუმრება'),
+        (r"\bpull(?:ing|ed|s)?\s+(?:my|his|her|your|their|our|[a-z]+'s)\s+leg\b", r'\b(?:doctor|fracture|knee|ankle)\b', r'(?<![\u10A0-\u10FF])ფეხ(?:ს|ზე)\s+(?:ქაჩავდა|ექაჩებოდა|მოქაჩა)(?![ა-ჰ])', 'ეხუმრებოდა'),
+        (r'\bspill(?:ed|ing|t|s)?\s+the\s+beans\b', r'\b(?:kitchen|pot|soup|bowl|table|floor)\b', r'(?<![\u10A0-\u10FF])ლობიო\s+(?:დაასხი|დაღვარო|დაყარო|დაფანტო)(?![ა-ჰ])', 'საიდუმლო გასცე'),
+        (r'\bspill(?:ed|ing|t|s)?\s+the\s+beans\b', r'\b(?:kitchen|pot|soup|bowl|table|floor)\b', r'(?<![\u10A0-\u10FF])ლობიო\s+(?:დაღვარა|დაყარა|დაფანტა)(?![ა-ჰ])', 'საიდუმლო გასცა'),
+        (r'\bspill(?:ed|ing|t|s)?\s+the\s+beans\b', r'\b(?:kitchen|pot|soup|bowl|table|floor)\b', r'(?<![\u10A0-\u10FF])ლობიოს\s+(?:დაღვრა|დაყრა)(?![ა-ჰ])', 'საიდუმლოს გაცემა'),
+        (r'\bunder\s+the\s+weather\b', r'^\Z', r'(?<![\u10A0-\u10FF])ამინდში\s+(ვგრძნობ|გრძნობ|გრძნობდა|ვიგრძენი)\s+თავს(?![ა-ჰ])', r'შეუძლოდ \1 თავს'),
+        (r'\bunder\s+the\s+weather\b', r'^\Z', r'(?<![\u10A0-\u10FF])ამინდის\s+ქვეშ(?![ა-ჰ])', 'შეუძლოდ'),
+        (r'\bon\s+the\s+same\s+page\b', r'\b(?:book|chapter|paragraph|printed|footnote|line\s+\d+)\b', r'(?<![\u10A0-\u10FF])(?:ერთსა\s+და\s+)?იმავე\s+გვერდზე(?![ა-ჰ])', 'ერთ აზრზე'),
+        (r'\bcost(?:s|ing)?\s+an\s+arm\s+and\s+a\s+leg\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ხელი\s+და\s+ფეხი|ხელ-ფეხი|მკლავსა?\s+და\s+ფეხს|ხელისა?\s+და\s+ფეხის\s+ფასი)(?![ა-ჰ])', 'ცეცხლის ფასი'),
+        (r'\bcall(?:ed|ing|s)?\s+it\s+a\s+day\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ამას\s+)?დღე\s+(?:დავარქვათ|ვუწოდოთ)(?![ა-ჰ])', 'დღეისთვის დავამთავროთ'),
+        (r'\bcall(?:ed|ing|s)?\s+it\s+a\s+day\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ამას\s+)?დღე\s+(?:უწოდა|დაარქვა)(?![ა-ჰ])', 'დღეისთვის მორჩა'),
+        (r'\bspeak\s+of\s+the\s+devil\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:ეშმაკზე\s+(?:ლაპარაკი|საუბრისას)|ეშმაკი\s+ახსენე|ელაპარაკე\s+ეშმაკს|ესაუბრე\s+ეშმაკს)(?![ა-ჰ])', 'ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო'),
+        (r'\bbreak\s+a\s+leg\b', r'\b(?:bone|cast|hospital|fall|stairs)\b', r'(?<![\u10A0-\u10FF])ფეხი\s+(?:მოიტეხე|გაიტეხე)(?![ა-ჰ])', 'წარმატებებს გისურვებ'),
+        (r'\bfair\s+enough\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:საკმარისად|საკმაოდ)\s+(?:სამართლიანია|სამართლიანი|პატიოსანი)(?![ა-ჰ])', 'კარგი, მართალია'),
+        (r'\bbeats\s+me\b', r'\b(?:fight|hit|punch|chess|game|race)\b', r'(?<![\u10A0-\u10FF])(?:მცემს|მცემეს|მირტყამს|მაჯობა)(?![ა-ჰ])', 'აზრზე არა ვარ'),
+    ]
+    for s_pat, guard_pat, ka_pat, ka_repl in _idiom_repairs:
+        if re.search(s_pat, src_low) and not re.search(guard_pat, src_low):
+            out = re.sub(ka_pat, ka_repl, out)
+
+    # 3b2. Standalone conversational "Deal." -> "შევთანხმდით." & vocative "მისტერ დევისი," -> "მისტერ დევის,"
+    if re.search(r'(?:^|[„“"\'—\s])Deal[.!](?:$|[„“"\'\s])', source):
+        out = re.sub(r'(?:(?<=^)|(?<=[„“"\'—\s]))გარიგება(?=[.!])', 'შევთანხმდით', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])(მისტერ\s+[ა-ჰ]{3,})ი(?=,)', r'\1', out)
+
+    # 3b3. Historical/diplomatic phrase-level repairs ("subject of the realm", "merchant estate")
+    if re.search(r'\bsubjects?\s+of\s+the\s+(?:realm|empire|king|queen|crown|shah|sultan|throne)\b|\b(?:loyal|royal)\s+subjects?\b', src_low):
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])სუბიექტ(ებ[ა-ჰ]*|იდან|ისთვის|ში|ზე|თან|მა|ის|ით|ი|ს)?(?![ა-ჰ])',
+            r'ქვეშევრდომ\1',
+            out,
+        )
+    if re.search(r'\bmerchant\s+estate\b', src_low):
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])სავაჭრო\s+(?:საკუთრებ|ქონებ)(ა|ას|ის|ამ|ით|აში)?(?![ა-ჰ])',
+            lambda m: f"ვაჭართა წოდებ{m.group(1) or 'ა'}",
+            out,
+        )
+    # Medical illness cold phrase-level repair ("fighting a stubborn winter cold" -> გაციებას, NOT სიცივეს)
+    if (
+        re.search(r'\b(?:fighting|battling)\s+(?:a\s+)?(?:stubborn\s+|bad\s+|lingering\s+)?(?:winter\s+|summer\s+)?cold\b|\b(?:catch|caught|common|stubborn)\s+(?:a\s+)?(?:winter\s+)?cold\b', src_low)
+        and not re.search(r'\b(?:frost|snow|ice|freezing|blizzard|bitter\s+wind)\b', src_low)
+    ):
+        _cold_map = {"ე": "გაციება", "ეს": "გაციებას", "ის": "გაციების", "ემ": "გაციებამ", "ით": "გაციებით", "ეში": "გაციებაში"}
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])სიცივ(ეში|ეს|ის|ემ|ით|ე)(?![ა-ჰ])',
+            lambda m: _cold_map.get(m.group(1), "გაციება"),
+            out,
+        )
+
+    # 3c. Courtroom ordinal count repair (independent of chapter_context when explicit ordinal count is in source!)
+    if (
+        re.search(r'\b(?:first|second|third|fourth|fifth)\s+count\b', src_low)
+        and not re.search(r'\bCount\s+[A-Z][a-z]+\b', source)
+    ):
+        _court_count_fixes = [
+            (r'(?<![\u10A0-\u10FF])(?:პირველმა\s+გრაფმა|პირველი\s+გრაფი)(?![ა-ჰ])', 'ბრალდების პირველი პუნქტი'),
+            (r'(?<![\u10A0-\u10FF])(?:მეორე\s+გრაფმა|მეორე\s+გრაფი)(?![ა-ჰ])', 'ბრალდების მეორე პუნქტი'),
+            (r'(?<![\u10A0-\u10FF])(?:მესამე\s+გრაფმა|მესამე\s+გრაფი)(?![ა-ჰ])', 'ბრალდების მესამე პუნქტი'),
+            (r'(?<![\u10A0-\u10FF])(?:მეოთხე\s+გრაფმა|მეოთხე\s+გრაფი)(?![ა-ჰ])', 'ბრალდების მეოთხე პუნქტი'),
+            (r'(?<![\u10A0-\u10FF])(?:მეხუთე\s+გრაფმა|მეხუთე\s+გრაფი)(?![ა-ჰ])', 'ბრალდების მეხუთე პუნქტი'),
+            (r'(?<![\u10A0-\u10FF])პირველი\s+გრაფის(?![ა-ჰ])', 'ბრალდების პირველი პუნქტის'),
+            (r'(?<![\u10A0-\u10FF])მეორე\s+გრაფის(?![ა-ჰ])', 'ბრალდების მეორე პუნქტის'),
+            (r'(?<![\u10A0-\u10FF])მესამე\s+გრაფის(?![ა-ჰ])', 'ბრალდების მესამე პუნქტის'),
+        ]
+        for pat, repl in _court_count_fixes:
+            out = re.sub(pat, repl, out)
 
     # 4. Chapter-context-locked polyseme deterministic repairs (source-guarded)
     if isinstance(chapter_context, dict) and isinstance(chapter_context.get("polysemes"), list):
@@ -2713,6 +3040,76 @@ def repair_source_aligned_georgian(
             out = re.sub(
                 r'(?<![\u10A0-\u10FF])უჯრედ(ი|მა|ს|ის|ში|ზე|თან|იდან|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])',
                 _repl_cell,
+                out,
+            )
+
+        if locked.get("cell") == "უჯრედი" and re.search(r'\bcells?\b', src_low) and not re.search(r'\b(?:prison|jail|dungeon|warden|inmate|bars)\b', src_low):
+            _bio_cell_map = {
+                "ანი": "უჯრედი", "ანმა": "უჯრედმა", "ანს": "უჯრედს", "ნის": "უჯრედის",
+                "ანში": "უჯრედში", "ანზე": "უჯრედზე", "ანთან": "უჯრედთან", "ნიდან": "უჯრედიდან", "ნით": "უჯრედით",
+            }
+            def _repl_bio_cell(m):
+                suf = m.group(1) or ""
+                if suf.startswith("ნებ"):
+                    return "უჯრედ" + suf[1:]
+                return _bio_cell_map.get(suf, "უჯრედი")
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])საკ(ნებ[ა-ჰ]*|ნიდან|ანთან|ანში|ანზე|ანმა|ანი|ანს|ნის|ნით)(?![ა-ჰ])',
+                _repl_bio_cell,
+                out,
+            )
+
+        if locked.get("vessel") == "სისხლძარღვი" and re.search(r'\bvessels?\b', src_low) and not re.search(r'\b(?:ship|boat|barge|sail|harbor|harbour|sea|captain|crew|deck|hull|clay|jar|pot|cup)\b', src_low):
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])(?:ხომალდ|გემ)(ებ[ა-ჰ]*|იდან|ისთვის|ში|ზე|თან|მა|ის|ით|ი|ს)(?![ა-ჰ])',
+                r'სისხლძარღვ\1',
+                out,
+            )
+            _chur_map = {
+                "ელი": "სისხლძარღვი", "ელმა": "სისხლძარღვმა", "ელს": "სისხლძარღვს",
+                "ლის": "სისხლძარღვის", "ელში": "სისხლძარღვში", "ელზე": "სისხლძარღვზე",
+                "ელთან": "სისხლძარღვთან", "ლიდან": "სისხლძარღვიდან", "ლით": "სისხლძარღვით",
+            }
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])ჭურჭ(ლებ[ა-ჰ]*|ელთან|ლიდან|ელში|ელზე|ელმა|ელი|ელს|ლის|ლით)(?![ა-ჰ])',
+                lambda m: ("სისხლძარღვ" + m.group(1)[1:]) if m.group(1).startswith("ლებ") else _chur_map.get(m.group(1), "სისხლძარღვი"),
+                out,
+            )
+
+        if locked.get("cold") == "გაციება" and re.search(r'\bcold\b', src_low) and not re.search(r'\b(?:frost|snow|ice|freezing|blizzard|bitter\s+wind|cold\s+stone|cold\s+iron)\b', src_low):
+            _cold_map2 = {"ე": "გაციება", "ეს": "გაციებას", "ის": "გაციების", "ემ": "გაციებამ", "ით": "გაციებით", "ეში": "გაციებაში"}
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])სიცივ(ეში|ეს|ის|ემ|ით|ე)(?![ა-ჰ])',
+                lambda m: _cold_map2.get(m.group(1), "გაციება"),
+                out,
+            )
+
+        if locked.get("subject") == "ქვეშევრდომი" and re.search(r'\bsubjects?\b', src_low) and not re.search(r'\b(?:topic|grammar|experiment|research\s+subject)\b', src_low):
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])სუბიექტ(ებ[ა-ჰ]*|იდან|ისთვის|ში|ზე|თან|მა|ის|ით|ი|ს)?(?![ა-ჰ])',
+                r'ქვეშევრდომ\1',
+                out,
+            )
+
+        if locked.get("figure") in ("რიცხვი", "რიცხვი/მაჩვენებელი") and re.search(r'\bfigures?\b', src_low) and not re.search(r'\b(?:shadow|dark|tall|hooded|cloaked|silhouette|statue|public\s+figure)\b', src_low):
+            _fig_map = {
+                "ა": "მაჩვენებელი", "ამ": "მაჩვენებელმა", "ას": "მაჩვენებელს", "ის": "მაჩვენებლის",
+                "აში": "მაჩვენებელში", "აზე": "მაჩვენებელზე", "ით": "მაჩვენებლით", "იდან": "მაჩვენებლიდან",
+            }
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])ფიგურ(ებ[ა-ჰ]*|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])',
+                lambda m: ("მაჩვენებლ" + m.group(1)) if m.group(1).startswith("ებ") else _fig_map.get(m.group(1), "მაჩვენებელი"),
+                out,
+            )
+
+        if locked.get("court") == "სამეფო კარი" and re.search(r'\bcourts?\b', src_low) and not re.search(r'\b(?:judge|magistrate|jury|verdict|prosecutor|defendant|indictment|lawsuit|lawyer|courtyard)\b', src_low):
+            _royal_court_map = {
+                "ში": "სამეფო კარზე", "დან": "სამეფო კარიდან", "სთან": "სამეფო კართან",
+                "ს": "სამეფო კარის", "მ": "სამეფო კარმა", "": "სამეფო კარი",
+            }
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])სასამართლო(სთან|დან|ში|ს|მ)?(?![ა-ჰ])',
+                lambda m: _royal_court_map.get(m.group(1) or "", "სამეფო კარი"),
                 out,
             )
 
@@ -2908,7 +3305,7 @@ def _translate_text_impl(
         chapter_brief_text = chapter_brief_obj.get("brief_text", "")
     elif embedded_brief:
         chapter_brief_text = embedded_brief
-    elif src == "en" and tgt == "ka" and (len(paragraphs) >= 2 or len(text.strip()) >= 180):
+    elif (src, tgt) in (("en", "ka"), ("ka", "en")) and (len(paragraphs) >= 2 or len(text.strip()) >= 140):
         chapter_brief_obj = build_chapter_context_brief(
             text,
             source_lang=src,
@@ -3204,14 +3601,17 @@ def _translate_text_impl(
                 p_trans = nllb_fb
                 engine = "nllb-200-600m"
 
-        # Tier 1: Direct Google Neural translation fallback (0.1s ultra-fast, pooled connection + polite 429 retry)
+        # Tier 1: Direct Google Neural translation fallback (0.1s ultra-fast, pooled connection + 2-step exponential 429 retry)
         if not p_trans:
             try:
                 from urllib.parse import quote
                 url = f"https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl={src}&tl={tgt}&dt=t&q={quote(p)}"
                 resp = _http_get(url, timeout=5.0)
                 if resp.status_code == 429:
-                    time.sleep(0.02 if is_testing_env() else 0.35)
+                    time.sleep(0.01 if is_testing_env() else 0.35)
+                    resp = _http_get(url, timeout=5.0)
+                if resp.status_code == 429:
+                    time.sleep(0.02 if is_testing_env() else 0.90)
                     resp = _http_get(url, timeout=5.0)
                 if resp.status_code == 200:
                     data = resp.json()
@@ -3226,33 +3626,40 @@ def _translate_text_impl(
             except Exception as e:
                 print(f"[translation_engine] Tier 1 direct translation failed: {e}")
 
-        # Tier 2: deep-translator GoogleTranslator fallback
+        # Tier 2: deep-translator GoogleTranslator fallback (with 1 polite backoff retry on 429/transient failure)
         if not p_trans and GoogleTranslator is not None:
-            try:
-                tr = GoogleTranslator(source=src, target=tgt)
-                if len(p) <= 4500:
-                    candidate = tr.translate(p)
-                else:
-                    sentences = re.split(r'(?<=[.!?…])\s+', p)
-                    sub_chunks = []
-                    cur = ""
-                    for s in sentences:
-                        if len(cur) + len(s) + 1 < 4000:
-                            cur = (cur + " " + s).strip()
-                        else:
+            for _attempt in range(2):
+                try:
+                    tr = GoogleTranslator(source=src, target=tgt)
+                    if len(p) <= 4500:
+                        candidate = tr.translate(p)
+                    else:
+                        sentences = re.split(r'(?<=[.!?…])\s+', p)
+                        sub_chunks = []
+                        cur = ""
+                        for s in sentences:
+                            if len(cur) + len(s) + 1 < 4000:
+                                cur = (cur + " " + s).strip()
+                            else:
+                                sub_chunks.append(cur)
+                                cur = s
+                        if cur:
                             sub_chunks.append(cur)
-                            cur = s
-                    if cur:
-                        sub_chunks.append(cur)
-                    candidate = " ".join([tr.translate(sc) for sc in sub_chunks if sc])
-                if candidate and tgt == "ka":
-                    candidate = synthesize_georgian_morphology(candidate)
-                    candidate = clean_georgian_morphology(candidate)
-                if candidate and translation_is_valid(p, candidate, tgt):
-                    p_trans = candidate
-                    engine = "deep_translator_google"
-            except Exception as e:
-                print(f"[translation_engine] Tier 2 GoogleTranslator failed: {e}")
+                        candidate = " ".join([tr.translate(sc) for sc in sub_chunks if sc])
+                    if candidate and tgt == "ka":
+                        candidate = synthesize_georgian_morphology(candidate)
+                        candidate = clean_georgian_morphology(candidate)
+                    if candidate and translation_is_valid(p, candidate, tgt):
+                        p_trans = candidate
+                        engine = "deep_translator_google"
+                        break
+                    break
+                except Exception as e:
+                    if _attempt == 0 and ("429" in str(e) or "Too Many" in str(e) or "timeout" in str(e).lower()):
+                        time.sleep(0.01 if is_testing_env() else 0.65)
+                        continue
+                    print(f"[translation_engine] Tier 2 GoogleTranslator failed: {e}")
+                    break
 
         # Tier 2.5: Meta NLLB-200-600M offline neural fallback (ahead of legacy Marian opus-en-ka)
         if not p_trans:
@@ -3284,11 +3691,14 @@ def _translate_text_impl(
             p_trans = clean_georgian_morphology(p_trans)
             p_trans = repair_source_aligned_georgian(p, p_trans, chapter_context=chapter_brief_obj)
 
-        # English post-processing and contraction normalization
+        # English post-processing, contraction normalization & KA -> EN deterministic cleanup
         if p_trans and tgt == "en":
             try:
-                from app.english_linguistics import clean_english_ocr
-                p_trans = clean_english_ocr(p_trans)
+                if src == "ka":
+                    p_trans = clean_ka_to_en_translation(p, p_trans)
+                else:
+                    from app.english_linguistics import clean_english_ocr
+                    p_trans = clean_english_ocr(p_trans)
             except Exception:
                 pass
 
@@ -3374,26 +3784,46 @@ def _translate_text_impl(
                         chunk_qa["score"] = new_diag["score"]
                         chunk_qa["issues_remaining"] = len(new_diag["issues"])
                         engine = f"{engine}+verified"
-        elif p_trans and tgt == "en" and checker_url_cfg and (effective_tier == "big" or engine in ("server_neural_google", "deep_translator_google", "opus-en-ka", "nllb-200-600m")):
-            audited = audit_with_final_checker(
-                source_text=p,
-                draft_text=p_trans,
-                src=src,
-                tgt=tgt,
-                api_key=correction_key,
-                checker_url=checker_url_cfg,
-                checker_model=checker_model_cfg,
-                glossary_hint=glossary_hint,
-                chapter_brief=chapter_brief_text,
+        elif p_trans and tgt == "en":
+            en_diag = diagnose_english_translation(p, p_trans, req_ctx.get("glossary")) if src == "ka" else None
+            if en_diag:
+                chunk_qa["checked"] = True
+                chunk_qa["score"] = en_diag["score"]
+                chunk_qa["issues_remaining"] = len(en_diag["issues"])
+            should_en_audit = bool(
+                checker_url_cfg and (
+                    effective_tier == "big"
+                    or engine in ("server_neural_google", "deep_translator_google", "opus-en-ka", "nllb-200-600m")
+                    or (en_diag and en_diag["needs_repair"])
+                )
             )
-            if audited and translation_is_valid(p, audited, tgt):
-                p_trans = audited
-                try:
-                    from app.english_linguistics import clean_english_ocr
-                    p_trans = clean_english_ocr(p_trans)
-                except Exception:
-                    pass
-                engine = f"{engine}+final_checker"
+            if should_en_audit:
+                audited = audit_with_final_checker(
+                    source_text=p,
+                    draft_text=p_trans,
+                    src=src,
+                    tgt=tgt,
+                    api_key=correction_key,
+                    checker_url=checker_url_cfg,
+                    checker_model=checker_model_cfg,
+                    diagnostics=en_diag["issues"] if en_diag else None,
+                    glossary_hint=glossary_hint,
+                    chapter_brief=chapter_brief_text,
+                )
+                if audited and translation_is_valid(p, audited, tgt):
+                    p_trans = clean_ka_to_en_translation(p, audited) if src == "ka" else audited
+                    if src != "ka":
+                        try:
+                            from app.english_linguistics import clean_english_ocr
+                            p_trans = clean_english_ocr(p_trans)
+                        except Exception:
+                            pass
+                    if src == "ka":
+                        new_en_diag = diagnose_english_translation(p, p_trans, req_ctx.get("glossary"))
+                        chunk_qa["repaired"] = True
+                        chunk_qa["score"] = new_en_diag["score"]
+                        chunk_qa["issues_remaining"] = len(new_en_diag["issues"])
+                    engine = f"{engine}+final_checker"
 
         if p_trans and translation_is_valid(p, p_trans, tgt):
             with discourse_lock:
