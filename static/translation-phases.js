@@ -105,7 +105,7 @@
             parent?.throwIfAborted(); return result;
         } finally { clearTimeout(timer); signal.removeEventListener('abort',abort); own.abort(); }
     }
-    function create({machine, local, cloud, localAvailable = () => false, cloudAvailable = () => false, assess, diagnose = null, onStage = () => {}, now = Date.now, maxCloudCalls = 48, maxCloudTokens = 180000, localTimeoutMs = 90000, cloudTimeoutMs = 20000, recoveryTimeoutMs = 75000, phaseTimeoutMs = 150000, localPrimary = false, ensembleMode = false, aiFirst = false, ruleEngine = null}) {
+    function create({machine, local, cloud, localAvailable = () => false, cloudAvailable = () => false, assess, diagnose = null, scoreFluency = null, onStage = () => {}, now = Date.now, maxCloudCalls = 48, maxCloudTokens = 180000, localTimeoutMs = 90000, cloudTimeoutMs = 20000, recoveryTimeoutMs = 75000, phaseTimeoutMs = 150000, localPrimary = false, ensembleMode = false, aiFirst = false, ruleEngine = null}) {
         let state, cloudUntil = 0;
         function reset(previous = {}) {
             state = {segments:Math.max(0,Number(previous.segments)||0),difficultSegments:Math.max(0,Number(previous.difficultSegments)||0),localCalls:Math.max(0,Number(previous.localCalls)||0),cloudCalls:Math.max(0,Number(previous.cloudCalls)||0),reservedCloudTokens:Math.max(0,Number(previous.reservedCloudTokens)||0)};
@@ -272,6 +272,55 @@
                             if (afterDiag && (afterDiag.score > diag.score || afterDiag.criticalCount < diag.criticalCount || afterDiag.majorCount < diag.majorCount)) {
                                 result = fixedText;
                                 onStage('AI Proofread · Verified & Repaired');
+                            }
+                        }
+                    }
+                } catch (_) {}
+            }
+            // Fluency-aware surgical literary polish pass:
+            // Only runs when caller supplies `scoreFluency`, draft fluency < 84 with concrete suggestions,
+            // and accepts the polish ONLY when valid(repaired) AND newFluency >= origFluency + 4 (with zero QA regression).
+            if (result && typeof scoreFluency === 'function' && remaining() >= 2500) {
+                try {
+                    const origFl = scoreFluency(source, result, target);
+                    if (origFl && typeof origFl.score === 'number' && origFl.score < 84 && Array.isArray(origFl.suggestions) && origFl.suggestions.length) {
+                        const beforeDiag = typeof diagnose === 'function' ? diagnose(source, result, target, glossary) : null;
+                        candidate = result;
+                        issues = origFl.suggestions.slice(0, 6).map(msg => ({
+                            severity: 'minor',
+                            type: 'fluency',
+                            source_quote: '',
+                            reason: String(msg || ''),
+                        }));
+                        let polished = null;
+                        if (cloudAvailable()) {
+                            polished = await runCloud('proofread', true);
+                        }
+                        if (!polished && localAvailable()) {
+                            polished = await runLocal('proofread');
+                        }
+                        if (polished && valid(polished)) {
+                            let polishedText = polished.translation;
+                            if (!target || target === 'ka' || target.startsWith('ka-')) {
+                                const engine = ruleEngine || (typeof globalThis !== 'undefined' && globalThis.applyKaRuleEngine) || (typeof root !== 'undefined' && root.applyKaRuleEngine) || null;
+                                if (typeof engine === 'function') {
+                                    try {
+                                        const postRefined = engine(polishedText);
+                                        if (postRefined && assess(source, postRefined, target).ok) polishedText = postRefined;
+                                    } catch (_) {}
+                                }
+                            }
+                            const afterFl = scoreFluency(source, polishedText, target);
+                            let diagOk = true;
+                            if (beforeDiag && typeof diagnose === 'function') {
+                                const afterDiag = diagnose(source, polishedText, target, glossary);
+                                if (afterDiag && (afterDiag.criticalCount > beforeDiag.criticalCount || afterDiag.majorCount > beforeDiag.majorCount || afterDiag.score < beforeDiag.score)) {
+                                    diagOk = false;
+                                }
+                            }
+                            if (diagOk && afterFl && typeof afterFl.score === 'number' && afterFl.score >= origFl.score + 4) {
+                                result = polishedText;
+                                onStage('AI Fluency Polish · Elevated');
                             }
                         }
                     }

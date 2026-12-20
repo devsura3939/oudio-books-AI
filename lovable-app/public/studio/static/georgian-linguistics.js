@@ -5546,10 +5546,24 @@ FREQUENTATIVE ASPECT & DIRECTIONAL DEICTIC MOTION (KA-167):
   - "*ხშირად იმეორებდა" → იმეორებდა ხოლმე
   - "*ბოლომდე მიიყვანა საქმე" → სისრულეში მოიყვანა საქმე`;
 
+const KA_NATIVE_FLUENCY_LITERARY_CRAFT = `NATIVE LITERARY GEORGIAN FLUENCY & CRAFT (GEMINI-NEON STANDARD):
+1. PRO-DROP & PRONOUN ECONOMY: Georgian verbs encode subject/object person. Drop redundant 1st/3rd-person pronouns (ის, მან, მე, ჩვენ) whenever the referent is clear from context or verb agreement; keep pronouns only for contrast or emphasis.
+2. HUMAN RELATIVE ვინც vs INANIMATE რომელიც: For human antecedents (ადამიანი, კაცი, ქალი, ლიდერი, მსახური, ბავშვი, მეგობარი, ავტორი, მწერალი), prefer native ვინც / ვისაც / ვისიც over clunky ", რომელიც" chains, and never stack two "რომელიც" clauses in one sentence.
+3. SYNTHETIC PASSIVE OVER BUREAUCRATIC იქნას/იქნა: Replace stiff Soviet/bureaucratic analytical passives (*გადატანილ იქნას, *იქნას მიჩნეული, *შეიძლება იქნას, *გაკეთებულ იქნა, *შენარჩუნებულ იყოს) with crisp synthetic Georgian verbs (გადავიდეს, ჩაითვალოს, შეიძლება გახდეს, გაკეთდა, შენარჩუნდეს).
+4. SOV TOPIC-FOCUS & VERB-FINAL RHYTHM: Place the new/focused element immediately before the verb; avoid mechanical English SVO word-order calques and split overly long run-ons cleanly.
+5. MODAL უნდა + OPTATIVE SCREEVE (NEVER AORIST!): After უნდა, ALWAYS conjugate in the Optative/Subjunctive screeve: უნდა გავქრე (NOT *უნდა გავქრი), უნდა წავიდე (NOT *უნდა წავედი), უნდა მოვიდე (NOT *უნდა მოვედი), უნდა გავაკეთო (NOT *უნდა გავაკეთე), უნდა დავწერო (NOT *უნდა დავწერე), უნდა ვთქვა (NOT *უნდა ვთქვი), უნდა დავრჩე (NOT *უნდა დავრჩი), უნდა გავხდე (NOT *უნდა გავხდი).
+6. ANIMATE POSSESSION ჰყავს vs INANIMATE აქვს: People and animals ALWAYS take ჰყავს (ორი შვილი ჰყავს, ერთგული ძაღლი ჰყავს, კარგი მეგობარი ჰყავს — NEVER *შვილი აქვს / *ძაღლი აქვს).
+7. CONTRASTIVE LITERARY EXEMPLARS:
+   - [MT] *ის უნდა გაიზარდოს, მე კი უნდა გავქრი → [NATIVE] ის უნდა გაიზარდოს, მე კი უნდა გავქრე.
+   - [MT] *ქალი, რომელიც სოფელი გადაარჩინა, ორი შვილი აქვს → [NATIVE] ქალს, ვინც სოფელი გადაარჩინა, ორი შვილი ჰყავს.
+   - [MT] *ეს მიდრეკილება იწვევს, რომ იგი პირველ რიგში მსახურად იქნას მიჩნეული → [NATIVE] ეს ბუნებრივი მიდრეკილება განაპირობებს იმას, რომ მას უპირველესად მსახურად აღიქვამენ.
+   - [MT] *ის მიჰყვება წვეულებას როგორც მსახური, რომელიც მათ ცუდ საქმეებს აკეთებს → [NATIVE] ის ჯგუფს მიჰყვება როგორც მსახური, რომელიც მათ შავ სამუშაოს ასრულებს.`;
+
 // ── 2. ASSEMBLY HELPERS ─────────────────────────────────────────────────────
 // Full knowledge base for draft translation (v1.8.0 expanded set).
 function getKaKnowledgeBase() {
     return [
+        KA_NATIVE_FLUENCY_LITERARY_CRAFT,
         KA_MORPHOLOGY,
         KA_VERBS,
         KA_SYNTAX,
@@ -5737,9 +5751,9 @@ function getKaCompactRules() {
 // Retrieve a bounded set of complete rule paragraphs for each source segment.
 // Keep the full knowledge base available to the training and offline engines.
 function getKaTaskRules(source = '') {
-    // Always include polarity guidance: a translation may use a negative
+    // Always include polarity and native literary fluency guidance: a translation may use a negative
     // construction even when the source expresses it lexically (e.g. "without").
-    const blocks = [KA_NEGATION, KA_CASE_SYSTEM, KA_MORPHOLOGY];
+    const blocks = [KA_NATIVE_FLUENCY_LITERARY_CRAFT, KA_NEGATION, KA_CASE_SYSTEM, KA_MORPHOLOGY];
     if (/\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/.test(source)) blocks.push(KA_PROPER_NOUN_TRANSLITERATION);
     blocks.push(KA_DEFECTS, KA_PUNCTUATION, KA_SYNTAX);
     const selected = [];
@@ -12126,6 +12140,19 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
         [/(?<![\u10A0-\u10FF])ნუ\s+მოხვედი(?![ა-ჰ])/g, 'ნუ მოხვალ'],
         [/(?<![\u10A0-\u10FF])ნუ\s+შეხვედი(?![ა-ჰ])/g, 'ნუ შეხვალ'],
         [/(?<![\u10A0-\u10FF])ნუ\s+გახვედი(?![ა-ჰ])/g, 'ნუ გახვალ'],
+        // Modal უნდა + Aorist -> Optative screeve (unconditionally ungrammatical in Georgian)
+        [/(?<![\u10A0-\u10FF])უნდა\s+გავქრი(?![ა-ჰ])/g, 'უნდა გავქრე'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+წავედი(?![ა-ჰ])/g, 'უნდა წავიდე'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+მოვედი(?![ა-ჰ])/g, 'უნდა მოვიდე'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+გავაკეთე(?![ა-ჰ])/g, 'უნდა გავაკეთო'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+დავწერე(?![ა-ჰ])/g, 'უნდა დავწერო'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+ვთქვი(?![ა-ჰ])/g, 'უნდა ვთქვა'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+დავრჩი(?![ა-ჰ])/g, 'უნდა დავრჩე'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+გავხდი(?![ა-ჰ])/g, 'უნდა გავხდე'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+მოვკვდი(?![ა-ჰ])/g, 'უნდა მოვკვდე'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+მივედი(?![ა-ჰ])/g, 'უნდა მივიდე'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+ავიღე(?![ა-ჰ])/g, 'უნდა ავიღო'],
+        [/(?<![\u10A0-\u10FF])უნდა\s+დავივიწყე(?![ა-ჰ])/g, 'უნდა დავივიწყო'],
     ];
     for (const [re, repl] of safeGramFixes) out = out.replace(re, repl);
 
@@ -12291,6 +12318,41 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
     }
     if (/\b(?:his|her|my|personal)\s+journal\b/.test(srcLow) && !/\b(?:magazine|periodical|medical\s+journal|scientific\s+journal)\b/.test(srcLow)) {
         out = out.replace(/(?<![\u10A0-\u10FF])(თავისი|მისი|ჩემი)\s+ჟურნალ(ი|ით|ის|ს|ში)?(?![ა-ჰ])/g, '$1 დღიურ$2');
+    }
+    // 3a3. The Servant as Leader (Exhibit A-E) source-guarded literary & idiom repairs
+    if (/\bmenial\s+chores?\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ცუდ\s+საქმეებ(ს|ით|ში|ზე|ი|მა)?(?![ა-ჰ])/g, 'შავ საქმეებ$1');
+        out = out.replace(/(?<![\u10A0-\u10FF])ცუდი\s+საქმეებ(ი|მა|ს|ის)?(?![ა-ჰ])/g, 'შავი საქმეებ$1');
+    }
+    if (/\bby\s+listening\s+first\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])პირველი\s+მოსმენით(?![ა-ჰ])/g, 'უპირველესად მოსმენით');
+    }
+    if (/\b(?:must\s+(?:constantly\s+|always\s+|continually\s+)?ask|ask\s+(?:oneself|himself|herself|themselves))\b/.test(srcLow) && !/\bread(?:ing|s)?\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])((?:მუდმივად|ყოველთვის)\s+)?უნდა\s+იკითხოს(?![ა-ჰ])/g, (_, adv = '') => `საკუთარ თავს ${adv}უნდა ჰკითხოს`);
+        out = out.replace(/(?<![\u10A0-\u10FF])უნდა\s+(მუდმივად|ყოველთვის)\s+იკითხოს(?![ა-ჰ])/g, 'საკუთარ თავს $1 უნდა ჰკითხოს');
+    }
+    if (/\bcauses?\s+(?:one|him|her|them|us|people|a\s+person|someone)\s+to\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])იწვევს,\s*რომ(?![ა-ჰ])/g, 'განაპირობებს იმას, რომ');
+    }
+    if (/\buphill\s+fight\b|\buphill\s+battle\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])აღმართულ(?:ი|მა|ს|ის)?\s+ბრძოლ(ა|ას|ის|ით|აში)?(?![ა-ჰ])/g, (_, suf = 'ა') => `მძიმე ბრძოლ${suf}`);
+    }
+    if (/\bnon-?servants?\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])არამოსამსახურ(ეებ[ა-ჰ]*|ისთვის|იდან|ემ|ეს|ის|ით|ე)(?![ა-ჰ])/g, (_, suf) => {
+            const nsMap = { ე: 'არამსახური', ემ: 'არამსახურმა', ეს: 'არამსახურს', ის: 'არამსახურის', ით: 'არამსახურით', იდან: 'არამსახურიდან', ისთვის: 'არამსახურისთვის' };
+            if (suf.startsWith('ეებ')) return 'არამსახურებ' + suf.slice(3);
+            return nsMap[suf] || 'არამსახური';
+        });
+    }
+    const partyLockedGroup = Boolean(
+        chapterContext && typeof chapterContext === 'object' && Array.isArray(chapterContext.polysemes)
+        && chapterContext.polysemes.some(p => p && String(p.lemma || '').toLowerCase() === 'party' && (p.senseId === 'traveling_group' || p.sense_id === 'traveling_group' || p.senseId === 'group_party' || String(p.ka || '').includes('ჯგუფ')))
+    );
+    const partyPhraseGroup = /\b(?:accompan(?:y|ies|ied|ying)\s+the\s+party|one\s+of\s+the\s+party|members?\s+of\s+the\s+party|search\s+party|expedition\s+party|traveling\s+party|travelling\s+party)\b/.test(srcLow);
+    if ((partyLockedGroup || partyPhraseGroup) && /\bpart(?:y|ies)\b/.test(srcLow) && !/\b(?:birthday|wedding|dinner\s+party|cocktail|political\s+party|election|parliament|vote|ballot|festiv)\b/.test(srcLow)) {
+        const wvMap = { ა: 'ჯგუფი', ამ: 'ჯგუფმა', ას: 'ჯგუფს', ის: 'ჯგუფის', აში: 'ჯგუფში', აზე: 'ჯგუფზე', ით: 'ჯგუფით', იდან: 'ჯგუფიდან', ისთვის: 'ჯგუფისთვის' };
+        out = out.replace(/(?<![\u10A0-\u10FF])წვეულებ(ისთვის|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])/g, (_, suf) => wvMap[suf] || 'ჯგუფი');
+        out = out.replace(/(?<![\u10A0-\u10FF])ერთ-ერთი\s+პარტი(ა|ის|ას)?(?![ა-ჰ])/g, 'ჯგუფის ერთ-ერთი წევრი');
     }
 
     // 3b. Colloquial English idioms -> natural Georgian deterministic repairs
@@ -12462,8 +12524,163 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
     return out;
 }
 
+function scoreGeorgianFluency(source, candidate, chapterContext = null) {
+    const src = String(source || '').trim();
+    const cand = String(candidate || '').trim();
+    if (!cand) {
+        return {
+            score: 0,
+            metrics: {
+                pronoun_density: 0,
+                human_romelits_count: 0,
+                bureaucratic_passive_count: 0,
+                aorist_after_unda_count: 0,
+                translationese_calques: 0,
+                animate_aqvs_count: 0,
+                entity_drift_count: 0,
+                sentence_rhythm_penalty: 0,
+            },
+            suggestions: ['Produce a complete, natural literary Georgian translation.'],
+        };
+    }
+
+    const suggestions = [];
+    const kaWords = cand.match(/[ა-ჰ]+/g) || [];
+    const wordCount = kaWords.length;
+
+    // 1. Redundant 1st/3rd-person pronoun density (>3.2% in >=25-word Georgian text)
+    const pronMatches = cand.match(/(?<![\u10A0-\u10FF])(?:ის|იგი|მან|მას|მისი|მის|მე|ჩვენ|ისინი|მათ)(?![ა-ჰ])/g) || [];
+    const pronoun_density = wordCount > 0 ? Number((pronMatches.length / wordCount).toFixed(4)) : 0;
+    const pronounPenalty = (wordCount >= 25 && pronoun_density > 0.032)
+        ? Math.min(18, Math.round((pronoun_density - 0.032) * 350))
+        : 0;
+    if (pronounPenalty > 0) {
+        suggestions.push('Drop redundant Georgian pronouns (ის/მან/მე/ჩვენ) where verb agreement already encodes the subject (pro-drop).');
+    }
+
+    // 2. Human antecedent + ", რომელიც" and double "რომელიც ... რომელიც" chains
+    const humanRomHits = cand.match(/(?<![\u10A0-\u10FF])(?:ადამიან|კაც|ქალ|ლიდერ|მსახურ|ბავშვ|მეგობარ|ავტორ|მწერალ|მოსამართლ|მეფ|მასწავლებელ|პიროვნებ|მოქალაქ)[ა-ჰ]*,\s*რომელიც(?![ა-ჰ])/g) || [];
+    const sents = cand.split(/[.!?…]+/).map(s => s.trim()).filter(Boolean);
+    let doubleRomChains = 0;
+    for (const s of sents) {
+        const romInSent = s.match(/(?<![\u10A0-\u10FF])რომელ[ა-ჰ]*(?![ა-ჰ])/g) || [];
+        if (romInSent.length >= 2) doubleRomChains++;
+    }
+    const human_romelits_count = humanRomHits.length + doubleRomChains;
+    if (humanRomHits.length > 0) {
+        suggestions.push('Replace human antecedent ", რომელიც" with native Georgian "ვინც" (or a participial phrase).');
+    }
+    if (doubleRomChains > 0) {
+        suggestions.push('Simplify stacked "რომელიც ... რომელიც" clauses in a single sentence.');
+    }
+
+    // 3. Bureaucratic analytical passives (იქნას / იქნა / იყოს)
+    const burPassiveHits = cand.match(/(?<![\u10A0-\u10FF])(?:გადატანილ\s+იქნას|იქნას\s+მიჩნეული|შეიძლება\s+იქნას|უნდა\s+იქნას|შენარჩუნებულ\s+იყოს|გაკეთებულ\s+იქნა|მიღებულ\s+იქნა|შექმნილ\s+იქნა|დაწერილ\s+იქნა|განხილულ\s+იქნა|[ა-ჰ]+ულ\s+იქნას|[ა-ჰ]+ილ\s+იქნას)(?![ა-ჰ])/g) || [];
+    const bureaucratic_passive_count = burPassiveHits.length;
+    if (bureaucratic_passive_count > 0) {
+        suggestions.push('Replace stiff bureaucratic analytical passives (*იქნას/*იქნა) with synthetic Georgian verbs.');
+    }
+
+    // 4. Modal უნდა + Aorist screeve violations
+    const aorAfterUndaHits = cand.match(/(?<![\u10A0-\u10FF])უნდა\s+(?:გავქრი|წავედი|მოვედი|გავაკეთე|დავწერე|ვთქვი|დავრჩი|გავხდი|მოვკვდი|მივედი|ავიღე|დავივიწყე)(?![ა-ჰ])/g) || [];
+    const aorist_after_unda_count = aorAfterUndaHits.length;
+    if (aorist_after_unda_count > 0) {
+        suggestions.push('After modal "უნდა", conjugate in the Optative screeve (e.g. უნდა გავქრე, უნდა წავიდე — never Aorist *უნდა გავქრი).');
+    }
+
+    // 5. Exhibit A-E & literary translationese calques
+    const calquePatterns = [
+        /(?<![\u10A0-\u10FF])იწვევს,\s*რომ(?![ა-ჰ])/g,
+        /(?<![\u10A0-\u10FF])რაც\s+ვარაუდობს(?![ა-ჰ])/g,
+        /(?<![\u10A0-\u10FF])უნდა\s+იკითხოს(?![ა-ჰ])/g,
+        /(?<![\u10A0-\u10FF])პირველი\s+მოსმენით(?![ა-ჰ])/g,
+        /(?<![\u10A0-\u10FF])აღმართულ(?:ი|მა|ს|ის)?\s+ბრძოლ[ა-ჰ]*(?![ა-ჰ])/g,
+        /(?<![\u10A0-\u10FF])არამოსამსახურ[ა-ჰ]*(?![ა-ჰ])/g,
+        /(?<![\u10A0-\u10FF])ცუდ(?:ი)?\s+საქმეებ[ა-ჰ]*(?![ა-ჰ])/g,
+        /(?<![\u10A0-\u10FF])შემოთავაზებული\s+როგორ(?![ა-ჰ])/g,
+        /(?<![\u10A0-\u10FF])მიიღო\s+[ა-ჰ\s]{1,30}კანონად\s+აქციეს(?![ა-ჰ])/g,
+    ];
+    let translationese_calques = 0;
+    for (const pat of calquePatterns) {
+        const m = cand.match(pat);
+        if (m) translationese_calques += m.length;
+    }
+    if (translationese_calques > 0) {
+        suggestions.push('Eliminate literal English-to-Georgian translationese calques (*იწვევს, რომ, *პირველი მოსმენით, *აღმართული ბრძოლა, *არამოსამსახურე, *ცუდ საქმეებს).');
+    }
+
+    // 6. Animate noun + აქვს (should be ჰყავს)
+    const animateAqvsHits = cand.match(/(?<![\u10A0-\u10FF])(?:შვილ|მეგობარ|ძმა|და|მამა|დედა|მასწავლებელ|მსახურ|ლიდერ|ძაღლ|ცხენ|კატა|ბავშვ|მოსწავლ|სტუმარ)[ა-ჰ]*\s+აქვს(?![ა-ჰ])/g) || [];
+    const animate_aqvs_count = animateAqvsHits.length;
+    if (animate_aqvs_count > 0) {
+        suggestions.push('Use animate verb "ჰყავს" (not inanimate "აქვს") for people and animals.');
+    }
+
+    // 7. Entity drift / duplicated capitalized surname or hallucinated proper-name doubling
+    let entity_drift_count = 0;
+    if (/(?<![\u10A0-\u10FF])უილიამ\s+უილიამს[ა-ჰ]*(?![ა-ჰ])/.test(cand)) {
+        entity_drift_count++;
+    }
+    const dupWordMatch = cand.match(/(?<![\u10A0-\u10FF])([ა-ჰ]{4,})\s+\1(?![ა-ჰ])/g) || [];
+    if (dupWordMatch.length) {
+        const safeRedup = new Set(['ნელ', 'თანდათან', 'სულ', 'კიდევ', 'დიდ']);
+        for (const pair of dupWordMatch) {
+            const tok = pair.split(/\s+/)[0];
+            if (!safeRedup.has(tok)) entity_drift_count++;
+        }
+    }
+    if (chapterContext && typeof chapterContext === 'object' && Array.isArray(chapterContext.polysemes)) {
+        const srcLow = src.toLowerCase();
+        const partyPoly = chapterContext.polysemes.find(p => p && String(p.lemma || '').toLowerCase() === 'party' && (p.senseId === 'traveling_group' || p.sense_id === 'traveling_group'));
+        if (partyPoly && /\bpart(?:y|ies)\b/.test(srcLow) && /(?<![\u10A0-\u10FF])(?:წვეულებ[ა-ჰ]*|ერთ-ერთი\s+პარტი[ა-ჰ]*)(?![ა-ჰ])/.test(cand)) {
+            entity_drift_count++;
+        }
+    }
+    if (entity_drift_count > 0) {
+        suggestions.push('Fix entity/proper-noun duplication or chapter-context polyseme drift.');
+    }
+
+    // 8. Sentence rhythm penalty
+    let sentence_rhythm_penalty = 0;
+    if (sents.length > 0) {
+        const avgWords = wordCount / sents.length;
+        if (avgWords > 44) {
+            sentence_rhythm_penalty = 6;
+            suggestions.push('Break overly long Georgian sentences for smoother literary cadence.');
+        }
+    }
+
+    const totalPenalty =
+        pronounPenalty +
+        Math.min(24, human_romelits_count * 8) +
+        Math.min(24, bureaucratic_passive_count * 10) +
+        Math.min(36, aorist_after_unda_count * 18) +
+        Math.min(32, translationese_calques * 12) +
+        Math.min(24, animate_aqvs_count * 12) +
+        Math.min(24, entity_drift_count * 12) +
+        sentence_rhythm_penalty;
+
+    const score = Math.max(0, Math.min(100, 100 - totalPenalty));
+    return {
+        score,
+        metrics: {
+            pronoun_density,
+            human_romelits_count,
+            bureaucratic_passive_count,
+            aorist_after_unda_count,
+            translationese_calques,
+            animate_aqvs_count,
+            entity_drift_count,
+            sentence_rhythm_penalty,
+        },
+        suggestions: [...new Set(suggestions)],
+    };
+}
+
 if (typeof window !== 'undefined') {
     window.diagnoseGeorgianQuality = diagnoseGeorgianQuality;
+    window.scoreGeorgianFluency = scoreGeorgianFluency;
+    window.KA_NATIVE_FLUENCY_LITERARY_CRAFT = KA_NATIVE_FLUENCY_LITERARY_CRAFT;
     window.repairSourceAlignedGeorgian = repairSourceAlignedGeorgian;
     window.stripTranslationWrappers = stripTranslationWrappers;
     window.dedupeAdjacentGeorgianWords = dedupeAdjacentGeorgianWords;
@@ -12580,6 +12797,7 @@ if (typeof module !== 'undefined' && module.exports) {
         KA_SYNTACTIC_SUPERLATIVE_CIRCUMFIX,
         KA_PARTITIVE_GENITIVE_MEASURE,
         KA_FREQUENTATIVE_ASPECT_MOTION,
+        KA_NATIVE_FLUENCY_LITERARY_CRAFT,
         synthesizeGeorgianMorphology,
         polishGeorgianLiterarySyntax: synthesizeGeorgianMorphology,
         translateOfflineEnToKa,
@@ -12589,6 +12807,7 @@ if (typeof module !== 'undefined' && module.exports) {
         getKaRepairRules,
         validateGeorgianTranslation,
         diagnoseGeorgianQuality,
+        scoreGeorgianFluency,
         repairSourceAlignedGeorgian,
         stripTranslationWrappers,
         dedupeAdjacentGeorgianWords,

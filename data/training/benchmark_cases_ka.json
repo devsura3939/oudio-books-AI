@@ -10143,5 +10143,645 @@
       "narrative",
       "and_then"
     ]
+  },
+  {
+    "id": "case-ka-native-2026-unda-gavqre",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ის უნდა გაიზარდოს, მე კი უნდა გავქრი.",
+    "expected": "ის უნდა გაიზარდოს, მე კი უნდა გავქრე.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative გავქრე"
+  },
+  {
+    "id": "case-ka-native-2026-unda-tsavide",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "დილით ადრე უნდა წავედი ქალაქიდან.",
+    "expected": "დილით ადრე უნდა წავიდე ქალაქიდან.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative წავიდე"
+  },
+  {
+    "id": "case-ka-native-2026-unda-movide",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "შეხვედრაზე დროულად უნდა მოვედი.",
+    "expected": "შეხვედრაზე დროულად უნდა მოვიდე.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative მოვიდე"
+  },
+  {
+    "id": "case-ka-native-2026-unda-gavaketo",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ეს საქმე ბოლომდე უნდა გავაკეთე.",
+    "expected": "ეს საქმე ბოლომდე უნდა გავაკეთო.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative გავაკეთო"
+  },
+  {
+    "id": "case-ka-native-2026-unda-davtsero",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ახალი თავი დღესვე უნდა დავწერე.",
+    "expected": "ახალი თავი დღესვე უნდა დავწერო.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative დავწერო"
+  },
+  {
+    "id": "case-ka-native-2026-unda-vtqva",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "სიმართლე გულახდილად უნდა ვთქვი.",
+    "expected": "სიმართლე გულახდილად უნდა ვთქვა.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative ვთქვა"
+  },
+  {
+    "id": "case-ka-native-2026-unda-davrche",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "აქ კიდევ ერთი დღე უნდა დავრჩი.",
+    "expected": "აქ კიდევ ერთი დღე უნდა დავრჩე.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative დავრჩე"
+  },
+  {
+    "id": "case-ka-native-2026-unda-gavkhde",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "უკეთესი მსმენელი უნდა გავხდი.",
+    "expected": "უკეთესი მსმენელი უნდა გავხდე.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative გავხდე"
+  },
+  {
+    "id": "case-ka-native-2026-unda-movkvde",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მისი ღირსების დასაცავად უნდა მოვკვდი, თუ საჭიროა.",
+    "expected": "მისი ღირსების დასაცავად უნდა მოვკვდე, თუ საჭიროა.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative მოვკვდე"
+  },
+  {
+    "id": "case-ka-native-2026-unda-mivide",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ბიბლიოთეკაში შუადღემდე უნდა მივედი.",
+    "expected": "ბიბლიოთეკაში შუადღემდე უნდა მივიდე.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative მივიდე"
+  },
+  {
+    "id": "case-ka-native-2026-unda-avigho",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "პასუხისმგებლობა საკუთარ თავზე უნდა ავიღე.",
+    "expected": "პასუხისმგებლობა საკუთარ თავზე უნდა ავიღო.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative ავიღო"
+  },
+  {
+    "id": "case-ka-native-2026-unda-davivitsqo",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ძველი წყენა სამუდამოდ უნდა დავივიწყე.",
+    "expected": "ძველი წყენა სამუდამოდ უნდა დავივიწყო.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Modal უნდა + Optative დავივიწყო"
+  },
+  {
+    "id": "case-ka-native-2026-vints-woman",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ქალი, რომელიც სოფელი გადაარჩინა, დღესაც ახსოვთ.",
+    "expected": "ქალი, ვინც სოფელი გადაარჩინა, დღესაც ახსოვთ.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Human relative ვინც for ქალი"
+  },
+  {
+    "id": "case-ka-native-2026-vints-leader",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ლიდერი, რომელიც უპირველესად უსმენს, ნდობას იხვეჭს.",
+    "expected": "ლიდერი, ვინც უპირველესად უსმენს, ნდობას იხვეჭს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Human relative ვინც for ლიდერი"
+  },
+  {
+    "id": "case-ka-native-2026-vints-person",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ადამიანი, რომელიც სხვების კეთილდღეობაზე ზრუნავს, მსახურია.",
+    "expected": "ადამიანი, ვინც სხვების კეთილდღეობაზე ზრუნავს, მსახურია.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Human relative ვინც for ადამიანი"
+  },
+  {
+    "id": "case-ka-native-2026-vints-servant",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მსახური, რომელიც ჯგუფს სიმღერით ამხნევებს, ლეოა.",
+    "expected": "მსახური, ვინც ჯგუფს სიმღერით ამხნევებს, ლეოა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Human relative ვინც for მსახური"
+  },
+  {
+    "id": "case-ka-native-2026-vints-writer",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მწერალი, რომელიც ეს მოთხრობა შექმნა, ჰერმან ჰესეა.",
+    "expected": "მწერალი, ვინც ეს მოთხრობა შექმნა, ჰერმან ჰესეა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Human relative ვინც for მწერალი"
+  },
+  {
+    "id": "case-ka-native-2026-vints-friend",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მეგობარი, რომელიც გაჭირვებაში გვერდით დაგიდგება, ძვირფასია.",
+    "expected": "მეგობარი, ვინც გაჭირვებაში გვერდით დაგიდგება, ძვირფასია.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Human relative ვინც for მეგობარი"
+  },
+  {
+    "id": "case-ka-native-2026-gov-miukhedavad-all",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ყველაფერთან მიუხედავად, მოგზაურობა გაგრძელდა.",
+    "expected": "ყველაფრის მიუხედავად, მოგზაურობა გაგრძელდა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Genitive case before მიუხედავად"
+  },
+  {
+    "id": "case-ka-native-2026-gov-miukhedavad-this",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ამასთან მიუხედავად, გუნდი არ დანებდა.",
+    "expected": "ამის მიუხედავად, გუნდი არ დანებდა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Genitive ამის მიუხედავად"
+  },
+  {
+    "id": "case-ka-native-2026-gov-stkhova-him",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მან მისგან სთხოვა რჩევა რთულ ვითარებაში.",
+    "expected": "მან მას სთხოვა რჩევა რთულ ვითარებაში.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Dative case with სთხოვა"
+  },
+  {
+    "id": "case-ka-native-2026-gov-stkhova-them",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ავტორმა მათგან სთხოვა მოთმინება.",
+    "expected": "ავტორმა მათ სთხოვა მოთმინება.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Dative მათ სთხოვა"
+  },
+  {
+    "id": "case-ka-native-2026-gov-stkhova-king",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მრჩეველმა მეფისგან სთხოვა ნებართვა.",
+    "expected": "მრჩეველმა მეფეს სთხოვა ნებართვა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Dative მეფეს სთხოვა"
+  },
+  {
+    "id": "case-ka-native-2026-gov-stkhova-doctor",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "პაციენტმა ექიმისგან სთხოვა დახმარება.",
+    "expected": "პაციენტმა ექიმს სთხოვა დახმარება.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Dative ექიმს სთხოვა"
+  },
+  {
+    "id": "case-ka-native-2026-gov-romelsats-surs",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ლიდერი, რომელიც სურს სხვების გაზრდა, მსახურია.",
+    "expected": "ლიდერი, რომელსაც სურს სხვების გაზრდა, მსახურია.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Experiencer relative რომელსაც სურს"
+  },
+  {
+    "id": "case-ka-native-2026-gov-romelsats-uqvars",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ადამიანი, რომელიც უყვარს საკუთარი საქმე, წარმატებას აღწევს.",
+    "expected": "ადამიანი, რომელსაც უყვარს საკუთარი საქმე, წარმატებას აღწევს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Experiencer relative რომელსაც უყვარს"
+  },
+  {
+    "id": "case-ka-native-2026-gen-chveni-drois",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ეს არის ჩვენი დროს უმთავრესი გამოწვევა.",
+    "expected": "ეს არის ჩვენი დროის უმთავრესი გამოწვევა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Genitive ჩვენი დროის"
+  },
+  {
+    "id": "case-ka-native-2026-gen-tavisi-drois",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "იგი თავისი დროს უდიდესი მოაზროვნე იყო.",
+    "expected": "იგი თავისი დროის უდიდესი მოაზროვნე იყო.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Genitive თავისი დროის"
+  },
+  {
+    "id": "case-ka-native-2026-gen-drois-ganmav",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ხანგრძლივი დროს განმავლობაში ქალაქი შეიცვალა.",
+    "expected": "ხანგრძლივი დროის განმავლობაში ქალაქი შეიცვალა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Genitive დროის განმავლობაში"
+  },
+  {
+    "id": "case-ka-native-2026-gen-drois-mandzilze",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მთელი ამ დროს მანძილზე ისინი დუმდნენ.",
+    "expected": "მთელი ამ დროის მანძილზე ისინი დუმდნენ.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Genitive დროის მანძილზე"
+  },
+  {
+    "id": "case-ka-native-2026-pass-gadatanil",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ეს გადაწყვეტილება გადატანილ იქნას მომავალ წელს.",
+    "expected": "ეს გადაწყვეტილება გადატანილი იყოს მომავალ წელს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Avoid bureaucratic გადატანილ იქნას"
+  },
+  {
+    "id": "case-ka-native-2026-pass-gaketebul",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მნიშვნელოვანი ნაბიჯი გაკეთებულ იქნა გუშინ.",
+    "expected": "მნიშვნელოვანი ნაბიჯი გაკეთდა გუშინ.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Synthetic passive გაკეთდა"
+  },
+  {
+    "id": "case-ka-native-2026-pass-sheqmnil",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ახალი კომისია შექმნილ იქნა რეფორმისთვის.",
+    "expected": "ახალი კომისია შეიქმნა რეფორმისთვის.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Synthetic passive შეიქმნა"
+  },
+  {
+    "id": "case-ka-native-2026-pass-datseril",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ეს წიგნი დაწერილ იქნა მეცხრამეტე საუკუნეში.",
+    "expected": "ეს წიგნი დაიწერა მეცხრამეტე საუკუნეში.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Synthetic passive დაიწერა"
+  },
+  {
+    "id": "case-ka-native-2026-pass-ashenebul",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "სვეტიცხოველი აშენებულ იქნა მეთერთმეტე საუკუნეში.",
+    "expected": "სვეტიცხოველი აშენდა მეთერთმეტე საუკუნეში.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Synthetic passive აშენდა"
+  },
+  {
+    "id": "case-ka-native-2026-pass-mighebul",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "საბოლოო გადაწყვეტილება მიღებულ იქნა ერთხმად.",
+    "expected": "საბოლოო გადაწყვეტილება მიიღეს ერთხმად.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Active/synthetic passive over მიღებულ იქნა"
+  },
+  {
+    "id": "case-ka-native-2026-pass-gankhilul",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "საკითხი განხილულ იქნა საბჭოს სხდომაზე.",
+    "expected": "საკითხი განიხილეს საბჭოს სხდომაზე.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Synthetic passive over განხილულ იქნა"
+  },
+  {
+    "id": "case-ka-native-2026-pass-shenarchunebul",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "სიმშვიდე შენარჩუნებულ იყოს ნებისმიერ ვითარებაში.",
+    "expected": "სიმშვიდე შენარჩუნდეს ნებისმიერ ვითარებაში.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Synthetic optative შენარჩუნდეს"
+  },
+  {
+    "id": "case-ka-native-2026-anim-shvili",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მას ორი შვილი აქვს და მთაში ცხოვრობს.",
+    "expected": "მას ორი შვილი ჰყავს და მთაში ცხოვრობს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Animate ჰყავს for children"
+  },
+  {
+    "id": "case-ka-native-2026-anim-dzaghli",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მწყემსს ერთგული ძაღლი აქვს.",
+    "expected": "მწყემსს ერთგული ძაღლი ჰყავს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Animate ჰყავს for dog"
+  },
+  {
+    "id": "case-ka-native-2026-anim-megobari",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მას ბევრი კარგი მეგობარი აქვს თბილისში.",
+    "expected": "მას ბევრი კარგი მეგობარი ჰყავს თბილისში.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Animate ჰყავს for friend"
+  },
+  {
+    "id": "case-ka-native-2026-anim-dzma",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ნინოს უფროსი ძმა აქვს ქუთაისში.",
+    "expected": "ნინოს უფროსი ძმა ჰყავს ქუთაისში.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Animate ჰყავს for brother"
+  },
+  {
+    "id": "case-ka-native-2026-anim-msakhuri",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "მასპინძელს სამი მსახური აქვს ეზოში.",
+    "expected": "მასპინძელს სამი მსახური ჰყავს ეზოში.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Animate ჰყავს for servant"
+  },
+  {
+    "id": "case-ka-native-2026-anim-mastsavlebeli",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ახალგაზრდას ბრძენი მასწავლებელი აქვს.",
+    "expected": "ახალგაზრდას ბრძენი მასწავლებელი ჰყავს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Animate ჰყავს for teacher"
+  },
+  {
+    "id": "case-ka-native-2026-dom-listen-first",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ჭეშმარიტი მსახური პრობლემას პირველი მოსმენით პასუხობს.",
+    "expected": "ჭეშმარიტი მსახური პრობლემას უპირველესად მოსმენით პასუხობს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Servant Leader: by listening first"
+  },
+  {
+    "id": "case-ka-native-2026-dom-uphill-fight",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "რეფორმის გატარება მუდამ აღმართული ბრძოლაა.",
+    "expected": "რეფორმის გატარება მუდამ მძიმე ბრძოლაა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Servant Leader: uphill fight"
+  },
+  {
+    "id": "case-ka-native-2026-dom-non-servant",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "არამოსამსახურე ლიდერი ჯერ ძალაუფლებას ეძებს.",
+    "expected": "არამსახური ლიდერი ჯერ ძალაუფლებას ეძებს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Servant Leader: non-servant"
+  },
+  {
+    "id": "case-ka-native-2026-dom-causes-to",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ეს მიდრეკილება იწვევს, რომ იგი მსახურად აღიქმება.",
+    "expected": "ეს მიდრეკილება განაპირობებს იმას, რომ იგი მსახურად აღიქმება.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Servant Leader: causes one to"
+  },
+  {
+    "id": "case-ka-native-2026-dom-face-to-face",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ისინი პირველად შეხვდნენ სახის-სახის.",
+    "expected": "ისინი პირველად შეხვდნენ პირისპირ.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Idiom face-to-face -> პირისპირ"
+  },
+  {
+    "id": "case-ka-native-2026-dom-scholarship",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "სტიპენდიის სამყარო ამ თემას იკვლევს.",
+    "expected": "სამეცნიერო სამყარო ამ თემას იკვლევს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "False friend world of scholarship"
+  },
+  {
+    "id": "case-ka-native-2026-dom-one-at-time",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ცვლილება იწყება ერთი კაცი ერთდროულად.",
+    "expected": "ცვლილება იწყება თითო ადამიანი ჯერზე.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Idiom one person at a time"
+  },
+  {
+    "id": "case-ka-native-2026-dom-menial-chores",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ლეო მათ ცუდ საქმეებს აკეთებს მოგზაურობისას.",
+    "expected": "ლეო მათ შავ სამუშაოს ასრულებს მოგზაურობისას.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Servant Leader: menial chores"
+  },
+  {
+    "id": "case-ka-native-2026-dom-emergencies",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ლიდერი ემერჯენციებში სიმშვიდეს ინარჩუნებს.",
+    "expected": "ლიდერი საგანგებო ვითარებებში სიმშვიდეს ინარჩუნებს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Barbarism ემერჯენციები -> საგანგებო ვითარებები"
+  },
+  {
+    "id": "case-ka-native-2026-dom-imperfect",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ყოველი ადამიანი იმპერფექტულია.",
+    "expected": "ყოველი ადამიანი არასრულყოფილია.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Barbarism იმპერფექტული -> არასრულყოფილი"
+  },
+  {
+    "id": "case-ka-native-2026-dom-persuasion",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ჭეშმარიტი ლიდერობა პერსუაზიას ეფუძნება.",
+    "expected": "ჭეშმარიტი ლიდერობა დარწმუნებას ეფუძნება.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Barbarism პერსუაზია -> დარწმუნება"
+  },
+  {
+    "id": "case-ka-native-2026-dom-blood-cell",
+    "language": "ka",
+    "kind": "autofix",
+    "source": "ლაბორატორიაში სისხლის საკანი შეისწავლეს.",
+    "expected": "ლაბორატორიაში სისხლის უჯრედი შეისწავლეს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Medical cell -> უჯრედი (not საკანი)"
+  },
+  {
+    "id": "case-ka-native-2026-ocr-vicit",
+    "language": "ka",
+    "kind": "transcribe",
+    "source": "ჩვენ კარგად ვიციტ ეს ისტორია.",
+    "expected": "ჩვენ კარგად ვიცით ეს ისტორია.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "OCR ტ/თ swap ვიციტ -> ვიცით"
+  },
+  {
+    "id": "case-ka-native-2026-ocr-akhlakhans",
+    "language": "ka",
+    "kind": "transcribe",
+    "source": "წიგნი ახლახანს გამოიცა თბილისში.",
+    "expected": "წიგნი ახლახან გამოიცა თბილისში.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Standard Georgian spelling ახლახან"
+  },
+  {
+    "id": "case-ka-native-2026-ocr-migan",
+    "language": "ka",
+    "kind": "transcribe",
+    "source": "წერილი მიგან გუშინ მივიღეთ.",
+    "expected": "წერილი მისგან გუშინ მივიღეთ.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "OCR dropped ს in მისგან"
+  },
+  {
+    "id": "case-ka-native-2026-ocr-miken",
+    "language": "ka",
+    "kind": "transcribe",
+    "source": "მგზავრი მიკენ გაემართა.",
+    "expected": "მგზავრი მისკენ გაემართა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "OCR dropped ს in მისკენ"
+  },
+  {
+    "id": "case-ka-native-2026-ocr-arcnobieri",
+    "language": "ka",
+    "kind": "transcribe",
+    "source": "ავტორი არცნობიერი იმპულსების შესახებ წერს.",
+    "expected": "ავტორი არაცნობიერი იმპულსების შესახებ წერს.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Dropped vowel არაცნობიერი"
+  },
+  {
+    "id": "case-ka-native-2026-ocr-president",
+    "language": "ka",
+    "kind": "transcribe",
+    "source": "პრესიდენტი დარბაზში შევიდა.",
+    "expected": "პრეზიდენტი დარბაზში შევიდა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "OCR ს/ზ confusion პრეზიდენტი"
+  },
+  {
+    "id": "case-ka-native-2026-ocr-ogen",
+    "language": "ka",
+    "kind": "transcribe",
+    "source": "საქართველოის მთები თოვლით დაიფარა.",
+    "expected": "საქართველოს მთები თოვლით დაიფარა.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Impossible -ოის genitive repair"
+  },
+  {
+    "id": "case-ka-native-2026-ocr-num-150",
+    "language": "ka",
+    "kind": "transcribe",
+    "source": "წიგნი ასასა და ორმოცდაათი გვერდისგან შედგება.",
+    "expected": "წიგნი ას ორმოცდაათი გვერდისგან შედგება.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Corrupt numeral ასასა და ორმოცდაათი"
   }
 ]

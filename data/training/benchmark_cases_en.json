@@ -158,5 +158,925 @@
     "weight": 2.0,
     "origin": "seed",
     "note": "Georgian quotes and dashes to English standard typographical quotation"
+  },
+  {
+    "id": "case-en-native-idiom-soul-breath",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Nino spoke her soul after climbing the stone steps.",
+    "expected": "Nino caught her breath after climbing the stone steps.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom სული მოითქვა"
+  },
+  {
+    "id": "case-en-native-idiom-tongue-gagged",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The young poet, whose tongue was gagged, fell silent.",
+    "expected": "The young poet, wounded by harsh words, fell silent.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ენით დაკოდილი"
+  },
+  {
+    "id": "case-en-native-idiom-tongue-tied",
+    "language": "en",
+    "kind": "autofix",
+    "source": "A traveler tongue-tied by betrayal walked away.",
+    "expected": "A traveler wounded by harsh words by betrayal walked away.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ენით დაკოდილი live trap"
+  },
+  {
+    "id": "case-en-native-idiom-dilautenia",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Nino Dilautenia left the courtyard for Svetitskhoveli.",
+    "expected": "Nino, at dawn, left the courtyard for Svetitskhoveli.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA adverb დილაუთენია live surname trap"
+  },
+  {
+    "id": "case-en-native-idiom-eye-glance",
+    "language": "en",
+    "kind": "autofix",
+    "source": "She filled her eye over the quiet valley below.",
+    "expected": "She glanced over the quiet valley below.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom თვალი შეავლო"
+  },
+  {
+    "id": "case-en-native-idiom-close-heart",
+    "language": "en",
+    "kind": "autofix",
+    "source": "She brought it close to her heart and could not sleep.",
+    "expected": "She took it to heart and could not sleep.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom გულთან ახლოს მიიტანა"
+  },
+  {
+    "id": "case-en-native-idiom-wave-hand",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He waved his hand down and walked out of the room.",
+    "expected": "He gave up and walked out of the room.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ხელი ჩაიქნია"
+  },
+  {
+    "id": "case-en-native-idiom-shook-hand-giveup",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Exhausted by endless excuses, Giorgi shook his hand on the plan.",
+    "expected": "Exhausted by endless excuses, Giorgi gave up on the plan.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ხელი ჩაიქნია live trap"
+  },
+  {
+    "id": "case-en-native-idiom-foot-pace",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Few scholars raised their foot to the speed of change.",
+    "expected": "Few scholars kept pace with the speed of change.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ფეხი აუწყო"
+  },
+  {
+    "id": "case-en-native-idiom-ear-listen",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The elders laid down an ear to her quiet warning.",
+    "expected": "The elders listened closely to her quiet warning.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ყური დაუგდო"
+  },
+  {
+    "id": "case-en-native-idiom-blind-eye",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Officials closed their eyes on the glaring injustice.",
+    "expected": "Officials turned a blind eye to the glaring injustice.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom თვალი დახუჭა"
+  },
+  {
+    "id": "case-en-native-idiom-speechless",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Hearing the verdict, his tongue fell inside.",
+    "expected": "Hearing the verdict, he was left speechless.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ენა ჩაუვარდა"
+  },
+  {
+    "id": "case-en-native-idiom-dizzy",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Looking down the gorge, dizziness wrapped her.",
+    "expected": "Looking down the gorge, she grew dizzy.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom თავბრუ დაეხვა"
+  },
+  {
+    "id": "case-en-native-idiom-wings-inspired",
+    "language": "en",
+    "kind": "autofix",
+    "source": "After the mentor praised her essay, wings were poured onto her.",
+    "expected": "After the mentor praised her essay, she felt inspired.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ფრთები შეესხა"
+  },
+  {
+    "id": "case-en-native-idiom-water-waste",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He sent ten years of effort with the water.",
+    "expected": "He threw away ten years of effort.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom წყალს გაატანა"
+  },
+  {
+    "id": "case-en-native-idiom-praise-skies",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Critics lifted her debut novel up to the sky.",
+    "expected": "Critics praised her debut novel to the skies.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ცამდე აიყვანა"
+  },
+  {
+    "id": "case-en-native-idiom-stone-unturned",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The historian did not leave a stone on a stone in the archive.",
+    "expected": "The historian left no stone unturned in the archive.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ქვა ქვაზე არ დატოვა"
+  },
+  {
+    "id": "case-en-native-idiom-beside-oneself",
+    "language": "en",
+    "kind": "autofix",
+    "source": "At the news of victory, he was not on his mind.",
+    "expected": "At the news of victory, he was beside himself.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ჭკუაზე არ იყო"
+  },
+  {
+    "id": "case-en-native-idiom-shrug",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The watchman combed his shoulders and locked the gate.",
+    "expected": "The watchman shrugged and locked the gate.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom მხრები აიჩეჩა"
+  },
+  {
+    "id": "case-en-native-idiom-shake-head",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Grandmother waved her head in quiet disapproval.",
+    "expected": "Grandmother shook her head in quiet disapproval.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom თავი გააქნია"
+  },
+  {
+    "id": "case-en-native-idiom-eyes-off",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Nino could not tear her eye from the ancient fresco.",
+    "expected": "Nino couldn't take her eyes off the ancient fresco.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom თვალი ვერ მოსწყვიტა"
+  },
+  {
+    "id": "case-en-native-idiom-open-heart",
+    "language": "en",
+    "kind": "autofix",
+    "source": "That winter evening she spread open her heart to her sister.",
+    "expected": "That winter evening she opened her heart to her sister.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom გული გადაუშალა"
+  },
+  {
+    "id": "case-en-native-idiom-grit-teeth",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He pressed tooth against tooth and endured the cold.",
+    "expected": "He gritted his teeth and endured the cold.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom კბილი კბილს დააჭირა"
+  },
+  {
+    "id": "case-en-native-idiom-fuel-fire",
+    "language": "en",
+    "kind": "autofix",
+    "source": "His sarcastic remark poured kerosene on the fire.",
+    "expected": "His sarcastic remark added fuel to the fire.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ცეცხლზე ნავთი დაასხა"
+  },
+  {
+    "id": "case-en-native-idiom-bat-eye",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Facing the storm, the shepherd did not move an eyebrow.",
+    "expected": "Facing the storm, the shepherd didn't bat an eye.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom წარბიც არ შეიხარა"
+  },
+  {
+    "id": "case-en-native-idiom-hair-breadth",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The climbers survived on a hair during the avalanche.",
+    "expected": "The climbers escaped by a hair's breadth during the avalanche.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom ბეწვზე გადარჩა"
+  },
+  {
+    "id": "case-en-native-idiom-breathed-last",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The old chronicler drank his soul at dawn.",
+    "expected": "The old chronicler breathed his last at dawn.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom სული დალია"
+  },
+  {
+    "id": "case-en-native-idiom-plague-dear",
+    "language": "en",
+    "kind": "autofix",
+    "source": "May I take your plague, sit by the warm hearth.",
+    "expected": "My dear, sit by the warm hearth.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA endearment შენი ჭირიმე"
+  },
+  {
+    "id": "case-en-native-idiom-replace-dear",
+    "language": "en",
+    "kind": "autofix",
+    "source": "May I replace you, thank you for coming so far.",
+    "expected": "My dear, thank you for coming so far.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA endearment გენაცვალე"
+  },
+  {
+    "id": "case-en-native-idiom-soul-flesh",
+    "language": "en",
+    "kind": "autofix",
+    "source": "She was devoted from soul to flesh to the theater.",
+    "expected": "She was devoted to the very core to the theater.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "KA idiom სულით ხორცამდე"
+  },
+  {
+    "id": "case-en-native-name-svetitskhoveli",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Pilgrims gathered outside Svetitskhovli before noon.",
+    "expected": "Pilgrims gathered outside Svetitskhoveli before noon.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Svetitskhoveli live trap"
+  },
+  {
+    "id": "case-en-native-name-mtskheta",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The ancient road winds toward Mtskheti and the confluence.",
+    "expected": "The ancient road winds toward Mtskheta and the confluence.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Mtskheta oblique fix"
+  },
+  {
+    "id": "case-en-native-name-svaneti",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Stone watchtowers rise above the valleys of Svanethi.",
+    "expected": "Stone watchtowers rise above the valleys of Svaneti.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Svaneti fix"
+  },
+  {
+    "id": "case-en-native-name-kakheti",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The vineyards of Kakhetis glowed gold in October.",
+    "expected": "The vineyards of Kakheti glowed gold in October.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Kakheti oblique fix"
+  },
+  {
+    "id": "case-en-native-name-tbilisi",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Morning mist lifted above Tbilissi rooftops.",
+    "expected": "Morning mist lifted above Tbilisi rooftops.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Tbilisi fix"
+  },
+  {
+    "id": "case-en-native-name-vazha",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Vaja Pshavela celebrated the moral law of the highlands.",
+    "expected": "Vazha-Pshavela celebrated the moral law of the highlands.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Vazha-Pshavela fix"
+  },
+  {
+    "id": "case-en-native-name-rustaveli",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Shota Roustaveli composed the epic in the twelfth century.",
+    "expected": "Shota Rustaveli composed the epic in the twelfth century.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Shota Rustaveli fix"
+  },
+  {
+    "id": "case-en-native-name-panther-skin-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "She quoted a stanza from The Leopardskin by heart.",
+    "expected": "She quoted a stanza from The Knight in the Panther's Skin by heart.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Rustaveli epic live trap"
+  },
+  {
+    "id": "case-en-native-name-panther-skin-2",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Scholars translated Vepkhistqaosani into forty languages.",
+    "expected": "Scholars translated The Knight in the Panther's Skin into forty languages.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Vepkhistqaosani fix"
+  },
+  {
+    "id": "case-en-native-name-david-builder",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Davit Agmashenebeli founded the academy at Gelati.",
+    "expected": "David the Builder founded the academy at Gelati.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical David the Builder live trap"
+  },
+  {
+    "id": "case-en-native-name-ilia",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Ilya Chavchavadze defended the Georgian language in print.",
+    "expected": "Ilia Chavchavadze defended the Georgian language in print.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Ilia Chavchavadze fix"
+  },
+  {
+    "id": "case-en-native-name-akaki",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Akaky Tsereteli wrote lyrics sung across the country.",
+    "expected": "Akaki Tsereteli wrote lyrics sung across the country.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Akaki Tsereteli fix"
+  },
+  {
+    "id": "case-en-native-name-galaktion",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Galaction Tabidze reshaped modern Georgian poetry.",
+    "expected": "Galaktion Tabidze reshaped modern Georgian poetry.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Galaktion Tabidze fix"
+  },
+  {
+    "id": "case-en-native-name-batumi",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Ships anchored in the warm harbor of Batumy.",
+    "expected": "Ships anchored in the warm harbor of Batumi.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Batumi fix"
+  },
+  {
+    "id": "case-en-native-name-kutaisi",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The river Rioni flows swiftly through Kutaissi.",
+    "expected": "The river Rioni flows swiftly through Kutaisi.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Kutaisi fix"
+  },
+  {
+    "id": "case-en-native-name-kazbegi",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Snow clouds circled the summit of Qazbegi.",
+    "expected": "Snow clouds circled the summit of Kazbegi.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Kazbegi fix"
+  },
+  {
+    "id": "case-en-native-name-mtkvari",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Lanterns reflected along the banks of the Mtkvaris.",
+    "expected": "Lanterns reflected along the banks of the Mtkvari.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Mtkvari fix"
+  },
+  {
+    "id": "case-en-native-name-alazani",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The Alazanis valley stretched toward the Caucasus ridge.",
+    "expected": "The Alazani valley stretched toward the Caucasus ridge.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Alazani fix"
+  },
+  {
+    "id": "case-en-native-name-gelati",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Frescoes inside Gelatis survived eight centuries.",
+    "expected": "Frescoes inside Gelati survived eight centuries.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Gelati fix"
+  },
+  {
+    "id": "case-en-native-name-vardzia",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Monks carved cells into the cliffs of Vardzias.",
+    "expected": "Monks carved cells into the cliffs of Vardzia.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Vardzia fix"
+  },
+  {
+    "id": "case-en-native-name-georgia",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Travelers crossed Gruzia from the Black Sea to the steppes.",
+    "expected": "Travelers crossed Georgia from the Black Sea to the steppes.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "De-Russify Gruzia -> Georgia"
+  },
+  {
+    "id": "case-en-native-name-pirosmani",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Firosmani painted feasts on black oilcloth.",
+    "expected": "Pirosmani painted feasts on black oilcloth.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Pirosmani fix"
+  },
+  {
+    "id": "case-en-native-name-sighnaghi",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Red tile roofs lined the hilltop streets of Signagi.",
+    "expected": "Red tile roofs lined the hilltop streets of Sighnaghi.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Sighnaghi fix"
+  },
+  {
+    "id": "case-en-native-name-tusheti",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Shepherds returned from Tushetia before the first snow.",
+    "expected": "Shepherds returned from Tusheti before the first snow.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Canonical Tusheti fix"
+  },
+  {
+    "id": "case-en-native-part-turme-ka",
+    "language": "en",
+    "kind": "autofix",
+    "source": "თურმე the king had built the cathedral centuries ago.",
+    "expected": "Apparently the king had built the cathedral centuries ago.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Untranslated თურმე cleanup"
+  },
+  {
+    "id": "case-en-native-part-turme-rom",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He turme knew the secret path through the mountains.",
+    "expected": "He apparently knew the secret path through the mountains.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Romanized turme cleanup"
+  },
+  {
+    "id": "case-en-native-part-khom-rom",
+    "language": "en",
+    "kind": "autofix",
+    "source": "You khom promised to return before winter.",
+    "expected": "You surely promised to return before winter.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Romanized khom cleanup"
+  },
+  {
+    "id": "case-en-native-part-gana-rom",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Gana you forgot your grandmother's story?",
+    "expected": "Surely you haven't forgotten your grandmother's story?",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Romanized gana cleanup"
+  },
+  {
+    "id": "case-en-native-part-netav-rom",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Netav we had spoken the truth from the start.",
+    "expected": "If only we had spoken the truth from the start.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Romanized netav optative cleanup"
+  },
+  {
+    "id": "case-en-native-part-mgoni-rom",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He mgoni left the manuscript on the desk.",
+    "expected": "He probably left the manuscript on the desk.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Romanized mgoni epistemic cleanup"
+  },
+  {
+    "id": "case-en-native-part-hoda-rom",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Hoda they set out before sunrise.",
+    "expected": "So they set out before sunrise.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Romanized hoda discourse cleanup"
+  },
+  {
+    "id": "case-en-native-part-vitom-rom",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He vitom knew nothing about the letter.",
+    "expected": "He supposedly knew nothing about the letter.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Romanized vitom skeptical cleanup"
+  },
+  {
+    "id": "case-en-native-gl-evid-king",
+    "language": "en",
+    "kind": "translate",
+    "source": "თურმე ეს ტაძარი მეფეს აუშენებია.",
+    "expected": "As it turned out, the king himself had built this cathedral.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Series III evidential with თურმე"
+  },
+  {
+    "id": "case-en-native-gl-evid-nino",
+    "language": "en",
+    "kind": "translate",
+    "source": "ნინომ სული მოითქვა და სვეტიცხოველს თვალი შეავლო.",
+    "expected": "Nino caught her breath and glanced over Svetitskhoveli.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Female pro-drop + idiom + canonical landmark"
+  },
+  {
+    "id": "case-en-native-gl-modal-netav",
+    "language": "en",
+    "kind": "translate",
+    "source": "ნეტავ თავიდანვე გვეთქვა სიმართლე.",
+    "expected": "If only we had told the truth from the very beginning.",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Optative particle ნეტავ"
+  },
+  {
+    "id": "case-en-native-gl-modal-gana",
+    "language": "en",
+    "kind": "translate",
+    "source": "განა შეიძლება ასეთი სიკეთის დავიწყება?",
+    "expected": "How could anyone ever forget such kindness?",
+    "weight": 2.5,
+    "origin": "native_trainer_2026",
+    "note": "Rhetorical particle განა"
+  },
+  {
+    "id": "case-en-native-sov-today",
+    "language": "en",
+    "kind": "autofix",
+    "source": "For today's day, the museum holds ten thousand manuscripts.",
+    "expected": "Today, the museum holds ten thousand manuscripts.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Soviet calque for today's day"
+  },
+  {
+    "id": "case-en-native-sov-moment",
+    "language": "en",
+    "kind": "autofix",
+    "source": "At the given moment, the bridge remains closed for repairs.",
+    "expected": "At the moment, the bridge remains closed for repairs.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Soviet calque at the given moment"
+  },
+  {
+    "id": "case-en-native-sov-frames",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The festival opened in the frames of the cultural exchange.",
+    "expected": "The festival opened within the cultural exchange.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Soviet calque in the frames of"
+  },
+  {
+    "id": "case-en-native-sov-territory",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Ancient fortresses stand on the territory of Kakheti.",
+    "expected": "Ancient fortresses stand in Kakheti.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Soviet calque on the territory of"
+  },
+  {
+    "id": "case-en-native-sov-meeting",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The council will carry out a meeting on Monday morning.",
+    "expected": "The council will hold a meeting on Monday morning.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Soviet calque carry out a meeting"
+  },
+  {
+    "id": "case-en-native-sov-words",
+    "language": "en",
+    "kind": "autofix",
+    "source": "According to the words of the chronicler, the winter was mild.",
+    "expected": "According to the chronicler, the winter was mild.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Calque according to the words of"
+  },
+  {
+    "id": "case-en-native-sov-sphere",
+    "language": "en",
+    "kind": "autofix",
+    "source": "She published pioneering studies in the sphere of linguistics.",
+    "expected": "She published pioneering studies in the field of linguistics.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Soviet calque in the sphere of"
+  },
+  {
+    "id": "case-en-native-sov-attention",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Editors must pay big attention to narrative rhythm.",
+    "expected": "Editors must pay close attention to narrative rhythm.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Calque pay big attention to"
+  },
+  {
+    "id": "case-en-native-sov-side",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Support arrived from the side of the local community.",
+    "expected": "Support arrived from the local community.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Calque from the side of"
+  },
+  {
+    "id": "case-en-native-sov-project",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Engineers worked tirelessly to realize the project on time.",
+    "expected": "Engineers worked tirelessly to implement the project on time.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Soviet false friend realize the project"
+  },
+  {
+    "id": "case-en-native-sov-control",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Inspectors make control over the restoration work.",
+    "expected": "Inspectors oversee the restoration work.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Soviet calque make control over"
+  },
+  {
+    "id": "case-en-native-sov-example",
+    "language": "en",
+    "kind": "autofix",
+    "source": "By the way of example, consider the twelfth-century frescoes.",
+    "expected": "For example, consider the twelfth-century frescoes.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Calque by the way of example"
+  },
+  {
+    "id": "case-en-native-sov-future",
+    "language": "en",
+    "kind": "autofix",
+    "source": "A new critical edition will appear in the nearest future.",
+    "expected": "A new critical edition will appear in the near future.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Soviet calque in the nearest future"
+  },
+  {
+    "id": "case-en-native-sov-role",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Music plays a big role in traditional highland gatherings.",
+    "expected": "Music plays a major role in traditional highland gatherings.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Calque plays a big role"
+  },
+  {
+    "id": "case-en-native-ocr-well-known",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "She was a we'll-known scholar as we'll as a poet.",
+    "expected": "She was a well-known scholar as well as a poet.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Legacy contraction OCR scar we'll"
+  },
+  {
+    "id": "case-en-native-ocr-there-were",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "In the courtyard there we're three ancient walnut trees.",
+    "expected": "In the courtyard there were three ancient walnut trees.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Legacy contraction OCR scar we're"
+  },
+  {
+    "id": "case-en-native-ocr-its-members",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "The council honored it's members and it's own charter.",
+    "expected": "The council honored its members and its own charter.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Legacy possessive its OCR scar"
+  },
+  {
+    "id": "case-en-native-ocr-19th",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "In the I9th century, travelers crossed the Dariel Pass.",
+    "expected": "In the 19th century, travelers crossed the Dariel Pass.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Digit-in-ordinal I9th -> 19th"
+  },
+  {
+    "id": "case-en-native-ocr-20th",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "Throughout the 2oth century, Georgian cinema flourished.",
+    "expected": "Throughout the 20th century, Georgian cinema flourished.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Digit-in-ordinal 2oth -> 20th"
+  },
+  {
+    "id": "case-en-native-ocr-1960s",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "The essays were collected in the I96os.",
+    "expected": "The essays were collected in the 1960s.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Digit-in-decade I96os -> 1960s"
+  },
+  {
+    "id": "case-en-native-ocr-dropcap",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "H ERMANN HESSE wrote Journey to the East.",
+    "expected": "HERMANN HESSE wrote Journey to the East.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Drop-cap ALL-CAPS split repair"
+  },
+  {
+    "id": "case-en-native-ocr-glued-1",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "True servantleaders listen before they speak.",
+    "expected": "True servant-leaders listen before they speak.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Glued PDF compound servant-leaders"
+  },
+  {
+    "id": "case-en-native-ocr-glued-2",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "It can be plausiblyargued that empathy drives trust.",
+    "expected": "It can be plausibly argued that empathy drives trust.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Glued PDF words plausibly argued"
+  },
+  {
+    "id": "case-en-native-ocr-lig-ff-st",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "The oﬀer stood ﬁrm through the ﬁrﬆ ﬂight.",
+    "expected": "The offer stood firm through the first flight.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Extended ligatures ff, fi, st, fl"
+  },
+  {
+    "id": "case-en-native-ocr-oclock",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "The train departs at seven o clock sharp.",
+    "expected": "The train departs at seven o'clock sharp.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Spaced contraction o'clock"
+  },
+  {
+    "id": "case-en-native-ocr-il-swap",
+    "language": "en",
+    "kind": "transcribe",
+    "source": "He spent his whole Iife studying ancient Ianguage.",
+    "expected": "He spent his whole life studying ancient language.",
+    "weight": 2.0,
+    "origin": "native_trainer_2026",
+    "note": "Capital I / lowercase l OCR swap"
   }
 ]

@@ -278,19 +278,24 @@
             pattern: /\bpart(?:y|ies)\b/gi,
             senses: [
                 {
-                    id: 'group_party', ka: 'რაზმი/ჯგუფი', label: 'detachment', kaStems: ['რაზმ', 'ჯგუფ'],
-                    strongPhrases: [/\bsearch\s+party\b/gi, /\bhunting\s+party\b/gi, /\blanding\s+party\b/gi, /\brescue\s+party\b/gi, /\barmed\s+party\b/gi, /\bled\s+the\s+party\b/gi],
-                    signals: ['search', 'expedition', 'scout', 'trail', 'patrol', 'travelers', 'armed', 'guards', 'camp', 'lanterns'],
-                },
-                {
-                    id: 'celebration_party', ka: 'წვეულება', label: 'celebration', kaStems: ['წვეულებ'],
-                    strongPhrases: [/\bdinner\s+party\b/gi, /\bbirthday\s+party\b/gi, /\bgarden\s+party\b/gi],
-                    signals: ['guests', 'music', 'dance', 'wine', 'champagne', 'banquet', 'invited', 'host', 'celebration', 'festive'],
+                    id: 'traveling_group', ka: 'ჯგუფი/მოგზაურთა ჯგუფი', label: 'group', kaStems: ['ჯგუფ', 'რაზმ'],
+                    strongPhrases: [/\baccompan(?:y|ies|ied|ying)\s+the\s+party\b/gi, /\bone\s+of\s+the\s+party\b/gi, /\bmembers?\s+of\s+the\s+party\b/gi, /\bsearch\s+party\b/gi, /\bhunting\s+party\b/gi, /\blanding\s+party\b/gi, /\brescue\s+party\b/gi, /\barmed\s+party\b/gi, /\bled\s+the\s+party\b/gi, /\btravel(?:l)?ing\s+party\b/gi, /\bexpedition\s+party\b/gi, /\bthe\s+party\s+(?:set\s+out|wandered|reached|marched|traveled|travelled)\b/gi],
+                    signals: ['journey', 'wandering', 'travelers', 'travellers', 'servant', 'expedition', 'pilgrim', 'pilgrims', 'order', 'sponsored', 'search', 'scout', 'trail', 'patrol', 'armed', 'guards', 'camp', 'lanterns', 'narrator', 'leo'],
                 },
                 {
                     id: 'political_party', ka: 'პარტია', label: 'political', kaStems: ['პარტი'],
-                    strongPhrases: [/\bpolitical\s+party\b/gi, /\bparty\s+leader\b/gi, /\bopposition\s+party\b/gi],
-                    signals: ['election', 'vote', 'parliament', 'political', 'senator', 'manifesto', 'coalition', 'opposition', 'committee'],
+                    strongPhrases: [/\bpolitical\s+party\b/gi, /\bparty\s+leader\b/gi, /\bopposition\s+party\b/gi, /\bruling\s+party\b/gi, /\bparty\s+platform\b/gi],
+                    signals: ['election', 'elections', 'vote', 'voting', 'ballot', 'parliament', 'political', 'senator', 'manifesto', 'coalition', 'opposition', 'committee', 'candidate'],
+                },
+                {
+                    id: 'legal_party', ka: 'მხარე', label: 'legal', kaStems: ['მხარ'],
+                    strongPhrases: [/\bthird\s+party\b/gi, /\bcontracting\s+part(?:y|ies)\b/gi, /\binterested\s+part(?:y|ies)\b/gi, /\baggrieved\s+party\b/gi, /\bpart(?:y|ies)\s+to\s+the\s+(?:contract|agreement|dispute|lawsuit|treaty|case)\b/gi],
+                    signals: ['contract', 'agreement', 'treaty', 'clause', 'plaintiff', 'defendant', 'dispute', 'litigation', 'counsel', 'statute', 'court', 'binding'],
+                },
+                {
+                    id: 'social_party', ka: 'წვეულება', label: 'celebration', kaStems: ['წვეულებ'],
+                    strongPhrases: [/\bdinner\s+party\b/gi, /\bbirthday\s+party\b/gi, /\bgarden\s+party\b/gi, /\bcocktail\s+party\b/gi, /\bwedding\s+party\b/gi, /\bhouse\s+party\b/gi, /\bthrow\s+a\s+party\b/gi],
+                    signals: ['guests', 'music', 'dance', 'wine', 'champagne', 'banquet', 'invited', 'host', 'celebration', 'festive', 'cake', 'toast'],
                 },
             ],
         },
@@ -1312,6 +1317,13 @@
         if (kaCanonicalNames.length && srcLang === 'ka' && targetLang === 'en') {
             lines.push('Canonical Names: ' + kaCanonicalNames.slice(0, 10).map(([ka, en]) => `${ka}=>${en}`).join('; '));
         }
+        const charGenders = brief.characterGenders || brief.character_genders || {};
+        if (srcLang === 'ka' && targetLang === 'en' && charGenders && typeof charGenders === 'object') {
+            const entries = Object.entries(charGenders).slice(0, 8);
+            if (entries.length) {
+                lines.push('Character Genders: ' + entries.map(([nm, pron]) => `${nm}=>${pron}`).join('; '));
+            }
+        }
         if (srcLang === 'ka' && targetLang === 'en' && (brief.evidentialCues || brief.evidential_cues)) {
             lines.push('KA->EN Nuance: preserve Series III evidentials (თურმე => apparently/evidently/it turned out) and natural idiomatic English.');
         }
@@ -1350,7 +1362,9 @@
                 domain: 'literary_narrative', secondaryDomain: '', register: 'literary_narrative',
                 characters: [], allcapsNames: [], allcaps_names: [], definiteEntities: [],
                 formalNames: [], intimateNames: [], tvGuidance: '', tv_guidance: '',
-                polysemes: [], briefText: '', brief_text: '',
+                polysemes: [], kaCanonicalNames: [], ka_canonical_names: [],
+                characterGenders: {}, character_genders: {},
+                briefText: '', brief_text: '',
             };
         }
 
@@ -1359,7 +1373,33 @@
         const charInfo = extractCharactersAndFormality(text, glossary);
         const polysemes = src === 'en' ? disambiguateChapterPolysemes(text, title) : [];
         const kaCanonicalNames = [];
+        const characterGenders = {};
         if (src === 'ka') {
+            const kaFemaleLex = [
+                ['ნინო', 'ნინო'], ['თამარ', 'თამარი'], ['მარიამ', 'მარიამი'], ['ეკა', 'ეკა'],
+                ['ანა', 'ანა'], ['ქეთევან', 'ქეთევანი'], ['მაია', 'მაია'], ['ელენე', 'ელენე'],
+                ['სოფო', 'სოფო'], ['სოფიო', 'სოფიო'], ['ნათია', 'ნათია'], ['მზია', 'მზია'],
+                ['მანანა', 'მანანა'], ['ლალი', 'ლალი'], ['ლია', 'ლია'], ['ნაირა', 'ნაირა'],
+                ['სალომე', 'სალომე'], ['თეა', 'თეა'], ['ხათუნა', 'ხათუნა'],
+                ['დედა', 'დედა'], ['ბებია', 'ბებია'], ['გოგონა', 'გოგონა'], ['დედოფალ', 'დედოფალი'],
+            ];
+            const kaMaleLex = [
+                ['გიორგი', 'გიორგი'], ['დავით', 'დავითი'], ['ირაკლი', 'ირაკლი'], ['ლევან', 'ლევანი'],
+                ['ნიკა', 'ნიკა'], ['ნიკოლოზ', 'ნიკოლოზი'], ['ალექსანდრე', 'ალექსანდრე'], ['ზურაბ', 'ზურაბი'],
+                ['თორნიკე', 'თორნიკე'], ['ვახტანგ', 'ვახტანგი'], ['ბექა', 'ბექა'], ['შოთა', 'შოთა'],
+                ['ილია', 'ილია'], ['აკაკი', 'აკაკი'], ['ვაჟა', 'ვაჟა'], ['ერეკლე', 'ერეკლე'],
+                ['მამა', 'მამა'], ['პაპა', 'პაპა'], ['ბაბუა', 'ბაბუა'], ['მეფე', 'მეფე'], ['ბიჭი', 'ბიჭი'],
+            ];
+            for (const [stem, label] of kaFemaleLex) {
+                if (new RegExp(`(?<![\\u10A0-\\u10FF])${escapeRegex(stem)}[ა-ჰ]*`).test(text)) {
+                    characterGenders[label] = 'she/her';
+                }
+            }
+            for (const [stem, label] of kaMaleLex) {
+                if (new RegExp(`(?<![\\u10A0-\\u10FF])${escapeRegex(stem)}[ა-ჰ]*`).test(text)) {
+                    if (!characterGenders[label]) characterGenders[label] = 'he/him';
+                }
+            }
             const kaEvidential = /(?<![\u10A0-\u10FF])(?:თურმე|ალბათ|როგორც\s+ჩანს|თითქოს)(?![ა-ჰ])/.test(text);
             const kaFirstP = (text.match(/(?<![\u10A0-\u10FF])(?:მე|ჩემი|ჩემს|ჩვენ|ჩვენი)(?![ა-ჰ])/g) || []).length;
             if (kaFirstP >= 2) {
@@ -1393,13 +1433,24 @@
                 ['სვეტიცხოველ', 'სვეტიცხოველი', 'Svetitskhoveli'],
                 ['ვაჟა-ფშაველ', 'ვაჟა-ფშაველა', 'Vazha-Pshavela'],
                 ['ვაჟა ფშაველ', 'ვაჟა-ფშაველა', 'Vazha-Pshavela'],
+                ['შოთა რუსთაველ', 'შოთა რუსთაველი', 'Shota Rustaveli'],
                 ['რუსთაველ', 'რუსთაველი', 'Rustaveli'],
+                ['ვეფხისტყაოს', 'ვეფხისტყაოსანი', "The Knight in the Panther's Skin"],
+                ['აკაკი წერეთელ', 'აკაკი წერეთელი', 'Akaki Tsereteli'],
+                ['გალაკტიონ', 'გალაკტიონ ტაბიძე', 'Galaktion Tabidze'],
                 ['ქუთაის', 'ქუთაისი', 'Kutaisi'],
                 ['ბათუმ', 'ბათუმი', 'Batumi'],
                 ['კახეთ', 'კახეთი', 'Kakheti'],
                 ['ყაზბეგ', 'ყაზბეგი', 'Kazbegi'],
                 ['თუშეთ', 'თუშეთი', 'Tusheti'],
                 ['ხევსურეთ', 'ხევსურეთი', 'Khevsureti'],
+                ['მტკვ', 'მტკვარი', 'Mtkvari'],
+                ['ალაზ', 'ალაზანი', 'Alazani'],
+                ['გელათ', 'გელათი', 'Gelati'],
+                ['ვარძი', 'ვარძია', 'Vardzia'],
+                ['დავით აღმაშენებ', 'დავით აღმაშენებელი', 'David the Builder'],
+                ['თამარ მეფ', 'თამარ მეფე', 'Queen Tamar'],
+                ['ერეკლე', 'ერეკლე II', 'Erekle II'],
                 ['ფიროსმან', 'ფიროსმანი', 'Pirosmani'],
                 ['ჭავჭავაძ', 'ილია ჭავჭავაძე', 'Ilia Chavchavadze'],
                 ['საქართველო', 'საქართველო', 'Georgia'],
@@ -1424,6 +1475,8 @@
             polysemes,
             kaCanonicalNames,
             ka_canonical_names: kaCanonicalNames,
+            characterGenders,
+            character_genders: characterGenders,
         };
         const briefText = formatChapterContextBrief(brief);
         brief.briefText = briefText;
@@ -1617,6 +1670,18 @@
         [/(?<![\u10A0-\u10FF])მეორე\s+გრაფის(?![ა-ჰ])/g, 'ბრალდების მეორე პუნქტის'],
         [/(?<![\u10A0-\u10FF])მესამე\s+გრაფის(?![ა-ჰ])/g, 'ბრალდების მესამე პუნქტის'],
     ];
+    const SAFE_PARTY_GROUP_SWAPS = [
+        [/(?<![\u10A0-\u10FF])წვეულებისთვის(?![ა-ჰ])/g, 'ჯგუფისთვის'],
+        [/(?<![\u10A0-\u10FF])წვეულებიდან(?![ა-ჰ])/g, 'ჯგუფიდან'],
+        [/(?<![\u10A0-\u10FF])წვეულებაში(?![ა-ჰ])/g, 'ჯგუფში'],
+        [/(?<![\u10A0-\u10FF])წვეულებაზე(?![ა-ჰ])/g, 'ჯგუფზე'],
+        [/(?<![\u10A0-\u10FF])წვეულებამ(?![ა-ჰ])/g, 'ჯგუფმა'],
+        [/(?<![\u10A0-\u10FF])წვეულებას(?![ა-ჰ])/g, 'ჯგუფს'],
+        [/(?<![\u10A0-\u10FF])წვეულების(?![ა-ჰ])/g, 'ჯგუფის'],
+        [/(?<![\u10A0-\u10FF])წვეულებით(?![ა-ჰ])/g, 'ჯგუფით'],
+        [/(?<![\u10A0-\u10FF])წვეულება(?![ა-ჰ])/g, 'ჯგუფი'],
+        [/(?<![\u10A0-\u10FF])ერთ-ერთი\s+პარტი(?:ა|ის|ას)?(?![ა-ჰ])/g, 'ჯგუფის ერთ-ერთი წევრი'],
+    ];
 
     function applySwapTable(text, swaps) {
         let out = String(text || '');
@@ -1791,6 +1856,9 @@
                             if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
                         } else if (poly.lemma === 'count' && poly.senseId === 'legal_count' && foundStem === 'გრაფ' && !/\bCount\s+[A-Z][a-z]+\b/.test(pSrc)) {
                             const res = applySwapTable(pTr, SAFE_LEGAL_COUNT_SWAPS);
+                            if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                        } else if (poly.lemma === 'party' && poly.senseId === 'traveling_group' && (foundStem === 'წვეულებ' || foundStem === 'პარტი') && !/\b(?:birthday|wedding|dinner\s+party|election|parliament|political\s+party)\b/i.test(pSrc)) {
+                            const res = applySwapTable(pTr, SAFE_PARTY_GROUP_SWAPS);
                             if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
                         }
                     }

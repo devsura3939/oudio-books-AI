@@ -10,7 +10,7 @@ Provides:
 """
 import os
 import re
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List, Tuple
 
 # Frequent English words to guide OCR stem and confusion validation
 COMMON_ENGLISH_WORDS = {
@@ -500,7 +500,7 @@ def refine_english_with_small_model(text: str, task: str = "ocr_repair") -> str:
 
 
 # ---------------------------------------------------------------------------
-# Bidirectional KA -> EN Translation Quality Diagnostics & Deterministic Cleanup
+# Bidirectional KA -> EN Native Literary Knowledge Base, Diagnostics & Cleanup
 # ---------------------------------------------------------------------------
 _KA_TO_EN_PREAMBLE_RE = re.compile(
     r'^\s*(?:here\s+is\s+the\s+(?:english\s+)?translation|english\s+translation|translation|revised\s+translation|corrected\s+translation|result|answer|output)\s*:\s*',
@@ -509,33 +509,181 @@ _KA_TO_EN_PREAMBLE_RE = re.compile(
 _KA_SCRIPT_IN_EN_RE = re.compile(r'[\u10A0-\u10FF\u1C90-\u1CBF]+')
 _FOREIGN_SCRIPT_IN_EN_RE = re.compile(r'[\u0400-\u04FF\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]')
 
-# Untranslated Georgian particles (raw Mkhedruli or romanized transliteration leaks)
+# Untranslated Georgian evidential & modal particles (raw Mkhedruli or romanized transliteration leaks)
 _KA_PARTICLE_LEAKS = [
     ("თურმე", r'(?<![\u10A0-\u10FF])თურმე(?![ა-ჰ])|\bturme\b', "apparently", "Untranslated Georgian evidential particle 'თურმე' leaked into English output.", "Render 'თურმე' idiomatically as 'apparently', 'evidently', or 'it turned out'."),
     ("ხომ", r'(?<![\u10A0-\u10FF])ხომ(?![ა-ჰ])|\bkhom\b', "", "Untranslated Georgian rhetorical particle 'ხომ' leaked into English output.", "Express 'ხომ' naturally via English tag questions ('didn't you?', 'isn't it?') or 'surely/after all'."),
+    ("განა", r'(?<![\u10A0-\u10FF])განა(?![ა-ჰ])|\bgana\b', "surely", "Untranslated Georgian rhetorical question particle 'განა' leaked into English output.", "Render 'განა' naturally via rhetorical phrasing ('surely not', 'is it really', 'could it be')."),
     ("ნეტავ", r'(?<![\u10A0-\u10FF])ნეტავ(?![ა-ჰ])|\bnetav\b', "I wonder", "Untranslated Georgian optative particle 'ნეტავ' leaked into English output.", "Render 'ნეტავ' naturally as 'I wonder' or 'if only'."),
+    ("აბა", r'(?<![\u10A0-\u10FF])აბა(?![ა-ჰ])|\baba\b', "well", "Untranslated Georgian conversational particle 'აბა' leaked into English output.", "Render 'აბა' naturally as 'well', 'come now', or 'of course' depending on context."),
+    ("კიდეც", r'(?<![\u10A0-\u10FF])კიდეც(?![ა-ჰ])|\bkidets\b', "even", "Untranslated Georgian emphatic particle 'კიდეც' leaked into English output.", "Render 'კიდეც' naturally as 'even', 'in fact', or 'actually'."),
+    ("მაინც", r'(?<![\u10A0-\u10FF])მაინც(?![ა-ჰ])|\bmaints\b', "still", "Untranslated Georgian concessive particle 'მაინც' leaked into English output.", "Render 'მაინც' naturally as 'still', 'anyway', or 'nonetheless'."),
     ("მგონი", r'(?<![\u10A0-\u10FF])მგონი(?![ა-ჰ])|\bmgoni\b', "I think", "Untranslated Georgian epistemic particle 'მგონი' leaked into English output.", "Render 'მგონი' as 'I think' or 'perhaps'."),
     ("ჰოდა", r'(?<![\u10A0-\u10FF])ჰოდა(?![ა-ჰ])|\bhoda\b', "so", "Untranslated Georgian discourse particle 'ჰოდა' leaked into English output.", "Render 'ჰოდა' naturally as 'so' or 'well then'."),
+    ("ვითომ", r'(?<![\u10A0-\u10FF])ვითომ(?![ა-ჰ])|\bvitom\b', "supposedly", "Untranslated Georgian skeptical particle 'ვითომ' leaked into English output.", "Render 'ვითომ' naturally as 'supposedly', 'allegedly', or 'as if'."),
 ]
 
-# Canonical transliterations of famous Georgian places, landmarks, and cultural figures
+# Canonical Georgian Cultural, Geographical, Literary & Historical Proper-Noun Dictionary (45 entries)
+KA_CANONICAL_PROPER_NOUNS: Dict[str, str] = {
+    "თბილისი": "Tbilisi",
+    "მცხეთა": "Mtskheta",
+    "სვანეთი": "Svaneti",
+    "სვეტიცხოველი": "Svetitskhoveli",
+    "ვაჟა-ფშაველა": "Vazha-Pshavela",
+    "შოთა რუსთაველი": "Shota Rustaveli",
+    "ვეფხისტყაოსანი": "The Knight in the Panther's Skin",
+    "ილია ჭავჭავაძე": "Ilia Chavchavadze",
+    "აკაკი წერეთელი": "Akaki Tsereteli",
+    "გალაკტიონ ტაბიძე": "Galaktion Tabidze",
+    "ნიკოლოზ ბარათაშვილი": "Nikoloz Baratashvili",
+    "სულხან-საბა ორბელიანი": "Sulkhan-Saba Orbeliani",
+    "კონსტანტინე გამსახურდია": "Konstantine Gamsakhurdia",
+    "მიხეილ ჯავახიშვილი": "Mikheil Javakhishvili",
+    "ნოდარ დუმბაძე": "Nodar Dumbadze",
+    "ჭაბუა ამირეჯიბი": "Chabua Amirejibi",
+    "ნიკო ფიროსმანი": "Niko Pirosmani",
+    "ბათუმი": "Batumi",
+    "ქუთაისი": "Kutaisi",
+    "კახეთი": "Kakheti",
+    "ყაზბეგი": "Kazbegi",
+    "თუშეთი": "Tusheti",
+    "ხევსურეთი": "Khevsureti",
+    "მტკვარი": "Mtkvari",
+    "ალაზანი": "Alazani",
+    "გელათი": "Gelati",
+    "ვარძია": "Vardzia",
+    "დავით აღმაშენებელი": "David the Builder",
+    "თამარ მეფე": "Queen Tamar",
+    "ერეკლე II": "Erekle II",
+    "საქართველო": "Georgia",
+    "მესტია": "Mestia",
+    "სიღნაღი": "Sighnaghi",
+    "თელავი": "Telavi",
+    "გორი": "Gori",
+    "ზუგდიდი": "Zugdidi",
+    "ბორჯომი": "Borjomi",
+    "რაჭა": "Racha",
+    "იმერეთი": "Imereti",
+    "სამეგრელო": "Samegrelo",
+    "გურია": "Guria",
+    "აჭარა": "Adjara",
+    "სამცხე-ჯავახეთი": "Samtskhe-Javakheti",
+    "ალავერდი": "Alaverdi",
+    "ჯვრის მონასტერი": "Jvari Monastery",
+    "ნარიყალა": "Narikala",
+    "ბაგრატი": "Bagrati",
+}
+
+# Canonical transliteration repairs of famous Georgian places, landmarks, and cultural figures (42 entries)
 # (ka_stem, broken_en_pattern, canonical_en)
 _KA_CANONICAL_TRANSLITERATIONS = [
-    ("თბილის", r'\b(?:Tbilissi|Tbilisy|Tbilis|Thbilisi|Tblisi|Tibilisi|Tiflis\s+city)\b', "Tbilisi"),
-    ("მცხეთ", r'\b(?:Mtskheti|Mcheta|Mtsketa|Mcxeta|Mckheta|Mtsheta|Mskheta|Mtxeta|Mtskhet)\b', "Mtskheta"),
-    ("სვანეთ", r'\b(?:Svanetia|Svanety|Svanet|Suaneti|Svanethi)\b', "Svaneti"),
-    ("სვეტიცხოველ", r'\b(?:Svetickhoveli|Sveticxoveli|Svetitskoveli|Svetitskhovel|Svetischoveli|Svetishoveli|Svetitskhoueli)\b', "Svetitskhoveli"),
+    ("თბილის", r'\b(?:Tbilissi|Tbilisy|Tbilis|Thbilisi|Tblisi|Tibilisi|Tbilisis|Tiflis\s+city)\b', "Tbilisi"),
+    ("მცხეთ", r'\b(?:Mtskheti|Mtskhetis|Mcheta|Mtsketa|Mcxeta|Mckheta|Mtsheta|Mskheta|Mtxeta|Mtskhet)\b', "Mtskheta"),
+    ("სვანეთ", r'\b(?:Svanetia|Svanety|Svanet|Suaneti|Svanethi|Svanetis)\b', "Svaneti"),
+    ("სვეტიცხოველ", r'\b(?:Svetickhoveli|Sveticxoveli|Svetitskoveli|Svetitskhovel|Svetitskhovli|Svetischoveli|Svetishoveli|Svetitskhoueli|Svetitskhovelis)\b', "Svetitskhoveli"),
     ("ვაჟა", r'\b(?:Vaja[\s-]Pshavela|Vazha\s+Pshavela|Vazha[\s-]Fshavela|Vaja[\s-]Fshavela|Vazha[\s-]Pshavel)\b', "Vazha-Pshavela"),
-    ("რუსთაველ", r'\b(?:Roustaveli|Rustaweli|Rustavel)\b', "Rustaveli"),
-    ("ქუთაის", r'\b(?:Kutaissi|Kutaisy|Qutaisi|Kutais)\b', "Kutaisi"),
-    ("ბათუმ", r'\b(?:Batumy|Batoumi)\b', "Batumi"),
-    ("კახეთ", r'\b(?:Kaheti|Kakhetia|Kakhety|Kaxeti)\b', "Kakheti"),
-    ("ყაზბეგ", r'\b(?:Qazbegi|Kazbeg|Yazbegi)\b', "Kazbegi"),
-    ("თუშეთ", r'\b(?:Tushetia|Tushety)\b', "Tusheti"),
-    ("ხევსურეთ", r'\b(?:Hevsureti|Xevsureti|Khevsuretia)\b', "Khevsureti"),
-    ("ფიროსმან", r'\b(?:Firosmani|Piroshmani|Pirosman)\b', "Pirosmani"),
-    ("ჭავჭავაძ", r'\b(?:Tchavtchavadze|Chavchavadz)\b', "Chavchavadze"),
+    ("შოთა რუსთაველ", r'\b(?:Shota\s+Roustaveli|Shota\s+Rustaweli|Shotha\s+Rustaveli|Shota\s+Rustavel)\b', "Shota Rustaveli"),
+    ("რუსთაველ", r'\b(?:Roustaveli|Rustaweli|Rustavel|Rustavelis)\b', "Rustaveli"),
+    ("ვეფხისტყაოს", r'\b(?:Vepkhistqaosani|Vepkhistkaosani|Vepxistyaosani|(?:The\s+)?Leopard\s*skin|Knight\s+in\s+the\s+Tiger(?:\'s|’s)?\s+Skin)\b', "The Knight in the Panther's Skin"),
+    ("ილია ჭავჭავაძ", r'\b(?:Ilya\s+Chavchavadze|Ilia\s+Tchavtchavadze|Ilya\s+Tchavtchavadze)\b', "Ilia Chavchavadze"),
+    ("ჭავჭავაძ", r'\b(?:Tchavtchavadze|Chavchavadz|Chavchavadzis)\b', "Chavchavadze"),
+    ("წერეთელ", r'\b(?:Akaky\s+Tsereteli|Akaki\s+Cereteli|Akaki\s+Tseretel)\b', "Akaki Tsereteli"),
+    ("წერეთლ", r'\b(?:Cereteli|Tseretel|Tseretlis)\b', "Tsereteli"),
+    ("გალაკტიონ", r'\b(?:Galaktion\s+Tabidse|Galaction\s+Tabidze|Galaktion\s+Tabidz)\b', "Galaktion Tabidze"),
+    ("ბარათაშვილ", r'\b(?:Nikoloz\s+Baratashwili|Nikolai\s+Baratashvili|Baratashvil)\b', "Nikoloz Baratashvili"),
+    ("ორბელიან", r'\b(?:Sulkhan\s+Saba\s+Orbeliani|Sulxan[\s-]Saba\s+Orbeliani)\b', "Sulkhan-Saba Orbeliani"),
+    ("გამსახურდი", r'\b(?:Konstantine\s+Gamsakhurdia\'?s\s+Gamsakhurd|Konstantin\s+Gamsakhurdia|Konstantine\s+Gamsaxurdia)\b', "Konstantine Gamsakhurdia"),
+    ("ჯავახიშვილ", r'\b(?:Mikhail\s+Javakhishvili|Mikheil\s+Djavakhishvili|Mikheil\s+Javaxishvili)\b', "Mikheil Javakhishvili"),
+    ("დუმბაძ", r'\b(?:Nodar\s+Dumbadse|Nodar\s+Dumbadz)\b', "Nodar Dumbadze"),
+    ("ამირეჯიბ", r'\b(?:Chabua\s+Amirejib|Tchabua\s+Amirejibi)\b', "Chabua Amirejibi"),
+    ("ქუთაის", r'\b(?:Kutaissi|Kutaisy|Qutaisi|Kutais|Kutaisis)\b', "Kutaisi"),
+    ("ბათუმ", r'\b(?:Batumy|Batoumi|Batumis)\b', "Batumi"),
+    ("კახეთ", r'\b(?:Kaheti|Kakhetia|Kakhety|Kaxeti|Kakhetis)\b', "Kakheti"),
+    ("ყაზბეგ", r'\b(?:Qazbegi|Kazbeg|Yazbegi|Kazbegis)\b', "Kazbegi"),
+    ("თუშეთ", r'\b(?:Tushetia|Tushety|Tushetis)\b', "Tusheti"),
+    ("ხევსურეთ", r'\b(?:Hevsureti|Xevsureti|Khevsuretia|Khevsuretis)\b', "Khevsureti"),
+    ("ფიროსმან", r'\b(?:Firosmani|Piroshmani|Pirosman|Pirosmanis)\b', "Pirosmani"),
+    ("მტკვ", r'\b(?:Mtkvaris|Mtkvar|Kura\s+Mtkvari)\b', "Mtkvari"),
+    ("ალაზ", r'\b(?:Alazanis|Alazan\s+river|Alazany)\b', "Alazani"),
+    ("გელათ", r'\b(?:Gelatis|Gelaty|Gelath)\b', "Gelati"),
+    ("ვარძი", r'\b(?:Vardzias|Vardsia|Wardzia)\b', "Vardzia"),
+    ("დავით აღმაშენებ", r'\b(?:Davit\s+Agmashenebeli|David\s+Agmashenebeli|Davit\s+Aghmashenebeli)\b', "David the Builder"),
+    ("თამარ მეფ", r'\b(?:King\s+Tamar\s+Queen|Tamara\s+the\s+Queen|Mephe\s+Tamar)\b', "Queen Tamar"),
+    ("ერეკლე", r'\b(?:Heraclius\s+II\s+Erekle|Irakli\s+II|Erekle\s+the\s+2nd)\b', "Erekle II"),
+    ("მესტი", r'\b(?:Mestias|Mestyia)\b', "Mestia"),
+    ("სიღნაღ", r'\b(?:Signagi|Sighnagi|Signakhi|Sighnaghis)\b', "Sighnaghi"),
+    ("თელავ", r'\b(?:Telavy|Telavis)\b', "Telavi"),
+    ("ბორჯომ", r'\b(?:Borjomy|Borzhomi|Borjomis)\b', "Borjomi"),
+    ("იმერეთ", r'\b(?:Imeretia|Imerety|Imeretis)\b', "Imereti"),
+    ("სამეგრელ", r'\b(?:Mingrelia|Samegrelos)\b', "Samegrelo"),
+    ("აჭარ", r'\b(?:Adzharia|Ajaria|Adjaris)\b', "Adjara"),
+    ("სამცხე", r'\b(?:Samtskhe\s+Javakheti|Samckhe[\s-]Javakheti|Samtskhe[\s-]Javaxeti)\b', "Samtskhe-Javakheti"),
+    ("ნარიყალ", r'\b(?:Nariqala|Narikalas)\b', "Narikala"),
     ("საქართველო", r'\b(?:Gruzia|Gruziya|Gruzija)\b', "Georgia"),
+]
+
+# 60 Authentic Georgian Idioms -> Natural Literary English
+KA_TO_EN_IDIOMS: List[Dict[str, str]] = [
+    {"ka": "სული მოითქვა", "ka_stem": "სული მოითქვ", "en": "caught one's breath", "literal_trap": "spoke one's soul", "register": "literary"},
+    {"ka": "ენით დაკოდილი", "ka_stem": "ენით დაკოდილ", "en": "wounded by harsh words", "literal_trap": "whose tongue was gagged", "register": "literary"},
+    {"ka": "თვალი შეავლო", "ka_stem": "თვალი შეავლ", "en": "glanced over", "literal_trap": "filled one's eye", "register": "narrative"},
+    {"ka": "გულთან ახლოს მიიტანა", "ka_stem": "გულთან ახლოს მიიტან", "en": "took to heart", "literal_trap": "brought close to the heart", "register": "general"},
+    {"ka": "ხელი ჩაიქნია", "ka_stem": "ხელი ჩაიქნი", "en": "gave up / dismissed it with a wave", "literal_trap": "waved one's hand down", "register": "narrative"},
+    {"ka": "ფეხი აუწყო", "ka_stem": "ფეხი აუწყ", "en": "kept pace with", "literal_trap": "raised one's foot to", "register": "general"},
+    {"ka": "ყური დაუგდო", "ka_stem": "ყური დაუგდ", "en": "heeded / listened closely", "literal_trap": "laid down an ear", "register": "literary"},
+    {"ka": "თვალი დახუჭა", "ka_stem": "თვალი დახუჭ", "en": "turned a blind eye", "literal_trap": "closed an eye on", "register": "general"},
+    {"ka": "ენა ჩაუვარდა", "ka_stem": "ენა ჩაუვარდ", "en": "was left speechless", "literal_trap": "tongue fell in", "register": "narrative"},
+    {"ka": "თავბრუ დაეხვა", "ka_stem": "თავბრუ დაეხვ", "en": "grew dizzy / felt overwhelmed", "literal_trap": "head-whirl wrapped around", "register": "narrative"},
+    {"ka": "გული გაუტყდა", "ka_stem": "გული გაუტყდ", "en": "lost heart / was heartbroken", "literal_trap": "heart snapped", "register": "literary"},
+    {"ka": "ფრთები შეესხა", "ka_stem": "ფრთები შეესხ", "en": "felt inspired / took flight", "literal_trap": "wings were poured onto", "register": "literary"},
+    {"ka": "წყალს გაატანა", "ka_stem": "წყალს გაატან", "en": "threw away / let go to waste", "literal_trap": "sent with the water", "register": "literary"},
+    {"ka": "ცამდე აიყვანა", "ka_stem": "ცამდე აიყვან", "en": "praised to the skies", "literal_trap": "lifted up to the sky", "register": "general"},
+    {"ka": "ქვა ქვაზე არ დატოვა", "ka_stem": "ქვა ქვაზე არ დატოვ", "en": "left no stone unturned / tore to shreds", "literal_trap": "did not leave stone on stone", "register": "literary"},
+    {"ka": "ჭკუაზე არ იყო", "ka_stem": "ჭკუაზე არ იყ", "en": "was beside oneself", "literal_trap": "was not on one's mind", "register": "colloquial"},
+    {"ka": "გული დასწყდა", "ka_stem": "გული დასწყდ", "en": "felt saddened / disappointed", "literal_trap": "heart broke off", "register": "narrative"},
+    {"ka": "მხრები აიჩეჩა", "ka_stem": "მხრები აიჩეჩ", "en": "shrugged", "literal_trap": "combed one's shoulders", "register": "narrative"},
+    {"ka": "თავი გააქნია", "ka_stem": "თავი გააქნი", "en": "shook one's head", "literal_trap": "waved one's head", "register": "narrative"},
+    {"ka": "ფეხი დაადგა", "ka_stem": "ფეხი დაადგ", "en": "set foot on / stepped onto", "literal_trap": "placed one's leg on", "register": "narrative"},
+    {"ka": "სიტყვა გაწყვიტა", "ka_stem": "სიტყვა გაწყვიტ", "en": "broke off mid-sentence / cut off", "literal_trap": "snapped the word", "register": "narrative"},
+    {"ka": "თვალი ვერ მოსწყვიტა", "ka_stem": "თვალი ვერ მოსწყვიტ", "en": "couldn't take one's eyes off", "literal_trap": "could not tear eye away", "register": "literary"},
+    {"ka": "გული გადაუშალა", "ka_stem": "გული გადაუშალ", "en": "opened one's heart / confided in", "literal_trap": "spread open one's heart", "register": "literary"},
+    {"ka": "კბილი კბილს დააჭირა", "ka_stem": "კბილი კბილს დააჭირ", "en": "gritted one's teeth", "literal_trap": "pressed tooth against tooth", "register": "narrative"},
+    {"ka": "ცივი წყალი გადაასხა", "ka_stem": "ცივი წყალი გადაასხ", "en": "poured cold water on / dampened enthusiasm", "literal_trap": "splashed cold water across", "register": "general"},
+    {"ka": "თავი შეიკავა", "ka_stem": "თავი შეიკავ", "en": "held back / refrained", "literal_trap": "held one's own head", "register": "general"},
+    {"ka": "ხელი შეუწყო", "ka_stem": "ხელი შეუწყ", "en": "facilitated / fostered / contributed to", "literal_trap": "put a hand under", "register": "analytical"},
+    {"ka": "ხელი შეუშალა", "ka_stem": "ხელი შეუშალ", "en": "hindered / stood in the way of", "literal_trap": "put a hand in between", "register": "general"},
+    {"ka": "გული აუჩუყდა", "ka_stem": "გული აუჩუყდ", "en": "was deeply moved / touched", "literal_trap": "heart softened/melted", "register": "literary"},
+    {"ka": "თვალი გაუსწორა", "ka_stem": "თვალი გაუსწორ", "en": "faced squarely / looked straight at", "literal_trap": "straightened one's eye", "register": "literary"},
+    {"ka": "თავი დააღწია", "ka_stem": "თავი დააღწი", "en": "escaped / broke free from", "literal_trap": "freed one's head from", "register": "general"},
+    {"ka": "სული დალია", "ka_stem": "სული დალი", "en": "breathed one's last / passed away", "literal_trap": "drank one's soul", "register": "literary"},
+    {"ka": "ცეცხლზე ნავთი დაასხა", "ka_stem": "ცეცხლზე ნავთი", "en": "added fuel to the fire", "literal_trap": "poured kerosene on the fire", "register": "general"},
+    {"ka": "წარბიც არ შეიხარა", "ka_stem": "წარბიც არ შეიხარ", "en": "didn't bat an eye / didn't flinch", "literal_trap": "did not move an eyebrow", "register": "narrative"},
+    {"ka": "მხარი დაუჭირა", "ka_stem": "მხარი დაუჭირ", "en": "supported / backed", "literal_trap": "held one's shoulder", "register": "general"},
+    {"ka": "ხელები დაიბანა", "ka_stem": "ხელები დაიბან", "en": "washed one's hands of it", "literal_trap": "washed hands off", "register": "general"},
+    {"ka": "ენა მოიტეხა", "ka_stem": "ენა მოიტეხ", "en": "stumbled over one's words", "literal_trap": "broke one's tongue", "register": "colloquial"},
+    {"ka": "თავი მოიყარა", "ka_stem": "თავი მოიყარ", "en": "gathered / converged", "literal_trap": "poured heads together", "register": "narrative"},
+    {"ka": "გონს მოვიდა", "ka_stem": "გონს მოვიდ", "en": "came to one's senses / regained consciousness", "literal_trap": "came to mind", "register": "narrative"},
+    {"ka": "სულით ხორცამდე", "ka_stem": "სულით ხორცამდ", "en": "to the very core / body and soul", "literal_trap": "from soul to flesh", "register": "literary"},
+    {"ka": "გულის სიღრმეში", "ka_stem": "გულის სიღრმეში", "en": "deep down / in one's heart of hearts", "literal_trap": "in the depth of heart", "register": "literary"},
+    {"ka": "თვალის დახამხამებაში", "ka_stem": "თვალის დახამხამებ", "en": "in the blink of an eye", "literal_trap": "in the blinking of eye", "register": "narrative"},
+    {"ka": "ერთი ამოსუნთქვით", "ka_stem": "ერთი ამოსუნთქვით", "en": "in a single breath / at one sitting", "literal_trap": "with one exhalation", "register": "literary"},
+    {"ka": "ხელიდან გაუშვა", "ka_stem": "ხელიდან გაუშვ", "en": "let slip away / missed the chance", "literal_trap": "released from hand", "register": "general"},
+    {"ka": "თავი გამოიჩინა", "ka_stem": "თავი გამოიჩინ", "en": "distinguished oneself / stood out", "literal_trap": "showed one's head", "register": "general"},
+    {"ka": "კვალი დატოვა", "ka_stem": "კვალი დატოვ", "en": "left a lasting mark", "literal_trap": "left a footprint", "register": "literary"},
+    {"ka": "აზრზე მოვიდა", "ka_stem": "აზრზე მოვიდ", "en": "realized / came to one's senses", "literal_trap": "came onto thought", "register": "colloquial"},
+    {"ka": "გული დაიმშვიდა", "ka_stem": "გული დაიმშვიდ", "en": "reassured oneself / calmed down", "literal_trap": "calmed one's heart", "register": "narrative"},
+    {"ka": "შენი ჭირიმე", "ka_stem": "შენი ჭირიმე", "en": "my dear / bless your heart", "literal_trap": "may I take your plague", "register": "colloquial"},
+    {"ka": "გენაცვალე", "ka_stem": "გენაცვალე", "en": "my dear / bless you", "literal_trap": "may I replace you", "register": "colloquial"},
+    {"ka": "თავზე ხელი აიღო", "ka_stem": "თავზე ხელი აიღ", "en": "threw caution to the wind / grew reckless", "literal_trap": "lifted hand off one's head", "register": "narrative"},
+    {"ka": "ბეწვზე გადარჩა", "ka_stem": "ბეწვზე გადარჩ", "en": "escaped by a hair's breadth", "literal_trap": "survived on a hair", "register": "narrative"},
+    {"ka": "გული ეთანაღრებოდა", "ka_stem": "გული ეთანაღრ", "en": "felt uneasy / had misgivings", "literal_trap": "heart was aching/saddened", "register": "literary"},
+    {"ka": "ყურად არ იღო", "ka_stem": "ყურად არ იღ", "en": "paid no heed to / ignored", "literal_trap": "did not take into ear", "register": "literary"},
+    {"ka": "თვალში ეცა", "ka_stem": "თვალში ეც", "en": "caught one's eye", "literal_trap": "fell into one's eye", "register": "narrative"},
+    {"ka": "თავი დაუკრა", "ka_stem": "თავი დაუკრ", "en": "bowed respectfully", "literal_trap": "struck one's head to", "register": "literary"},
+    {"ka": "სიტყვა მისცა", "ka_stem": "სიტყვა მისც", "en": "gave one's word / promised", "literal_trap": "handed a word", "register": "general"},
+    {"ka": "ხელი არ ახლო", "ka_stem": "ხელი არ ახლ", "en": "did not lay a finger on / left untouched", "literal_trap": "did not bring hand near", "register": "narrative"},
+    {"ka": "სისხლი გაეყინა", "ka_stem": "სისხლი გაეყინ", "en": "one's blood ran cold", "literal_trap": "blood froze in veins", "register": "narrative"},
+    {"ka": "გულზე მოეშვა", "ka_stem": "გულზე მოეშვ", "en": "felt a weight lift from one's chest / felt relieved", "literal_trap": "it loosened on one's heart", "register": "narrative"},
 ]
 
 # Soviet-era / Russian-influenced English calques (pattern, replacement, message, fix)
@@ -555,15 +703,318 @@ _SOVIET_EN_CALQUES = [
     (r'\brealize\s+(a|the)\s+project\b', r"implement \1 project", "Soviet-era false friend 'realize a project'.", "Use 'implement a project'."),
     (r'\bmake\s+(?:a\s+)?control\s+over\b', "oversee", "Soviet-era calque 'make control over'.", "Use 'oversee' or 'supervise'."),
     (r'\bby\s+the\s+way\s+of\s+example\b', "for example", "Awkward calque 'by the way of example'.", "Use 'for example'."),
+    (r'\bdecided\s+to\s+make\s+a\s+decision\b', "made a decision", "Redundant calque 'decided to make a decision'.", "Use 'made a decision' or 'decided'."),
+    (r'\bput\s+the\s+question\b', "raise the question", "Soviet-era calque 'put the question' (საკითხის დასმა).", "Use 'raise the question'."),
+    (r'\bstands\s+the\s+task\b', "faces the task", "Soviet-era calque 'stands the task'.", "Use 'faces the task'."),
+    (r'\bhas\s+a\s+big\s+meaning\b', "is of great significance", "Calque 'has a big meaning' (დიდი მნიშვნელობა აქვს).", "Use 'is of great significance' or 'matters greatly'."),
+    (r'\bplays\s+a\s+big\s+role\b', "plays a major role", "Calque 'plays a big role' (დიდ როლს თამაშობს).", "Use 'plays a major role'."),
+    (r'\btake\s+a\s+participation\s+in\b', "participate in", "Calque 'take a participation in'.", "Use 'participate in' or 'take part in'."),
+    (r'\bwith\s+the\s+aim\s+of\b', "in order to", "Wordy calque 'with the aim of' (მიზნით).", "Use 'to' or 'in order to'."),
+    (r'\bgave\s+an\s+order\s+about\s+that\b', "ordered that", "Wordy calque 'gave an order about that'.", "Use 'ordered that'."),
+    (r'\bin\s+the\s+nearest\s+future\b', "in the near future", "Soviet-era calque 'in the nearest future' (უახლოეს მომავალში).", "Use 'in the near future'."),
 ]
 
-# Source-verified Georgian-to-English idiom & kinship mistranslation checks
+# Source-verified Georgian-to-English idiom & kinship mistranslation checks (30+ deterministic calque repairs)
 # (ka_source_pattern, ka_guard_pattern, bad_en_pattern, en_replacement, msg, fix)
 _KA_TO_EN_IDIOM_CALQUES = [
-    (r'სული\s+მოითქვ', r'^\Z', r'\bspoke\s+(his|her|their|my)\s+soul\b', r'caught \1 breath', "Literal calque 'spoke ... soul' for Georgian idiom 'სული მოითქვა'.", "Translate 'სული მოითქვა' as 'caught her/his breath'."),
-    (r'ენით\s+დაკოდილ', r'^\Z', r'\bwhose\s+tongue\s+was\s+gagged\b', "wounded by harsh words", "Mistranslation 'whose tongue was gagged' for Georgian idiom 'ენით დაკოდილი'.", "Translate 'ენით დაკოდილი' as 'wounded/stung by harsh words'."),
+    (r'სული\s+მოითქვ', r'^\Z', r'\b(?:spoke|said|breathed\s+out)\s+(his|her|their|my|our)\s+soul\b', r'caught \1 breath', "Literal calque for Georgian idiom 'სული მოითქვა'.", "Translate 'სული მოითქვა' as 'caught her/his breath'."),
+    (r'ენით\s+დაკოდილ', r'^\Z', r'\b(?:whose\s+tongue\s+was\s+gagged|wounded\s+(?:with|by)\s+(?:a|the)\s+tongue|stung\s+by\s+the\s+tongue|tongue-?tied)\b', "wounded by harsh words", "Mistranslation for Georgian idiom 'ენით დაკოდილი'.", "Translate 'ენით დაკოდილი' as 'wounded/stung by harsh words'."),
+    (r'დილაუთენია', r'^\Z', r'\b([A-Z][a-z]{1,18})\s+Dilautenia\b', r'\1, at dawn,', "Georgian adverb 'დილაუთენია' (at dawn / at the crack of dawn) mistranslated as surname 'Dilautenia'.", "Translate 'დილაუთენია' as 'at dawn' or 'at daybreak'."),
+    (r'დილაუთენია', r'^\Z', r'\bDilautenia\b', "at dawn", "Georgian adverb 'დილაუთენია' (at dawn / at the crack of dawn) mistranslated as surname 'Dilautenia'.", "Translate 'დილაუთენია' as 'at dawn' or 'at daybreak'."),
     (r'ბებია', r'(?:დეიდა|მამიდა|ბიცოლ)', r'\bAuntie\b', "Grandmother", "Kinship mistranslation 'Auntie' for Georgian 'ბებია' (grandmother).", "Translate 'ბებია' as 'Grandmother' or 'Grandma'."),
+    (r'თვალი\s+შეავლ', r'^\Z', r'\b(?:filled|ran)\s+(his|her|their|my)\s+eye\b', "glanced over", "Literal calque for Georgian idiom 'თვალი შეავლო'.", "Translate 'თვალი შეავლო' as 'glanced over' or 'cast a glance at'."),
+    (r'გულთან\s+ახლოს\s+მიიტან', r'^\Z', r'\b(?:brought|carried)\s+(?:it\s+)?(?:close|near)\s+to\s+(?:his|her|their|my)\s+heart\b', "took it to heart", "Literal calque for Georgian idiom 'გულთან ახლოს მიიტანა'.", "Translate 'გულთან ახლოს მიიტანა' as 'took to heart'."),
+    (r'ხელი\s+ჩაიქნი', r'ხელი\s+ჩამოართვ', r'\b(?:(?:waved|dropped)\s+(?:his|her|their|my)\s+hand\s+down|shook\s+(?:his|her|their|my)\s+hand)\b', "gave up", "Literal/false mistranslation for Georgian idiom 'ხელი ჩაიქნია'.", "Translate 'ხელი ჩაიქნია' as 'gave up' or 'dismissed it with a wave'."),
+    (r'ფეხი\s+აუწყ', r'მოემზად', r'\b(?:(?:raised|put)\s+(?:his|her|their|my)\s+foot\s+(?:up\s+)?to|got\s+ready\s+for)\b', "kept pace with", "Literal/false mistranslation for Georgian idiom 'ფეხი აუწყო'.", "Translate 'ფეხი აუწყო' as 'kept pace with' or 'fell into step with'."),
+    (r'ყური\s+დაუგდ', r'^\Z', r'\b(?:laid\s+down|dropped|threw)\s+(?:his|her|their|my|an)\s+ear\b', "listened closely", "Literal calque for Georgian idiom 'ყური დაუგდო'.", "Translate 'ყური დაუგდო' as 'listened closely' or 'heeded'."),
+    (r'თვალი\s+დახუჭ', r'^\Z', r'\b(?:closed|shut)\s+(?:his|her|their|my|an)\s+eyes?\s+on\b', "turned a blind eye to", "Literal calque for Georgian idiom 'თვალი დახუჭა'.", "Translate 'თვალი დახუჭა' as 'turned a blind eye to'."),
+    (r'ენა\s+ჩაუვარდ', r'^\Z', r'\b(?:his|her|their|my)\s+tongue\s+(?:fell|dropped)\s+(?:in|inside)\b', "was left speechless", "Literal calque for Georgian idiom 'ენა ჩაუვარდა'.", "Translate 'ენა ჩაუვარდა' as 'was left speechless'."),
+    (r'თავბრუ\s+დაეხვ', r'^\Z', r'\b(?:head-?whirl|dizziness)\s+wrapped\s+(?:around\s+)?(?:him|her|them|me)\b', "grew dizzy", "Literal calque for Georgian idiom 'თავბრუ დაეხვა'.", "Translate 'თავბრუ დაეხვა' as 'grew dizzy' or 'felt overwhelmed'."),
+    (r'ფრთები\s+შეესხ', r'^\Z', r'\bwings\s+(?:were\s+poured|poured)\s+(?:onto|on)\b', "felt inspired by", "Literal calque for Georgian idiom 'ფრთები შეესხა'.", "Translate 'ფრთები შეესხა' as 'felt inspired' or 'took flight'."),
+    (r'წყალს\s+გაატან', r'^\Z', r'\b(?:sent|handed)\s+(?:it\s+)?(?:with|to)\s+the\s+water\b', "threw it away", "Literal calque for Georgian idiom 'წყალს გაატანა'.", "Translate 'წყალს გაატანა' as 'threw away' or 'wasted'."),
+    (r'ცამდე\s+აიყვან', r'^\Z', r'\b(?:lifted|took)\s+(?:him|her|them|it)\s+up\s+to\s+the\s+sky\b', "praised them to the skies", "Literal calque for Georgian idiom 'ცამდე აიყვანა'.", "Translate 'ცამდე აიყვანა' as 'praised to the skies'."),
+    (r'ქვა\s+ქვაზე\s+არ\s+დატოვ', r'^\Z', r'\bdid\s+not\s+leave\s+a?\s*stone\s+on\s+a?\s*stone\b', "left no stone unturned", "Literal calque for Georgian idiom 'ქვა ქვაზე არ დატოვა'.", "Translate 'ქვა ქვაზე არ დატოვა' as 'left no stone unturned' or 'tore to shreds'."),
+    (r'ჭკუაზე\s+არ\s+იყ', r'^\Z', r'\bwas\s+not\s+on\s+(?:his|her|their|my)\s+mind\b', "was beside oneself", "Literal calque for Georgian idiom 'ჭკუაზე არ იყო'.", "Translate 'ჭკუაზე არ იყო' as 'was beside oneself'."),
+    (r'მხრები\s+აიჩეჩ', r'^\Z', r'\bcombed\s+(?:his|her|their|my)\s+shoulders\b', "shrugged", "Literal calque for Georgian idiom 'მხრები აიჩეჩა'.", "Translate 'მხრები აიჩეჩა' as 'shrugged'."),
+    (r'თავი\s+გააქნი', r'^\Z', r'\bwaved\s+(his|her|their|my)\s+head\b', r'shook \1 head', "Literal calque for Georgian idiom 'თავი გააქნია'.", "Translate 'თავი გააქნია' as 'shook his/her head'."),
+    (r'თვალი\s+ვერ\s+მოსწყვიტ', r'^\Z', r'\bcould\s+not\s+tear\s+(his|her|their|my)\s+eye\s+from\b', r"couldn't take \1 eyes off", "Literal calque for Georgian idiom 'თვალი ვერ მოსწყვიტა'.", "Translate 'თვალი ვერ მოსწყვიტა' as 'couldn't take his/her eyes off'."),
+    (r'გული\s+გადაუშალ', r'^\Z', r'\bspread\s+open\s+(his|her|their|my)\s+heart\b', r'opened \1 heart', "Literal calque for Georgian idiom 'გული გადაუშალა'.", "Translate 'გული გადაუშალა' as 'opened his/her heart'."),
+    (r'კბილი\s+კბილს\s+დააჭირ', r'^\Z', r'\bpressed\s+tooth\s+(?:against|to)\s+tooth\b', "gritted his teeth", "Literal calque for Georgian idiom 'კბილი კბილს დააჭირა'.", "Translate 'კბილი კბილს დააჭირა' as 'gritted his/her teeth'."),
+    (r'სული\s+დალი', r'^\Z', r'\bdrank\s+(his|her|their|my)\s+soul\b', r'breathed \1 last', "Literal calque for Georgian idiom 'სული დალია'.", "Translate 'სული დალია' as 'breathed his/her last' or 'passed away'."),
+    (r'ცეცხლზე\s+ნავთი', r'^\Z', r'\bpoured\s+kerosene\s+on\s+the\s+fire\b', "added fuel to the fire", "Literal calque for Georgian idiom 'ცეცხლზე ნავთი დაასხა'.", "Translate 'ცეცხლზე ნავთი დაასხა' as 'added fuel to the fire'."),
+    (r'წარბიც\s+არ\s+შეიხარ', r'^\Z', r'\bdid\s+not\s+move\s+an?\s+eyebrow\b', "didn't bat an eye", "Literal calque for Georgian idiom 'წარბიც არ შეიხარა'.", "Translate 'წარბიც არ შეიხარა' as 'didn't bat an eye'."),
+    (r'შენი\s+ჭირიმე', r'^\Z', r'\bmay\s+I\s+take\s+your\s+plague\b', "my dear", "Literal calque for Georgian endearment 'შენი ჭირიმე'.", "Translate 'შენი ჭირიმე' as 'my dear' or 'bless your heart'."),
+    (r'გენაცვალე', r'^\Z', r'\bmay\s+I\s+replace\s+you\b', "my dear", "Literal calque for Georgian endearment 'გენაცვალე'.", "Translate 'გენაცვალე' as 'my dear' or 'bless you'."),
+    (r'ბეწვზე\s+გადარჩ', r'^\Z', r'\bsurvived\s+on\s+a\s+hair\b', "escaped by a hair's breadth", "Literal calque for Georgian idiom 'ბეწვზე გადარჩა'.", "Translate 'ბეწვზე გადარჩა' as 'escaped by a hair's breadth'."),
+    (r'ყურად\s+არ\s+იღ', r'^\Z', r'\bdid\s+not\s+take\s+(?:it\s+)?into\s+(?:his|her|their|my)\s+ear\b', "paid no heed to it", "Literal calque for Georgian idiom 'ყურად არ იღო'.", "Translate 'ყურად არ იღო' as 'paid no heed to' or 'ignored'."),
+    (r'თვალში\s+ეც', r'^\Z', r'\bfell\s+into\s+(his|her|their|my)\s+eye\b', r'caught \1 eye', "Literal calque for Georgian idiom 'თვალში ეცა'.", "Translate 'თვალში ეცა' as 'caught his/her eye'."),
+    (r'თავი\s+შეიკავ', r'^\Z', r'\bheld\s+(?:his|her|their|my)\s+(?:own\s+)?head\b', "held back", "Literal calque for Georgian idiom 'თავი შეიკავა'.", "Translate 'თავი შეიკავა' as 'held back' or 'refrained'."),
+    (r'სულით\s+ხორცამდ', r'^\Z', r'\bfrom\s+soul\s+to\s+flesh\b', "to the very core", "Literal calque for Georgian idiom 'სულით ხორცამდე'.", "Translate 'სულით ხორცამდე' as 'to the very core' or 'body and soul'."),
+    (r'ერთი\s+ამოსუნთქვით', r'^\Z', r'\bwith\s+one\s+exhalation\b', "in a single breath", "Literal calque for Georgian idiom 'ერთი ამოსუნთქვით'.", "Translate 'ერთი ამოსუნთქვით' as 'in a single breath' or 'at one sitting'."),
 ]
+
+# Georgian female/male name & kinship lexicons for KA -> EN gender consistency scoring
+_KA_FEMALE_CUES = (
+    "ნინო", "თამარ", "მარიამ", "ეკა", "ანა", "ქეთევან", "მაია", "ელენე",
+    "სოფო", "სოფიო", "ნათია", "მზია", "მანანა", "ლალი", "ლია", "ნაირა",
+    "სალომე", "თეა", "ხათუნა", "დედა", "ბებია", "გოგონა", "ქალბატონ", "დედოფალ",
+)
+_KA_MALE_CUES = (
+    "გიორგი", "დავით", "ირაკლი", "ლევან", "ნიკა", "ნიკოლოზ", "ალექსანდრე",
+    "ზურაბ", "თორნიკე", "ვახტანგ", "ბექა", "შოთა", "ილია", "აკაკი", "ვაჟა",
+    "ერეკლე", "მამა", "პაპა", "ბაბუა", "მეფე", "ბიჭი", "ვაჟი", "ბიძა", "ძმა",
+)
+
+# Structured Native English & KA -> EN Literary Knowledge Blocks
+EN_LITERARY_KNOWLEDGE_BLOCKS: Dict[str, str] = {
+    "idioms": (
+        "NATIVE KA->EN IDIOM MASTERY: Never translate Georgian somatic or figurative idioms word-for-word. "
+        "Render naturally into literary English: სული მოითქვა -> caught one's breath; ენით დაკოდილი -> wounded by harsh words; "
+        "თვალი შეავლო -> glanced over; გულთან ახლოს მიიტანა -> took to heart; ხელი ჩაიქნია -> gave up / dismissed it with a wave; "
+        "ფეხი აუწყო -> kept pace with; ყური დაუგდო -> heeded / listened closely; თვალი დახუჭა -> turned a blind eye; "
+        "ენა ჩაუვარდა -> was left speechless; თავბრუ დაეხვა -> grew dizzy / felt overwhelmed; გული გაუტყდა -> lost heart; "
+        "ფრთები შეესხა -> felt inspired / took flight; წყალს გაატანა -> threw away / wasted; ცამდე აიყვანა -> praised to the skies; "
+        "ქვა ქვაზე არ დატოვა -> left no stone unturned / tore to shreds; ჭკუაზე არ იყო -> was beside oneself; "
+        "გული დასწყდა -> felt saddened; მხრები აიჩეჩა -> shrugged; თავი გააქნია -> shook one's head; "
+        "თვალი ვერ მოსწყვიტა -> couldn't take one's eyes off; გული გადაუშალა -> opened one's heart; "
+        "კბილი კბილს დააჭირა -> gritted one's teeth; ცივი წყალი გადაასხა -> poured cold water on."
+    ),
+    "evidentials_and_particles": (
+        "GEORGIAN SERIES III EVIDENTIALS & MODAL PARTICLES: Never leave Georgian particles untranslated or romanized (turme/khom/gana/netav/aba). "
+        "Series III perfect verbs (-ია/-ა with dative subject) and თურმე express unwitnessed discovery or inference -> render naturally with "
+        "'apparently', 'evidently', 'it turned out', or 'they say' (e.g. თურმე მეფეს აუშენებია -> 'It turned out the king had built it' / 'Evidently, the king had built it'). "
+        "Render ხომ via natural English tag questions or 'surely/after all'; განა via rhetorical incredulity ('surely not', 'could it really be'); "
+        "ნეტავ via 'I wonder' or 'if only'; აბა via 'well / come now'; კიდეც via 'even / in fact'; მაინც via 'still / nonetheless'."
+    ),
+    "cultural_proper_nouns": (
+        "CANONICAL GEORGIAN CULTURAL & HISTORICAL NAMES: Always use standard modern English spellings (never oblique stems like *Mtskheti/*Svanethi/*Kakhetis or Russian 'Gruzia'): "
+        "თბილისი->Tbilisi, მცხეთა->Mtskheta, სვანეთი->Svaneti, სვეტიცხოველი->Svetitskhoveli, ვაჟა-ფშაველა->Vazha-Pshavela, "
+        "შოთა რუსთაველი->Shota Rustaveli, ვეფხისტყაოსანი->The Knight in the Panther's Skin, ილია ჭავჭავაძე->Ilia Chavchavadze, "
+        "აკაკი წერეთელი->Akaki Tsereteli, გალაკტიონ ტაბიძე->Galaktion Tabidze, ბათუმი->Batumi, ქუთაისი->Kutaisi, კახეთი->Kakheti, "
+        "ყაზბეგი->Kazbegi, მტკვარი->Mtkvari, ალაზანი->Alazani, გელათი->Gelati, ვარძია->Vardzia, "
+        "დავით აღმაშენებელი->David the Builder, თამარ მეფე->Queen Tamar, ერეკლე II->Erekle II."
+    ),
+    "gender_and_prodrop": (
+        "GEORGIAN PRO-DROP & PRONOUN GENDER RESOLUTION: Georgian 3rd-person pronouns (ის/მან/მას/მისი) are genderless and often omitted. "
+        "Track named characters and kinship terms carefully (e.g., ნინო, თამარ, დედა, ბებია -> she/her; გიორგი, დავით, მამა, მეფე -> he/him) "
+        "and keep pronoun gender 100% consistent across sentences. Never mistranslate ბებია as 'Auntie' (always Grandmother/Grandma)."
+    ),
+    "literary_craft_and_calques": (
+        "PUBLICATION-GRADE ENGLISH LITERARY CRAFT: Eliminate Soviet/Russian-influenced English calques ('for today's day' -> 'today', "
+        "'in the frames of' -> 'within', 'on the territory of' -> 'in', 'carry out a meeting' -> 'hold a meeting', 'realize a project' -> 'implement a project', "
+        "'in the sphere of' -> 'in the field of'). Vary sentence openings and rhythm; convert Georgian „…“ quotes to crisp English \"...\" typography. "
+        "Contrastive examples: "
+        "[KA] ნინომ სული მოითქვა და სვეტიცხოველს თვალი შეავლო -> [EN] Nino caught her breath and cast a glance over Svetitskhoveli. "
+        "[KA] თურმე ეს ტაძარი მეფეს აუშენებია -> [EN] As it turned out, the king himself had built this cathedral."
+    ),
+}
+
+
+def get_en_knowledge_base() -> str:
+    """Return the full native English & KA -> EN literary knowledge base."""
+    return "\n\n".join(EN_LITERARY_KNOWLEDGE_BLOCKS.values())
+
+
+def get_en_prompt_rules(source: str = "", domain: str = "", max_chars: int = 2400) -> str:
+    """
+    Build a concise, source- and domain-aware KA -> EN literary prompt rule bundle.
+    Automatically highlights Georgian idioms, canonical proper nouns, evidentials, and
+    character gender cues detected in the source text while staying bounded by max_chars.
+    """
+    src = (source or "").strip()
+    parts: List[str] = [EN_LITERARY_KNOWLEDGE_BLOCKS["literary_craft_and_calques"]]
+
+    # Always include evidential/particle guidance if KA evidentials/particles or general KA text present
+    if not src or re.search(r'(?:თურმე|ხომ|განა|ნეტავ|აბა|კიდეც|მაინც|მგონი|ჰოდა|ვითომ|ებია|ულა)', src):
+        parts.append(EN_LITERARY_KNOWLEDGE_BLOCKS["evidentials_and_particles"])
+
+    # Highlight matched idioms from source
+    matched_idioms = []
+    if src:
+        for item in KA_TO_EN_IDIOMS:
+            if item["ka_stem"] in src:
+                matched_idioms.append(f"{item['ka']} => {item['en']}")
+        if matched_idioms:
+            parts.append("SOURCE IDIOMS (render idiomatically): " + "; ".join(matched_idioms[:10]) + ".")
+        else:
+            parts.append(EN_LITERARY_KNOWLEDGE_BLOCKS["idioms"])
+    else:
+        parts.append(EN_LITERARY_KNOWLEDGE_BLOCKS["idioms"])
+
+    # Highlight matched canonical Georgian proper nouns from source
+    matched_names = []
+    if src:
+        for ka_name, en_name in KA_CANONICAL_PROPER_NOUNS.items():
+            stem = ka_name[:-1] if len(ka_name) >= 5 and ka_name[-1] in "იაეოუ" else ka_name
+            if stem in src:
+                matched_names.append(f"{ka_name}=>{en_name}")
+        if matched_names:
+            parts.append("CANONICAL GEORGIAN NAMES: " + "; ".join(matched_names[:12]) + ".")
+        elif domain in ("historical_diplomatic", "literary_narrative", "cultural"):
+            parts.append(EN_LITERARY_KNOWLEDGE_BLOCKS["cultural_proper_nouns"])
+    else:
+        parts.append(EN_LITERARY_KNOWLEDGE_BLOCKS["cultural_proper_nouns"])
+
+    # Gender & pro-drop block
+    parts.append(EN_LITERARY_KNOWLEDGE_BLOCKS["gender_and_prodrop"])
+
+    assembled = ""
+    for block in parts:
+        sep = "\n\n" if assembled else ""
+        if len(assembled) + len(sep) + len(block) <= max_chars:
+            assembled += sep + block
+        else:
+            remaining = max_chars - len(assembled) - len(sep)
+            if remaining >= 120:
+                assembled += sep + block[:remaining].rsplit(" ", 1)[0].rstrip(" ,;:") + "."
+            break
+    return assembled
+
+
+def score_english_fluency(
+    source: str,
+    candidate: str,
+    chapter_context: Any = None,
+) -> Dict[str, Any]:
+    """
+    Native English & KA -> EN fluency scorer (0..100).
+    Measures Georgian script/particle leaks, literal idiom calques, Soviet/Russian-style English calques,
+    broken Georgian transliterations, gender mismatches on Georgian pro-drop pronouns,
+    repetitive sentence starters, and sentence rhythm issues.
+    """
+    src = (source or "").strip()
+    cand = (candidate or "").strip()
+    if not cand:
+        return {
+            "score": 0,
+            "metrics": {
+                "script_leak_count": 0,
+                "particle_leak_count": 0,
+                "idiom_calque_count": 0,
+                "soviet_calque_count": 0,
+                "transliteration_error_count": 0,
+                "gender_mismatch_count": 0,
+                "repetitive_starter_count": 0,
+                "sentence_rhythm_penalty": 0,
+            },
+            "suggestions": ["Produce a complete, natural English translation."],
+        }
+
+    suggestions: List[str] = []
+
+    # 1. Script & particle leaks
+    ka_script_hits = _KA_SCRIPT_IN_EN_RE.findall(cand)
+    foreign_hits = _FOREIGN_SCRIPT_IN_EN_RE.findall(cand)
+    script_leak_count = len(ka_script_hits) + len(foreign_hits)
+    if script_leak_count:
+        suggestions.append("Remove all non-Latin/Georgian script leaks from English output.")
+
+    particle_leak_count = 0
+    for ka_part, pat, _repl, _msg, fix in _KA_PARTICLE_LEAKS:
+        m = re.search(pat, cand, re.IGNORECASE)
+        if m and (bool(_KA_SCRIPT_IN_EN_RE.search(m.group(0))) or (ka_part in src) or (ka_part not in ("აბა", "განა"))):
+            particle_leak_count += 1
+            suggestions.append(fix)
+
+    # 2. Literal idiom calques
+    idiom_calque_count = 0
+    if src:
+        for ka_pat, ka_guard, en_bad, _en_repl, _msg, fix in _KA_TO_EN_IDIOM_CALQUES:
+            if re.search(ka_pat, src) and not re.search(ka_guard, src):
+                if re.search(en_bad, cand, re.IGNORECASE):
+                    idiom_calque_count += 1
+                    suggestions.append(fix)
+
+    # 3. Soviet/Russian-style English calques
+    soviet_calque_count = 0
+    for pat, _repl, _msg, fix in _SOVIET_EN_CALQUES:
+        if re.search(pat, cand, re.IGNORECASE):
+            soviet_calque_count += 1
+            suggestions.append(fix)
+
+    # 4. Broken Georgian proper-noun transliterations
+    transliteration_error_count = 0
+    for ka_stem, bad_pat, canonical in _KA_CANONICAL_TRANSLITERATIONS:
+        if not src or ka_stem in src:
+            if re.search(bad_pat, cand, re.IGNORECASE):
+                transliteration_error_count += 1
+                suggestions.append(f'Use canonical English spelling "{canonical}".')
+
+    # 5. Gender mismatch check for Georgian pro-drop pronouns
+    gender_mismatch_count = 0
+    if src and _KA_SCRIPT_IN_EN_RE.search(src):
+        has_female = any(cue in src for cue in _KA_FEMALE_CUES)
+        has_male = any(cue in src for cue in _KA_MALE_CUES)
+        if isinstance(chapter_context, dict):
+            cg = chapter_context.get("character_genders") or chapter_context.get("characterGenders") or {}
+            if isinstance(cg, dict) and cg:
+                vals = set(str(v).lower() for v in cg.values())
+                if any("she" in v for v in vals):
+                    has_female = True
+                if any("he" in v and "she" not in v for v in vals):
+                    has_male = True
+        if has_female and not has_male:
+            male_prons = re.findall(r'\b(?:he|him|his|himself)\b', cand, re.IGNORECASE)
+            if male_prons:
+                gender_mismatch_count = len(male_prons)
+                suggestions.append("Georgian source features female character(s) without male referents; replace mismatched he/him/his with she/her.")
+        elif has_male and not has_female:
+            female_prons = re.findall(r'\b(?:she|her|hers|herself)\b', cand, re.IGNORECASE)
+            if female_prons:
+                gender_mismatch_count = len(female_prons)
+                suggestions.append("Georgian source features male character(s) without female referents; replace mismatched she/her with he/him/his.")
+
+    # 6. Repetitive sentence starters (3+ sentences beginning with same word)
+    sents = [s.strip() for s in re.split(r'[.!?]+', cand) if len(s.strip().split()) >= 3]
+    repetitive_starter_count = 0
+    if len(sents) >= 3:
+        starters: Dict[str, int] = {}
+        for s in sents:
+            m_first = re.match(r'^["\'“”‘’(\s]*([A-Za-z]+)', s)
+            if m_first:
+                w = m_first.group(1).lower()
+                starters[w] = starters.get(w, 0) + 1
+        for w, cnt in starters.items():
+            if cnt >= 3 and cnt / len(sents) >= 0.5:
+                repetitive_starter_count += cnt - 2
+                suggestions.append(f'Vary repetitive sentence openings starting with "{w}".')
+
+    # 7. Sentence rhythm penalty (excessively long run-on sentences)
+    sentence_rhythm_penalty = 0
+    if sents:
+        avg_words = sum(len(s.split()) for s in sents) / len(sents)
+        if avg_words > 48:
+            sentence_rhythm_penalty = 6
+            suggestions.append("Break overly long run-on sentences into clearer, better-paced English prose.")
+
+    penalty = (
+        min(45, script_leak_count * 25)
+        + min(28, particle_leak_count * 14)
+        + min(36, idiom_calque_count * 14)
+        + min(28, soviet_calque_count * 10)
+        + min(24, transliteration_error_count * 10)
+        + min(24, gender_mismatch_count * 12)
+        + min(12, repetitive_starter_count * 4)
+        + sentence_rhythm_penalty
+    )
+    score = max(0, min(100, 100 - penalty))
+
+    # Deduplicate suggestions cleanly while preserving order
+    dedup_suggestions = list(dict.fromkeys(suggestions))
+    return {
+        "score": score,
+        "metrics": {
+            "script_leak_count": script_leak_count,
+            "particle_leak_count": particle_leak_count,
+            "idiom_calque_count": idiom_calque_count,
+            "soviet_calque_count": soviet_calque_count,
+            "transliteration_error_count": transliteration_error_count,
+            "gender_mismatch_count": gender_mismatch_count,
+            "repetitive_starter_count": repetitive_starter_count,
+            "sentence_rhythm_penalty": sentence_rhythm_penalty,
+        },
+        "suggestions": dedup_suggestions,
+    }
 
 
 def _preserve_case_replace(pat: str, repl: str, text: str) -> str:
@@ -614,7 +1065,7 @@ def diagnose_english_translation(
         m_part = re.search(pat, cand, re.IGNORECASE)
         if m_part:
             is_ka_script = bool(_KA_SCRIPT_IN_EN_RE.search(m_part.group(0)))
-            if is_ka_script or not src or ka_part in src:
+            if is_ka_script or (ka_part in src) or (not src and ka_part != "აბა"):
                 add("major", "untranslated_ka_particle", msg, fix, m_part.group(0))
 
     # 3. Georgian script leak in English output
@@ -734,7 +1185,7 @@ def clean_ka_to_en_translation(source: str, candidate: str) -> str:
 
     # 4. Untranslated Georgian particle cleanup
     for ka_part, pat, repl, _msg, _fix in _KA_PARTICLE_LEAKS:
-        if not src or ka_part in src or re.search(r'[\u10A0-\u10FF]', out):
+        if (ka_part in src) or re.search(r'[\u10A0-\u10FF]', out) or (not src and ka_part != "აბა"):
             if repl:
                 out = _preserve_case_replace(pat, repl, out)
             else:

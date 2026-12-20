@@ -5,11 +5,12 @@ import json
 import time
 import threading
 import concurrent.futures
+from collections import Counter, OrderedDict
 from contextvars import ContextVar
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from app.text_integrity import normalize_language, detect_language, split_bounded, translation_is_valid, polish_georgian_literary_syntax, reflow_narrative_paragraphs
-from app.english_linguistics import diagnose_english_translation, clean_ka_to_en_translation
+from app.english_linguistics import diagnose_english_translation as _base_diagnose_english_translation, clean_ka_to_en_translation
 from app.runtime_guard import (
     get_sync_http_client,
     get_genai_client,
@@ -41,6 +42,346 @@ try:
 except ImportError:
     load_active_pack = None
     apply_pack = None
+
+
+# ── Safe Gemini Model Allowlist ───────────────────────────────────────────────
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+ALLOWED_GEMINI_MODELS: Tuple[str, ...] = (
+    "gemini-2.5-flash",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+)
+
+
+def normalize_gemini_model(model: Optional[str]) -> str:
+    """Validate user-selected Gemini model against a strict allowlist (prevents URL injection)."""
+    cand = str(model or "").strip().lower()
+    if cand in ALLOWED_GEMINI_MODELS:
+        return cand
+    return DEFAULT_GEMINI_MODEL
+
+
+# ── Active Knowledge Pack Prompt-Block & QA-Rule Integration ──────────────────
+_ACTIVE_PACK_QA_LOCK = threading.Lock()
+_ACTIVE_PACK_QA_CACHE: Dict[str, Tuple[int, List[Tuple[re.Pattern, str, str]]]] = {}
+
+_DOMAIN_PROMPT_KEYWORDS: Dict[str, Tuple[str, ...]] = {
+    "leadership_ethics_essay": ("leadership", "ethics", "essay", "philosophy", "philosophical", "moral", "humanist", "didactic", "servant", "prose"),
+    "philosophical_literary": ("philosophical", "philosophy", "classical", "aphorism", "moral", "literary", "prose"),
+    "historical_diplomatic": ("historical", "classical", "epic", "archaic", "honorific", "chivalric", "diplomatic", "mountaineer"),
+    "literary_narrative": ("literary", "prose", "fiction", "narrative", "idiom", "syntax", "realist", "humanist"),
+    "medical_science": ("medical", "scientific", "clinical", "precision", "terminology"),
+    "legal_courtroom": ("legal", "judicial", "court", "formal", "customary"),
+    "financial_nonfiction": ("financial", "analytical", "economic", "nonfiction", "concise"),
+    "satirical_scifi": ("satirical", "scifi", "modern", "idiom", "prose"),
+    "domestic_drama": ("intimate", "domestic", "dialogue", "literary", "humanist"),
+}
+
+_CORE_GRAMMAR_PROMPT_TERMS = (
+    "ergative", "numeral", "singular", "passive", "prohibitive", "reflexive",
+    "calque", "vigesimal", "evidential", "idiom", "pronoun", "version", "postposition",
+    "optative", "inchoative", "fluency", "თავისი", "თურმე", "ნუ", "იქნა",
+)
+
+
+def select_active_pack_prompt_blocks(
+    lang: str,
+    domain: str = "",
+    register: str = "",
+    max_blocks: int = 4,
+    max_chars: int = 900,
+) -> str:
+    """
+    Select up to `max_blocks` compact, domain/register-matched `prompt_block` instructions
+    from the cached active training pack (`load_active_pack(lang)`), staying strictly within
+    `max_chars` so Ollama & Gemini KV-cache prefixes stay tight and high-signal.
+    """
+    if not load_active_pack or max_blocks <= 0 or max_chars <= 40:
+        return ""
+    lang_code = str(lang or "ka").strip().lower()[:2]
+    if lang_code not in ("ka", "en"):
+        return ""
+    try:
+        pack = load_active_pack(lang_code)
+    except Exception:
+        return ""
+    if not isinstance(pack, dict) or not pack.get("enabled", True):
+        return ""
+    items = pack.get("items") or []
+    if not items:
+        return ""
+
+    dom_low = str(domain or "").strip().lower()
+    reg_low = str(register or "").strip().lower()
+    query_tokens = set(re.findall(r"[a-z]{3,}", f"{dom_low} {reg_low}"))
+    for k, kws in _DOMAIN_PROMPT_KEYWORDS.items():
+        if k in dom_low or k in reg_low:
+            query_tokens.update(kws)
+
+    scored: List[Tuple[int, int, str]] = []
+    seen_texts = set()
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "prompt_block":
+            continue
+        text_val = str(item.get("text") or item.get("replacement") or "").strip()
+        if not text_val or len(text_val) < 12:
+            continue
+        norm_key = re.sub(r"\s+", " ", text_val).lower()
+        if norm_key in seen_texts:
+            continue
+        seen_texts.add(norm_key)
+
+        haystack = f"{item.get('note') or ''} {text_val}".lower()
+        score = 0
+        for tok in query_tokens:
+            if tok in haystack:
+                score += 3
+        if any(term in haystack for term in _CORE_GRAMMAR_PROMPT_TERMS):
+            score += 2
+        if len(text_val) <= 220:
+            score += 1
+        scored.append((score, len(text_val), text_val))
+
+    if not scored:
+        return ""
+    scored.sort(key=lambda t: (-t[0], t[1], t[2]))
+
+    header = "[Active Knowledge Pack Guidance]"
+    selected_lines: List[str] = [header]
+    total_len = len(header)
+    count = 0
+    for _sc, _ln, txt in scored:
+        if count >= max_blocks:
+            break
+        clean_line = "- " + re.sub(r"\s+", " ", txt).strip()
+        if len(clean_line) > max_chars - len(header) - 4:
+            clean_line = clean_line[: max(24, max_chars - len(header) - 8)].rstrip(" ,;") + "..."
+        if total_len + 1 + len(clean_line) > max_chars:
+            continue
+        selected_lines.append(clean_line)
+        total_len += 1 + len(clean_line)
+        count += 1
+    return "\n".join(selected_lines) if count > 0 else ""
+
+
+def _run_cached_active_pack_qa_rules(
+    lang: str,
+    text: str,
+    max_findings: int = 4,
+) -> List[Dict[str, str]]:
+    """
+    Execute compiled & version-cached `active_pack` `qa_rule` detectors on `text`,
+    bounded to `max_findings` so active knowledge packs enrich QA without false-positive storms.
+    """
+    if not load_active_pack or not text or max_findings <= 0:
+        return []
+    lang_code = str(lang or "ka").strip().lower()[:2]
+    if lang_code not in ("ka", "en"):
+        return []
+    try:
+        pack = load_active_pack(lang_code)
+    except Exception:
+        return []
+    if not isinstance(pack, dict) or not pack.get("enabled", True):
+        return []
+    version = int(pack.get("version") or 0)
+    items = pack.get("items") or []
+    cache_key = f"{lang_code}:{len(items)}"
+    with _ACTIVE_PACK_QA_LOCK:
+        cached = _ACTIVE_PACK_QA_CACHE.get(cache_key)
+    if cached is not None and cached[0] == version:
+        compiled_rules = cached[1]
+    else:
+        compiled_rules = []
+        for item in items:
+            if not isinstance(item, dict) or item.get("type") != "qa_rule":
+                continue
+            pat = str(item.get("pattern") or "").strip()
+            msg = str(item.get("replacement") or item.get("note") or "Active pack QA issue detected.").strip()
+            sev_raw = str(item.get("severity") or "warn").strip().lower()
+            sev = "major" if sev_raw == "error" else "minor"
+            if not pat:
+                continue
+            try:
+                compiled_rules.append((re.compile(pat), msg, sev))
+            except Exception:
+                continue
+        with _ACTIVE_PACK_QA_LOCK:
+            if len(_ACTIVE_PACK_QA_CACHE) > 16:
+                _ACTIVE_PACK_QA_CACHE.clear()
+            _ACTIVE_PACK_QA_CACHE[cache_key] = (version, compiled_rules)
+
+    findings: List[Dict[str, str]] = []
+    seen_spans = set()
+    for pat_re, msg, sev in compiled_rules:
+        if len(findings) >= max_findings:
+            break
+        try:
+            m = pat_re.search(text)
+        except Exception:
+            continue
+        if not m:
+            continue
+        span = m.group(0)[:80]
+        if span in seen_spans:
+            continue
+        seen_spans.add(span)
+        findings.append({
+            "severity": sev,
+            "rule": "active_pack_qa_rule",
+            "span": span,
+            "message": f'{msg} Found: "{span}"',
+            "fix": msg,
+        })
+    return findings
+
+
+# ── Persistent Thread-Safe Per-Book Bilingual Translation Memory ──────────────
+class BookTranslationMemory:
+    """
+    Thread-safe, bounded per-book bilingual translation memory (LRU eviction).
+    Automatically stores verified high-QA (qa_score >= 95) bilingual anchors & entity/term
+    hints for each `book_id` so later chapters stay terminologically locked to earlier chapters.
+    """
+
+    def __init__(self, max_books: int = 64, max_anchors_per_book: int = 40):
+        self.max_books = max(1, int(max_books))
+        self.max_anchors_per_book = max(1, int(max_anchors_per_book))
+        self._lock = threading.RLock()
+        self._books: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
+
+    @staticmethod
+    def _extract_terms(text: str) -> Tuple[set, set]:
+        clean = (text or "").strip()
+        proper = set(re.findall(r"(?<![A-Za-z])[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?", clean))
+        # Also include Georgian stems / content words >= 4 chars
+        ka_tokens = set(re.findall(r"[\u10A0-\u10FF]{4,}", clean))
+        en_tokens = {w.lower() for w in re.findall(r"[A-Za-z]{4,}", clean)}
+        return proper, (ka_tokens | en_tokens)
+
+    def record(
+        self,
+        book_id: str,
+        source_text: str,
+        translated_text: str,
+        source_lang: str = "en",
+        target_lang: str = "ka",
+        qa_score: int = 100,
+    ) -> bool:
+        bid = str(book_id or "").strip()
+        src_clean = re.sub(r"\s+", " ", (source_text or "")).strip()
+        tgt_clean = re.sub(r"\s+", " ", (translated_text or "")).strip()
+        if not bid or not src_clean or not tgt_clean or int(qa_score) < 95:
+            return False
+        if len(src_clean) < 12 or len(tgt_clean) < 8:
+            return False
+
+        proper_terms, content_terms = self._extract_terms(src_clean)
+        entry = {
+            "source_lang": str(source_lang or "en").lower()[:2],
+            "target_lang": str(target_lang or "ka").lower()[:2],
+            "src": src_clean[:140],
+            "tgt": tgt_clean[:160],
+            "proper": proper_terms,
+            "terms": content_terms,
+            "qa_score": int(qa_score),
+            "ts": time.time(),
+        }
+        with self._lock:
+            if bid in self._books:
+                self._books.move_to_end(bid)
+                anchors = self._books[bid]
+            else:
+                anchors = []
+                self._books[bid] = anchors
+                while len(self._books) > self.max_books:
+                    self._books.popitem(last=False)
+            # Deduplicate identical source excerpt
+            anchors[:] = [a for a in anchors if a["src"] != entry["src"]]
+            anchors.append(entry)
+            if len(anchors) > self.max_anchors_per_book:
+                del anchors[: len(anchors) - self.max_anchors_per_book]
+        return True
+
+    def retrieve(
+        self,
+        book_id: str,
+        query_text: str,
+        source_lang: str = "en",
+        target_lang: str = "ka",
+        max_anchors: int = 3,
+    ) -> List[Dict[str, Any]]:
+        bid = str(book_id or "").strip()
+        if not bid or not query_text or max_anchors <= 0:
+            return []
+        s_lang = str(source_lang or "en").lower()[:2]
+        t_lang = str(target_lang or "ka").lower()[:2]
+        q_clean = re.sub(r"\s+", " ", query_text).strip()
+        q_proper, q_terms = self._extract_terms(q_clean)
+
+        with self._lock:
+            anchors = self._books.get(bid)
+            if not anchors:
+                return []
+            self._books.move_to_end(bid)
+            snapshot = list(anchors)
+
+        scored: List[Tuple[int, int, Dict[str, Any]]] = []
+        for idx, item in enumerate(snapshot):
+            if item["source_lang"] != s_lang or item["target_lang"] != t_lang:
+                continue
+            if item["src"] == q_clean[:140]:
+                continue
+            proper_overlap = len(q_proper & item["proper"])
+            term_overlap = len(q_terms & item["terms"])
+            score = proper_overlap * 4 + term_overlap
+            if score > 0:
+                scored.append((score, idx, item))
+
+        if scored:
+            scored.sort(key=lambda t: (-t[0], -t[1]))
+            return [dict(t[2]) for t in scored[:max_anchors]]
+
+        # Fallback: return the most recent named-entity anchor for continuity within the same book
+        same_dir = [a for a in reversed(snapshot) if a["source_lang"] == s_lang and a["target_lang"] == t_lang and a["src"] != q_clean[:140]]
+        entity_recent = [a for a in same_dir if a["proper"]]
+        if entity_recent:
+            return [dict(entity_recent[0])]
+        return [dict(same_dir[0])] if same_dir else []
+
+    def format_prompt_hint(
+        self,
+        book_id: str,
+        query_text: str,
+        source_lang: str = "en",
+        target_lang: str = "ka",
+        max_anchors: int = 3,
+    ) -> str:
+        hits = self.retrieve(book_id, query_text, source_lang=source_lang, target_lang=target_lang, max_anchors=max_anchors)
+        if not hits:
+            return ""
+        lines = ["[Book Translation Memory — prior verified chapter anchors (keep entities/terms consistent)]:"]
+        for h in hits:
+            lines.append(f'• "{h["src"]}" -> "{h["tgt"]}"')
+        return "\n".join(lines)
+
+    def clear(self, book_id: Optional[str] = None) -> None:
+        with self._lock:
+            if book_id is None:
+                self._books.clear()
+            else:
+                self._books.pop(str(book_id).strip(), None)
+
+    def stats(self) -> Dict[str, int]:
+        with self._lock:
+            return {
+                "books": len(self._books),
+                "total_anchors": sum(len(v) for v in self._books.values()),
+            }
+
+
+BOOK_TRANSLATION_MEMORY = BookTranslationMemory(max_books=64, max_anchors_per_book=40)
 
 
 def clean_georgian_morphology(text: str) -> str:
@@ -1092,6 +1433,10 @@ _COMPACT_EN_SYSTEM_PROMPT = (
     "You are an expert Georgian-to-English literary translator. Translate into natural, fluent literary English prose. "
     "Translate Georgian idioms idiomatically (e.g. სული მოითქვა -> caught her/his breath; ენით დაკოდილი -> wounded by harsh words; გულთან ახლოს მიიტანა -> took to heart; ბებია -> grandmother; თურმე -> apparently/it turned out) "
     "and use canonical spellings for Georgian names (Tbilisi, Mtskheta, Svaneti, Svetitskhoveli, Vazha-Pshavela). "
+    "Resolve genderless Georgian pronouns (ის/მან/მისი) accurately from the Chapter Context Brief character genders.\n"
+    "Contrastive Examples:\n"
+    "- KA: \"ნინომ სული მოითქვა და თურმე ყველაფერი იცოდა.\" -> BAD: \"Nino caught the soul and turme knew everything.\" -> GOOD: \"Nino caught her breath; she had evidently known everything all along.\"\n"
+    "- KA: \"მან მნიშვნელოვანი გადაწყვეტილება მიიღო და ეს გულთან ახლოს მიიტანა.\" -> BAD: \"He took an important decision and brought it close to his heart.\" -> GOOD: \"She made a momentous decision and took it deeply to heart.\"\n"
     "Preserve every sentence, name, digit, and paragraph boundary. Output ONLY the final translation without commentary."
 )
 
@@ -1243,6 +1588,11 @@ _LITERARY_KA_SYSTEM_PROMPT = (
     "8. IDIOMS, FALSE FRIENDS, ESSAY LEXICON & ANTI-CALQUES: Translate English idioms into genuine Georgian idioms (never literal calques like *სუნთქვა დაიჭირა -> სული მოითქვა, *მხრები შეანჯღრია -> მხრები აიჩეჩა, *გააკეთა გადაწყვეტილება -> გადაწყვიტა, *ადგილი ჰქონდა -> მოხდა, *გარე სივრცე -> ღია კოსმოსი; colloquial idioms: piece of cake -> უმარტივესი საქმე, bite the bullet -> კბილი კბილს დააჭირა და გაბედა, cold feet -> ბოლო წუთს შეშინდა, hit the nail on the head -> ზუსტად მიზანში მოარტყა, pulling someone's leg -> ეხუმრება/აშაყირებს, spill the beans -> საიდუმლო გასცა, under the weather -> შეუძლოდ, on the same page -> ერთ აზრზე, cost an arm and a leg -> ცეცხლის ფასი დაუჯდა, call it a day -> დღეისთვის დავამთავროთ, speak of the devil -> ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო, break a leg -> წარმატებებს გისურვებ, fair enough -> კარგი/მისაღებია, beats me -> აზრზე არა ვარ; leadership/philosophy/ethics essay terms: servant-leader -> მსახური-ლიდერი [NEVER *სერვანტი/*სამსახური], trustee -> მეურვე [NEVER *დამნაშავე], withdrawal -> განრიდება/განმარტოება [NEVER *გადასვენება], coercive -> იძულებითი, brutal -> სასტიკი [NEVER *ბრწყინვალე], joy -> სიხარული [NEVER *სიამაყე], scholarship [academic] -> სამეცნიერო სამყარო/მეცნიერება [NEVER *სტიპენდია], personal journal -> დღიური, choices -> არჩევანი [NEVER *არჩევნები], social pressure -> ზეწოლა/დაძაბულობა [NEVER *წნევა], psychological tension -> დაძაბულობა [NEVER *ძაბვა], bias -> მიკერძოება, maxim -> მაქსიმა, one man at a time -> თითო ადამიანი ჯერზე/სათითაოდ). Never misuse false friends (actual -> რეალური not აქტუალური; accurate -> ზუსტი not აკურატული; meeting -> შეხვედრა not მიტინგი; preservative -> კონსერვანტი not პრეზერვატივი; billion -> მილიარდი not ბილიონი; decade -> ათწლეული not დეკადა; complexion -> სახის ფერი not კომპლექცია; data -> მონაცემები not დატა; magazine -> ჟურნალი not მაღაზია; novel -> რომანი not ნოველა; fabric -> ქსოვილი not ფაბრიკა; sympathetic -> თანამგრძნობი not სიმპათიური; genially -> გულთბილად not გენიალურად; quack -> შარლატანი/თაღლითი not ყაჩაღი; antiwar -> ანტისაომარი not ომისწინა; ravenous -> გაგიჟებით მონატრებული/მოწყურებული not სძულდა; glancing -> გაკვრით/ზერელე not თვალწარმტაცი; coy -> მორცხვი/თავშეკავებული not თავხედი).\n"
     "9. PROPER NAMES, HEADINGS & GLOSSARY: Transliterate character/place names (INCLUDING ALL-CAPS names like 'RANSOM K. FERN' -> 'რენსომ კ. ფერნი'; English 'George' -> 'ჯორჯ', NEVER German '*გეორგ'; 'Camus' -> 'კამიუ' [erg. კამიუმ], NEVER '*კამუსმა'; 'Williamsburg' -> 'უილიამსბურგი'; 'Monticello' -> 'მონტიჩელო'; 'Ken Kesey' -> 'კენ კიზი') phonetically into Georgian and follow any supplied Book Glossary strictly; NEVER translate a person's given name or surname as an ordinary word (e.g. NEVER '*გამოსასყიდი K. FERN'). Keep section headings clean on their own line — NEVER wrap headings in hallucinated frames like '„...“ სათაურით,' or 'ბატონი მეფე'. Never leave standalone Roman chapter numerals like 'I' translated as 'მე'.\n"
     "10. AUDIOBOOK PUNCTUATION & PURE SCRIPT: Use Georgian quotes „…“, em-dash — for dialogue/breaks, commas before მაგრამ, თუმცა, ხოლო, რადგან, როდესაც, რომელიც, and clean single terminal punctuation (. ? ! …, never ',.' or ';.'). NEVER mix Latin, Cyrillic, or Arabic letters inside a Georgian word.\n"
+    "11. CONTRASTIVE NATIVE FLUENCY EXAMPLES (BAD literal MT -> GOOD literary Georgian):\n"
+    "- EN: \"I must disappear before the king asks for help.\" -> BAD: \"მე უნდა გავქრი, სანამ მეფე ჩემგან დახმარებას სთხოვა.\" -> GOOD: \"უნდა გავქრე, სანამ მეფე დახმარებას მთხოვს.\"\n"
+    "- EN: \"The leader who acts by listening first has two loyal friends.\" -> BAD: \"ლიდერი, რომელიც პირველი მოსმენით მოქმედებს, ორი ერთგული მეგობარი აქვს.\" -> GOOD: \"ლიდერს, ვინც უპირველესად მოსმენას ირჩევს, ორი ერთგული მეგობარი ჰყავს.\"\n"
+    "- EN: \"One must constantly ask whether the task causes people to grow in an uphill fight.\" -> BAD: \"ადამიანმა მუდმივად უნდა იკითხოს, იწვევს თუ არა საქმე, რომ ხალხი აღმართულ ბრძოლაში გაიზარდოს.\" -> GOOD: \"ადამიანმა საკუთარ თავს გამუდმებით უნდა ჰკითხოს, ეხმარება თუ არა ეს საქმე სხვებს მძიმე ბრძოლაში ზრდაში.\"\n"
+    "- EN: \"Leo accompanies the party as a servant who does the menial chores.\" -> BAD: \"ლეო თან ახლავს წვეულებას როგორც მსახური, რომელიც ცუდ საქმეებს აკეთებს.\" -> GOOD: \"ლეო მოგზაურთა ჯგუფს მსახურად ახლავს და შავ საქმეებს ასრულებს.\"\n"
     "Output ONLY the final Georgian translation without notes, preamble, or markdown fences."
 )
 
@@ -1575,6 +1925,7 @@ def diagnose_georgian_translation(
         ("major", "prohibitive_ar", r'(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])', "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი, ნუ დაივიწყებ)."),
         ("major", "broken_prohibitive_geshini", r'(?<![\u10A0-\u10FF])არ\s+გეშინი(?![ა-ჰ])', "Broken/truncated prohibitive 'არ გეშინი'.", "Use 'ნუ გეშინია'."),
         ("major", "prohibitive_nu_aorist", r'(?<![\u10A0-\u10FF])ნუ\s+(?:გააღე|წახვედი|გააკეთე|თქვი|იყიდე|დაწერე|მოხვედი|შეხვედი|გახვედი|დაჯექი|ადექი|იკითხე|დაივიწყე)(?![\u10A0-\u10FF])', "Prohibitive 'ნუ' combined with 2nd-person aorist verb.", "Prohibitive 'ნუ' requires Present or Future screeve (e.g. ნუ გააღებ, ნუ წახვალ)."),
+        ("major", "unda_aorist_violation", r'(?<![\u10A0-\u10FF])უნდა\s+(?:გავქრი|წავედი|მოვედი|გავაკეთე|დავწერე|ვთქვი|დავრჩი|გავხდი|მოვკვდი|შევძელი|გაქრა|წავიდა|მოვიდა|დარჩა|გახდა|მოკვდა|გააკეთა|დაწერა|თქვა)(?![\u10A0-\u10FF])', "Modal 'უნდა' combined with Aorist verb instead of Optative/Subjunctive.", "Use Optative after 'უნდა' (e.g. უნდა გავქრე, უნდა წავიდე, უნდა გავაკეთო, უნდა ვთქვა)."),
         ("major", "calque_ara_plural", r'(?<![\u10A0-\u10FF])არა\s+(?:სახელები|წიგნები|სიტყვები|ადამიანები|კითხვები|დღეები)(?![\u10A0-\u10FF])', "English 'no + plural' calqued as 'არა + plural'.", "Use 'არცერთი + singular noun' (e.g. არცერთი სახელი)."),
         ("major", "animacy_possession", r'(?<![\u10A0-\u10FF])(?:(?:აქვს|ჰქონდა|ექნება)\s+(?:ძაღლი|კატა|ცხენი|შვილი|მეგობარი|ძმა|და|ვაჟი|ქალიშვილი|ბავშვი|მასწავლებელი)|(?:ჰყავს|ჰყავდა)\s+(?:წიგნი|სახლი|მანქანა|ფული|დრო|იდეა|აზრი|პრობლემა))(?![\u10A0-\u10FF])', "Animacy mismatch between 'აქვს' (inanimate) and 'ჰყავს' (animate).", "Use ჰყავს/ჰყავდა for people and animals; აქვს/ჰქონდა for objects and concepts."),
         ("major", "impossible_genitive_ois", r'(?<![\u10A0-\u10FF])(?![ა-ჰ]*დროის)[ა-ჰ]{2,}ოის(?![\u10A0-\u10FF])', "Impossible genitive ending '-ოის' on an -o stem.", "O-stems form genitive with plain -ს (e.g. საქართველოს, სამყაროს)."),
@@ -1641,6 +1992,13 @@ def diagnose_georgian_translation(
         (r'\bone\s+(?:man|person)\s+at\s+a\s+time\b', r'\b(?:simultaneously|at\s+once)\b', r'(?<![\u10A0-\u10FF])ერთდროულად(?![ა-ჰ])', "Opposite-meaning mistranslation 'ერთდროულად' (simultaneously) used for 'one man at a time'.", "Use თითო ადამიანი ჯერზე / სათითაოდ."),
         (r'\b(?:early|mid|middle|late)\s+twenties\b', r'\b(?:thirties|30s)\b', r'(?<![\u10A0-\u10FF])ოცდაათი\s+წლის(?![ა-ჰ])', "Number drift 'ოცდაათი წლის' (30s) used for 'twenties'.", "Use ოციანი წლების."),
         (r'\b(?:his|her|my|personal)\s+journal\b', r'\b(?:magazine|periodical|medical\s+journal|scientific\s+journal)\b', r'(?<![\u10A0-\u10FF])(?:თავისი|მისი|ჩემი)\s+ჟურნალ(?:ი|ით|ის|ს|ში)?(?![ა-ჰ])', "False friend 'ჟურნალი' (magazine) used for personal 'journal' (diary).", "Use დღიური."),
+        # Real-book Exhibit A-E translationese & polyseme traps (source-guarded!)
+        (r'\bmenial\s+chores?\b', r'\b(?:evil|bad\s+deeds|wicked)\b', r'(?<![\u10A0-\u10FF])ცუდ(?:ი)?\s+საქმეებ', "Mistranslation 'ცუდ საქმეებს' (bad deeds) used for 'menial chores'.", "Use შავ საქმეებს / ყოველდღიურ საოჯახო საქმეებს."),
+        (r'\bby\s+listening\s+first\b', r'^\Z', r'(?<![\u10A0-\u10FF])პირველი\s+მოსმენით(?![ა-ჰ])', "Literal calque 'პირველი მოსმენით' used for 'by listening first'.", "Use უპირველესად მოსმენით."),
+        (r'\b(?:constantly|continually|always)\s+ask\b', r'\b(?:read|reading)\b', r'(?<![\u10A0-\u10FF])უნდა\s+იკითხოს(?![ა-ჰ])', "Literal calque 'უნდა იკითხოს' used for 'must ask oneself'.", "Use საკუთარ თავს უნდა ჰკითხოს."),
+        (r'\buphill\s+(?:fight|battle|struggle)\b', r'^\Z', r'(?<![\u10A0-\u10FF])აღმართულ(?:ი|მა|ს|ის|ით|ში|ზე|ად)?\s+ბრძოლ', "Literal calque 'აღმართული ბრძოლა' used for 'uphill fight'.", "Use მძიმე ბრძოლა."),
+        (r'\bnon-?servants?\b', r'^\Z', r'(?<![\u10A0-\u10FF])არამოსამსახურე', "Clumsy calque 'არამოსამსახურე' used for 'non-servant'.", "Use არამსახური."),
+        (r'\b(?:accompan(?:y|ies|ied|ying)\s+the\s+party|one\s+of\s+the\s+party|members?\s+of\s+the\s+party|travel(?:l)?ing\s+party|expedition\s+party|the\s+party\s+(?:disbanded|marched|set\s+out|traveled|travelled|journeyed))\b', r'\b(?:birthday|wedding|cocktail|political|election|vote|parliament)\b', r'(?<![\u10A0-\u10FF])(?:წვეულებ(?:ა|ას|ის|აში|ამ)|ერთ-ერთი\s+პარტია)(?![ა-ჰ])', "Wrong polyseme sense ('წვეულება'/'პარტია') used for traveling group 'party'.", "Use ჯგუფი / მოგზაურთა ჯგუფი / ჯგუფის ერთ-ერთი წევრი."),
     ]
     for s_pat, guard_pat, ka_pat, msg, fix in _guarded_lexical_checks:
         if re.search(s_pat, src_low) and not re.search(guard_pat, src_low) and re.search(ka_pat, cand):
@@ -1825,6 +2183,14 @@ def diagnose_georgian_translation(
                     if not matched:
                         add("major", "glossary_drift", f'Glossary term "{en_term}" should use "{ka_term}" consistently.', f'Use "{ka_term}" (appropriately declined in Georgian) for "{en_term}".', en_term)
 
+    # 10. Compiled & cached Active Knowledge Pack QA rules (safely bounded max 4 findings)
+    existing_spans = {i.get("span") for i in issues if i.get("span")}
+    for pack_finding in _run_cached_active_pack_qa_rules("ka", cand, max_findings=4):
+        if pack_finding.get("span") not in existing_spans:
+            issues.append(pack_finding)
+            if pack_finding.get("span"):
+                existing_spans.add(pack_finding["span"])
+
     critical_count = sum(1 for i in issues if i["severity"] == "critical")
     major_count = sum(1 for i in issues if i["severity"] == "major")
     minor_count = sum(1 for i in issues if i["severity"] == "minor")
@@ -1840,6 +2206,419 @@ def diagnose_georgian_translation(
     }
 
 
+def diagnose_english_translation(
+    source: str,
+    candidate: str,
+    glossary: Any = None,
+) -> Dict[str, Any]:
+    """
+    Bidirectional KA -> EN quality diagnostics combining core English linguistics rules
+    with compiled & cached Active Knowledge Pack `qa_rule` detectors (bounded max 4 findings).
+    """
+    res = _base_diagnose_english_translation(source, candidate, glossary)
+    cand = (candidate or "").strip()
+    if not cand:
+        return res
+    issues = list(res.get("issues") or [])
+    existing_spans = {i.get("span") for i in issues if i.get("span")}
+    added_any = False
+    for pack_finding in _run_cached_active_pack_qa_rules("en", cand, max_findings=4):
+        if pack_finding.get("span") not in existing_spans:
+            issues.append(pack_finding)
+            if pack_finding.get("span"):
+                existing_spans.add(pack_finding["span"])
+            added_any = True
+    if not added_any:
+        return res
+    critical_count = sum(1 for i in issues if i["severity"] == "critical")
+    major_count = sum(1 for i in issues if i["severity"] == "major")
+    minor_count = sum(1 for i in issues if i["severity"] == "minor")
+    score = max(0, 100 - critical_count * 35 - major_count * 16 - minor_count * 4)
+    return {
+        "score": score,
+        "issues": issues,
+        "critical_count": critical_count,
+        "major_count": major_count,
+        "minor_count": minor_count,
+        "needs_repair": critical_count > 0 or major_count > 0,
+    }
+
+
+# ── Native Fluency & Translationese Scorers (KA & EN) ─────────────────────────
+_KA_UNDA_AORIST_PAIRS: Tuple[Tuple[str, str], ...] = (
+    ("გავქრი", "გავქრე"),
+    ("წავედი", "წავიდე"),
+    ("მოვედი", "მოვიდე"),
+    ("გავაკეთე", "გავაკეთო"),
+    ("დავწერე", "დავწერო"),
+    ("ვთქვი", "ვთქვა"),
+    ("დავრჩი", "დავრჩე"),
+    ("გავხდი", "გავხდე"),
+    ("მოვკვდი", "მოვკვდე"),
+    ("შევძელი", "შევძლო"),
+    ("გაქრა", "გაქრეს"),
+    ("წავიდა", "წავიდეს"),
+    ("მოვიდა", "მოვიდეს"),
+    ("დარჩა", "დარჩეს"),
+    ("გახდა", "გახდეს"),
+    ("მოკვდა", "მოკვდეს"),
+    ("გააკეთა", "გააკეთოს"),
+    ("დაწერა", "დაწეროს"),
+    ("თქვა", "თქვას"),
+)
+_KA_UNDA_AORIST_MAP = dict(_KA_UNDA_AORIST_PAIRS)
+_KA_UNDA_AORIST_RE = re.compile(
+    r'(?<![\u10A0-\u10FF])უნდა\s+(' + "|".join(re.escape(k) for k, _ in _KA_UNDA_AORIST_PAIRS) + r')(?![ა-ჰ])'
+)
+_KA_HUMAN_ROMELITS_RE = re.compile(
+    r'(?<![\u10A0-\u10FF])(?:ადამიან|კაც|ქალ|ლიდერ|მსახურ|ბავშვ|მეგობარ|მეგობრ|ავტორ|მწერალ|მწერლ|მასწავლებელ|მასწავლებლ|მოსწავლ|პიროვნებ|ხელმძღვანელ)[ა-ჰ]*\s*,\s*რომელ(?:იც|მაც|საც|ნიც)(?![ა-ჰ])'
+)
+_KA_ROMELITS_ANY_RE = re.compile(r'(?<![\u10A0-\u10FF])რომელ(?:იც|მაც|საც|ისაც|ნიც|თაც)(?![ა-ჰ])')
+_KA_BUREAUCRATIC_PASSIVE_RE = re.compile(
+    r'(?<![\u10A0-\u10FF])(?:'
+    r'გადატანილ\s+იქნას|'
+    r'იქნას\s+მიჩნეული|'
+    r'შეიძლება\s+იქნას|'
+    r'უნდა\s+იქნას|'
+    r'შენარჩუნებულ\s+იყოს|'
+    r'გაკეთებულ\s+იქნა|'
+    r'[ა-ჰ]{3,}(?:ილ|ულ|ამ)ი?\s+იქნ(?:ა|ას|ეს|ება)|'
+    r'იქნ(?:ა|ას|ეს)\s+[ა-ჰ]{3,}(?:ილი|ული)'
+    r')(?![ა-ჰ])'
+)
+_KA_PRONOUNS_RE = re.compile(
+    r'(?<![\u10A0-\u10FF])(?:ის|იგი|მან|მას|მისი|მის|მათ|მათი|მე|ჩემი|ჩემს|ჩვენ|ჩვენი)(?![ა-ჰ])'
+)
+_KA_FLUENCY_CALQUES: Tuple[Tuple[re.Pattern, str, str], ...] = (
+    (re.compile(r'(?<![\u10A0-\u10FF])იწვევს,\s*რომ(?![ა-ჰ])'), "იწვევს, რომ", "Use 'განაპირობებს იმას, რომ' or synthetic causative instead of '*იწვევს, რომ'."),
+    (re.compile(r'(?<![\u10A0-\u10FF])რაც\s+ვარაუდობს(?![ა-ჰ])'), "რაც ვარაუდობს", "Use 'რაც იმაზე მიუთითებს' / 'რაც გულისხმობს' instead of '*რაც ვარაუდობს'."),
+    (re.compile(r'(?<![\u10A0-\u10FF])უნდა\s+იკითხოს(?![ა-ჰ])'), "უნდა იკითხოს", "Use 'საკუთარ თავს უნდა ჰკითხოს' instead of '*უნდა იკითხოს'."),
+    (re.compile(r'(?<![\u10A0-\u10FF])პირველი\s+მოსმენით(?![ა-ჰ])'), "პირველი მოსმენით", "Use 'უპირველესად მოსმენით' instead of '*პირველი მოსმენით'."),
+    (re.compile(r'(?<![\u10A0-\u10FF])აღმართულ(?:ი|მა|ს|ის|ით|ში|ზე|ად)?\s+ბრძოლ[ა-ჰ]*'), "აღმართული ბრძოლა", "Use 'მძიმე ბრძოლა' instead of '*აღმართული ბრძოლა'."),
+    (re.compile(r'(?<![\u10A0-\u10FF])არამოსამსახურე[ა-ჰ]*'), "არამოსამსახურე", "Use 'არამსახური' instead of '*არამოსამსახურე'."),
+    (re.compile(r'(?<![\u10A0-\u10FF])ცუდ(?:ი)?\s+საქმეებ[ა-ჰ]*'), "ცუდ საქმეებს", "Use 'შავ საქმეებს' for 'menial chores' instead of '*ცუდ საქმეებს'."),
+    (re.compile(r'(?<![\u10A0-\u10FF])შემოთავაზებული\s+როგორ(?![ა-ჰ])'), "შემოთავაზებული როგორ", "Use 'წარმოდგენილია, როგორც' instead of '*შემოთავაზებული როგორ'."),
+    (re.compile(r'(?<![\u10A0-\u10FF])მიიღო\s+[^.!?\n]{0,80}კანონად\s+აქციეს(?![ა-ჰ])'), "მიიღო ... კანონად აქციეს", "Align verb number and phrasing in 'მიიღო ... კანონად აქციეს'."),
+    (re.compile(r'(?<![\u10A0-\u10FF])(?:მეორეს\s+მხრივ|ერთის\s+მხრივ|მოცემულ\s+მომენტში|ადგილი\s+ჰქონდა|გააკეთა\s+გადაწყვეტილება)(?![ა-ჰ])'), "translationese_idiom", "Replace bureaucratic/literal calque with natural literary Georgian."),
+)
+_KA_ANIMATE_AQVS_RE = re.compile(
+    r'(?<![\u10A0-\u10FF])(?:'
+    r'(?:შვილ|მეგობარ|ძმა|მამა|დედა|მასწავლებელ|მსახურ|ლიდერ|ძაღლ|ცხენ|კატა|ბავშვ|ვაჟ|ქალიშვილ)[ა-ჰ]*\s+(?:არ\s+)?(?:აქვს|ჰქონდა|ექნება)|'
+    r'(?:ორი|სამი|ერთი|უმცროსი|უფროსი|ჩემი|მისი|თავისი)\s+და\s+(?:არ\s+)?(?:აქვს|ჰქონდა|ექნება)|'
+    r'(?:აქვს|ჰქონდა|ექნება)\s+(?:[ა-ჰ]+\s+){0,2}(?:შვილი|მეგობარი|ძმა|მამა|დედა|მასწავლებელი|მსახური|ლიდერი|ძაღლი|ცხენი|კატა|ბავშვი|ვაჟი|ქალიშვილი)'
+    r')(?![ა-ჰ])'
+)
+_KA_DUP_NAME_EXCL = {
+    "დიდი", "ნელა", "უფრო", "ერთი", "დღითი", "სხვა", "ყველა", "მხოლოდ",
+    "თავის", "თავისი", "სახე", "ფეხი", "ხელი", "ძლივს", "სულ", "ახლა",
+    "მალე", "ცოტა", "ბევრი", "კარგი", "უკან", "წინ", "ზემოთ", "ქვემოთ",
+}
+_KA_DUP_SURNAME_RE = re.compile(r'(?<![\u10A0-\u10FF])([ა-ჰ]{4,})(?:ი|ა|ე|ო|უ)?\s+\1(?:სი|ს|ი|მა|ის|სა|ში)?(?![ა-ჰ])')
+
+
+def score_georgian_fluency(
+    source: str,
+    candidate: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Native literary Georgian fluency & translationese scorer (0-100).
+    Distinguishes stiff literal MT (even when qa_score == 100) from Gemini-Neon-grade
+    literary Georgian prose. Accepts either `(source, candidate)` or `(candidate,)`.
+    `pronoun_density` is reported as percentage of Georgian words (e.g. `4.5` = 4.5%).
+    """
+    if candidate is None:
+        src = ""
+        cand = (source or "").strip()
+    else:
+        src = (source or "").strip()
+        cand = (candidate or "").strip()
+
+    empty_metrics = {
+        "pronoun_density": 0.0,
+        "human_romelits_count": 0,
+        "bureaucratic_passive_count": 0,
+        "aorist_after_unda_count": 0,
+        "translationese_calques": [],
+        "animate_aqvs_count": 0,
+        "entity_drift_count": 0,
+        "sentence_rhythm_penalty": 0,
+    }
+    if not cand:
+        return {"score": 0, "metrics": empty_metrics, "suggestions": ["Translation is empty."]}
+
+    suggestions: List[str] = []
+    penalty = 0
+
+    # a. უნდა + Aorist screeve violations
+    unda_hits = list(_KA_UNDA_AORIST_RE.finditer(cand))
+    aorist_after_unda_count = len(unda_hits)
+    if aorist_after_unda_count:
+        penalty += min(28, aorist_after_unda_count * 14)
+        for m in unda_hits[:3]:
+            bad_v = m.group(1)
+            good_v = _KA_UNDA_AORIST_MAP.get(bad_v, "")
+            suggestions.append(f'Replace Aorist after „უნდა“ ("უნდა {bad_v}") with Optative ("უნდა {good_v}").')
+
+    # b. Human antecedent + `, რომელიც` AND stacked `რომელიც ... რომელიც` chain bloat
+    human_rom_hits = _KA_HUMAN_ROMELITS_RE.findall(cand)
+    chain_bloat = 0
+    sents = [s.strip() for s in re.split(r'[.!?…]+', cand) if s.strip()]
+    for s in sents:
+        if len(_KA_ROMELITS_ANY_RE.findall(s)) >= 2:
+            chain_bloat += 1
+    human_romelits_count = len(human_rom_hits) + chain_bloat
+    if human_rom_hits:
+        penalty += min(18, len(human_rom_hits) * 6)
+        suggestions.append('Use native Georgian „ვინც“ instead of „, რომელიც“ for human antecedents.')
+    if chain_bloat:
+        penalty += min(12, chain_bloat * 6)
+        suggestions.append('Break up stacked „რომელიც“ relative-clause chains into crisp native Georgian clauses.')
+
+    # c. Bureaucratic analytical passives
+    passive_hits = _KA_BUREAUCRATIC_PASSIVE_RE.findall(cand)
+    bureaucratic_passive_count = len(passive_hits)
+    if bureaucratic_passive_count:
+        penalty += min(20, bureaucratic_passive_count * 8)
+        suggestions.append(f'Replace bureaucratic analytical passive ("{passive_hits[0]}") with a synthetic Georgian passive.')
+
+    # d. Redundant 3rd/1st-person pronoun density (>3.2% in >=25-word Georgian text)
+    ka_words = re.findall(r'[\u10A0-\u10FF]+', cand)
+    pronoun_count = len(_KA_PRONOUNS_RE.findall(cand))
+    pronoun_density = round((100.0 * pronoun_count / len(ka_words)), 2) if ka_words else 0.0
+    if len(ka_words) >= 25 and pronoun_density > 3.2:
+        penalty += min(16, int(round((pronoun_density - 3.2) * 3.0)) + 4)
+        suggestions.append(
+            f'Reduce redundant Georgian pronouns (density {pronoun_density}%, target <=3.2%) using pro-drop and reflexive „თავისი“.'
+        )
+
+    # e. Translationese calques (EX01-EX10 & bureaucratic literalisms)
+    translationese_calques: List[str] = []
+    for pat, label, tip in _KA_FLUENCY_CALQUES:
+        if pat.search(cand):
+            translationese_calques.append(label)
+            suggestions.append(tip)
+    if translationese_calques:
+        penalty += min(48, len(translationese_calques) * 8)
+
+    # f. Animate noun + აქვს
+    anim_hits = _KA_ANIMATE_AQVS_RE.findall(cand)
+    animate_aqvs_count = len(anim_hits)
+    if animate_aqvs_count:
+        penalty += min(24, animate_aqvs_count * 12)
+        suggestions.append(f'Use animate „ჰყავს/ჰყავდა“ instead of inanimate „აქვს/ჰქონდა“ ("{anim_hits[0]}").')
+
+    # g. Proper-noun surname hallucination / duplication (e.g. Wythe -> უილიამ უილიამსი)
+    entity_drift_count = 0
+    src_low = src.lower()
+    if src and re.search(r'\bwythe\b', src_low) and not re.search(r'\bwilliams\b', src_low):
+        if re.search(r'(?<![\u10A0-\u10FF])უილიამს', cand) or not re.search(r'(?<![\u10A0-\u10FF])უაით', cand):
+            entity_drift_count += 1
+            suggestions.append('Preserve surname "Wythe" accurately as „უაითი“ (never hallucinate „უილიამ უილიამსი“).')
+    for m_dup in _KA_DUP_SURNAME_RE.finditer(cand):
+        stem = m_dup.group(1)
+        if stem in _KA_DUP_NAME_EXCL:
+            continue
+        # Only flag if English source does NOT legitimately repeat a name like "John Johnson" / "William Williams"
+        if not (src and re.search(r'\b([A-Z][a-z]{3,})\s+\1(?:s|son)?\b', src)):
+            entity_drift_count += 1
+            suggestions.append(f'Possible proper-noun surname duplication/hallucination ("{m_dup.group(0)}"); verify against source.')
+            break
+    if entity_drift_count:
+        penalty += min(24, entity_drift_count * 12)
+
+    # h. Sentence rhythm / monotone cadence penalty
+    sentence_rhythm_penalty = 0
+    if sents:
+        src_sents = [s.strip() for s in re.split(r'[.!?…]+', src) if s.strip()] if src else []
+        max_sent_words = max(len(re.findall(r'[\u10A0-\u10FF]+', s)) for s in sents)
+        if max_sent_words >= 48 and (not src_sents or len(src_sents) >= 2):
+            sentence_rhythm_penalty += 6
+            suggestions.append("Break overly long run-on Georgian sentence into natural audiobook rhythm.")
+        starters = []
+        for s in sents:
+            ws = re.findall(r'[\u10A0-\u10FF]+', s)
+            if ws:
+                starters.append(ws[0])
+        for idx_s in range(len(starters) - 2):
+            if starters[idx_s] == starters[idx_s + 1] == starters[idx_s + 2] and starters[idx_s] in ("ის", "იგი", "მან", "მას", "მე", "ეს", "ჩვენ"):
+                sentence_rhythm_penalty += 6
+                suggestions.append(f'Vary repetitive sentence openings ("{starters[idx_s]} ...") for natural Georgian cadence.')
+                break
+        sentence_rhythm_penalty = min(12, sentence_rhythm_penalty)
+        penalty += sentence_rhythm_penalty
+
+    score = max(0, min(100, 100 - penalty))
+    return {
+        "score": score,
+        "metrics": {
+            "pronoun_density": pronoun_density,
+            "human_romelits_count": human_romelits_count,
+            "bureaucratic_passive_count": bureaucratic_passive_count,
+            "aorist_after_unda_count": aorist_after_unda_count,
+            "translationese_calques": translationese_calques,
+            "animate_aqvs_count": animate_aqvs_count,
+            "entity_drift_count": entity_drift_count,
+            "sentence_rhythm_penalty": sentence_rhythm_penalty,
+        },
+        "suggestions": suggestions[:8],
+    }
+
+
+_EN_FLUENCY_CALQUES: Tuple[Tuple[re.Pattern, str, str], ...] = (
+    (re.compile(r'\btook\s+(?:a|an|the)\s+(?:important\s+)?decision\b', re.I), "took a decision", 'Use idiomatic English "made a decision" instead of "took a decision".'),
+    (re.compile(r'\bin\s+the\s+given\s+moment\b', re.I), "in the given moment", 'Use "at the moment" / "right now" instead of "in the given moment".'),
+    (re.compile(r'\bon\s+the\s+second\s+hand\b', re.I), "on the second hand", 'Use "on the other hand" instead of "on the second hand".'),
+    (re.compile(r'\bgave\s+(?:a|the)\s+question\b', re.I), "gave a question", 'Use "asked a question" instead of "gave a question".'),
+    (re.compile(r'\bcaught\s+(?:the|his|her|my)\s+soul\b|\btook\s+a\s+breath\s+of\s+soul\b', re.I), "caught the soul", 'Translate "სული მოითქვა" idiomatically as "caught his/her breath".'),
+    (re.compile(r'\bwounded\s+(?:by|with)\s+(?:a\s+)?tongue\b', re.I), "wounded with a tongue", 'Translate "ენით დაკოდილი" idiomatically as "wounded by harsh words".'),
+    (re.compile(r'\bbrought\s+(?:it|this|that)\s+close\s+to\s+(?:his|her|my|their)\s+heart\b', re.I), "brought close to heart", 'Translate "გულთან ახლოს მიიტანა" as "took to heart".'),
+    (re.compile(r'\bdrank\s+a\s+cigarette\b', re.I), "drank a cigarette", 'Use "smoked a cigarette" instead of "drank a cigarette".'),
+    (re.compile(r'\bby\s+means\s+of\s+listening\s+first\b', re.I), "by means of listening first", 'Use natural English "by listening first".'),
+    (re.compile(r'\bso\s+to\s+say\b', re.I), "so to say", 'Use "so to speak" instead of "so to say".'),
+)
+_EN_PASSIVE_BLOAT_RE = re.compile(
+    r'\b(?:was\s+carried\s+out\s+by|was\s+conducted\s+by|was\s+implemented\s+by|is\s+being\s+considered\s+to\s+be|in\s+order\s+to\s+be\s+able\s+to)\b',
+    re.I,
+)
+_EN_KA_LEAK_RE = re.compile(r'[\u10A0-\u10FF]+|\b(?:turme|khom|gana|titqos)\b', re.I)
+_EN_DUP_WORD_RE = re.compile(r'\b(the|a|an|is|was|were|to|of|in|and|that|for|with)\s+\1\b', re.I)
+
+
+def score_english_fluency(
+    source: str,
+    candidate: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Native literary English fluency & translationese scorer (0-100) for KA -> EN prose.
+    Accepts either `(source, candidate)` or `(candidate,)`.
+    """
+    if candidate is None:
+        src = ""
+        cand = (source or "").strip()
+    else:
+        src = (source or "").strip()
+        cand = (candidate or "").strip()
+
+    empty_metrics = {
+        "pronoun_density": 0.0,
+        "translationese_calques": [],
+        "passive_bloat_count": 0,
+        "ka_particle_or_script_count": 0,
+        "repetition_count": 0,
+        "gender_mismatch_count": 0,
+        "sentence_rhythm_penalty": 0,
+    }
+    if not cand:
+        return {"score": 0, "metrics": empty_metrics, "suggestions": ["English translation is empty."]}
+
+    suggestions: List[str] = []
+    penalty = 0
+
+    en_words = re.findall(r"[A-Za-z']+", cand)
+    en_pronouns = re.findall(r"\b(?:he|him|his|she|her|hers|it|its|they|them|their|I|me|my|we|us|our)\b", cand, re.I)
+    pronoun_density = round((100.0 * len(en_pronouns) / len(en_words)), 2) if en_words else 0.0
+
+    # 1. Calques
+    translationese_calques: List[str] = []
+    for pat, label, tip in _EN_FLUENCY_CALQUES:
+        if pat.search(cand):
+            translationese_calques.append(label)
+            suggestions.append(tip)
+    if translationese_calques:
+        penalty += min(30, len(translationese_calques) * 10)
+
+    # 2. Bureaucratic passive / wordy bloat
+    passive_hits = _EN_PASSIVE_BLOAT_RE.findall(cand)
+    passive_bloat_count = len(passive_hits)
+    if passive_bloat_count:
+        penalty += min(16, passive_bloat_count * 6)
+        suggestions.append(f'Tighten wordy passive construction ("{passive_hits[0]}") into active literary English.')
+
+    # 3. Untranslated Georgian script / particles
+    ka_leaks = _EN_KA_LEAK_RE.findall(cand)
+    ka_particle_or_script_count = len(ka_leaks)
+    if ka_particle_or_script_count:
+        penalty += min(36, ka_particle_or_script_count * 18)
+        suggestions.append(f'Translate leaked Georgian word/particle ("{ka_leaks[0]}") into idiomatic English.')
+
+    # 4. Accidental duplicate words
+    dup_hits = _EN_DUP_WORD_RE.findall(cand)
+    repetition_count = len(dup_hits)
+    if repetition_count:
+        penalty += min(16, repetition_count * 8)
+        suggestions.append(f'Remove accidental duplicate English word ("{dup_hits[0]} {dup_hits[0]}").')
+
+    # 5. KA -> EN character gender mismatch (when Georgian source has exclusively female or exclusively male cues)
+    gender_mismatch_count = 0
+    if src and re.search(r'[\u10A0-\u10FF]', src):
+        try:
+            from app.chapter_context import detect_georgian_character_genders
+            genders = detect_georgian_character_genders(src)
+            vals = set(genders.values())
+            if vals == {"she/her"} and re.search(r'\b(?:he|him|his|himself)\b', cand, re.I) and not re.search(r'\b(?:she|her|hers|herself)\b', cand, re.I):
+                gender_mismatch_count = 1
+                penalty += 15
+                names = ", ".join(list(genders.keys())[:3])
+                suggestions.append(f'Georgian source refers to female character(s) ({names}); use she/her instead of he/him.')
+            elif vals == {"he/him"} and re.search(r'\b(?:she|her|hers|herself)\b', cand, re.I) and not re.search(r'\b(?:he|him|his|himself)\b', cand, re.I):
+                gender_mismatch_count = 1
+                penalty += 15
+                names = ", ".join(list(genders.keys())[:3])
+                suggestions.append(f'Georgian source refers to male character(s) ({names}); use he/him instead of she/her.')
+        except Exception:
+            pass
+
+    # 6. Sentence rhythm
+    sentence_rhythm_penalty = 0
+    sents = [s.strip() for s in re.split(r'[.!?…]+', cand) if s.strip()]
+    if sents:
+        max_w = max(len(re.findall(r"[A-Za-z']+", s)) for s in sents)
+        if max_w >= 55:
+            sentence_rhythm_penalty += 6
+            suggestions.append("Break overly long run-on English sentence for smooth literary flow.")
+        starters = [re.findall(r"[A-Za-z]+", s)[0].lower() for s in sents if re.findall(r"[A-Za-z]+", s)]
+        for i in range(len(starters) - 2):
+            if starters[i] == starters[i + 1] == starters[i + 2] and starters[i] in ("he", "she", "it", "the"):
+                sentence_rhythm_penalty += 6
+                suggestions.append(f'Vary repetitive sentence openings ("{starters[i].title()} ...") for natural English rhythm.')
+                break
+        sentence_rhythm_penalty = min(12, sentence_rhythm_penalty)
+        penalty += sentence_rhythm_penalty
+
+    score = max(0, min(100, 100 - penalty))
+    return {
+        "score": score,
+        "metrics": {
+            "pronoun_density": pronoun_density,
+            "translationese_calques": translationese_calques,
+            "passive_bloat_count": passive_bloat_count,
+            "ka_particle_or_script_count": ka_particle_or_script_count,
+            "repetition_count": repetition_count,
+            "gender_mismatch_count": gender_mismatch_count,
+            "sentence_rhythm_penalty": sentence_rhythm_penalty,
+        },
+        "suggestions": suggestions[:8],
+    }
+
+
+def _digits_preserved(source: str, original: str, repaired: str) -> bool:
+    """Verify exact numeric fidelity: every source digit preserved in `original` remains intact in `repaired`."""
+    def _norm_nums(s: str) -> List[str]:
+        s_n = re.sub(r'(\d),(\d{3})\b', r'\1\2', re.sub(r'(\d),(\d{3})\b', r'\1\2', s or ""))
+        return re.findall(r'\d+', s_n)
+
+    src_nums = Counter(_norm_nums(source))
+    if not src_nums:
+        return True
+    orig_nums = Counter(_norm_nums(original))
+    rep_nums = Counter(_norm_nums(repaired))
+    for num, cnt in src_nums.items():
+        kept = min(cnt, orig_nums.get(num, 0))
+        if rep_nums.get(num, 0) < kept:
+            return False
+    return True
+
+
 def _repair_improves_georgian(
     source: str,
     original: str,
@@ -1847,8 +2626,9 @@ def _repair_improves_georgian(
     orig_diag: Dict[str, Any],
     glossary: Any = None,
     allow_equal_stylistic: bool = False,
+    orig_fluency: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """Strict non-degradation acceptance gate for AI proofreading/repair passes."""
+    """Fluency-aware strict non-degradation acceptance gate for Georgian AI proofreading/APE passes."""
     if not repaired or not repaired.strip():
         return False
     if not translation_is_valid(source, repaired, "ka"):
@@ -1857,8 +2637,12 @@ def _repair_improves_georgian(
         ratio = len(repaired) / max(1, len(original))
         if ratio < 0.65 or ratio > 1.65:
             return False
+    if not _digits_preserved(source, original, repaired):
+        return False
     new_diag = diagnose_georgian_translation(source, repaired, glossary)
     if new_diag["critical_count"] > orig_diag["critical_count"]:
+        return False
+    if new_diag["major_count"] > orig_diag["major_count"]:
         return False
     if new_diag["score"] > orig_diag["score"]:
         return True
@@ -1866,7 +2650,51 @@ def _repair_improves_georgian(
         return True
     if new_diag["major_count"] < orig_diag["major_count"]:
         return True
-    if allow_equal_stylistic and orig_diag["score"] >= 92 and new_diag["score"] >= orig_diag["score"]:
+    o_fl = orig_fluency if isinstance(orig_fluency, dict) else score_georgian_fluency(source, original)
+    n_fl = score_georgian_fluency(source, repaired)
+    if new_diag["score"] >= orig_diag["score"] and n_fl["score"] >= o_fl["score"] + 4:
+        return True
+    if allow_equal_stylistic and new_diag["score"] >= orig_diag["score"] and n_fl["score"] >= o_fl["score"]:
+        return True
+    return False
+
+
+def _repair_improves_english(
+    source: str,
+    original: str,
+    repaired: str,
+    orig_diag: Dict[str, Any],
+    glossary: Any = None,
+    allow_equal_stylistic: bool = False,
+    orig_fluency: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Fluency-aware strict non-degradation acceptance gate for KA -> EN AI proofreading/APE passes."""
+    if not repaired or not repaired.strip():
+        return False
+    if not translation_is_valid(source, repaired, "en"):
+        return False
+    if len(original) >= 40:
+        ratio = len(repaired) / max(1, len(original))
+        if ratio < 0.65 or ratio > 1.65:
+            return False
+    if not _digits_preserved(source, original, repaired):
+        return False
+    new_diag = diagnose_english_translation(source, repaired, glossary)
+    if new_diag["critical_count"] > orig_diag["critical_count"]:
+        return False
+    if new_diag["major_count"] > orig_diag["major_count"]:
+        return False
+    if new_diag["score"] > orig_diag["score"]:
+        return True
+    if new_diag["critical_count"] < orig_diag["critical_count"]:
+        return True
+    if new_diag["major_count"] < orig_diag["major_count"]:
+        return True
+    o_fl = orig_fluency if isinstance(orig_fluency, dict) else score_english_fluency(source, original)
+    n_fl = score_english_fluency(source, repaired)
+    if new_diag["score"] >= orig_diag["score"] and n_fl["score"] >= o_fl["score"] + 4:
+        return True
+    if allow_equal_stylistic and new_diag["score"] >= orig_diag["score"] and n_fl["score"] >= o_fl["score"]:
         return True
     return False
 
@@ -1882,24 +2710,39 @@ def translate_with_gemini(
     glossary_hint: str = "",
     chapter_brief: str = "",
     reference_draft: str = "",
+    gemini_model: Optional[str] = None,
+    pack_guidance: str = "",
 ) -> Optional[str]:
     """
-    Direct Frontier AI translation using Google Gemini 2.5 Flash.
-    Adapts prompt footprint to segment complexity (compact for simple chunks, focused literary mastery for complex)
+    Direct Frontier AI translation using Google Gemini (allowlisted model, default gemini-2.5-flash).
+    Adapts prompt footprint to segment complexity (compact for simple chunks, focused literary mastery for complex),
+    injects domain-matched Active Knowledge Pack guidance into the KV-cached system prefix,
     and reuses pooled SDK/HTTP transports under CLOUD_API_BULKHEAD.
     """
     if not text or not text.strip() or not api_key:
         return None
+    effective_model = normalize_gemini_model(gemini_model)
     full_sys_inst = (
         _LITERARY_KA_SYSTEM_PROMPT
         if target_lang == "ka"
         else (
             "You are an expert bilingual literary translator specializing in Georgian and English. "
-            "Translate into natural, fluent literary English prose. Preserve all facts, names, numbers, and paragraph breaks. "
-            "Output ONLY the final translation without commentary."
+            "Translate into natural, fluent, publication-grade literary English prose. "
+            "Resolve genderless Georgian pronouns (ის/მან/მისი) accurately using the Chapter Context Brief character genders, "
+            "preserve Series III evidential nuance (თურმე -> apparently/evidently/it turned out), and translate Georgian idioms naturally.\n"
+            "Contrastive Examples (BAD literal MT -> GOOD literary English):\n"
+            "- KA: \"ნინომ სული მოითქვა და თურმე ყველაფერი წინასწარ იცოდა.\" -> BAD: \"Nino caught the soul and turme knew everything.\" -> GOOD: \"Nino caught her breath; she had evidently known everything all along.\"\n"
+            "- KA: \"ავტორმა მნიშვნელოვანი გადაწყვეტილება მიიღო და ეს გულთან ახლოს მიიტანა.\" -> BAD: \"The author took an important decision and brought this close to his heart.\" -> GOOD: \"The author made a momentous decision and took it deeply to heart.\"\n"
+            "- KA: \"ენით დაკოდილი გოგონა სიჩუმეში იდგა.\" -> BAD: \"The girl wounded with a tongue stood in silence.\" -> GOOD: \"Wounded by harsh words, the girl stood in silence.\"\n"
+            "Preserve all facts, names, numbers, and paragraph breaks. Output ONLY the final translation without commentary."
         )
     )
     sys_inst = (_COMPACT_KA_SYSTEM_PROMPT if target_lang == "ka" else _COMPACT_EN_SYSTEM_PROMPT) if compact_prompt else full_sys_inst
+    resolved_pack_guidance = pack_guidance
+    if not resolved_pack_guidance and not compact_prompt:
+        resolved_pack_guidance = select_active_pack_prompt_blocks(target_lang, max_blocks=3, max_chars=650)
+    if resolved_pack_guidance:
+        sys_inst = sys_inst + "\n\n" + resolved_pack_guidance
     if chapter_brief:
         sys_inst = sys_inst + "\n\n" + chapter_brief
     user_parts = []
@@ -1933,14 +2776,14 @@ def translate_with_gemini(
                 )
                 try:
                     resp = client.models.generate_content(
-                        model="gemini-2.5-flash",
+                        model=effective_model,
                         contents=user_content,
                         config=gen_cfg,
                     )
                 except Exception:
                     gen_cfg.pop("thinking_config", None)
                     resp = client.models.generate_content(
-                        model="gemini-2.5-flash",
+                        model=effective_model,
                         contents=user_content,
                         config=gen_cfg,
                     )
@@ -1958,7 +2801,7 @@ def translate_with_gemini(
     # HTTP REST Fallback if SDK failed, timed out, or genai is None
     if api_key:
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{effective_model}:generateContent?key={api_key}"
             payload = {
                 "contents": [{"parts": [{"text": user_content}]}],
                 "generationConfig": {"temperature": 0.15, "maxOutputTokens": 8192, "thinkingConfig": {"thinkingBudget": 0}}
@@ -2099,14 +2942,14 @@ def translate_with_kona(
     chapter_brief: str = "",
     reference_draft: str = "",
     _sub_split: bool = False,
+    pack_guidance: str = "",
 ) -> Optional[str]:
     """
-    Translates text between English and Georgian using native server-side Ollama models
-    (tbilisi-ai-lab/kona2-small-3.8B / gemma4 / qwen3.5:4b, or explicitly forced translategemma).
-    Places the chapter-stable `[Chapter Context Brief]` + book glossary in the system prefix
-    so Ollama KV-caches them ONCE per chapter (0ms extra prompt eval after paragraph 1).
-    Bulkhead acquisition is performed cleanly ONCE (by ollama_chat on the native path, avoiding
-    any nested BoundedSemaphore self-deadlock, and by LOCAL_LLM_BULKHEAD on the fallback path).
+    Translates text between English and Georgian using native server-side Ollama models:
+    - EN -> KA: `kona2-small-3.8B:latest` (default Georgian specialist)
+    - KA -> EN: `qwen3.5:4b` (3.1x faster on CPU and superior native English prose)
+    Places the chapter-stable `[Chapter Context Brief]` + book glossary + Active Knowledge Pack
+    guidance in the system prefix so Ollama KV-caches them ONCE per chapter.
     """
     if not text or not text.strip():
         return None
@@ -2125,6 +2968,7 @@ def translate_with_kona(
         acquire_timeout = 8.0 if force else max(0.2, float(wait_timeout))
         url = os.environ.get("KONA_OLLAMA_URL", "http://127.0.0.1:11434/v1/chat/completions")
         model_name = os.environ.get("KONA_MODEL", "kona2-small-3.8B:latest")
+        en_model_name = os.environ.get("ENGBOT_EN_LLM_MODEL", "").strip() or "qwen3.5:4b"
         override_clean = model_override.strip() if isinstance(model_override, str) and model_override.strip() else ""
         use_tg_prompt = is_translategemma_model(override_clean)
         # Prevent 90s CPU timeouts on >300-char single-paragraph Kona2 calls by splitting cleanly into 2 balanced sentence groups
@@ -2140,7 +2984,7 @@ def translate_with_kona(
                         context_before="", context_after="",
                         force=force, wait_timeout=wait_timeout, model_override=model_override,
                         glossary_hint=glossary_hint, chapter_brief=chapter_brief,
-                        _sub_split=True,
+                        _sub_split=True, pack_guidance=pack_guidance,
                     )
                     if res1:
                         res2 = translate_with_kona(
@@ -2148,11 +2992,14 @@ def translate_with_kona(
                             context_before="", context_after="",
                             force=force, wait_timeout=wait_timeout, model_override=model_override,
                             glossary_hint=glossary_hint, chapter_brief=chapter_brief,
-                            _sub_split=True,
+                            _sub_split=True, pack_guidance=pack_guidance,
                         )
                         if res2:
                             return f"{res1.strip()} {res2.strip()}".strip()
         prev_en_cue, prev_ka_anchor = _extract_prev_anchor_parts(context_before)
+        resolved_pack_guidance = pack_guidance
+        if not resolved_pack_guidance and not use_tg_prompt:
+            resolved_pack_guidance = select_active_pack_prompt_blocks(target_lang, max_blocks=3, max_chars=450)
 
         if use_tg_prompt:
             tg_prompt = format_translategemma_prompt(
@@ -2165,15 +3012,21 @@ def translate_with_kona(
             )
             messages = [{"role": "user", "content": tg_prompt}]
         elif target_lang == "ka":
-            # Crisp ~195-token literary system prompt + book-stable glossary + chapter-stable brief
+            # Crisp literary system prompt + contrastive pairs + active pack guidance + glossary + chapter brief
             # so Ollama KV-caches the ENTIRE prefix once per chapter (0ms extra prompt eval after para 1!).
             sys_msg = (
                 "You are an expert English-to-Georgian literary translator. Translate EVERY sentence and paragraph break faithfully into natural, vivid literary Georgian (ქართული სამწერლო ენა). Output ONLY Georgian.\n"
                 "Rules: Ergative -მა/-მ for transitive aorist subjects (მეცნიერმა გააღო, ქარმა დაუბერა); Dative for experiencers & Series III (მას უნდა/უყვარს/ეშინია, ავტორს დაუწერია); "
+                "Optative after modal უნდა (უნდა გავქრე/წავიდე, NEVER *უნდა გავქრი/*წავედი); human relative ვინც instead of awkward *, რომელიც; "
                 "singular nouns after numerals & negative/universal quantifiers (სამი წიგნი, არცერთი სახელი); accurate Georgian vigesimals (fifty-nine=ორმოცდაცხრამეტი, NOT ორმოცდაცხრა); prohibitive ნუ (ნუ წახვალ, ნუ გეშინია); animate ჰყავს vs inanimate აქვს; reflexive თავისი; "
                 "drop -ი on oblique adjectives (დიდ ქალაქში) but keep -ი before genitives (ძველი სადგურისკენ, შორეული სამყაროებისკენ); synthetic passives (დაიწერა, never იქნა); transliterate ALL names including ALL-CAPS names (never translate a name literally); natural idioms (never calques or false friends like genially≠გენიალურად, quack≠ყაჩაღი, antiwar≠ომისწინა); „…“ quotes; ZERO Latin/Cyrillic/Arabic/Indic/Armenian leaks inside Georgian words.\n"
-                "Example: \"The scientist opened the old notebook and smiled. Do not be afraid; he has two loyal dogs.\" -> \"მეცნიერმა ძველი რვეული გადაშალა და გაიღიმა. ნუ გეშინია — მას ორი ერთგული ძაღლი ჰყავს.\""
+                "Contrastive Examples:\n"
+                "- \"The scientist opened the old notebook and smiled. Do not be afraid; he has two loyal dogs.\" -> \"მეცნიერმა ძველი რვეული გადაშალა და გაიღიმა. ნუ გეშინია — მას ორი ერთგული ძაღლი ჰყავს.\"\n"
+                "- \"I must disappear; the leader who listens first faces an uphill fight.\" -> NOT \"*მე უნდა გავქრი; ლიდერი, რომელიც პირველი მოსმენით მოქმედებს, აღმართულ ბრძოლას ხვდება.\" -> YES \"უნდა გავქრე — ლიდერს, ვინც უპირველესად მოსმენას ირჩევს, მძიმე ბრძოლა ელის.\"\n"
+                "- \"Leo accompanies the party as a servant who does the menial chores.\" -> NOT \"*ლეო ახლავს წვეულებას და ცუდ საქმეებს აკეთებს.\" -> YES \"ლეო მოგზაურთა ჯგუფს მსახურად ახლავს და შავ საქმეებს ასრულებს.\""
             )
+            if resolved_pack_guidance:
+                sys_msg = sys_msg + "\n" + resolved_pack_guidance
             if glossary_hint:
                 sys_msg = sys_msg + "\n" + glossary_hint
             if chapter_brief:
@@ -2196,6 +3049,8 @@ def translate_with_kona(
             ]
         else:
             sys_msg = _COMPACT_EN_SYSTEM_PROMPT
+            if resolved_pack_guidance:
+                sys_msg = sys_msg + "\n" + resolved_pack_guidance
             if glossary_hint:
                 sys_msg = sys_msg + "\n" + glossary_hint
             if chapter_brief:
@@ -2232,10 +3087,16 @@ def translate_with_kona(
             return None
 
         # Production path: use native Ollama `/api/chat` with `"think": false` + uniform num_ctx KV-cache.
-        # NOTE: ollama_chat acquires LOCAL_LLM_BULKHEAD internally via acquire_llm_slot(),
-        # so we MUST NOT hold LOCAL_LLM_BULKHEAD outside this call (prevents self-deadlock!).
+        # Route KA -> EN to fast English-strong `qwen3.5:4b` when no explicit model override is forced,
+        # while keeping `kona2-small-3.8B` as the default for EN -> KA.
         if httpx.post is _ORIG_HTTPX_POST:
-            chosen = override_clean or select_local_model(language=target_lang, task_type="translate") or model_name
+            if override_clean:
+                chosen = override_clean
+            elif source_lang == "ka" and target_lang == "en":
+                sel_en = select_local_model(language="en", task_type="translate")
+                chosen = sel_en if (sel_en and "kona" not in sel_en.lower()) else en_model_name
+            else:
+                chosen = select_local_model(language=target_lang, task_type="translate") or model_name
             cand, _eng = ollama_chat(
                 messages,
                 model=chosen,
@@ -2265,13 +3126,14 @@ def translate_with_kona(
             return None
 
         # Monkeypatched test / custom OpenAI-compatible path
+        req_model = override_clean or (en_model_name if (source_lang == "ka" and target_lang == "en") else model_name)
         with LOCAL_LLM_BULKHEAD.acquire(timeout=acquire_timeout) as acquired:
             if not acquired:
                 return None
             resp = _http_post(
                 url,
                 json={
-                    "model": override_clean or model_name,
+                    "model": req_model,
                     "messages": messages,
                     "temperature": 0.1,
                     "frequency_penalty": 0.2,
@@ -2323,15 +3185,18 @@ def audit_with_final_checker(
     allow_ollama_repair: bool = False,
     force_model: Optional[str] = None,
     chapter_brief: str = "",
+    gemini_model: Optional[str] = None,
+    pack_guidance: str = "",
 ) -> Optional[str]:
     """
-    Tier 2: Pre-Completion Quality Auditor & Surgical Proofreader.
+    Tier 2: Pre-Completion Quality Auditor, Surgical Proofreader & Literary APE Editor.
     Re-checks every translated phrase against the source text, repairs flagged word/grammar/
-    calque/leakage/omission/glossary errors, and polishes awkward phrasing via:
+    calque/leakage/omission/glossary errors, and elevates stiff translationese via:
       1. External checker endpoint (PC LM Studio / Custom LLM),
-      2. Cloud Gemini 2.5 Flash (when API key available), or
-      3. Server-side Ollama Georgian specialist (when `allow_ollama_repair=True` on flagged drafts).
+      2. Cloud Gemini (allowlisted model, default gemini-2.5-flash), or
+      3. Server-side Ollama specialist (Kona2 for EN->KA, qwen3.5:4b for KA->EN).
     """
+    effective_gemini_model = normalize_gemini_model(gemini_model)
     diag_block = ""
     if diagnostics:
         lines = []
@@ -2339,27 +3204,30 @@ def audit_with_final_checker(
             sev = str(item.get("severity", "major")).upper()
             msg = str(item.get("message", "")).strip()
             fix = str(item.get("fix", "")).strip()
-            lines.append(f"{idx}. [{sev}] {msg}" + (f" -> Fix: {fix}" if fix else ""))
-        diag_block = "\n\nDETECTED DEFECTS TO FIX (mandatory):\n" + "\n".join(lines)
+            lines.append(f"{idx}. [{sev}] {msg}" + (f" -> Fix: {fix}" if fix and fix != msg else ""))
+        diag_block = "\n\nDETECTED DEFECTS & FLUENCY IMPROVEMENTS TO APPLY (mandatory):\n" + "\n".join(lines)
     gloss_block = f"\n\n{glossary_hint}" if glossary_hint else ""
     brief_block = f"\n\n{chapter_brief}" if chapter_brief else ""
+    resolved_pack_guidance = pack_guidance or select_active_pack_prompt_blocks(tgt, max_blocks=4, max_chars=700)
+    pack_block = f"\n\n{resolved_pack_guidance}" if resolved_pack_guidance else ""
 
     ka_sys_msg = (
         "You are an elite Georgian literary proofreader and bilingual copy editor. "
         "Re-check the Georgian DRAFT sentence by sentence against the English SOURCE.\n"
         "Fix ALL word mistakes, mistranslations, omissions, leaked English/Cyrillic/foreign-script words, "
-        "case/verb agreement errors (Ergative -მა in Series II aorist, Dative experiencers, Series III Dative, "
+        "case/verb agreement errors (Ergative -მა in Series II aorist, Optative after უნდა, Dative experiencers, Series III Dative, "
         "singular nouns after numerals, prohibitive ნუ, animate ჰყავს vs inanimate აქვს, reflexive თავისი, "
-        "oblique adjective -ი truncation), false friends, and unnatural calques.\n"
+        "oblique adjective -ი truncation, native ვინც for human antecedents, synthetic passives over *იქნა), false friends, and stiff translationese.\n"
         "Preserve every fact, name, number, paragraph break, and Georgian „…“ / — punctuation. "
         "Keep already-excellent sentences intact. Output ONLY the final corrected Georgian translation."
     )
     en_sys_msg = (
-        "You are an elite English literary copy editor and translation auditor. "
-        "Audit the draft translation against the source text. Fix omissions, grammar errors, and unnatural phrasing "
+        "You are an elite English literary copy editor and Georgian-to-English translation auditor. "
+        "Audit the English draft against the Georgian source. Fix omissions, genderless pronoun errors (resolve ის/მან/მისი from Chapter Context Brief), "
+        "untranslated Georgian particles, calques, and stiff phrasing into natural literary English "
         "while preserving every fact, name, number, and paragraph break. Output ONLY the final verified translation."
     )
-    sys_msg = (ka_sys_msg if tgt == "ka" else en_sys_msg) + brief_block
+    sys_msg = (ka_sys_msg if tgt == "ka" else en_sys_msg) + pack_block + brief_block
     user_msg = (
         f"SOURCE ({src}):\n{source_text}\n\n"
         f"DRAFT TRANSLATION ({tgt}):\n{draft_text}"
@@ -2401,7 +3269,7 @@ def audit_with_final_checker(
                     if acquired:
                         client = get_genai_client(genai, api_key, timeout_ms=15000)
                         response = client.models.generate_content(
-                            model="gemini-2.5-flash",
+                            model=effective_gemini_model,
                             contents=user_msg,
                             config=dict(system_instruction=sys_msg, temperature=0.1, max_output_tokens=8192)
                         )
@@ -2411,7 +3279,7 @@ def audit_with_final_checker(
             except Exception as e:
                 print(f"[translation_engine] Gemini SDK checker audit skipped: {e}")
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{effective_gemini_model}:generateContent?key={api_key}"
             payload = {
                 "contents": [{"parts": [{"text": user_msg}]}],
                 "systemInstruction": {"parts": [{"text": sys_msg}]},
@@ -2429,7 +3297,7 @@ def audit_with_final_checker(
         except Exception as e_rest:
             print(f"[translation_engine] Gemini REST checker audit skipped: {e_rest}")
 
-    # 3. Server-side Ollama Georgian Proofreader (only when explicitly enabled on flagged drafts)
+    # 3. Server-side Ollama Proofreader (Kona2 for EN->KA, qwen3.5:4b for KA->EN)
     if allow_ollama_repair and httpx.post is _ORIG_HTTPX_POST and not is_testing_env():
         try:
             from app.ollama_client import (
@@ -2439,10 +3307,17 @@ def audit_with_final_checker(
                 select_local_model,
             )
             fm_clean = force_model.strip() if isinstance(force_model, str) and force_model.strip() else ""
-            # Never send copy-editing/proofreading prompts to TranslateGemma; route proofread to Kona2/specialist
+            # Never send copy-editing/proofreading prompts to TranslateGemma; route proofread to Kona2/qwen3.5:4b
             if is_translategemma_model(fm_clean):
                 fm_clean = ""
-            chosen = fm_clean or select_local_model(language=tgt, task_type="proofread")
+            if fm_clean:
+                chosen = fm_clean
+            elif src == "ka" and tgt == "en":
+                en_model_name = os.environ.get("ENGBOT_EN_LLM_MODEL", "").strip() or "qwen3.5:4b"
+                sel_en = select_local_model(language="en", task_type="proofread")
+                chosen = sel_en if (sel_en and "kona" not in sel_en.lower()) else en_model_name
+            else:
+                chosen = select_local_model(language=tgt, task_type="proofread")
             if chosen:
                 cand, _eng = ollama_chat(
                     [
@@ -2934,6 +3809,9 @@ def repair_source_aligned_georgian(
     for pat, repl in _safe_gram_fixes:
         out = re.sub(pat, repl, out)
 
+    # 2a. Unconditional 'უნდა' + Aorist -> Optative screeve repair
+    out = _KA_UNDA_AORIST_RE.sub(lambda m: f"უნდა {_KA_UNDA_AORIST_MAP[m.group(1)]}", out)
+
     # 2b. Postposition, verb-government, Series II ergative, heading-wrapper & proper-name repairs
     # Postposition მიუხედავად strictly governs Genitive (guarded against "ამასთან მიუხედავად იმისა")
     out = re.sub(r'(?<![\u10A0-\u10FF])ყველაფერთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])', 'ყველაფრის მიუხედავად', out)
@@ -3166,6 +4044,63 @@ def repair_source_aligned_georgian(
         out = re.sub(r'(?<![\u10A0-\u10FF])ოცდაათი\s+წლის(?![ა-ჰ])', 'ოციანი წლების', out)
     if re.search(r'\b(?:his|her|my|personal)\s+journal\b', src_low) and not re.search(r'\b(?:magazine|periodical|medical\s+journal|scientific\s+journal)\b', src_low):
         out = re.sub(r'(?<![\u10A0-\u10FF])(თავისი|მისი|ჩემი)\s+ჟურნალ(ი|ით|ის|ს|ში)?(?![ა-ჰ])', r'\1 დღიურ\2', out)
+
+    # 3a3. Real-book Exhibit A-E source-guarded deterministic fluency & polyseme repairs
+    if re.search(r'\bmenial\s+chores?\b', src_low) and not re.search(r'\b(?:evil|bad\s+deeds|wicked)\b', src_low):
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])ცუდ(ი)?\s+საქმეებ(ს|ი|ის|ით|მა)?(?![ა-ჰ])',
+            lambda m: f"შავ{'ი' if (m.group(1) and (m.group(2) or '') == 'ი') else ''} საქმეებ{m.group(2) or ''}",
+            out,
+        )
+    if re.search(r'\bby\s+listening\s+first\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])პირველი\s+მოსმენით(?![ა-ჰ])', 'უპირველესად მოსმენით', out)
+    if re.search(r'\b(?:constantly|continually|always)\s+ask\b', src_low) and not re.search(r'\b(?:read|reading)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])უნდა\s+იკითხოს(?![ა-ჰ])', 'საკუთარ თავს უნდა ჰკითხოს', out)
+    if re.search(r'\bcaus(?:e|es|ed|ing)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])იწვევს,\s*რომ(?![ა-ჰ])', 'განაპირობებს იმას, რომ', out)
+    if re.search(r'\buphill\s+(?:fight|battle|struggle)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])აღმართულ(?:ი|მა|ს|ის|ით|ში|ზე|ად)?\s+ბრძოლ([ა-ჰ]*)', r'მძიმე ბრძოლ\1', out)
+    if re.search(r'\bsuggest(?:s|ed|ing)?\s+how\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])შემოთავაზებული\s+როგორ(?![ა-ჰ])', 'გვიჩვენებს, თუ როგორ', out)
+    if re.search(r'\bnon-?servants?\b', src_low):
+        _nonserv_map = {
+            "": "არამსახური", "მ": "არამსახურმა", "მა": "არამსახურმა",
+            "ს": "არამსახურს", "ის": "არამსახურის", "ით": "არამსახურით",
+        }
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])არამოსამსახურე(ებ[ა-ჰ]*|მა|ის|ით|მ|ს)?(?![ა-ჰ])',
+            lambda m: ("არამსახურ" + m.group(1)) if (m.group(1) or "").startswith("ებ") else _nonserv_map.get(m.group(1) or "", "არამსახური"),
+            out,
+        )
+
+    _party_not_social_or_pol = not re.search(
+        r'\b(?:birthday|wedding|cocktail|dinner\s+party|garden\s+party|political|election|elections|vote|ballot|parliament|democratic|republican|communist|labou?r|conservative|contract|plaintiff|defendant)\b',
+        src_low,
+    )
+    _party_group_cue = bool(
+        re.search(
+            r'\b(?:accompan(?:y|ies|ied|ying)\s+the\s+party|one\s+of\s+the\s+party|members?\s+of\s+the\s+party|search\s+party|expedition\s+party|travel(?:l)?ing\s+party|the\s+party\s+(?:disbanded|marched|set\s+out|traveled|travelled|journeyed|lost|camped))\b',
+            src_low,
+        )
+    )
+    _party_locked_group = False
+    if isinstance(chapter_context, dict) and isinstance(chapter_context.get("polysemes"), list):
+        for _pi in chapter_context["polysemes"]:
+            if isinstance(_pi, dict) and str(_pi.get("lemma", "")).lower() == "party" and str(_pi.get("ka", "")).startswith("ჯგუფ"):
+                _party_locked_group = True
+                break
+    if re.search(r'\bpart(?:y|ies)\b', src_low) and _party_not_social_or_pol and (_party_group_cue or _party_locked_group):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ერთ-ერთი\s+პარტია(?![ა-ჰ])', 'ჯგუფის ერთ-ერთი წევრი', out)
+        _party_ka_map = {
+            "ა": "ჯგუფი", "ამ": "ჯგუფმა", "ას": "ჯგუფს", "ის": "ჯგუფის",
+            "აში": "ჯგუფში", "აზე": "ჯგუფზე", "ით": "ჯგუფით", "იდან": "ჯგუფიდან",
+            "ისთვის": "ჯგუფისთვის", "ამდე": "ჯგუფამდე",
+        }
+        out = re.sub(
+            r'(?<![\u10A0-\u10FF])(?:წვეულებ|პარტი)(ისთვის|იდან|ამდე|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])',
+            lambda m: _party_ka_map.get(m.group(1), "ჯგუფი"),
+            out,
+        )
 
     # 3b. Colloquial English idioms -> natural Georgian deterministic repairs (source-verified!)
     _idiom_repairs = [
@@ -3526,6 +4461,7 @@ def _translate_text_impl(
     # Bypass server cache/parallelism when unit tests monkeypatch httpx.get so mocks remain 100% deterministic
     use_server_cache = (httpx.get is _ORIG_HTTPX_GET) and (httpx.post is _ORIG_HTTPX_POST) and not is_testing_env()
     prefer_engine = str(req_ctx.get("prefer_engine") or os.environ.get("PREFER_TRANSLATION_ENGINE", "")).lower()
+    gemini_model_cfg = normalize_gemini_model(req_ctx.get("gemini_model"))
     requested_tier = str(req_ctx.get("task_tier") or "auto").lower()
     force_server = bool(req_ctx.get("force_server", False))
     force_model = str(req_ctx.get("force_model") or "").strip() or None
@@ -3587,6 +4523,17 @@ def _translate_text_impl(
         )
         chapter_brief_text = chapter_brief_obj.get("brief_text", "")
 
+    # Chapter-stable Active Knowledge Pack guidance (computed ONCE per chapter -> 100% KV-cache reuse!)
+    _ch_domain = str((chapter_brief_obj or {}).get("domain") or "")
+    _ch_register = str((chapter_brief_obj or {}).get("register") or "")
+    pack_guidance_llm = select_active_pack_prompt_blocks(tgt, domain=_ch_domain, register=_ch_register, max_blocks=4, max_chars=900)
+    pack_guidance_kona = select_active_pack_prompt_blocks(tgt, domain=_ch_domain, register=_ch_register, max_blocks=3, max_chars=450)
+    _local_server_default_engine = (
+        (os.environ.get("ENGBOT_EN_LLM_MODEL", "").strip() or "qwen3.5:4b")
+        if (src == "ka" and tgt == "en")
+        else "kona2-small-3.8B"
+    )
+
     # Rolling Bilingual Discourse Anchor Window (tracks accepted EN -> KA pairs sequentially across paragraphs)
     discourse_memory = RollingDiscourseMemory(source_lang=src, target_lang=tgt, window_size=2)
     if req_ctx.get("prev_en") and req_ctx.get("prev_ka"):
@@ -3645,18 +4592,34 @@ def _translate_text_impl(
         # so multi-user books and static demo stubs like invoices NEVER leak across users/books).
         target_doc_id = req_ctx.get("book_id") or req_ctx.get("doc_id")
         if target_doc_id:
+            bid_str = str(target_doc_id).strip()
             try:
                 from app.embeddinggemma_engine import get_embeddinggemma_engine, DEFAULT_CORPUS
                 eg = get_embeddinggemma_engine()
                 default_ids = {item.get("doc_id") for item in DEFAULT_CORPUS}
                 scoped_records = [
                     r for r in (eg.index_records or [])
-                    if str(r.get("doc_id")) == str(target_doc_id) and r.get("doc_id") not in default_ids
+                    if r.get("doc_id") not in default_ids
+                    and (
+                        str(r.get("doc_id") or "") == bid_str
+                        or str(r.get("doc_id") or "").startswith(f"{bid_str}_")
+                        or str(r.get("doc_id") or "").startswith(f"{bid_str}:")
+                        or str(r.get("book_id") or "") == bid_str
+                    )
                 ]
                 if scoped_records:
-                    sem_ctx = eg.get_semantic_context_for_translation(p)
+                    sem_ctx = eg.get_semantic_context_for_translation(p, book_id=bid_str)
                     if sem_ctx and sem_ctx.get("prompt_hint") and "COMMERCIAL TAX INVOICE" not in sem_ctx["prompt_hint"]:
                         before_ctx = (sem_ctx["prompt_hint"] + "\n" + before_ctx).strip()
+            except Exception:
+                pass
+            # Persistent Per-Book Bilingual Translation Memory (cross-chapter entity/term recall)
+            try:
+                mem_hint = BOOK_TRANSLATION_MEMORY.format_prompt_hint(
+                    bid_str, p, source_lang=src, target_lang=tgt, max_anchors=3
+                )
+                if mem_hint:
+                    before_ctx = (mem_hint + "\n" + before_ctx).strip()
             except Exception:
                 pass
 
@@ -3741,9 +4704,11 @@ def _translate_text_impl(
                     glossary_hint=glossary_hint,
                     chapter_brief=chapter_brief_text,
                     reference_draft=nllb_stage1_ref,
+                    gemini_model=gemini_model_cfg,
+                    pack_guidance=pack_guidance_llm,
                 )
                 if p_trans:
-                    engine = "hybrid_nllb_gemini" if nllb_stage1_ref else "gemini-2.5-flash"
+                    engine = "hybrid_nllb_gemini" if nllb_stage1_ref else gemini_model_cfg
             if not p_trans:
                 kona_attempted = True
                 p_trans = translate_with_kona(
@@ -3755,9 +4720,10 @@ def _translate_text_impl(
                     glossary_hint=glossary_hint,
                     chapter_brief=chapter_brief_text,
                     reference_draft=nllb_stage1_ref,
+                    pack_guidance=pack_guidance_kona,
                 )
                 if p_trans:
-                    engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+                    engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else _local_server_default_engine)
                 else:
                     kona_failed = True
             if not p_trans and nllb_stage1_ref:
@@ -3796,14 +4762,15 @@ def _translate_text_impl(
                 glossary_hint=glossary_hint,
                 chapter_brief=chapter_brief_text,
                 reference_draft=nllb_stage1_ref,
+                pack_guidance=pack_guidance_kona,
             )
             if p_trans:
-                engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+                engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else _local_server_default_engine)
             else:
                 kona_failed = True
 
         # 2. Small-tier fast-path (routine/simple segments when no explicit big-tier override & no Gemini key):
-        #    Try lightweight local Kona2 ONLY if a bulkhead slot is immediately free (<= 0.6s), else spill over fast.
+        #    Try lightweight local Ollama ONLY if a bulkhead slot is immediately free (<= 0.6s), else spill over fast.
         if not p_trans and not force_kona and not force_google and not force_nllb and not force_hybrid and effective_tier == "small" and not correction_key and not checker_url_cfg:
             kona_attempted = True
             p_trans = translate_with_kona(
@@ -3814,9 +4781,10 @@ def _translate_text_impl(
                 wait_timeout=0.6,
                 glossary_hint=glossary_hint,
                 chapter_brief=chapter_brief_text,
+                pack_guidance=pack_guidance_kona,
             )
             if p_trans:
-                engine = "kona2-small-3.8B"
+                engine = _local_server_default_engine
             else:
                 kona_failed = True
 
@@ -3829,9 +4797,11 @@ def _translate_text_impl(
                 glossary_hint=glossary_hint,
                 chapter_brief=chapter_brief_text,
                 reference_draft=nllb_stage1_ref,
+                gemini_model=gemini_model_cfg,
+                pack_guidance=pack_guidance_llm if not use_compact_prompt else "",
             )
             if p_trans:
-                engine = "gemini-2.5-flash" if not use_compact_prompt else "gemini-2.5-flash-fast"
+                engine = gemini_model_cfg if not use_compact_prompt else f"{gemini_model_cfg}-fast"
 
         # Tier 0B: Local / PC LM Studio endpoint if configured
         if not p_trans and checker_url_cfg and not force_kona and not force_google and not force_nllb and not force_hybrid:
@@ -3845,8 +4815,8 @@ def _translate_text_impl(
             if p_trans:
                 engine = "local_llm"
 
-        # Tier 0C: Native server LLM translation via tbilisi-ai-lab/kona2-small-3.8B
-        # Guard: NEVER invoke Kona2 a second time on the same chunk if already attempted above!
+        # Tier 0C: Native server LLM translation (Kona2 for EN->KA, qwen3.5:4b for KA->EN)
+        # Guard: NEVER invoke local Ollama a second time on the same chunk if already attempted above!
         if not p_trans and not force_google and not kona_attempted:
             if use_auto_nllb_ref and not nllb_stage1_ref:
                 nllb_stage1_ref = _try_nllb_draft() or ""
@@ -3860,9 +4830,10 @@ def _translate_text_impl(
                 glossary_hint=glossary_hint,
                 chapter_brief=chapter_brief_text,
                 reference_draft=nllb_stage1_ref,
+                pack_guidance=pack_guidance_kona,
             )
             if p_trans:
-                engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else "kona2-small-3.8B")
+                engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else _local_server_default_engine)
             else:
                 kona_failed = True
 
@@ -3956,7 +4927,7 @@ def _translate_text_impl(
         #   non-destructive typographic cleanup so regex MT-repairs don't overwrite idiomatic prose.
         # - Machine translation & compact local models (Google MT / NLLB / Marian / Kona2) benefit from
         #   full morphosyntactic case/verb/postposition synthesis + cleanup.
-        _is_frontier_llm = engine in ("gemini-2.5-flash", "gemini-2.5-flash-fast", "hybrid_nllb_gemini", "local_llm")
+        _is_frontier_llm = str(engine or "").startswith("gemini-") or engine in ("hybrid_nllb_gemini", "local_llm")
         if p_trans and tgt == "ka":
             if not _is_frontier_llm:
                 p_trans = synthesize_georgian_morphology(p_trans)
@@ -3989,20 +4960,23 @@ def _translate_text_impl(
             except Exception as e_pack:
                 print(f"[translation_engine] active_pack post-editing error: {e_pack}")
 
-        # 2. Pre-Completion Diagnostic Audit & Surgical AI Re-Check / Repair Gate:
-        #    Diagnose every Georgian draft for word/grammar/leakage/omission/glossary mistakes
-        #    BEFORE finalizing, and escalate to AI proofreading whenever defects are found
-        #    (or when an external checker / Gemini verifier is available on complex/MT drafts).
-        chunk_qa = {"checked": False, "repaired": False, "score": 100, "issues_remaining": 0}
+        # 2. Pre-Completion Diagnostic Audit & Fluency-Aware Literary APE Gate:
+        #    Diagnose every draft for grammar/leakage/omission/glossary defects AND native fluency
+        #    BEFORE finalizing, escalating to AI proofreading / APE whenever defects or stiff
+        #    translationese are detected (both EN->KA and KA->EN).
+        chunk_qa = {"checked": False, "repaired": False, "score": 100, "issues_remaining": 0, "fluency_score": 100}
         if p_trans and tgt == "ka":
             orig_diag = diagnose_georgian_translation(p, p_trans, req_ctx.get("glossary"))
+            orig_fluency = score_georgian_fluency(p, p_trans)
             chunk_qa["checked"] = True
             chunk_qa["score"] = orig_diag["score"]
             chunk_qa["issues_remaining"] = len(orig_diag["issues"])
+            chunk_qa["fluency_score"] = orig_fluency["score"]
 
             is_raw_mt = engine in ("server_neural_google", "deep_translator_google", "opus-en-ka")
             want_tg_polish = prefer_engine == "translategemma_hybrid" and _is_tg_model(engine)
             has_verifier = bool(checker_url_cfg or correction_key)
+            needs_fluency_ape = bool(orig_fluency["score"] < 88 and has_verifier)
             can_ollama_repair = (
                 not force_google
                 and not force_nllb
@@ -4011,16 +4985,19 @@ def _translate_text_impl(
                 and httpx.post is _ORIG_HTTPX_POST
                 and (orig_diag["needs_repair"] or is_raw_mt or want_tg_polish)
             )
-            # Silent MT Fallback Guard: NEVER let a mid-chapter silent fallback to raw Google MT
-            # bypass AI proofreading when a Cloud/External/Ollama verifier is available!
+            # Silent MT Fallback Guard + Literary Polish APE Trigger
             should_audit = bool(
                 (orig_diag["needs_repair"] and (has_verifier or can_ollama_repair))
+                or needs_fluency_ape
                 or (want_tg_polish and (has_verifier or can_ollama_repair))
                 or (checker_url_cfg and (effective_tier == "big" or is_raw_mt))
                 or (correction_key and not force_server and not force_google and not force_nllb and is_raw_mt)
                 or (is_raw_mt and can_ollama_repair)
             )
             if should_audit:
+                combined_diags = list(orig_diag["issues"])
+                for sugg in (orig_fluency.get("suggestions") or [])[:4]:
+                    combined_diags.append({"severity": "style", "rule": "native_fluency", "message": sugg, "fix": sugg})
                 audited = audit_with_final_checker(
                     source_text=p,
                     draft_text=p_trans,
@@ -4029,11 +5006,13 @@ def _translate_text_impl(
                     api_key=correction_key,
                     checker_url=checker_url_cfg,
                     checker_model=checker_model_cfg,
-                    diagnostics=orig_diag["issues"],
+                    diagnostics=combined_diags,
                     glossary_hint=glossary_hint,
                     allow_ollama_repair=can_ollama_repair and not has_verifier,
                     force_model=force_model,
                     chapter_brief=chapter_brief_text,
+                    gemini_model=gemini_model_cfg,
+                    pack_guidance=pack_guidance_llm,
                 )
                 if audited:
                     candidate_repaired = clean_georgian_morphology(audited)
@@ -4049,27 +5028,49 @@ def _translate_text_impl(
                         p, p_trans, candidate_repaired, orig_diag,
                         glossary=req_ctx.get("glossary"),
                         allow_equal_stylistic=bool(checker_url_cfg or want_tg_polish),
+                        orig_fluency=orig_fluency,
                     ):
                         p_trans = candidate_repaired
                         new_diag = diagnose_georgian_translation(p, p_trans, req_ctx.get("glossary"))
+                        new_fluency = score_georgian_fluency(p, p_trans)
                         chunk_qa["repaired"] = True
                         chunk_qa["score"] = new_diag["score"]
                         chunk_qa["issues_remaining"] = len(new_diag["issues"])
+                        chunk_qa["fluency_score"] = new_fluency["score"]
                         engine = f"{engine}+verified"
         elif p_trans and tgt == "en":
-            en_diag = diagnose_english_translation(p, p_trans, req_ctx.get("glossary")) if src == "ka" else None
-            if en_diag:
-                chunk_qa["checked"] = True
-                chunk_qa["score"] = en_diag["score"]
-                chunk_qa["issues_remaining"] = len(en_diag["issues"])
+            en_diag = diagnose_english_translation(p, p_trans, req_ctx.get("glossary")) if src == "ka" else {
+                "score": 100, "issues": [], "critical_count": 0, "major_count": 0, "minor_count": 0, "needs_repair": False
+            }
+            en_fluency = score_english_fluency(p, p_trans)
+            chunk_qa["checked"] = bool(src == "ka")
+            chunk_qa["score"] = en_diag["score"]
+            chunk_qa["issues_remaining"] = len(en_diag["issues"])
+            chunk_qa["fluency_score"] = en_fluency["score"]
+
+            has_en_verifier = bool(checker_url_cfg or correction_key)
+            can_en_ollama_repair = (
+                not force_google
+                and not force_nllb
+                and not kona_failed
+                and not is_testing_env()
+                and httpx.post is _ORIG_HTTPX_POST
+            )
+            en_needs_repair = bool(en_diag.get("needs_repair"))
+            en_needs_fluency = bool(en_fluency["score"] < 86)
             should_en_audit = bool(
-                checker_url_cfg and (
-                    effective_tier == "big"
-                    or engine in ("server_neural_google", "deep_translator_google", "opus-en-ka", "nllb-200-600m")
-                    or (en_diag and en_diag["needs_repair"])
+                ((en_needs_repair or en_needs_fluency) and (has_en_verifier or can_en_ollama_repair))
+                or (
+                    checker_url_cfg and (
+                        effective_tier == "big"
+                        or engine in ("server_neural_google", "deep_translator_google", "opus-en-ka", "nllb-200-600m")
+                    )
                 )
             )
             if should_en_audit:
+                en_combined_diags = list(en_diag.get("issues") or [])
+                for sugg in (en_fluency.get("suggestions") or [])[:4]:
+                    en_combined_diags.append({"severity": "style", "rule": "native_fluency", "message": sugg, "fix": sugg})
                 audited = audit_with_final_checker(
                     source_text=p,
                     draft_text=p_trans,
@@ -4078,28 +5079,53 @@ def _translate_text_impl(
                     api_key=correction_key,
                     checker_url=checker_url_cfg,
                     checker_model=checker_model_cfg,
-                    diagnostics=en_diag["issues"] if en_diag else None,
+                    diagnostics=en_combined_diags or None,
                     glossary_hint=glossary_hint,
+                    allow_ollama_repair=can_en_ollama_repair and not has_en_verifier,
+                    force_model=force_model,
                     chapter_brief=chapter_brief_text,
+                    gemini_model=gemini_model_cfg,
+                    pack_guidance=pack_guidance_llm,
                 )
                 if audited and translation_is_valid(p, audited, tgt):
-                    p_trans = clean_ka_to_en_translation(p, audited) if src == "ka" else audited
+                    cand_en = clean_ka_to_en_translation(p, audited) if src == "ka" else audited
                     if src != "ka":
                         try:
                             from app.english_linguistics import clean_english_ocr
-                            p_trans = clean_english_ocr(p_trans)
+                            cand_en = clean_english_ocr(cand_en)
                         except Exception:
                             pass
-                    if src == "ka":
-                        new_en_diag = diagnose_english_translation(p, p_trans, req_ctx.get("glossary"))
+                    if _repair_improves_english(
+                        p, p_trans, cand_en, en_diag,
+                        glossary=req_ctx.get("glossary"),
+                        allow_equal_stylistic=bool(checker_url_cfg),
+                        orig_fluency=en_fluency,
+                    ):
+                        p_trans = cand_en
+                        new_en_diag = diagnose_english_translation(p, p_trans, req_ctx.get("glossary")) if src == "ka" else en_diag
+                        new_en_fluency = score_english_fluency(p, p_trans)
+                        chunk_qa["checked"] = True
                         chunk_qa["repaired"] = True
                         chunk_qa["score"] = new_en_diag["score"]
                         chunk_qa["issues_remaining"] = len(new_en_diag["issues"])
-                    engine = f"{engine}+final_checker"
+                        chunk_qa["fluency_score"] = new_en_fluency["score"]
+                        engine = f"{engine}+verified" if not checker_url_cfg else f"{engine}+final_checker"
 
         if p_trans and translation_is_valid(p, p_trans, tgt):
             with discourse_lock:
                 discourse_memory.record(p, p_trans)
+            if target_doc_id and int(chunk_qa.get("score", 100)) >= 95:
+                try:
+                    BOOK_TRANSLATION_MEMORY.record(
+                        str(target_doc_id),
+                        p,
+                        p_trans,
+                        source_lang=src,
+                        target_lang=tgt,
+                        qa_score=int(chunk_qa.get("score", 100)),
+                    )
+                except Exception:
+                    pass
 
         return p_trans, engine, chunk_qa
 
@@ -4109,7 +5135,8 @@ def _translate_text_impl(
             gloss_raw = _format_glossary_prompt_hint(req_ctx.get("glossary"))
             gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
             brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
-            tier_tag = f"v9ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}:{brief_tag}"
+            gem_tag = gemini_model_cfg if correction_key else "nokey"
+            tier_tag = f"v10ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 
@@ -4126,7 +5153,6 @@ def _translate_text_impl(
                     if d_pre.get("needs_repair"):
                         p_trans = repair_source_aligned_georgian(p, p_trans, chapter_context=chapter_brief_obj)
                 elif src == "ka" and tgt == "en":
-                    from app.english_linguistics import clean_ka_to_en_translation
                     p_trans = clean_ka_to_en_translation(p, p_trans)
             if p_trans:
                 with discourse_lock:
@@ -4135,23 +5161,26 @@ def _translate_text_impl(
                 chunk_qa = computed_qa
             elif p_trans and tgt == "ka":
                 d_cached = diagnose_georgian_translation(p, p_trans, req_ctx.get("glossary"))
+                fl_cached = score_georgian_fluency(p, p_trans)
                 chunk_qa = {
                     "checked": True,
                     "repaired": "+verified" in str(engine or ""),
                     "score": d_cached["score"],
                     "issues_remaining": len(d_cached["issues"]),
+                    "fluency_score": fl_cached["score"],
                 }
             elif p_trans and src == "ka" and tgt == "en":
-                from app.english_linguistics import diagnose_english_translation
                 d_en_cached = diagnose_english_translation(p, p_trans)
+                fl_en_cached = score_english_fluency(p, p_trans)
                 chunk_qa = {
                     "checked": True,
-                    "repaired": "+verified" in str(engine or ""),
+                    "repaired": "+verified" in str(engine or "") or "+final_checker" in str(engine or ""),
                     "score": d_en_cached["score"],
                     "issues_remaining": len(d_en_cached["issues"]),
+                    "fluency_score": fl_en_cached["score"],
                 }
             else:
-                chunk_qa = {"checked": False, "repaired": False, "score": 100, "issues_remaining": 0}
+                chunk_qa = {"checked": False, "repaired": False, "score": 100, "issues_remaining": 0, "fluency_score": 100}
             return chunk_index, p_trans, engine, chunk_qa
         p_trans, engine, chunk_qa = _compute_single_chunk(chunk_index, p)
         return chunk_index, p_trans, engine, chunk_qa
@@ -4182,17 +5211,21 @@ def _translate_text_impl(
     qa_checked_any = False
     qa_repaired_count = 0
     qa_scores: List[int] = []
+    fluency_scores: List[int] = []
     qa_issues_total = 0
 
     for chunk_index, p_trans, eng, chunk_qa in chunk_results:
         p = chunks[chunk_index]
         engine_used = eng
-        if isinstance(chunk_qa, dict) and chunk_qa.get("checked"):
-            qa_checked_any = True
-            qa_scores.append(int(chunk_qa.get("score", 100)))
-            qa_issues_total += int(chunk_qa.get("issues_remaining", 0))
-            if chunk_qa.get("repaired"):
-                qa_repaired_count += 1
+        if isinstance(chunk_qa, dict):
+            if "fluency_score" in chunk_qa:
+                fluency_scores.append(int(chunk_qa.get("fluency_score", 100)))
+            if chunk_qa.get("checked"):
+                qa_checked_any = True
+                qa_scores.append(int(chunk_qa.get("score", 100)))
+                qa_issues_total += int(chunk_qa.get("issues_remaining", 0))
+                if chunk_qa.get("repaired"):
+                    qa_repaired_count += 1
 
         # Keep offline suggestions available, but never publish a word-substitution
         # draft or the original source as a completed translation.
@@ -4275,14 +5308,23 @@ def _translate_text_impl(
             "auto_unified_count": int(cohesion_res.get("auto_unified_count", 0)),
         }
 
+    final_translated = "\n\n".join(translated_paragraphs)
+    if fluency_scores:
+        final_fluency_score = int(round(sum(fluency_scores) / len(fluency_scores)))
+    elif tgt == "ka":
+        final_fluency_score = score_georgian_fluency(text, final_translated)["score"]
+    else:
+        final_fluency_score = score_english_fluency(text, final_translated)["score"]
+
     result_payload: Dict[str, Any] = {
-        "translated": "\n\n".join(translated_paragraphs),
+        "translated": final_translated,
         "engine": engine_used,
         "success": True,
         "qa_checked": qa_checked_any,
         "qa_repaired": qa_repaired_count > 0,
         "qa_repaired_chunks": qa_repaired_count,
         "qa_score": int(round(sum(qa_scores) / len(qa_scores))) if qa_scores else 100,
+        "fluency_score": final_fluency_score,
         "qa_issues_remaining": qa_issues_total,
         "chapter_context_used": bool(chapter_brief_text),
     }

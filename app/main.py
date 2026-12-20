@@ -337,6 +337,7 @@ async def build_book_glossary_endpoint(req: Request):
                 "register": brief["register"],
                 "tv_guidance": brief["tv_guidance"],
                 "allcaps_names": brief["allcaps_names"],
+                "character_genders": brief.get("character_genders") or {},
                 "polysemes": [{"lemma": p["lemma"], "ka": p["ka"], "contrast": p["contrast"]["ka"] if p.get("contrast") else None} for p in brief["polysemes"]],
                 "brief_text": brief["brief_text"],
             }
@@ -361,6 +362,7 @@ async def server_translate(req: Request):
         source_lang = body.get("source_lang", "auto")
         target_lang = body.get("target_lang", "ka")
         api_key = body.get("api_key") or req.headers.get("x-goog-api-key") or req.headers.get("x-gemini-key") or os.environ.get("GEMINI_API_KEY")
+        gemini_model = body.get("gemini_model") or req.headers.get("x-gemini-model")
         checker_url = body.get("checker_url")
         checker_model = body.get("checker_model")
         context_before = body.get("context_before") or body.get("before") or ""
@@ -386,6 +388,7 @@ async def server_translate(req: Request):
             "checker_url": checker_url,
             "checker_model": checker_model,
             "prefer_engine": prefer_engine,
+            "gemini_model": gemini_model,
             "task_tier": task_tier,
             "force_server": force_server,
             "force_model": force_model,

@@ -2073,6 +2073,88 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
             },
         ],
     },
+    "party": {
+        "pattern": r"\bpart(?:y|ies)\b",
+        "senses": [
+            {
+                "id": "traveling_group",
+                "ka": "ჯგუფი/მოგზაურთა ჯგუფი",
+                "label": "group",
+                "ka_stems": ["ჯგუფ", "რაზმ", "თანამგზავრ"],
+                "strong_phrases": [
+                    r"\baccompan(?:y|ies|ied|ying)\s+the\s+party\b",
+                    r"\bone\s+of\s+the\s+party\b",
+                    r"\bmembers?\s+of\s+the\s+party\b",
+                    r"\bsearch\s+party\b",
+                    r"\bhunting\s+party\b",
+                    r"\bexpedition\s+party\b",
+                    r"\btravel(?:l)?ing\s+party\b",
+                    r"\blanding\s+party\b",
+                    r"\bboarding\s+party\b",
+                    r"\bjoined\s+the\s+party\b",
+                    r"\bthe\s+party\s+(?:set\s+out|marched|travel(?:l)?ed|journeyed|walked|reached|arrived|camped|rested|disbanded|fell\s+into|lost|scattered)\b",
+                    r"\bmenial\s+chores\b",
+                ],
+                "signals": [
+                    "journey", "expedition", "travel", "travelers", "travellers", "pilgrim",
+                    "pilgrims", "camp", "trail", "mountain", "guide", "servant", "accompanies",
+                    "accompanied", "band", "voyage", "march", "disbanded", "chores", "pack",
+                    "path", "road", "leader", "spirit", "disappears", "disappeared",
+                ],
+            },
+            {
+                "id": "political_party",
+                "ka": "პარტია",
+                "label": "politics",
+                "ka_stems": ["პარტი"],
+                "strong_phrases": [
+                    r"\bpolitical\s+part(?:y|ies)\b", r"\bruling\s+party\b",
+                    r"\bopposition\s+party\b", r"\bparty\s+platform\b",
+                    r"\bcommunist\s+party\b", r"\bdemocratic\s+party\b",
+                    r"\brepublican\s+party\b", r"\blabou?r\s+party\b",
+                    r"\bconservative\s+party\b", r"\bparty\s+congress\b",
+                ],
+                "signals": [
+                    "election", "elections", "vote", "voter", "voters", "ballot",
+                    "parliament", "senate", "congress", "campaign", "candidate",
+                    "political", "politics", "coalition", "ideology", "manifesto",
+                ],
+            },
+            {
+                "id": "legal_party",
+                "ka": "მხარე",
+                "label": "legal",
+                "ka_stems": ["მხარ"],
+                "strong_phrases": [
+                    r"\bthird\s+part(?:y|ies)\b", r"\bcontracting\s+part(?:y|ies)\b",
+                    r"\bpart(?:y|ies)\s+to\s+the\s+(?:contract|agreement|treaty|dispute|suit|case)\b",
+                    r"\bopposing\s+part(?:y|ies)\b", r"\binjured\s+party\b", r"\bguilty\s+party\b",
+                ],
+                "signals": [
+                    "contract", "agreement", "clause", "plaintiff", "defendant",
+                    "lawsuit", "litigation", "arbitration", "dispute", "treaty",
+                    "court", "judge", "attorney", "counsel", "liability",
+                ],
+            },
+            {
+                "id": "social_party",
+                "ka": "წვეულება",
+                "label": "celebration",
+                "ka_stems": ["წვეულებ", "საღამო"],
+                "strong_phrases": [
+                    r"\bbirthday\s+party\b", r"\bdinner\s+party\b", r"\bgarden\s+party\b",
+                    r"\bcocktail\s+party\b", r"\bwedding\s+party\b", r"\btea\s+party\b",
+                    r"\bhouse\s+party\b", r"\bthrow(?:ing|n)?\s+a\s+party\b",
+                    r"\bthrew\s+a\s+party\b", r"\bhost(?:ed|ing)?\s+a\s+party\b",
+                ],
+                "signals": [
+                    "birthday", "wedding", "cake", "champagne", "balloons", "music",
+                    "dancing", "dance", "guests", "invitation", "toast", "cocktail",
+                    "celebration", "festive", "banquet", "hostess",
+                ],
+            },
+        ],
+    },
 }
 
 
@@ -2734,6 +2816,10 @@ def format_chapter_context_brief(brief: Dict[str, Any], max_chars: int = 680) ->
     ka_canonical_names = brief.get("ka_canonical_names") or []
     if ka_canonical_names and brief.get("source_lang") == "ka" and brief.get("target_lang") == "en":
         lines.append("Canonical Names: " + "; ".join(f"{ka}=>{en}" for ka, en in ka_canonical_names[:10]))
+    char_genders = brief.get("character_genders") or {}
+    if char_genders and brief.get("source_lang") == "ka" and brief.get("target_lang") == "en":
+        gender_items = [f"{nm}=>{pron}" for nm, pron in list(char_genders.items())[:8]]
+        lines.append("Character Genders (resolve ის/მან/მისი): " + "; ".join(gender_items))
     if brief.get("source_lang") == "ka" and brief.get("target_lang") == "en" and brief.get("evidential_cues"):
         lines.append("KA->EN Nuance: preserve Series III evidentials (თურმე => apparently/evidently/it turned out) and natural idiomatic English.")
 
@@ -2744,6 +2830,73 @@ def format_chapter_context_brief(brief: Dict[str, Any], max_chars: int = 680) ->
         trimmed = rendered[: max_chars - len("\n[/Chapter Context Brief]")].rstrip(" ;,\n")
         rendered = trimmed + "\n[/Chapter Context Brief]"
     return rendered
+
+
+# ---------------------------------------------------------------------------
+# Georgian Character Gender Roster (for KA -> EN genderless pronoun resolution)
+# ---------------------------------------------------------------------------
+_KA_GENDER_PATTERNS: List[Tuple[str, str, re.Pattern]] = [
+    # Female Georgian names & kinship/role terms -> she/her
+    ("ნინო", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ნინო(?:მ|ს|სი|სთან|სთვის|ზე|ც|ვ)?(?![ა-ჰ])")),
+    ("თამარ", "she/her", re.compile(r"(?<![\u10A0-\u10FF])თამარ(?:ი|მა|ს|ის|თან|ისთვის|ზე|ც|ო)?(?![ა-ჰ])")),
+    ("მარიამ", "she/her", re.compile(r"(?<![\u10A0-\u10FF])მარიამ(?:ი|მა|ს|ის|თან|ისთვის|ზე|ც)?(?![ა-ჰ])")),
+    ("ეკა", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ეკა(?:მ|ს|სი|სთან|სთვის|ზე|ც)?(?![ა-ჰ])")),
+    ("ეკატერინე", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ეკატერინე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("ანა", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ანა(?:მ|ს|სი|სთან|სთვის|ზე|ც)?(?![ა-ჰ])")),
+    ("ქეთევან", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ქეთევან(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])")),
+    ("ქეთი", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ქეთი(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("მაია", "she/her", re.compile(r"(?<![\u10A0-\u10FF])მაია(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("ელენე", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ელენე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("სოფო", "she/her", re.compile(r"(?<![\u10A0-\u10FF])სოფო(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("ნათია", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ნათია(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("სალომე", "she/her", re.compile(r"(?<![\u10A0-\u10FF])სალომე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("თინათინ", "she/her", re.compile(r"(?<![\u10A0-\u10FF])თინათინ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])")),
+    ("ნესტან", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ნესტან(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])")),
+    ("დედა", "she/her", re.compile(r"(?<![\u10A0-\u10FF])დედა(?:მ|ს|ჩემი|ჩემმა|ჩემს|მისი|მისმა|შენი|სთან|ც)?(?![ა-ჰ])")),
+    ("ბებია", "she/her", re.compile(r"(?<![\u10A0-\u10FF])ბებია(?:მ|ს|ჩემი|ჩემმა|ჩემს|მისი|სთან|ც)?(?![ა-ჰ])")),
+    ("გოგონა", "she/her", re.compile(r"(?<![\u10A0-\u10FF])გოგონა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("დედოფალი", "she/her", re.compile(r"(?<![\u10A0-\u10FF])დედოფ(?:ალი|ალმა|ალს|ლის|ალთან|ალო)(?![ა-ჰ])")),
+    # Male Georgian names & kinship/role terms -> he/him
+    ("გიორგი", "he/him", re.compile(r"(?<![\u10A0-\u10FF])გიორგი(?:მ|ს|სი|სთან|სთვის|ზე|ც)?(?![ა-ჰ])")),
+    ("დავით", "he/him", re.compile(r"(?<![\u10A0-\u10FF])დავით(?:ი|მა|ს|ის|თან|ისთვის|ზე|ც)?(?![ა-ჰ])")),
+    ("ირაკლი", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ირაკლი(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("ლევან", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ლევან(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])")),
+    ("ნიკა", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ნიკა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("ნიკოლოზ", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ნიკოლოზ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])")),
+    ("ალექსანდრე", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ალექსანდრე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("ლუკა", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ლუკა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("ზურაბ", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ზურაბ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])")),
+    ("მიხეილ", "he/him", re.compile(r"(?<![\u10A0-\u10FF])მიხეილ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])")),
+    ("ილია", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ილია(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("შოთა", "he/him", re.compile(r"(?<![\u10A0-\u10FF])შოთა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])")),
+    ("ავთანდილ", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ავთანდილ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])")),
+    ("ტარიელ", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ტარიელ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])")),
+    ("მამა", "he/him", re.compile(r"(?<![\u10A0-\u10FF])მამა(?:მ|ს|ჩემი|ჩემმა|ჩემს|მისი|მისმა|შენი|სთან|ც)?(?![ა-ჰ])")),
+    ("პაპა", "he/him", re.compile(r"(?<![\u10A0-\u10FF])პაპა(?:მ|ს|ჩემი|ჩემმა|ჩემს|მისი|სთან|ც)?(?![ა-ჰ])")),
+    ("ბაბუა", "he/him", re.compile(r"(?<![\u10A0-\u10FF])ბაბუა(?:მ|ს|ჩემი|ჩემმა|ჩემს|მისი|სთან|ც)?(?![ა-ჰ])")),
+    ("მეფე", "he/him", re.compile(r"(?<![\u10A0-\u10FF])მეფე(?:მ|ს|სი|სთან|ო|ც)?(?![ა-ჰ])")),
+]
+
+
+def detect_georgian_character_genders(chapter_text: str) -> Dict[str, str]:
+    """
+    Detect Georgian character names and gendered kinship/title terms in KA text so KA -> EN
+    translation resolves genderless Georgian pronouns (`ის`/`მან`/`მისი`) into accurate
+    English pronouns (`she/her` vs `he/him`).
+    """
+    text = chapter_text or ""
+    if not text or not re.search(r"[\u10A0-\u10FF]", text):
+        return {}
+    found: List[Tuple[int, str, str]] = []
+    for label, pronoun, pat in _KA_GENDER_PATTERNS:
+        m = pat.search(text)
+        if m:
+            found.append((m.start(), label, pronoun))
+    found.sort(key=lambda item: item[0])
+    out: Dict[str, str] = {}
+    for _pos, label, pronoun in found[:10]:
+        out[label] = pronoun
+    return out
 
 
 def build_chapter_context_brief(
@@ -2782,6 +2935,7 @@ def build_chapter_context_brief(
             "intimate_names": [],
             "tv_guidance": "",
             "polysemes": [],
+            "character_genders": {},
             "brief_text": "",
         }
         return empty
@@ -2791,7 +2945,9 @@ def build_chapter_context_brief(
     char_info = extract_characters_and_formality(text, book_glossary=book_glossary)
     polysemes = disambiguate_chapter_polysemes(text, book_title=book_title) if src == "en" else []
     ka_canonical_names: List[Tuple[str, str]] = []
+    character_genders: Dict[str, str] = {}
     if src == "ka":
+        character_genders = detect_georgian_character_genders(text)
         _ka_evidential = bool(re.search(r"(?<![\u10A0-\u10FF])(?:თურმე|ალბათ|როგორც\s+ჩანს|თითქოს)(?![ა-ჰ])", text))
         _ka_first_p = len(re.findall(r"(?<![\u10A0-\u10FF])(?:მე|ჩემი|ჩემს|ჩვენ|ჩვენი)(?![ა-ჰ])", text))
         if _ka_first_p >= 2:
@@ -2858,6 +3014,7 @@ def build_chapter_context_brief(
         "glossary_hits": char_info["glossary_hits"],
         "polysemes": polysemes,
         "ka_canonical_names": ka_canonical_names,
+        "character_genders": character_genders,
     }
     brief["brief_text"] = format_chapter_context_brief(brief)
     return brief
@@ -3131,6 +3288,24 @@ _SAFE_LEGAL_COUNT_SWAPS = [
     (r"(?<![\u10A0-\u10FF])მესამე\s+გრაფის(?![ა-ჰ])", "ბრალდების მესამე პუნქტის"),
 ]
 
+_SAFE_PARTY_GROUP_SWAPS = [
+    (r"(?<![\u10A0-\u10FF])ერთ-ერთი\s+პარტია(?![ა-ჰ])", "ჯგუფის ერთ-ერთი წევრი"),
+    (r"(?<![\u10A0-\u10FF])წვეულებაში(?![ა-ჰ])", "ჯგუფში"),
+    (r"(?<![\u10A0-\u10FF])წვეულებაზე(?![ა-ჰ])", "ჯგუფზე"),
+    (r"(?<![\u10A0-\u10FF])წვეულებიდან(?![ა-ჰ])", "ჯგუფიდან"),
+    (r"(?<![\u10A0-\u10FF])წვეულებისთვის(?![ა-ჰ])", "ჯგუფისთვის"),
+    (r"(?<![\u10A0-\u10FF])წვეულებას(?![ა-ჰ])", "ჯგუფს"),
+    (r"(?<![\u10A0-\u10FF])წვეულებამ(?![ა-ჰ])", "ჯგუფმა"),
+    (r"(?<![\u10A0-\u10FF])წვეულების(?![ა-ჰ])", "ჯგუფის"),
+    (r"(?<![\u10A0-\u10FF])წვეულებით(?![ა-ჰ])", "ჯგუფით"),
+    (r"(?<![\u10A0-\u10FF])წვეულება(?![ა-ჰ])", "ჯგუფი"),
+    (r"(?<![\u10A0-\u10FF])პარტიაში(?![ა-ჰ])", "ჯგუფში"),
+    (r"(?<![\u10A0-\u10FF])პარტიას(?![ა-ჰ])", "ჯგუფს"),
+    (r"(?<![\u10A0-\u10FF])პარტიამ(?![ა-ჰ])", "ჯგუფმა"),
+    (r"(?<![\u10A0-\u10FF])პარტიის(?![ა-ჰ])", "ჯგუფის"),
+    (r"(?<![\u10A0-\u10FF])პარტია(?![ა-ჰ])", "ჯგუფი"),
+]
+
 
 def _apply_swap_table(text: str, swaps: List[Tuple[str, str]]) -> Tuple[str, bool]:
     out = text
@@ -3360,6 +3535,12 @@ def audit_chapter_cohesion(
                             auto_unified_count += 1
                     elif lemma == "count" and poly["sense_id"] == "legal_count" and found_stem == "გრაფ" and not re.search(r"\bCount\s+[A-Z][a-z]+\b", p_src):
                         new_cand, did = _apply_swap_table(p_tr, _SAFE_LEGAL_COUNT_SWAPS)
+                        if did:
+                            unified[idx] = new_cand
+                            auto_fixed = True
+                            auto_unified_count += 1
+                    elif lemma == "party" and poly["sense_id"] == "traveling_group" and found_stem in ("წვეულებ", "პარტი") and not re.search(r"\b(?:birthday|wedding|cocktail|political|election|vote|parliament)\b", p_src, re.I):
+                        new_cand, did = _apply_swap_table(p_tr, _SAFE_PARTY_GROUP_SWAPS)
                         if did:
                             unified[idx] = new_cand
                             auto_fixed = True

@@ -804,6 +804,86 @@ def load_benchmark_cases(language: str) -> List[Dict[str, Any]]:
         return []
 
 
+def get_domain_prompt_blocks(
+    lang: str,
+    domain: str = "",
+    register: str = "",
+    max_blocks: int = 4,
+    max_chars: int = 900,
+) -> str:
+    """
+    Select top domain- and register-matched `prompt_block` rules from the cached active
+    training pack for `lang` ('ka' or 'en'), strictly bounded by `max_blocks` and `max_chars`.
+    Returns empty string if the pack is disabled or contains no prompt blocks.
+    """
+    lang_code = (lang or "ka").strip().lower()[:2]
+    if lang_code not in ALLOWED_LANGUAGES:
+        return ""
+    pack = load_active_pack(lang_code)
+    if not pack or not pack.get("enabled", True):
+        return ""
+    items = pack.get("items", [])
+    if not items:
+        return ""
+
+    blocks = [
+        it for it in items
+        if isinstance(it, dict) and it.get("type") == "prompt_block"
+        and str(it.get("text") or it.get("replacement") or "").strip()
+    ]
+    if not blocks:
+        return ""
+
+    dom_tokens = set(re.findall(r"[a-z]{3,}", f"{domain or ''} {register or ''}".lower()))
+    # Domain synonym expansion for high-precision matching
+    domain_synonyms = {
+        "leadership": {"leadership", "ethics", "servant", "essay", "philosophy", "philosophical", "moral", "analytical", "institution"},
+        "literary": {"literary", "narrative", "fiction", "novel", "idiom", "idioms", "prose", "evidential", "cadence", "dialogue"},
+        "historical": {"historical", "diplomatic", "cultural", "classical", "epic", "proper", "chronicle", "royal"},
+        "medical": {"medical", "science", "scientific", "clinical", "anatomy", "biology", "terminology"},
+        "legal": {"legal", "courtroom", "formal", "passive", "verdict", "statute", "bureaucratic"},
+        "financial": {"financial", "nonfiction", "analytical", "business", "economic", "capital"},
+    }
+    expanded_tokens = set(dom_tokens)
+    for key, syns in domain_synonyms.items():
+        if dom_tokens & syns:
+            expanded_tokens |= syns
+
+    scored: List[Tuple[int, int, str]] = []
+    for idx, blk in enumerate(blocks):
+        text = str(blk.get("text") or blk.get("replacement") or "").strip()
+        meta = f"{blk.get('id', '')} {blk.get('note', '')} {text}".lower()
+        meta_tokens = set(re.findall(r"[a-z]{3,}", meta))
+        overlap = len(expanded_tokens & meta_tokens) if expanded_tokens else 0
+        # Slight boost for newer native-fluency / Gemini-Neon master blocks (later in pack)
+        is_native_master = 2 if ("native" in meta or "fluency" in meta or "optative" in meta or "evidential" in meta or "idiom" in meta) else 0
+        scored.append((overlap * 3 + is_native_master, idx, text))
+
+    # Sort by highest relevance score, breaking ties by recency (newest curated blocks first)
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+
+    selected: List[str] = []
+    total_len = 0
+    seen_texts = set()
+    for _score, _idx, text in scored:
+        if len(selected) >= max(1, max_blocks):
+            break
+        if text in seen_texts:
+            continue
+        sep = "\n" if selected else ""
+        if total_len + len(sep) + len(text) <= max_chars:
+            selected.append(text)
+            seen_texts.add(text)
+            total_len += len(sep) + len(text)
+        elif not selected and max_chars >= 60:
+            # Ensure at least 1 bounded block if max_chars is tight
+            cut = text[: max_chars - 1].rsplit(" ", 1)[0].rstrip(" ,;:") + "."
+            selected.append(cut)
+            break
+
+    return "\n".join(selected)
+
+
 def open_training_session(key_info: Dict[str, Any], model: Optional[str] = None) -> Dict[str, Any]:
     """Start an authenticated training session."""
     session_id = str(uuid.uuid4())
