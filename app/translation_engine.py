@@ -48,6 +48,7 @@ def clean_georgian_morphology(text: str) -> str:
         return text
     t = text
     # Standardize Georgian quotes and dashes
+    t = re.sub(r'«([^»]+)»', r'„\g<1>“', t)
     t = re.sub(r'"([^"]+)"', r'„\g<1>“', t)
     t = re.sub(r'--+', '—', t)
     # Fix common spacing before punctuation
@@ -578,10 +579,10 @@ def synthesize_georgian_morphology(text: str) -> str:
     t = re.sub(r'([ა-ჰ]+[ბგდვზთკლმნპჟრსტუფქღყშჩცძწჭხჯჰ])(?:ი)?-დან(?![ა-ჰ])', r'\g<1>იდან', t)
 
     # 2. Screeve Series II Transitive Aorist Ergative Concord (-მა / -მ)
-    aorist_verbs = r'(?:დაინახა|თქვა|გააკეთა|მოისმინა|დაწერა|გადაწყვიტა|გააღო|შექმნა|იპოვა|მოკლა|წაიკითხა|უპასუხა|გახსნა|ჩაკეტა|მოძებნა|დაკარგა|შეიყვარა|მიატოვა|გაუგზავნა|მოუყვა|გამოაცხადა|დადო|დაასრულა|შეამჩნია|აღმოაჩინა|ააშენებინა|დააწერინა|დაალევინა|გააკეთებინა|აიშენა|აუშენა|შეიკერა|შეუკერა|გაიღიმა|ჩაიცინა|ამოიოხრა|ჩაილაპარაკა|მიუგო|მიმართა)'
-    subjects_i = r'(?:პატარა\s+უფლისწულ|უფლისწულ|მარკუს\s+ავრელიუს|არისტოტელ|პლატონ|ჰომეროს|შექსპირ|ციცერონ|სენეკ|ეპიქტეტ|მაკიაველ|მოგზაურ|მეცნიერ|ფილოსოფოს|კაც|ბავშვ|ბიჭ|ქალ|ავტორ|ვარდ|მგელ|ადამიან|მეგობარ|მწერალ|პოეტ|ექიმ|ოსტატ|მასწავლებელ|შეგირდ|პროფესორ|კონსტანტინე\s+არსაკიძ|არსაკიძ|თეიმურაზ\s+ხევისთავ|ჯაყო|კვაჭი|იაკობ\s+ცურტაველ|იოანე\s+საბანისძ|დავით\s+გურამიშვილ|მკითხველ(?:მა)?\s+მეცნიერ|კონსტანტ|მალაქი\s+კონსტანტ|რამფორდ|უინსტონ\s+ნაილს\s+რამფორდ|კაზაკ)'
-    t = re.sub(r'(?<![\u10A0-\u10FF])(' + subjects_i + r')ი(\s+(?:[ა-ჰ]+\s+)?' + aorist_verbs + r')(?![ა-ჰ])', r'\g<1>მა\g<2>', t)
-    t = re.sub(r'(?<![\u10A0-\u10FF])(მეფე|მელა|გოგო|დედა|მამა|ძმა|დეიდა|ბიძა|სახელმწიფო|სოკრატე|სენეკა)(\s+(?:[ა-ჰ]+\s+)?' + aorist_verbs + r')(?![ა-ჰ])', r'\g<1>მ\g<2>', t)
+    aorist_verbs = r'(?:დაინახა|თქვა|უთხრა|ჰკითხა|სთხოვა|გააკეთა|მოისმინა|დაწერა|გადაწყვიტა|გააღო|შექმნა|იპოვა|მოკლა|წაიკითხა|უპასუხა|გახსნა|ჩაკეტა|მოძებნა|დაკარგა|შეიყვარა|მიატოვა|გაუგზავნა|მოუყვა|გამოაცხადა|დადო|დაასრულა|შეამჩნია|აღმოაჩინა|ააშენებინა|დააწერინა|დაალევინა|გააკეთებინა|აიშენა|აუშენა|შეიკერა|შეუკერა|გაიღიმა|ჩაიცინა|ამოიოხრა|ჩაილაპარაკა|მიუგო|მიმართა|უბრძანა|აღნიშნა)'
+    subjects_i = r'(?:პატარა\s+უფლისწულ|უფლისწულ|მარკუს\s+ავრელიუს|არისტოტელ|პლატონ|ჰომეროს|შექსპირ|ციცერონ|სენეკ|ეპიქტეტ|მაკიაველ|მოგზაურ|მეცნიერ|ფილოსოფოს|კაც|ბავშვ|ბიჭ|ქალ|ავტორ|ვარდ|მგელ|ადამიან|მეგობარ|მწერალ|პოეტ|ექიმ|ოსტატ|მასწავლებელ|შეგირდ|პროფესორ|პრეზიდენტ|ლიდერ|მსახურ|მმართველ|ხელმძღვანელ|გრინლიფ|ჯეფერსონ|უაით|ფროსტ|კონსტანტინე\s+არსაკიძ|არსაკიძ|თეიმურაზ\s+ხევისთავ|ჯაყო|კვაჭი|იაკობ\s+ცურტაველ|იოანე\s+საბანისძ|დავით\s+გურამიშვილ|მკითხველ(?:მა)?\s+მეცნიერ|კონსტანტ|მალაქი\s+კონსტანტ|რამფორდ|უინსტონ\s+ნაილს\s+რამფორდ|კაზაკ)'
+    t = re.sub(r'(?<![\u10A0-\u10FF])(' + subjects_i + r')ი(\s+(?:[ა-ჰ]+\s+){0,2}' + aorist_verbs + r')(?![ა-ჰ])', r'\g<1>მა\g<2>', t)
+    t = re.sub(r'(?<!როგორც\s)(?<![\u10A0-\u10FF])(მეფე|მელა|გოგო|დედა|მამა|ძმა|დეიდა|ბიძა|სახელმწიფო|სოკრატე|სენეკა|კონფუცი|ჰესე|ლეო|კამიუ|გოეთე|არისტოტელე)(\s+(?:[ა-ჰ]+\s+){0,2}' + aorist_verbs + r')(?![ა-ჰ])', r'\g<1>მ\g<2>', t)
 
     # 2b. Screeve Series II Medial Verb Ergative Concord (-მა / -მ)
     medial_verbs = r'(?:დაუბერა|გაანათა|იტირა|გაიარა|გაუელვა|დაიგრგვინა|იცინა|იმღერა|ილაპარაკა|იყვირა|დაიყვირა|გაიელვა|დაიქუხა|ჩაილაპარაკა|ამოიოხრა)'
@@ -1081,9 +1082,9 @@ _COMPACT_KA_SYSTEM_PROMPT = (
     "You are an expert English-to-Georgian literary translator. Translate into natural literary Georgian (ქართული სამწერლო ენა).\n"
     "Core Rules:\n"
     "1. Natural Georgian Topic-Focus/SOV syntax; omit redundant pronouns.\n"
-    "2. Series II Aorist transitive subjects take Ergative (-მა/-მ); experiencers take Dative (მას უნდა/უყვარს/ახსოვს); Series III takes Dative subject.\n"
+    "2. Series II Aorist transitive subjects take Ergative (-მა/-მ: მეფემ სთხოვა, კონფუციმ უპასუხა); experiencers take Dative (მას უნდა/უყვარს/ახსოვს); Series III takes Dative subject; მიუხედავად takes Genitive (გავლენის მიუხედავად, NEVER *-თან მიუხედავად); სთხოვა takes Dative (კონფუცის სთხოვა, NEVER *-ისგან სთხოვა).\n"
     "3. Numerals/quantifiers take singular nouns (სამი წიგნი); negative imperatives take ნუ (ნუ წახვალ); oblique consonant-stem adjectives drop -ი (უცნობ სივრცეში).\n"
-    "4. Transliterate proper names phonetically; preserve digits, facts, and paragraph count; translate idioms naturally without calques.\n"
+    "4. Transliterate proper names phonetically (English George -> ჯორჯ, NEVER German *გეორგ); never wrap headings with 'სათაურით,'; preserve digits, facts, and paragraph count; translate idioms naturally without calques.\n"
     "Output ONLY the Georgian translation without commentary."
 )
 
@@ -1234,13 +1235,13 @@ _LITERARY_KA_SYSTEM_PROMPT = (
     "Mandatory Rules:\n"
     "1. COMPLETENESS & FIDELITY: Translate EVERY sentence, clause, negation, number, and paragraph faithfully. Never omit, summarize, merge paragraphs, invent facts, or leave any English or Cyrillic/Russian words behind.\n"
     "2. NATURAL GEORGIAN SYNTAX: Use organic Georgian Topic-Focus / SOV word order (focused constituent immediately before the finite verb). Drop redundant subject pronouns (მე/შენ/ის/მან) when already marked on the verb unless contrastive emphasis is needed.\n"
-    "3. CASE CONCORD ACROSS SCREEVES: Series I (Present/Future/Imperfect) -> Nominative subject + Dative object. Series II (Aorist/Optative transitive & medial) -> Ergative subject (-მა/-მ: 'მეფემ თქვა', 'ქარმა დაუბერა') + Nominative object. Series III (Perfect/Evidential, often with 'თურმე') -> Dative subject ('ავტორს დაუწერია', 'მეფეს უბრძანებია').\n"
+    "3. CASE CONCORD ACROSS SCREEVES & POSTPOSITIONS: Series I (Present/Future/Imperfect) -> Nominative subject + Dative object. Series II (Aorist/Optative transitive & medial) -> Ergative subject (-მა/-მ: 'მეფემ სთხოვა', 'კონფუციმ უპასუხა', 'ქარმა დაუბერა') + Nominative object. Series III (Perfect/Evidential, often with 'თურმე') -> Dative subject ('ავტორს დაუწერია', 'მეფეს უბრძანებია'). Postposition 'მიუხედავად' STRICTLY governs Genitive ('გავლენის მიუხედავად', NEVER '*-თან მიუხედავად'); 'სთხოვა' strictly governs Dative ('კონფუცის სთხოვა', NEVER '*-ისგან სთხოვა').\n"
     "4. EXPERIENCER DATIVE INVERSION: Perception, volition, need, and emotional verbs strictly take Dative experiencers (მას უნდა/უყვარს/ახსოვს/სჭირდება/ეშინია/სტკივა/შია/სცივა/მოსწონს/სურს) — NEVER Nominative (*ის უყვარს, *ის საჭიროებს, *მე ვარ მშიერი).\n"
     "5. REFLEXIVES & ANIMACY: Use reflexive 'თავისი' (oblique 'თავის') whenever the possessor is the clause subject — NEVER '*მისი' for coreferent possession. Animate beings strictly take 'ჰყავს/ჰყავდა' ('მას ჰყავს ძაღლი/შვილი/მეგობარი'); inanimate objects take 'აქვს/ჰქონდა'.\n"
     "6. NUMERALS, QUANTIFIERS & ADJECTIVES: Nouns after cardinals AND negative/universal quantifiers (ორი, სამი, ათი, ბევრი, მრავალი, რამდენიმე, უამრავი, არცერთი, არავითარი, ყოველი, ნებისმიერი) MUST remain SINGULAR ('სამი წიგნი', 'არცერთი სახელი', NEVER '*არცერთი სახელები'). Watch Georgian vigesimal numbers carefully: 31–39 = ოცდათერთმეტი..ოცდაცხრამეტი, 51–59 = ორმოცდათერთმეტი..ორმოცდაცხრამეტი (fifty-nine = ორმოცდაცხრამეტი, NEVER *ორმოცდაცხრა [49]!), 71–79 = სამოცდათერთმეტი..სამოცდაცხრამეტი, 91–99 = ოთხმოცდათერთმეტი..ოთხმოცდაცხრამეტი. Consonant-stem adjectives drop -ი in oblique/postpositional cases ('დიდ ქალაქში') but keep -ი before genitives singular & plural ('ძველი სადგურისკენ', 'შორეული სამყაროებისკენ').\n"
     "7. PROHIBITIVE NEGATION & VERSION MARKERS: Negative commands strictly use 'ნუ' ('ნუ წახვალ', 'ნუ გეშინია', 'ნუ ტირი', 'ნუ დაივიწყებ'), NEVER declarative '*არ წახვიდე'. Prefer synthetic version markers ('დაუწერა', 'აიშენა'), dynamic passives ('დაიწერა', 'გადაწყდა', NEVER '*იქნა'), and synthetic inchoatives ('ატირდა', 'ამღერდა', 'დაფიქრდა').\n"
-    "8. IDIOMS, FALSE FRIENDS & ANTI-CALQUES: Translate English idioms into genuine Georgian idioms (never literal calques like *სუნთქვა დაიჭირა -> სული მოითქვა, *მხრები შეანჯღრია -> მხრები აიჩეჩა, *გააკეთა გადაწყვეტილება -> გადაწყვიტა, *ადგილი ჰქონდა -> მოხდა, *გარე სივრცე -> ღია კოსმოსი; colloquial idioms: piece of cake -> უმარტივესი საქმე, bite the bullet -> კბილი კბილს დააჭირა და გაბედა, cold feet -> ბოლო წუთს შეშინდა, hit the nail on the head -> ზუსტად მიზანში მოარტყა, pulling someone's leg -> ეხუმრება/აშაყირებს, spill the beans -> საიდუმლო გასცა, under the weather -> შეუძლოდ, on the same page -> ერთ აზრზე, cost an arm and a leg -> ცეცხლის ფასი დაუჯდა, call it a day -> დღეისთვის დავამთავროთ, speak of the devil -> ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო, break a leg -> წარმატებებს გისურვებ, fair enough -> კარგი/მისაღებია, beats me -> აზრზე არა ვარ). Never misuse false friends (actual -> რეალური not აქტუალური; accurate -> ზუსტი not აკურატული; meeting -> შეხვედრა not მიტინგი; preservative -> კონსერვანტი not პრეზერვატივი; billion -> მილიარდი not ბილიონი; decade -> ათწლეული not დეკადა; complexion -> სახის ფერი not კომპლექცია; data -> მონაცემები not დატა; magazine -> ჟურნალი not მაღაზია; novel -> რომანი not ნოველა; fabric -> ქსოვილი not ფაბრიკა; sympathetic -> თანამგრძნობი not სიმპათიური; genially -> გულთბილად not გენიალურად; quack -> შარლატანი/თაღლითი not ყაჩაღი; antiwar -> ანტისაომარი not ომისწინა; ravenous -> გაგიჟებით მონატრებული/მოწყურებული not სძულდა; glancing -> გაკვრით/ზერელე not თვალწარმტაცი; coy -> მორცხვი/თავშეკავებული not თავხედი).\n"
-    "9. PROPER NAMES & GLOSSARY: Transliterate character/place names (INCLUDING ALL-CAPS names like 'RANSOM K. FERN' -> 'რენსომ კ. ფერნი') phonetically into Georgian and follow any supplied Book Glossary strictly; NEVER translate a person's given name or surname as an ordinary word (e.g. NEVER '*გამოსასყიდი K. FERN'). Never leave standalone Roman chapter numerals like 'I' translated as 'მე'.\n"
+    "8. IDIOMS, FALSE FRIENDS, ESSAY LEXICON & ANTI-CALQUES: Translate English idioms into genuine Georgian idioms (never literal calques like *სუნთქვა დაიჭირა -> სული მოითქვა, *მხრები შეანჯღრია -> მხრები აიჩეჩა, *გააკეთა გადაწყვეტილება -> გადაწყვიტა, *ადგილი ჰქონდა -> მოხდა, *გარე სივრცე -> ღია კოსმოსი; colloquial idioms: piece of cake -> უმარტივესი საქმე, bite the bullet -> კბილი კბილს დააჭირა და გაბედა, cold feet -> ბოლო წუთს შეშინდა, hit the nail on the head -> ზუსტად მიზანში მოარტყა, pulling someone's leg -> ეხუმრება/აშაყირებს, spill the beans -> საიდუმლო გასცა, under the weather -> შეუძლოდ, on the same page -> ერთ აზრზე, cost an arm and a leg -> ცეცხლის ფასი დაუჯდა, call it a day -> დღეისთვის დავამთავროთ, speak of the devil -> ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო, break a leg -> წარმატებებს გისურვებ, fair enough -> კარგი/მისაღებია, beats me -> აზრზე არა ვარ; leadership/philosophy/ethics essay terms: servant-leader -> მსახური-ლიდერი [NEVER *სერვანტი/*სამსახური], trustee -> მეურვე [NEVER *დამნაშავე], withdrawal -> განრიდება/განმარტოება [NEVER *გადასვენება], coercive -> იძულებითი, brutal -> სასტიკი [NEVER *ბრწყინვალე], joy -> სიხარული [NEVER *სიამაყე], scholarship [academic] -> სამეცნიერო სამყარო/მეცნიერება [NEVER *სტიპენდია], personal journal -> დღიური, choices -> არჩევანი [NEVER *არჩევნები], social pressure -> ზეწოლა/დაძაბულობა [NEVER *წნევა], psychological tension -> დაძაბულობა [NEVER *ძაბვა], bias -> მიკერძოება, maxim -> მაქსიმა, one man at a time -> თითო ადამიანი ჯერზე/სათითაოდ). Never misuse false friends (actual -> რეალური not აქტუალური; accurate -> ზუსტი not აკურატული; meeting -> შეხვედრა not მიტინგი; preservative -> კონსერვანტი not პრეზერვატივი; billion -> მილიარდი not ბილიონი; decade -> ათწლეული not დეკადა; complexion -> სახის ფერი not კომპლექცია; data -> მონაცემები not დატა; magazine -> ჟურნალი not მაღაზია; novel -> რომანი not ნოველა; fabric -> ქსოვილი not ფაბრიკა; sympathetic -> თანამგრძნობი not სიმპათიური; genially -> გულთბილად not გენიალურად; quack -> შარლატანი/თაღლითი not ყაჩაღი; antiwar -> ანტისაომარი not ომისწინა; ravenous -> გაგიჟებით მონატრებული/მოწყურებული not სძულდა; glancing -> გაკვრით/ზერელე not თვალწარმტაცი; coy -> მორცხვი/თავშეკავებული not თავხედი).\n"
+    "9. PROPER NAMES, HEADINGS & GLOSSARY: Transliterate character/place names (INCLUDING ALL-CAPS names like 'RANSOM K. FERN' -> 'რენსომ კ. ფერნი'; English 'George' -> 'ჯორჯ', NEVER German '*გეორგ'; 'Camus' -> 'კამიუ' [erg. კამიუმ], NEVER '*კამუსმა'; 'Williamsburg' -> 'უილიამსბურგი'; 'Monticello' -> 'მონტიჩელო'; 'Ken Kesey' -> 'კენ კიზი') phonetically into Georgian and follow any supplied Book Glossary strictly; NEVER translate a person's given name or surname as an ordinary word (e.g. NEVER '*გამოსასყიდი K. FERN'). Keep section headings clean on their own line — NEVER wrap headings in hallucinated frames like '„...“ სათაურით,' or 'ბატონი მეფე'. Never leave standalone Roman chapter numerals like 'I' translated as 'მე'.\n"
     "10. AUDIOBOOK PUNCTUATION & PURE SCRIPT: Use Georgian quotes „…“, em-dash — for dialogue/breaks, commas before მაგრამ, თუმცა, ხოლო, რადგან, როდესაც, რომელიც, and clean single terminal punctuation (. ? ! …, never ',.' or ';.'). NEVER mix Latin, Cyrillic, or Arabic letters inside a Georgian word.\n"
     "Output ONLY the final Georgian translation without notes, preamble, or markdown fences."
 )
@@ -1440,6 +1441,10 @@ def diagnose_georgian_translation(
         add("critical", "cyrillic_leak", f"Cyrillic characters leaked into Georgian text ({sample_cyr}).", "Replace every Cyrillic word/character with natural Georgian Mkhedruli.", sample_cyr)
     if _CJK_ARABIC_RE.search(cand):
         add("critical", "foreign_script_leak", "Non-Georgian foreign script (Arabic/Armenian/Indic/CJK) leaked into output.", "Remove all non-Georgian characters and translate the phrase into pure Georgian Mkhedruli.")
+    if re.search(r'[\u10F1-\u10FA\u10FC-\u10FF]', cand) and (not src or detect_language(src) == "en"):
+        arch_m = re.search(r'[\u10A0-\u10FF]*[\u10F1-\u10FA\u10FC-\u10FF][\u10A0-\u10FF]*', cand)
+        bad_arch = arch_m.group(0) if arch_m else ""
+        add("critical", "archaic_georgian_gibberish", f'Archaic/obsolete Georgian character leaked (MT gibberish: "{bad_arch}").', "Retranslate into clean modern Georgian Mkhedruli.", bad_arch)
     mixed_m = _INTRA_WORD_MIXED_SCRIPT_RE.search(cand)
     if mixed_m:
         # Grab full corrupted token for diagnostic clarity (e.g. "საკუთari", "იღვrებოდა")
@@ -1530,8 +1535,18 @@ def diagnose_georgian_translation(
 
     # 6. Core Georgian Morphosyntactic Grammar Checks (high precision)
     grammar_checks = [
-        ("major", "ergative_intransitive", r'(?<![\u10A0-\u10FF])მან\s+(?:[ა-ჰ]+\s+)?(?:გაფრინდა|წავიდა|მოვიდა|დაჯდა|დადგა|გაიქცა|ჩამოვიდა|ჩავარდა|გაღვიძა|გაიღვიძა|მოკვდა|დაიღუპა|გაჩნდა)(?![\u10A0-\u10FF])', "Ergative 'მან' used with an intransitive verb.", "Use Nominative 'ის' (or pro-drop) with intransitive verbs."),
-        ("major", "ergative_named_intransitive_or_poss", r'(?<![\u10A0-\u10FF])(?!(?:მამა|ძმა|წვიმა|ხმა|თმა|ბრმა|ღრმა|თემა|სქემა|დრამა|ტრავმა|პლაზმა|პრიზმა|დოგმა|ფორმა|ნორმა|ფირმა|შეცდომა|სისტემა|პრობლემა|პროგრამა|დილემა|პანორამა|ტელეგრამა|დიაგრამა)(?![ა-ჰ]))[ა-ჰ]{3,}მა\s+(?:ჩაჯდა|დაჯდა|წავიდა|მოვიდა|ადგა|გაიქცა|ჩავარდა|გაფრინდა|შევიდა|გავიდა|დაბრუნდა|გაჩნდა|მოკვდა|ჰქონდა|ჰყავდა|აქვს|ჰყავს)(?![\u10A0-\u10FF])', "Ergative '-მა' subject used with an intransitive or possessive verb.", "Use Nominative (-ი) for intransitive verbs and Dative (-ს) for possession (ჰქონდა/ჰყავდა/აქვს/ჰყავს)."),
+        ("major", "ergative_intransitive", r'(?<![\u10A0-\u10FF])მან\s+(?:[ა-ჰ]+\s+)?(?:გაფრინდა|წავიდა|მოვიდა|დაჯდა|დადგა|გაიქცა|ჩამოვიდა|ჩავარდა|გაღვიძა|გაიღვიძა|მოკვდა|დაიღუპა|გაჩნდა|დაბრუნდა|დარჩეს|ეყრდნობა|იგრძნობა|მოხდეს|გახდეს)(?![\u10A0-\u10FF])', "Ergative 'მან' used with an intransitive verb.", "Use Nominative 'ის' (or pro-drop) with intransitive verbs."),
+        ("major", "ergative_named_intransitive_or_poss", r'(?<![\u10A0-\u10FF])(?!(?:[ა-ჰ]*(?:დგომა|სხდომა|წვდომა|ცდომა|ხტომა|რტყმა|სხმა|ცემა|თქმა|აღქმა|ფორმა|სისტემა|პროგრამა|დრამა|გრამა|თემა|ნორმა|პრობლემა|ფირმა|ქარიზმა|პარადიგმა|აქსიომა|თეორემა|ფერმა|სქიზმა|ფონემა|მორფემა|ლექსემა|დილემა|ენიგმა|რეკლამა|ტრავმა|სტიგმა|პრიზმა|დოგმა|პლაზმა|სქემა|პოემა|ზომა|გეგმა|შრომა|წვიმა|ხმა|თმა|ძმა|მამა|ბრმა|ღრმა|კომა|ასთმა|ჭამა))(?![ა-ჰ]))[ა-ჰ]{3,}მა\s+(?:ჩაჯდა|დაჯდა|წავიდა|მოვიდა|ადგა|გაიქცა|ჩავარდა|გაფრინდა|შევიდა|გავიდა|დაბრუნდა|გაჩნდა|მოკვდა|მოხდეს|გახდეს|დარჩეს|იგრძნობა|ეყრდნობა|ჰქონდა|ჰყავდა|აქვს|ჰყავს)(?![\u10A0-\u10FF])', "Ergative '-მა' subject used with an intransitive or possessive verb.", "Use Nominative (-ი) for intransitive verbs and Dative (-ს) for possession (ჰქონდა/ჰყავდა/აქვს/ჰყავს)."),
+        ("major", "ergative_adj_before_nom_ma", r'(?<![\u10A0-\u10FF])(?:მარტივ|ახალ|ძველ|დიდ|მთავარ|საერთო|პირველ|სწორ|რეალურ|ეფექტურ|განსხვავებულ|მსგავს|რთულ|სრულ|ნამდვილ|მოდუნებულ)მა\s+(?:მიდგომა|პრობლემა|სისტემა|რეფორმა|პლატფორმა|სხდომა|შეცდომა|წვდომა|აღქმა|გამოცემა|გადაცემა|თემა|ფორმა|ნორმა|ზომა|პროგრამა|პარადიგმა)(?![ა-ჰ])', "Ergative '-მა' adjective attached to a nominative noun ending in '-მა'.", "Use nominative '-ი' on the adjective (e.g. მარტივი მიდგომა, ახალი სისტემა)."),
+        ("major", "postposition_case_miukhedavad", r'(?<![\u10A0-\u10FF])[ა-ჰ]{3,}(?:ასთან|ესთან|ოსთან|უსთან|თან)\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])', "Postposition 'მიუხედავად' used with '-თან' instead of Genitive.", "Use Genitive case before 'მიუხედავად' (e.g. გავლენის მიუხედავად, ყველაფრის მიუხედავად)."),
+        ("major", "ablative_with_stkhova", r'(?<![\u10A0-\u10FF])(?:მისგან|მათგან|[ა-ჰ]{3,}(?:ისგან|სგან))\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს)(?![ა-ჰ])', "Verb 'სთხოვა' used with Ablative '-გან' instead of Dative '-ს'.", "Use Dative '-ს' with 'სთხოვა' (e.g. კონფუცის სთხოვა, მას სთხოვა)."),
+        ("major", "nominative_subject_stkhova", r'(?<!როგორც\s)(?<![\u10A0-\u10FF])(?:მეფე|კონფუცი|ლიდერი|მსახური|ავტორი|მწერალი|ფილოსოფოსი|მეცნიერი|მასწავლებელი|პრეზიდენტი|პრესიდენტი|მაკიაველი)\s+(?:[ა-ჰ]+\s+){0,2}(?:სთხოვა|უპასუხა|ჰკითხა|უთხრა|თქვა)(?![ა-ჰ])', "Nominative subject used with Series II transitive aorist verb.", "Use Ergative (-მ/-მა) on the subject (e.g. მეფემ სთხოვა, კონფუციმ უპასუხა, პრეზიდენტმა თქვა)."),
+        ("major", "dative_predicate_after_aris", r'(?<![\u10A0-\u10FF])არის\s+(?:მცდელობას|მიდგომას|გზას|პრობლემას|მთლიანობას|სისტემას|იდეას|მიზანს|შედეგს|პასუხს)(?=[.,;:!?]|$)', "Dative noun used as predicate after copula 'არის'.", "Copula predicates strictly take Nominative (e.g. არის მცდელობა, არის მთლიანობა)."),
+        ("major", "dative_mas_deontic_intrans", r'(?<![\u10A0-\u10FF])მას\s+(?:აუცილებლად\s+)?უნდა\s+(?:გაიზარდოს|გაკეთდეს|დარჩეს|მოხდეს|გახდეს|წავიდეს|მოვიდეს|დაბრუნდეს|შეიცვალოს|განვითარდეს)(?![ა-ჰ])', "Dative 'მას' used with deontic 'უნდა' + intransitive/passive verb.", "Deontic 'უნდა' + intransitive/passive requires Nominative 'ის' (e.g. ის უნდა გაიზარდოს)."),
+        ("major", "nominative_romelits_experiencer", r'(?<![\u10A0-\u10FF])რომელიც\s+(?:სურს|უნდა|უყვარს|ეშინია|სჭირდება|მოსწონს|ახსოვს)(?![ა-ჰ])', "Nominative relative 'რომელიც' used with experiencer verb.", "Experiencer verbs require Dative relative 'რომელსაც' (e.g. რომელსაც სურს)."),
+        ("major", "ergative_possessive_matma", r'(?<![\u10A0-\u10FF])მათმა\s+(?:გავლენა|სახელი|მიზანი|აზრი|ძალა|სისტემა|მიდგომა|პრობლემა)(?![ა-ჰ])', "Impossible possessive 'მათმა' before nominative noun.", "Use possessive 'მათი' (e.g. მათი გავლენა)."),
+        ("major", "genitive_drois_as_dros", r'(?<![\u10A0-\u10FF])(?:(?:ჩვენი|თავისი|ახლანდელი|საათის)\s+დროს|დროს\s+(?:შემდეგ|განმავლობაში|მანძილზე|ყოველ\s+მომენტში|ნიშნებ[ა-ჰ]*|შერჩევ[ა-ჰ]*))(?![ა-ჰ])', "Dative 'დროს' used where genitive 'დროის' is mandatory.", "Use genitive 'დროის' (e.g. ჩვენი დროის, დროის შემდეგ, დროის ნიშნები)."),
+        ("major", "truncated_adamian_or_pred", r'(?<![\u10A0-\u10FF])(?:ადამიან\s+(?:ფხიზლობს|ხედავს|განაგრძობს|ფიქრობს|მუშაობს|ცხოვრობს|გრძნობს|ამბობს|იწყებს|ცდილობს)|(?:მნიშვნელოვან|ნაკლოვან|დიდ|უკეთეს|კორუმპირებულ)\s+(?:იყოს|ჩანს))(?![ა-ჰ])', "Nominative '-ი' wrongly truncated from 'ადამიანი' or predicate adjective.", "Restore nominative '-ი' (ადამიანი ფხიზლობს, მნიშვნელოვანი იყოს)."),
         ("major", "nominative_transitive_aorist", r'(?<![\u10A0-\u10FF])ის\s+(?:გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა)(?![\u10A0-\u10FF])', "Nominative 'ის' used as subject of a Series II transitive aorist verb.", "Transitive aorist verbs require Ergative 'მან' (or natural pro-drop)."),
         ("major", "ergative_series_iii", r'(?<![\u10A0-\u10FF])(?:მან|[ა-ჰ]{3,}მა)\s+(?:დაუწერია|აუშენებია|უბრძანებია|შეუმჩნევია|გაუგია|უსწავლია|უნახავს|გაუკეთებია|უპოვია|შეუქმნია|მოუსმენია|დაუვიწყებია|უთქვამს)(?![\u10A0-\u10FF])', "Ergative subject used with Series III perfect/evidential verb.", "Series III inverts the subject to Dative (-ს / მას)."),
         ("major", "nominative_experiencer", r'(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])', "Nominative 'ის' used with an experiencer verb.", "Experiencer verbs require Dative 'მას' (e.g. მას უყვარს/უნდა/ეშინია)."),
@@ -1571,7 +1586,7 @@ def diagnose_georgian_translation(
         (r'\bdecades?\b', r'(?<![\u10A0-\u10FF])დეკად', "False friend 'დეკადა' (10-day period) used for 'decade'.", "Use ათწლეული."),
         (r'\bprospects?\b', r'(?<![\u10A0-\u10FF])პროსპექტ', "False friend 'პროსპექტი' (avenue) used for 'prospect'.", "Use პერსპექტივა / შესაძლებლობა."),
         (r'\bcomplexion\b', r'(?<![\u10A0-\u10FF])კომპლექცი', "False friend 'კომპლექცია' (body build) used for 'complexion'.", "Use სახის ფერი."),
-        (r'\bdata\b', r'(?<![\u10A0-\u10FF])დატ[აეიოუ]', "False friend 'დატა' (date) used for 'data'.", "Use მონაცემები."),
+        (r'\bdata\b', r'(?<![\u10A0-\u10FF])დატ(?:ისთვის|ადან|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])', "False friend 'დატა' (date) used for 'data'.", "Use მონაცემები."),
         (r'\baccurate(?:ly)?\b', r'(?<![\u10A0-\u10FF])აკურატულ', "False friend 'აკურატული' (tidy/neat) used for 'accurate'.", "Use ზუსტი / ზუსტად."),
         (r'\bintelligent\b', r'(?<![\u10A0-\u10FF])ინტელიგენტ', "False friend 'ინტელიგენტი' (cultured person) used for 'intelligent'.", "Use გონიერი / ჭკვიანი / ინტელექტუალური."),
         (r'\beventually\b', r'(?<![\u10A0-\u10FF])ევენტუალურ', "False friend 'ევენტუალური' (contingent) used for 'eventually'.", "Use საბოლოოდ / ბოლოს და ბოლოს."),
@@ -1583,9 +1598,34 @@ def diagnose_georgian_translation(
         (r'\bravenous(?:ly)?\b', r'(?<![\u10A0-\u10FF])(?:სძულ|ეზიზღ)', "Opposite-meaning mistranslation used for 'ravenous' (eagerly hungry/craving).", "Use მოუთმენლად სწყუროდა / გაგიჟებით ელოდა."),
         (r'\bglancing\b', r'(?<![\u10A0-\u10FF])თვალწარმტაც', "Mistranslation 'თვალწარმტაცი' (picturesque) used for 'glancing' (passing/brief).", "Use გაკვრით / ზერელე."),
         (r'\bcoy(?:ly)?\b', r'(?<![\u10A0-\u10FF])თავხედ', "Opposite-meaning mistranslation 'თავხედი' (brazen) used for 'coy' (shy/demure).", "Use მორცხვი / თავშეკავებული."),
+        # Leadership / philosophy / ethics essay catastrophic collapses & false friends (source-verified!)
+        (r'\bcoercive\b', r'(?<![\u10A0-\u10FF])ბაძის(?![ა-ჰ])', "Nonsense hallucination 'ბაძის' used for 'coercive'.", "Use იძულებითი."),
+        (r'\bcovetous\b', r'(?<![\u10A0-\u10FF])ლოცვით(?:ი|მა|ს|ის)?(?![ა-ჰ])', "Mistranslation 'ლოცვითი' (prayerful) used for 'covetous' (greedy).", "Use ხარბი / ანგარებიანი."),
+        (r'\bface-to-face\b', r'(?<![\u10A0-\u10FF])სახის-სახის(?![ა-ჰ])', "Literal calque 'სახის-სახის' used for 'face-to-face'.", "Use პირისპირ / უშუალო."),
     ]
     for src_pat, ka_pat, msg, fix in false_friends:
         if re.search(src_pat, src_low) and re.search(ka_pat, cand):
+            add("major", "false_friend", msg, fix)
+
+    # 7a1. Source-guarded catastrophic lexical collapses & essay false friends (negative guard prevents false positives!)
+    _guarded_lexical_checks = [
+        (r'\btrustees?\b', r'\b(?:criminal|offender|culprit|guilty|convict)\b', r'(?<![\u10A0-\u10FF])დამნაშავ', "Catastrophic mistranslation 'დამნაშავე' (criminal) used for 'trustee'.", "Use მეურვე (consistently across the chapter)."),
+        (r'\bwithdrawals?\b', r'\b(?:burial|funeral|corpse|coffin|grave|reburial|remains)\b', r'(?<![\u10A0-\u10FF])გადასვენებ', "Catastrophic mistranslation 'გადასვენება' (reburial) used for 'withdrawal'.", "Use განრიდება / განმარტოება."),
+        (r'\bservants?\b', r'\b(?:cupboard|sideboard|cabinet|furniture)\b', r'(?<![\u10A0-\u10FF])(?:სერვანტ|სამსახურიერ|ბუნებრივი\s+სამსახურ)', "Catastrophic mistranslation ('სერვანტი'/'სამსახურიერი'/'ბუნებრივი სამსახური') used for 'servant'.", "Use მსახური / მსახური-ლიდერი."),
+        (r'\bbrutal(?:ly)?\b', r'\b(?:brilliant|splendid|magnificent)\b', r'(?<![\u10A0-\u10FF])ბრწყინვალ', "Opposite-meaning mistranslation 'ბრწყინვალე' (brilliant) used for 'brutal'.", "Use სასტიკი / უხეში."),
+        (r'\bjoys?\b', r'\b(?:pride|proud|arrogance)\b', r'(?<![\u10A0-\u10FF])სიამაყ', "Opposite/wrong mistranslation 'სიამაყე' (pride) used for 'joy'.", "Use სიხარული."),
+        (r'\b(?:world\s+of\s+scholarship|modern\s+scholarship|historical\s+scholarship|literary\s+scholarship|biblical\s+scholarship)\b', r'\b(?:tuition|stipend|grant|award|fellowship)\b', r'(?<![\u10A0-\u10FF])სტიპენდი', "False friend 'სტიპენდია' (stipend) used for academic 'scholarship'.", "Use სამეცნიერო სამყარო / მეცნიერება."),
+        (r'\bchoices?\b', r'\b(?:elections?|vote|voting|ballot|poll)\b', r'(?<![\u10A0-\u10FF])არჩევნებ', "False friend 'არჩევნები' (elections) used for 'choices'.", "Use არჩევანი."),
+        (r'\bpressures?\b', r'\b(?:blood\s+pressure|air\s+pressure|atmospheric|steam|barometer|systolic|diastolic|psi)\b', r'(?<![\u10A0-\u10FF])წნევ(?:ა|ას|ის|ით|ამ)(?![ა-ჰ])', "Medical/physics false friend 'წნევა' used for social/work 'pressure'.", "Use ზეწოლა / დაძაბულობა."),
+        (r'\btensions?\b', r'\b(?:voltage|electric|high-?tension|wire|cable|circuit)\b', r'(?<![\u10A0-\u10FF])ძაბვ(?:ა|ას|ის|ით|ამ)(?![ა-ჰ])', "Electrical false friend 'ძაბვა' (voltage) used for psychological/social 'tension'.", "Use დაძაბულობა."),
+        (r'\bbiases?\b|\bbias\b', r'\b(?:bios|firmware|motherboard)\b', r'(?<![\u10A0-\u10FF])ბიოს(?:ი|ის|მა|ს|ით)?(?![ა-ჰ])', "Tech mistranslation 'ბიოსი' (BIOS) used for 'bias'.", "Use მიკერძოება / წინასწარგანწყობა."),
+        (r'\bmaxims?\b', r'\bmaximums?\b', r'(?<![\u10A0-\u10FF])მაქსიმუმ(?:ი|ები|ის|ს)?(?![ა-ჰ])', "False friend 'მაქსიმუმი' (maximum) used for 'maxim'.", "Use მაქსიმა / დევიზი."),
+        (r'\bone\s+(?:man|person)\s+at\s+a\s+time\b', r'\b(?:simultaneously|at\s+once)\b', r'(?<![\u10A0-\u10FF])ერთდროულად(?![ა-ჰ])', "Opposite-meaning mistranslation 'ერთდროულად' (simultaneously) used for 'one man at a time'.", "Use თითო ადამიანი ჯერზე / სათითაოდ."),
+        (r'\b(?:early|mid|middle|late)\s+twenties\b', r'\b(?:thirties|30s)\b', r'(?<![\u10A0-\u10FF])ოცდაათი\s+წლის(?![ა-ჰ])', "Number drift 'ოცდაათი წლის' (30s) used for 'twenties'.", "Use ოციანი წლების."),
+        (r'\b(?:his|her|my|personal)\s+journal\b', r'\b(?:magazine|periodical|medical\s+journal|scientific\s+journal)\b', r'(?<![\u10A0-\u10FF])(?:თავისი|მისი|ჩემი)\s+ჟურნალ(?:ი|ით|ის|ს|ში)?(?![ა-ჰ])', "False friend 'ჟურნალი' (magazine) used for personal 'journal' (diary).", "Use დღიური."),
+    ]
+    for s_pat, guard_pat, ka_pat, msg, fix in _guarded_lexical_checks:
+        if re.search(s_pat, src_low) and not re.search(guard_pat, src_low) and re.search(ka_pat, cand):
             add("major", "false_friend", msg, fix)
 
     # 7a2. Colloquial English idioms -> literal Georgian calque detection (source-verified!)
@@ -1713,6 +1753,26 @@ def diagnose_georgian_translation(
                     f"{first_n} {mid_i} {last_n}",
                 )
 
+    # 7d. Hallucinated heading wrapper ("„...“ სათაურით,") & English proper-name transliteration
+    if cand:
+        hw_m = re.search(r'(?:^|\n)\s*„[^„“\n]{2,120}“\s+სათაურით\s*,?', cand)
+        if hw_m and not re.search(r'\b(?:titled|entitled|under\s+the\s+title|with\s+the\s+title|heading\s+of)\b', src_low):
+            add("major", "hallucinated_heading_wrapper", f'Hallucinated heading wrapper "{hw_m.group(0).strip()}" added around a title.', "Translate the heading cleanly on its own line without adding 'სათაურით,'.", hw_m.group(0).strip())
+    if src and re.search(r'\bGeorge\b', src) and not re.search(r'\bGeorg\b', src):
+        geo_m = re.search(r'(?<![\u10A0-\u10FF])გეორგ(?:ი|მა|ს|ის|ით|თან|ზე|ში)?(?![ა-ჰ])', cand)
+        if geo_m:
+            add("major", "proper_name_transliteration", f'English name "George" transliterated in German form "{geo_m.group(0)}" instead of "ჯორჯ".', 'Transliterate English "George" as "ჯორჯ" / "ჯორჯი" (e.g. ჯორჯ უაითი).', geo_m.group(0))
+    if src and re.search(r'\bCamus\b', src):
+        cam_m = re.search(r'(?<![\u10A0-\u10FF])კამუს(?:ი|მა|ს|ის|ით)?(?![ა-ჰ])', cand)
+        if cam_m:
+            add("major", "proper_name_transliteration", f'Name "Camus" transliterated as "{cam_m.group(0)}" instead of canonical "კამიუ".', 'Use "კამიუ" (ergative "კამიუმ", genitive "კამიუს").', cam_m.group(0))
+    if src and re.search(r'\bWilliamsburg\b', src) and re.search(r'(?<![\u10A0-\u10FF])ვილამსფორ', cand):
+        add("major", "proper_name_transliteration", 'Place name "Williamsburg" corrupted as "ვილამსფორ-".', 'Transliterate as "უილიამსბურგი".', "Williamsburg")
+    if src and re.search(r'\bMonticello\b', src) and re.search(r'(?<![\u10A0-\u10FF])მონტიცელო', cand):
+        add("major", "proper_name_transliteration", 'Place name "Monticello" transliterated as "მონტიცელო" instead of "მონტიჩელო".', 'Transliterate as "მონტიჩელო".', "Monticello")
+    if src and re.search(r'\bKen\s+Kesey\b', src) and re.search(r'(?<![\u10A0-\u10FF])კენ\s+ქესე', cand):
+        add("major", "proper_name_transliteration", 'Author name "Ken Kesey" transliterated as "კენ ქესე" instead of "კენ კიზი".', 'Transliterate as "კენ კიზი".', "Ken Kesey")
+
     # 8. Adjacent word duplication (tautology, excluding valid Georgian reduplications) & broken/unbalanced quotes
     for dup_m in _KA_ADJACENT_DUP_RE.finditer(cand):
         if dup_m.group(1) not in _KA_VALID_REDUPLICATIONS:
@@ -1721,6 +1781,8 @@ def diagnose_georgian_translation(
 
     if '"' in cand:
         add("minor", "straight_quotes", 'Straight ASCII quotes (") found in Georgian text.', 'Use Georgian quotation marks „…“.')
+    if '«' in cand or '»' in cand:
+        add("minor", "guillemet_quotes", 'French/Russian guillemets («…») found in Georgian text.', 'Use Georgian quotation marks „…“.')
     if cand.count('„') != cand.count('“'):
         add("minor", "unbalanced_quotes", "Unbalanced Georgian quotation marks („ vs “).", "Ensure every opening „ has a matching closing “.")
 
@@ -2832,6 +2894,112 @@ def repair_source_aligned_georgian(
     for pat, repl in _safe_gram_fixes:
         out = re.sub(pat, repl, out)
 
+    # 2b. Postposition, verb-government, Series II ergative, heading-wrapper & proper-name repairs
+    # Postposition მიუხედავად strictly governs Genitive (guarded against "ამასთან მიუხედავად იმისა")
+    out = re.sub(r'(?<![\u10A0-\u10FF])ყველაფერთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])', 'ყველაფრის მიუხედავად', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])(ამ|იმ)ასთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])', r'\1ის მიუხედავად', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])([ა-ჰ]{3,})(?:ასთან|ესთან)\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])', r'\1ის მიუხედავად', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])([ა-ჰ]{3,})ოსთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])', r'\1ოს მიუხედავად', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])([ა-ჰ]{3,}[ბგდვზთკლმნპჟრსტფქღყშჩცძწჭხჯჰ])თან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])', r'\1ის მიუხედავად', out)
+
+    # Verb სთხოვა strictly governs Dative (-ს), NEVER Ablative (-ისგან / -გან)
+    out = re.sub(r'(?<![\u10A0-\u10FF])მისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])', r'მას\1', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])მათგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])', r'მათ\1', out)
+    out = re.sub(
+        r'(?<![\u10A0-\u10FF])(მეფ|მამ|დედ)ისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])',
+        lambda m: f"{'მეფეს' if m.group(1) == 'მეფ' else m.group(1) + 'ას'}{m.group(2)}",
+        out,
+    )
+    out = re.sub(r'(?<![\u10A0-\u10FF])(კონფუც|გიორგ|ჰენრ|მერ|ბობ|ჯონ|ტომ|ლარ|ჯეფრ)ისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])', r'\1ის\2', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])(ექიმ|ლიდერ|ავტორ|ხელმძღვანელ|მმართველ|მსახურ|კაც|ქალ|ხალხ|ღმერთ|ბრძენ|მეცნიერ|პოეტ|მწერალ|სენატორ|პრეზიდენტ|დირექტორ|პროფესორ|ოსტატ|მეომარ|ბავშვ|ბიჭ|შვილ|მრჩეველ)ისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])', r'\1ს\2', out)
+
+    # Absurd double title "ბატონი მეფე" -> "მეფე" (when EN has "king" and NOT "lord king" / "mr. king")
+    if re.search(r'\bking\b', src_low) and not re.search(r'\b(?:lord\s+king|mr\.?\s+king|sir\s+king)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ბატონ(?:ი|მა)\s+მეფე(მ?)(?![ა-ჰ])', r'მეფე\1', out)
+
+    # Series II transitive aorist Ergative concord on common subjects (მეფე ... სთხოვა -> მეფემ ... სთხოვა, კონფუცი უპასუხა -> კონფუციმ უპასუხა)
+    out = re.sub(
+        r'(?<!როგორც\s)(?<![\u10A0-\u10FF])(მეფე|კონფუცი|ჰესე|ლეო|კამიუ|სოკრატე|არისტოტელე|გოეთე)(\s+(?:[ა-ჰ]+\s+){0,2}(?:სთხოვა|უპასუხა|ჰკითხა|უთხრა|თქვა|უბრძანა|დაწერა|აღნიშნა))(?![ა-ჰ])',
+        r'\1მ\2',
+        out,
+    )
+    out = re.sub(
+        r'(?<!როგორც\s)(?<![\u10A0-\u10FF])(ლიდერ|მსახურ|ავტორ|მწერალ|ფილოსოფოს|მეცნიერ|მასწავლებელ|პრეზიდენტ|პრესიდენტ|მაკიაველ|გრინლიფ|ჯეფერსონ|უაით|ფროსტ)ი(\s+(?:[ა-ჰ]+\s+){0,2}(?:სთხოვა|უპასუხა|ჰკითხა|უთხრა|თქვა|დაწერა|აღნიშნა))(?![ა-ჰ])',
+        lambda m: f"{'პრეზიდენტ' if m.group(1) == 'პრესიდენტ' else m.group(1)}მა{m.group(2)}",
+        out,
+    )
+
+    # Ergative adjective wrongly attached to nominative -მა noun/masdar (*მარტივმა მიდგომა -> მარტივი მიდგომა)
+    out = re.sub(
+        r'(?<![\u10A0-\u10FF])(მარტივ|ახალ|ძველ|დიდ|მთავარ|საერთო|პირველ|სწორ|რეალურ|ეფექტურ|განსხვავებულ|მსგავს|რთულ|სრულ|ნამდვილ|მოდუნებულ)მა\s+(მიდგომა|პრობლემა|სისტემა|რეფორმა|პლატფორმა|სხდომა|შეცდომა|წვდომა|აღქმა|გამოცემა|გადაცემა|თემა|ფორმა|ნორმა|ზომა|პროგრამა|პარადიგმა)(?![ა-ჰ])',
+        r'\1ი \2',
+        out,
+    )
+
+    # Case-government, genitive დროის, truncated ადამიანი, typos & guillemets
+    _pred_nom_map = {
+        "მცდელობას": "მცდელობა", "მიდგომას": "მიდგომა", "გზას": "გზა", "პრობლემას": "პრობლემა",
+        "მთლიანობას": "მთლიანობა", "სისტემას": "სისტემა", "იდეას": "იდეა", "მიზანს": "მიზანი",
+        "შედეგს": "შედეგი", "პასუხს": "პასუხი",
+    }
+    out = re.sub(
+        r'(?<![\u10A0-\u10FF])არის\s+(მცდელობას|მიდგომას|გზას|პრობლემას|მთლიანობას|სისტემას|იდეას|მიზანს|შედეგს|პასუხს)(?=[.,;:!?]|$)',
+        lambda m: f"არის {_pred_nom_map[m.group(1)]}",
+        out,
+    )
+    out = re.sub(
+        r'(?<![\u10A0-\u10FF])მას(\s+(?:აუცილებლად\s+)?უნდა\s+(?:გაიზარდოს|გაკეთდეს|დარჩეს|მოხდეს|გახდეს|წავიდეს|მოვიდეს|დაბრუნდეს|შეიცვალოს|განვითარდეს))(?![ა-ჰ])',
+        r'ის\1',
+        out,
+    )
+    out = re.sub(
+        r'(?<![\u10A0-\u10FF])რომელიც(\s+(?:სურს|უნდა|უყვარს|ეშინია|სჭირდება|მოსწონს|ახსოვს))(?![ა-ჰ])',
+        r'რომელსაც\1',
+        out,
+    )
+    out = re.sub(
+        r'(?<![\u10A0-\u10FF])მან(\s+(?:[ა-ჰ]+\s+)?(?:ეყრდნობა|დარჩეს|დაბრუნდა|მოხდეს|გახდეს))(?![ა-ჰ])',
+        r'ის\1',
+        out,
+    )
+    out = re.sub(
+        r'(?<![\u10A0-\u10FF])მათმა(\s+(?:გავლენა|სახელი|მიზანი|აზრი|ძალა|სისტემა|მიდგომა|პრობლემა))(?![ა-ჰ])',
+        r'მათი\1',
+        out,
+    )
+    out = re.sub(r'(?<![\u10A0-\u10FF])(ჩვენი|თავისი|ახლანდელი|საათის)\s+დროს(?![ა-ჰ])', r'\1 დროის', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])დროს(\s+(?:შემდეგ|განმავლობაში|მანძილზე|ყოველ\s+მომენტში|ნიშნებ[ა-ჰ]*|შერჩევ[ა-ჰ]*))(?![ა-ჰ])', r'დროის\1', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])ადამიან(\s+(?:ფხიზლობს|ხედავს|განაგრძობს|ფიქრობს|მუშაობს|ცხოვრობს|გრძნობს|ამბობს|იწყებს|ცდილობს|სწავლობს|მოქმედებს))(?![ა-ჰ])', r'ადამიანი\1', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])(მნიშვნელოვან|ნაკლოვან|დიდ|უკეთეს|კორუმპირებულ)(\s+(?:იყოს|ჩანს))(?![ა-ჰ])', r'\1ი\2', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])არცნობიერ([ა-ჰ]*)', r'არაცნობიერ\1', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])ახლახანს(?![ა-ჰ])', 'ახლახან', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])ვიციტ(?![ა-ჰ])', 'ვიცით', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])მიგან(?![ა-ჰ])', 'მისგან', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])მიკენ(?![ა-ჰ])', 'მისკენ', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])პრესიდენტ([ა-ჰ]*)', r'პრეზიდენტ\1', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])ემერჯენციებ(ი|მა|ს|ის|ში|ზე|ით)?(?![ა-ჰ])', r'საგანგებო ვითარებებ\1', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])პერსუაზი(ა|ის|ას|ით|ამ)(?![ა-ჰ])', r'დარწმუნებ\1', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])იმპერფექტულ([ა-ჰ]*)', r'არასრულყოფილ\1', out)
+    out = re.sub(r'(?<![\u10A0-\u10FF])ასასა\s+და\s+ორმოცდაათი(?![ა-ჰ])', 'ას ორმოცდაათი', out)
+    out = re.sub(r'«([^»]+)»', r'„\1“', out)
+
+    # Hallucinated heading wrapper ("„...“ სათაურით, ") when source has no "titled/entitled"
+    if not re.search(r'\b(?:titled|entitled|under\s+the\s+title|with\s+the\s+title|heading\s+of)\b', src_low):
+        out = re.sub(r'(^|\n)\s*„([^„“\n]{2,120})“\s+სათაურით\s*,?\s*', r'\1\2\n\n', out)
+
+    # Canonical proper-name transliteration repairs (source-verified!)
+    if re.search(r'\bGeorge\b', source) and not re.search(r'\bGeorg\b', source):
+        out = re.sub(r'(?<![\u10A0-\u10FF])გეორგ(ი|მა|ს|ის|ით|თან|ზე|ში)?(?![ა-ჰ])', r'ჯორჯ\1', out)
+    if re.search(r'\bCamus\b', source):
+        _cam_map = {"ი": "კამიუ", "მა": "კამიუმ", "ს": "კამიუს", "ის": "კამიუს", "ით": "კამიუთი", "": "კამიუ"}
+        out = re.sub(r'(?<![\u10A0-\u10FF])კამუს(მა|ის|ით|ი|ს)?(?![ა-ჰ])', lambda m: _cam_map.get(m.group(1) or "", "კამიუ"), out)
+    if re.search(r'\bWilliamsburg\b', source):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ვილამსფორ([ა-ჰ]*)', r'უილიამსბურგ\1', out)
+    if re.search(r'\bMonticello\b', source):
+        out = re.sub(r'(?<![\u10A0-\u10FF])მონტიცელო([ა-ჰ]*)', r'მონტიჩელო\1', out)
+    if re.search(r'\bKen\s+Kesey\b', source):
+        out = re.sub(r'(?<![\u10A0-\u10FF])კენ\s+ქესე(მ|ს|ი)?(?![ა-ჰ])', lambda m: f"კენ კიზი{m.group(1) if m.group(1) in ('მ', 'ს') else ''}", out)
+
     # 3. Source-verified false-friend deterministic repairs
     _ff_repairs = [
         (r'\bgenial(?:ly)?\b', r'^\Z', r'(?<![\u10A0-\u10FF])გენიალურად(?![ა-ჰ])', 'გულთბილად'),
@@ -2913,6 +3081,51 @@ def repair_source_aligned_georgian(
             lambda m: ("ჟურნალ" + m.group(1)) if m.group(1).startswith("ებ") else _mag_map.get(m.group(1), "ჟურნალი"),
             out,
         )
+
+    # 3a2. Leadership / philosophy / ethics essay catastrophic lexical collapse & false-friend repairs (source-guarded!)
+    if re.search(r'\btrustees?\b', src_low) and not re.search(r'\b(?:criminal|offender|culprit|guilty|convict)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])დამნაშავ(ებ[ა-ჰ]*|ეებ[ა-ჰ]*|ემ|ეს|ის|ით|ე)(?![ა-ჰ])', r'მეურვ\1', out)
+    if re.search(r'\bwithdrawals?\b', src_low) and not re.search(r'\b(?:burial|funeral|corpse|coffin|grave|reburial|remains)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])გადასვენებ([ა-ჰ]*)', r'განრიდებ\1', out)
+    if re.search(r'\bservants?\b', src_low) and not re.search(r'\b(?:cupboard|sideboard|cabinet|furniture)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])სერვანტ-(?:დამთავრებელ|ლიდერ)([ა-ჰ]*)', r'მსახურ-ლიდერ\1', out)
+        out = re.sub(r'(?<![\u10A0-\u10FF])სერვანტ(ებ[ა-ჰ]*|ისთვის|იდან|მა|ის|ით|ში|ზე|თან|ი|ს)?(?![ა-ჰ])', r'მსახურ\1', out)
+        out = re.sub(r'(?<![\u10A0-\u10FF])სამსახურიერ(ებ[ა-ჰ]*|მა|ის|ით|ი|ს)?(?![ა-ჰ])', r'მსახურ\1', out)
+        if re.search(r'\bnatural\s+servants?\b', src_low):
+            out = re.sub(r'(?<![\u10A0-\u10FF])ბუნებრივი\s+სამსახურ(ი|ია|მა|ს|ის)?(?![ა-ჰ])', lambda m: f"ბუნებით მსახურ{m.group(1) or 'ი'}", out)
+    if re.search(r'\bcoercive\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ბაძის(?![ა-ჰ])', 'იძულებითი', out)
+    if re.search(r'\bbrutal(?:ly)?\b', src_low) and not re.search(r'\b(?:brilliant|splendid|magnificent)\b', src_low):
+        _brut_map = {"ე": "სასტიკი", "ია": "სასტიკია", "ედ": "სასტიკად", "ეს": "სასტიკს", "ემ": "სასტიკმა"}
+        out = re.sub(r'(?<![\u10A0-\u10FF])ბრწყინვალ(ია|ედ|ეს|ემ|ე)(?![ა-ჰ])', lambda m: _brut_map.get(m.group(1), "სასტიკი"), out)
+    if re.search(r'\bjoys?\b', src_low) and not re.search(r'\b(?:pride|proud|arrogance)\b', src_low):
+        _joy_map = {"ე": "სიხარული", "ის": "სიხარულის", "ემ": "სიხარულმა", "ეს": "სიხარულს", "ით": "სიხარულით", "ეში": "სიხარულში"}
+        out = re.sub(r'(?<![\u10A0-\u10FF])სიამაყ(ეში|ის|ემ|ეს|ით|ე)(?![ა-ჰ])', lambda m: _joy_map.get(m.group(1), "სიხარული"), out)
+    if re.search(r'\bcovetous\b', src_low) and not re.search(r'\b(?:prayerful|praying)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ლოცვით(ი|მა|ს|ის)?(?![ა-ჰ])', r'ხარბ\1', out)
+    if re.search(r'\b(?:world\s+of\s+scholarship|modern\s+scholarship|historical\s+scholarship|literary\s+scholarship|biblical\s+scholarship)\b', src_low) and not re.search(r'\b(?:tuition|stipend|grant|award|fellowship)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])სტიპენდიის\s+სამყარო([ა-ჰ]*)', r'სამეცნიერო სამყარო\1', out)
+    if re.search(r'\bchoices?\b', src_low) and not re.search(r'\b(?:elections?|vote|voting|ballot|poll)\b', src_low):
+        _choice_map = {"ის": "არჩევანის", "ი": "არჩევანი", "ს": "არჩევანს", "ით": "არჩევანით", "მა": "არჩევანმა"}
+        out = re.sub(r'(?<![\u10A0-\u10FF])არჩევნებ(ის|ით|მა|ი|ს)(?![ა-ჰ])', lambda m: _choice_map.get(m.group(1), "არჩევანი"), out)
+    if re.search(r'\bpressures?\b', src_low) and not re.search(r'\b(?:blood\s+pressure|air\s+pressure|atmospheric|steam|barometer|systolic|diastolic|psi)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])წნევ(ა|ას|ის|ით|ამ)(?![ა-ჰ])', r'ზეწოლ\1', out)
+    if re.search(r'\btensions?\b', src_low) and not re.search(r'\b(?:voltage|electric|high-?tension|wire|cable|circuit)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ძაბვ(ა|ას|ის|ით|ამ)(?![ა-ჰ])', r'დაძაბულობ\1', out)
+    if re.search(r'\bbiases?\b|\bbias\b', src_low) and not re.search(r'\b(?:bios|firmware|motherboard)\b', src_low):
+        _bias_map = {"ი": "მიკერძოება", "ის": "მიკერძოების", "მა": "მიკერძოებამ", "ს": "მიკერძოებას", "ით": "მიკერძოებით"}
+        out = re.sub(r'(?<![\u10A0-\u10FF])ბიოს(ის|ით|მა|ი|ს)(?![ა-ჰ])', lambda m: _bias_map.get(m.group(1), "მიკერძოება"), out)
+    if re.search(r'\bmaxims?\b', src_low) and not re.search(r'\bmaximums?\b', src_low):
+        _max_map = {"ი": "მაქსიმა", "ები": "მაქსიმები", "ის": "მაქსიმის", "ს": "მაქსიმას"}
+        out = re.sub(r'(?<![\u10A0-\u10FF])მაქსიმუმ(ები|ის|ი|ს)(?![ა-ჰ])', lambda m: _max_map.get(m.group(1), "მაქსიმა"), out)
+    if re.search(r'\bone\s+(?:man|person)\s+at\s+a\s+time\b', src_low) and not re.search(r'\b(?:simultaneously|at\s+once)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ერთი\s+კაცი\s+ერთდროულად(?![ა-ჰ])', 'თითო ადამიანი ჯერზე', out)
+    if re.search(r'\bface-to-face\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])სახის-სახის(?![ა-ჰ])', 'პირისპირ', out)
+    if re.search(r'\b(?:early|mid|middle|late)\s+twenties\b', src_low) and not re.search(r'\b(?:thirties|30s)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])ოცდაათი\s+წლის(?![ა-ჰ])', 'ოციანი წლების', out)
+    if re.search(r'\b(?:his|her|my|personal)\s+journal\b', src_low) and not re.search(r'\b(?:magazine|periodical|medical\s+journal|scientific\s+journal)\b', src_low):
+        out = re.sub(r'(?<![\u10A0-\u10FF])(თავისი|მისი|ჩემი)\s+ჟურნალ(ი|ით|ის|ს|ში)?(?![ა-ჰ])', r'\1 დღიურ\2', out)
 
     # 3b. Colloquial English idioms -> natural Georgian deterministic repairs (source-verified!)
     _idiom_repairs = [
@@ -3091,7 +3304,15 @@ def repair_source_aligned_georgian(
                 out,
             )
 
-        if locked.get("figure") in ("რიცხვი", "რიცხვი/მაჩვენებელი") and re.search(r'\bfigures?\b', src_low) and not re.search(r'\b(?:shadow|dark|tall|hooded|cloaked|silhouette|statue|public\s+figure)\b', src_low):
+        if (
+            locked.get("figure") in ("რიცხვი", "რიცხვი/მაჩვენებელი")
+            and re.search(r'\bfigures?\b', src_low)
+            and (
+                chapter_context.get("domain") == "financial_nonfiction"
+                or re.search(r'\b(?:revenue|sales|profit|earnings|quarterly|annual|billion|million|percent|budget|cost|output|exact\s+figures?|financial\s+figures?|rose|fell|dropped|surged|exceeded)\b|\$\d|\d+%', src_low)
+            )
+            and not re.search(r'\b(?:shadow|dark|tall|hooded|cloaked|silhouette|statue|sculpture|public\s+figure|central\s+figure|key\s+figure|leading\s+figure|two\s+figures|human\s+figure|historical\s+figure|literary\s+figure|heroic\s+figure|tragic\s+figure)\b', src_low)
+        ):
             _fig_map = {
                 "ა": "მაჩვენებელი", "ამ": "მაჩვენებელმა", "ას": "მაჩვენებელს", "ის": "მაჩვენებლის",
                 "აში": "მაჩვენებელში", "აზე": "მაჩვენებელზე", "ით": "მაჩვენებლით", "იდან": "მაჩვენებლიდან",
@@ -3837,7 +4058,7 @@ def _translate_text_impl(
             gloss_raw = _format_glossary_prompt_hint(req_ctx.get("glossary"))
             gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
             brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
-            tier_tag = f"v8ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}:{brief_tag}"
+            tier_tag = f"v9ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{'key' if correction_key else 'nokey'}:{gloss_tag}:{brief_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 

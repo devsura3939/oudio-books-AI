@@ -175,14 +175,24 @@ async def list_voices():
     return await get_available_voices()
 
 @app.post("/api/voices/preview")
-async def preview_voice(req: PreviewVoiceRequest):
-    """Generate audio sample preview for a given voice."""
+async def preview_voice(req: Request):
+    """Generate audio sample preview for a given voice or narrator preset."""
     try:
+        try:
+            body = await req.json()
+        except Exception:
+            body = {}
+        target_preset = body.get("preset") or None
+        target_voice = body.get("voice") or None
+        target_text = body.get("text")
+        target_rate = body.get("rate")
+        target_pitch = body.get("pitch")
         url = await generate_voice_preview(
-            voice=req.voice,
-            text=req.text or "Welcome to your high quality AI audiobook studio.",
-            rate=req.rate or "+0%",
-            pitch=req.pitch or "+0Hz"
+            voice=target_voice,
+            text=target_text,
+            rate=target_rate,
+            pitch=target_pitch,
+            preset=target_preset,
         )
         return {"preview_url": url}
     except Exception as e:

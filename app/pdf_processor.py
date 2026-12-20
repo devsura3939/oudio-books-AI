@@ -91,6 +91,12 @@ def strip_running_headers_footers(page_texts: List[str]) -> List[str]:
     if len(non_empty) < 4:
         return page_texts
 
+    def _norm_edge(s: str) -> str:
+        # Normalize varying page numbers so "The Servant as Leader Page 2..28" collapses to one running footer key
+        t_norm = re.sub(r'\s+', ' ', s).strip().lower()
+        t_norm = re.sub(r'\b\d+\b', '#', t_norm)
+        return t_norm
+
     edge_counts: Dict[str, int] = {}
     for p in non_empty:
         lines = [ln.strip() for ln in p.splitlines() if ln.strip()]
@@ -99,7 +105,7 @@ def strip_running_headers_footers(page_texts: List[str]) -> List[str]:
         candidates = set(lines[:2] + lines[-2:])
         for cand in candidates:
             if len(cand) <= 90 and not re.search(r'[.!?…]$', cand):
-                norm = re.sub(r'\s+', ' ', cand).lower()
+                norm = _norm_edge(cand)
                 edge_counts[norm] = edge_counts.get(norm, 0) + 1
 
     min_hits = max(3, int(len(non_empty) * 0.25))
@@ -119,7 +125,7 @@ def strip_running_headers_footers(page_texts: List[str]) -> List[str]:
         out_lines = []
         for idx, ln in enumerate(raw_lines):
             if idx in edge_indices:
-                norm = re.sub(r'\s+', ' ', ln.strip()).lower()
+                norm = _norm_edge(ln)
                 if norm in repeated:
                     continue
             out_lines.append(ln)
@@ -189,7 +195,23 @@ def clean_page_text(text: str) -> str:
     from app.english_linguistics import clean_english_ocr, reconstruct_spaced_headings
     if not is_ka_page:
         text = reconstruct_spaced_headings(text)
-    text = HYPHENATED_LINE_BREAK.sub(r'\1\2', text)
+    _COMPOUND_HYPHEN_PREFIXES = {
+        "self", "well", "cross", "state", "half", "co", "pre", "post", "non", "multi",
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+        "servant", "high", "low", "long", "short", "ever", "here", "day", "face",
+        "people", "decision", "goal", "institution", "value", "from", "to", "as",
+    }
+    _COMPOUND_HYPHEN_SUFFIXES = {
+        "year", "old", "known", "conscious", "made", "like", "leader", "leaders",
+        "leadership", "first", "building", "user", "now", "day", "face", "time",
+        "term", "level", "rate", "scale", "wide", "based", "driven", "oriented",
+    }
+    def _rejoin_pdf_hyphen(m):
+        left, right = m.group(1), m.group(2)
+        if not is_ka_page and (left.lower() in _COMPOUND_HYPHEN_PREFIXES or right.lower() in _COMPOUND_HYPHEN_SUFFIXES):
+            return f"{left}-{right}"
+        return f"{left}{right}"
+    text = HYPHENATED_LINE_BREAK.sub(_rejoin_pdf_hyphen, text)
     lines = text.splitlines()
     cleaned_lines = []
     

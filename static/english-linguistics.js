@@ -142,7 +142,20 @@
         t = t.replace(/\b([2-9])i(st)\b/g, '$11$2');
         t = t.replace(/\bI(\d{2})os\b/g, '1$10s');
         t = t.replace(/\b(1\d|20)(\d)os\b/g, '$1$20s');
-        t = t.replace(/\bI(ife|ived|iving|ike|iked|ikely|ittle|ong|onger|ongest|ook|ooked|ooking|ove|oved|oving|ight|ighted|ast|asted|eft|ine|ines|ater|atest|earn|earned|earning|ead|eading|eader|et|etter|etters|ost|ose|osing|arge|arger|argest|ocal|ow|ower|owest|aws?|and|ands|anguage|anguages)\b/g, 'l$1');
+        t = t.replace(/\bI(ife|ived|iving|ike|iked|ikely|ittle|ong|onger|ongest|ook|ooked|ooking|ove|oved|oving|ight|ighted|ast|asted|eft|ine|ines|ater|atest|earn|earned|earning|ead|eading|eaders?|eadership|evel|evels|et|etter|etters|ost|ose|osing|arge|arger|argest|ocal|ow|ower|owest|aws?|and|ands|anguage|anguages)\b/g, 'l$1');
+        t = t.replace(/\b([Ii])n-\s+(sight|sights|stitution|stitutions|stitutional|itiative|itiatives|fluence|fluences|dividual|dividuals|terest|terests|formation|tegrity|spiration|tuition|tuitive)\b/g, '$1n$2');
+        t = t.replace(/\b(self|well|servant|high|low|long|short|day|face|non|co|ever|here)-\s+([a-z]{2,})\b/gi, '$1-$2');
+        t = t.replace(/\b([Ss])ervantleaders\b/g, '$1ervant-leaders');
+        t = t.replace(/\b([Ss])ervantleader\b/g, '$1ervant-leader');
+        t = t.replace(/\b([Ss])ervantleadership\b/g, '$1ervant-leadership');
+        t = t.replace(/\b([Ss])ervantfirst\b/g, '$1ervant-first');
+        t = t.replace(/\b([Pp])lausiblyargued\b/g, '$1lausibly argued');
+        t = t.replace(/\b([Ee])verthreatened\b/g, '$1ver-threatened');
+        t = t.replace(/\b([Hh])ereand-now\b/g, '$1ere-and-now');
+        t = t.replace(/\b([Dd])ayto-day\b/g, '$1ay-to-day');
+        t = t.replace(/\b([Ss])eparate-fromcommunity\b/g, '$1eparate-from-community');
+        t = t.replace(/\b([Pp])eoplebuilding\b/g, '$1eople-building');
+        t = t.replace(/\b([Pp])eopleuser\b/g, '$1eople-user');
         t = t.replace(/(^|\n)([BCDEFGHJKLMNOPQRSTUVWXYZ])\s+([A-Z]{4,})\b/g, '$1$2$3');
         return t;
     }
@@ -158,8 +171,13 @@
         t = t.replace(/([A-Za-z0-9=+_\-|])\1{4,}/g, ' ');
         t = t.replace(/(?:^|\s)[=+|/_#%*~<>]{1,3}(?=\s|$)/g, ' ');
 
+        // Strip standalone running PDF page footer lines (e.g. "The Servant as Leader Page 7") in multi-line text
+        if (t.includes('\n')) {
+            t = t.replace(/^[ \t]*(?!(?:See|On|Turn|Read|Go|From|In|At|By|Compare|Refer)\b)[^\n.!?]{3,80}\s+Page\s+\d{1,4}[ \t]*\r?(?:\n|$)/gm, '');
+        }
+
         // Rejoin soft-hyphenated line breaks (word- \n word -> wordword or compound)
-        const compoundPrefixes = new Set(["self", "well", "cross", "state", "half", "co", "pre", "post", "non", "multi", "twenty", "thirty", "forty", "fifty"]);
+        const compoundPrefixes = new Set(["self", "well", "cross", "state", "half", "co", "pre", "post", "non", "multi", "twenty", "thirty", "forty", "fifty", "servant", "high", "low", "long", "short", "ever", "here", "day", "face", "people", "decision", "goal", "institution", "value"]);
         t = t.replace(/([A-Za-z]+)[-\u2010\u2011]\s*[\r\n]+\s*([A-Za-z]+)/g, function (match, before, after) {
             if (compoundPrefixes.has(before.toLowerCase()) || /^(year|old|known|conscious|made|like)$/i.test(after)) {
                 return before + '-' + after;

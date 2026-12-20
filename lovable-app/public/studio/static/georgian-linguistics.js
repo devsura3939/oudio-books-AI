@@ -9465,11 +9465,14 @@ function synthesizeGeorgianMorphology(text) {
     // 1. Transitive Aorist Subject Case Assignment: Nominative -> Ergative
     // Transitive past narrative verbs (თქვა, უპასუხა, ჰკითხა, დაინახა, გაიფიქრა, დაწერა, გააკეთა, შეხედა, მოისმინა)
     // require their subjects in the Ergative case (-მა for consonant stems, -მ for vowel stems).
-    const aoristVerbs = '(?:თქვა|უპასუხა|ჰკითხა|დაინახა|გაიფიქრა|დაწერა|წაიკითხა|გააკეთა|შეხედა|მოისმინა|დახატა|შეჭამა|დალია|გახსნა|ჩაკეტა|მოძებნა|დაკარგა|შეიყვარა|მიატოვა|გაუგზავნა|მოუყვა)';
+    const aoristVerbs = '(?:თქვა|უთხრა|უპასუხა|ჰკითხა|სთხოვა|დაინახა|გაიფიქრა|დაწერა|წაიკითხა|გააკეთა|შეხედა|მოისმინა|დახატა|შეჭამა|დალია|გახსნა|ჩაკეტა|მოძებნა|დაკარგა|შეიყვარა|მიატოვა|გაუგზავნა|მოუყვა|უბრძანა|აღნიშნა)';
     const ergativeReplacements = [
-        [new RegExp(`(?<![\\u10A0-\\u10FF])პატარა\\s+უფლისწული(?=\\s+${aoristVerbs})(?![ა-ჰ])`, 'g'), 'პატარა უფლისწულმა'],
-        [new RegExp(`(?<![\\u10A0-\\u10FF])უფლისწული(?=\\s+${aoristVerbs})(?![ა-ჰ])`, 'g'), 'უფლისწულმა'],
-        [new RegExp(`(?<![\\u10A0-\\u10FF])მეფე(?=\\s+${aoristVerbs})(?![ა-ჰ])`, 'g'), 'მეფემ'],
+        [new RegExp(`(?<![\\u10A0-\\u10FF])პატარა\\s+უფლისწული(?=\\s+(?:[ა-ჰ]+\\s+){0,2}${aoristVerbs})(?![ა-ჰ])`, 'g'), 'პატარა უფლისწულმა'],
+        [new RegExp(`(?<![\\u10A0-\\u10FF])უფლისწული(?=\\s+(?:[ა-ჰ]+\\s+){0,2}${aoristVerbs})(?![ა-ჰ])`, 'g'), 'უფლისწულმა'],
+        [new RegExp(`(?<!როგორც\\s)(?<![\\u10A0-\\u10FF])მეფე(?=\\s+(?:[ა-ჰ]+\\s+){0,2}${aoristVerbs})(?![ა-ჰ])`, 'g'), 'მეფემ'],
+        [new RegExp(`(?<!როგორც\\s)(?<![\\u10A0-\\u10FF])კონფუცი(?=\\s+(?:[ა-ჰ]+\\s+){0,2}${aoristVerbs})(?![ა-ჰ])`, 'g'), 'კონფუციმ'],
+        [new RegExp(`(?<![\\u10A0-\\u10FF])(ჰესე|ლეო|კამიუ|სოკრატე|არისტოტელე|გოეთე)(?=\\s+(?:[ა-ჰ]+\\s+){0,2}${aoristVerbs})(?![ა-ჰ])`, 'g'), '$1მ'],
+        [new RegExp(`(?<![\\u10A0-\\u10FF])(ლიდერ|მსახურ|მწერალ|ფილოსოფოს|მეცნიერ|მასწავლებელ|პრეზიდენტ|პრესიდენტ|მაკიაველ|გრინლიფ|ჯეფერსონ|უაით|ფროსტ)ი(?=\\s+(?:[ა-ჰ]+\\s+){0,2}${aoristVerbs})(?![ა-ჰ])`, 'g'), (_, stem) => `${stem === 'პრესიდენტ' ? 'პრეზიდენტ' : stem}მა`],
         [new RegExp(`(?<![\\u10A0-\\u10FF])მელა(?=\\s+${aoristVerbs})(?![ა-ჰ])`, 'g'), 'მელამ'],
         [new RegExp(`(?<![\\u10A0-\\u10FF])კაცი(?=\\s+${aoristVerbs})(?![ა-ჰ])`, 'g'), 'კაცმა'],
         [new RegExp(`(?<![\\u10A0-\\u10FF])ბავშვი(?=\\s+${aoristVerbs})(?![ა-ჰ])`, 'g'), 'ბავშვმა'],
@@ -9949,14 +9952,50 @@ function synthesizeGeorgianMorphology(text) {
         out = out.replace(re, repl);
     }
 
-    // 8. Adjective Stem Truncation in Oblique Cases (safe — never truncates nominative nouns like მატარებელი, გული, სახელი, წელი, წესი)
-    const adjStems = '(?!(?:თვალ|წყალ|ქალ|ძვალ|კვალ|ცალ|ბალ|ხალხ|მატარებელ|მასწავლებელ|მწერალ|მკითხველ|მშობელ|მეზობელ|სახელ|ხელ|წელ|გულ|სულ|ფულ|კუნძულ|ზაფხულ|გაზაფხულ|წარსულ|მომავალ|დასასრულ|წეს|კედელ|სანთელ|საჭმელ|სასმელ|მმართველ|მეთაურ)ი(?![ა-ჰ]))(?:[ა-ჰ]{2,}(?:ობილ|ებულ|იერ|იან|ებრივ|ობრივ|ოვან|იურ|ალურ|იულ|იკურ)|უ[ა-ჰ]{2,}ეს|უცნობ|დიდ|ახალ|ძველ|საკუთარ|მთავარ|მთელ|ერთადერთ|პირველ|ცარიელ|მშვიდ|ცივ|თბილ|ცხელ|ტკბილ|მსუბუქ|ცოცხალ|მკვდარ|ბრძენ|კეთილ|ბოროტ|სუსტ|ძლიერ|ღარიბ|საშიშ|ერთგულ|მუდმივ|პირად|მაღალ|დაბალ|გრძელ|ლამაზ|ბნელ|თეთრ|შავ|წითელ|ლურჯ|მშვენიერ|ღვთაებრივ|სულიერ|ფიზიკურ|ისტორიულ|მორალურ|ფილოსოფიურ|მარადიულ|კოსმოსურ|მეცნიერულ|კულტურულ|ეროვნულ|ლიტერატურულ|ადამიანურ|ბუნებრივ|ხელოვნურ|საშინელ|უცნაურ|უზარმაზარ|მკაცრ|მარტივ|რთულ|ჭეშმარიტ|ნამდვილ|სრულ|საოცარ)';
-    const obliquePostpos = '(?:ში|ზე|თან|დან|სკენ|თვის|მდე)';
+    // 8. Adjective Stem Truncation in Oblique Cases (safe — never truncates ადამიანი, nominative nouns, 3rd-person -ს verbs, or genitive postpositions -იდან/-ისკენ/-ისთვის)
+    const adjStems = '(?!(?:ადამიან|თვალ|წყალ|ქალ|ძვალ|კვალ|ცალ|ბალ|ხალხ|მატარებელ|მასწავლებელ|მწერალ|მკითხველ|მშობელ|მეზობელ|სახელ|ხელ|წელ|გულ|სულ|ფულ|კუნძულ|ზაფხულ|გაზაფხულ|წარსულ|მომავალ|დასასრულ|წეს|კედელ|სანთელ|საჭმელ|სასმელ|მმართველ|მეთაურ)ი(?![ა-ჰ]))(?:[ა-ჰ]{2,}(?:ობილ|ებულ|იერ|იან|ებრივ|ობრივ|ოვან|იურ|ალურ|იულ|იკურ)|უ[ა-ჰ]{2,}ეს|უცნობ|დიდ|ახალ|ძველ|საკუთარ|მთავარ|მთელ|ერთადერთ|პირველ|ცარიელ|მშვიდ|ცივ|თბილ|ცხელ|ტკბილ|მსუბუქ|ცოცხალ|მკვდარ|ბრძენ|კეთილ|ბოროტ|სუსტ|ძლიერ|ღარიბ|საშიშ|ერთგულ|მუდმივ|პირად|მაღალ|დაბალ|გრძელ|ლამაზ|ბნელ|თეთრ|შავ|წითელ|ლურჯ|მშვენიერ|ღვთაებრივ|სულიერ|ფიზიკურ|ისტორიულ|მორალურ|ფილოსოფიურ|მარადიულ|კოსმოსურ|მეცნიერულ|კულტურულ|ეროვნულ|ლიტერატურულ|ადამიანურ|ბუნებრივ|ხელოვნურ|საშინელ|უცნაურ|უზარმაზარ|მკაცრ|მარტივ|რთულ|ჭეშმარიტ|ნამდვილ|სრულ|საოცარ)';
+    const obliquePostpos = '(?:ში|ზე|თან|მდე)';
     out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})ი\\s+(?!(?:რაში|თაში)(?![\\u10A0-\\u10FF]))([ა-ჰ]+${obliquePostpos})(?![ა-ჰ])`, 'g'), '$1 $2');
-    out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})ი\\s+(?!(?:ხნის|თვის|საქართველოს|მსოფლიოს)(?![\\u10A0-\\u10FF]))([ა-ჰ]+[^ი\\s]ს)(?![ა-ჰ])`, 'g'), '$1 $2');
-    // Adjective + noun in Ergative case (-მა / -მ) — exclude nominative nouns naturally ending in -მა (პრობლემა, სისტემა, წვიმა, ხმა...) and -მ conjunctions (რომ, ხომ, მაგრამ...)
-    const nonErgativeMaM = '(?:პრობლემა|სისტემა|წვიმა|ხმა|თმა|ძმა|მამა|გეგმა|თემა|ფორმა|ნორმა|ზომა|დრამა|პოემა|ტრავმა|სქემა|პროგრამა|დილემა|რეკლამა|ბრმა|ღრმა|შრომა|ფირმა|კომა|პლაზმა|დოგმა|სტიგმა|პრიზმა|ასთმა|ქალბატონმა|რომ|ხომ|მაგრამ|სანამ|ამიტომ|რატომ|მუდამ|ამ|იმ|ვითომ|თითქოს|მანამ|უამრავ|დღემ|ღამემ)(?![ა-ჰ])';
+    out = out.replace(/(?<![\u10A0-\u10FF])ძველი\s+ქალაქიდან(?![ა-ჰ])/g, 'ძველ ქალაქიდან');
+    const dativeVerbAndGenGuard = '(?:ხნის|თვის|საქართველოს|მსოფლიოს|იყოს|ჩანს|აქვს|ჰყავს|სურს|დგას|ზის|წევს|წერს|ქმნის|ითხოვს|მოითხოვს|ნიშნავს|გულისხმობს|უძლებს|მოიცავს|წარმოადგენს|უზრუნველყოფს|უწყობს|ხედავს|გრძნობს|ფიქრობს|იწყებს|აკეთებს|აძლევს|იღებს|სთავაზობს|ეხება|შეეხება|ეკუთვნის|ეყრდნობა|ცდილობს|ფხიზლობს|განაგრძობს|მსახურობს|არსებობს|მუშაობს|ცხოვრობს|სწავლობს|თამაშობს|საუბრობს|მოქმედებს|სვამს|სცემს|ჭამს|გახდეს|მოხდეს|დარჩეს|იქნეს|იქცეს|შეძლოს|მისცეს|გასცეს|მიიღოს|გაიზარდოს|გაკეთდეს|დაიწეროს|შეიქმნას|დასრულდეს|გაგრძელდეს|გამოჩნდეს|აღმოჩნდეს|განვითარდეს|შეიცვალოს|შეწყდეს|წარმოიშვას|დაიწყოს|მოიტანოს|შეინარჩუნოს|გადაწყდეს|გამოიწვიოს|გაუჩნდეს|მოუწიოს|შეხვდეს|დაეხმაროს|[ა-ჰ]{2,}(?:ობს|ავს|ებს|ევს|იოს|უოს|ღოს|ძლოს|შვას|თქვას|ქნას))(?![ა-ჰ])';
+    out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})ი\\s+(?!${dativeVerbAndGenGuard})([ა-ჰ]+[^ი\\s]ს)(?![ა-ჰ])`, 'g'), '$1 $2');
+    // Adjective + noun in Ergative case (-მა / -მ) — exclude nominative nouns/masdars naturally ending in -მა (მიდგომა, წვდომა, პრობლემა, სისტემა...) and -მ conjunctions
+    const nonErgativeMaM = '(?:[ა-ჰ]*(?:დგომა|სხდომა|წვდომა|ცდომა|ხტომა|რტყმა|სხმა|ცემა|თქმა|აღქმა|ფორმა|სისტემა|პროგრამა|დრამა|გრამა|თემა|ნორმა|პრობლემა|ფირმა|ქარიზმა|პარადიგმა|აქსიომა|თეორემა|ფერმა|სქიზმა|ფონემა|მორფემა|ლექსემა|დილემა|ენიგმა|რეკლამა|ტრავმა|სტიგმა|პრიზმა|დოგმა|პლაზმა|სქემა|პოემა|ზომა|გეგმა|შრომა|წვიმა|ხმა|თმა|ძმა|მამა|ბრმა|ღრმა|კომა|ასთმა|ჭამა)|ქალბატონმა|რომ|ხომ|მაგრამ|სანამ|ამიტომ|რატომ|მუდამ|ამ|იმ|ვითომ|თითქოს|მანამ|უამრავ|დღემ|ღამემ)(?![ა-ჰ])';
     out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})ი\\s+(?!${nonErgativeMaM})([ა-ჰ]{2,}(?:მა|მ))(?![ა-ჰ])`, 'g'), '$1მა $2');
+    const nomMaNouns = '(?:მიდგომა|პრობლემა|სისტემა|რეფორმა|პლატფორმა|სხდომა|შეცდომა|წვდომა|აღქმა|გამოცემა|გადაცემა|გაცემა|დაცემა|დარტყმა|გამოთქმა|თემა|ფორმა|ნორმა|ზომა|პროგრამა|პარადიგმა|თეორემა|აქსიომა|დილემა|გეგმა|შრომა|დრამა|სქემა|ფირმა)';
+    out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])(${adjStems})მა\\s+(${nomMaNouns})(?![ა-ჰ])`, 'g'), '$1ი $2');
+
+    // Repair previously truncated nominative ადამიანი, predicate adjectives, genitive დროის, concord, typos & guillemets
+    out = out.replace(/(?<![\u10A0-\u10FF])ადამიან(\s+(?:ფხიზლობს|ხედავს|განაგრძობს|ფიქრობს|მუშაობს|ცხოვრობს|გრძნობს|ამბობს|იწყებს|ცდილობს|სწავლობს|მოქმედებს))(?![ა-ჰ])/g, 'ადამიანი$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])(მნიშვნელოვან|ნაკლოვან|დიდ|უკეთეს|კორუმპირებულ)(\s+(?:იყოს|ჩანს))(?![ა-ჰ])/g, '$1ი$2');
+    out = out.replace(/(?<![\u10A0-\u10FF])(ჩვენი|თავისი|ახლანდელი|საათის)\s+დროს(?![ა-ჰ])/g, '$1 დროის');
+    out = out.replace(/(?<![\u10A0-\u10FF])დროს(\s+(?:შემდეგ|განმავლობაში|მანძილზე|ყოველ\s+მომენტში|ნიშნებ[ა-ჰ]*|შერჩევ[ა-ჰ]*))(?![ა-ჰ])/g, 'დროის$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])რომელიც(\s+(?:სურს|უნდა|უყვარს|ეშინია|სჭირდება|მოსწონს|ახსოვს))(?![ა-ჰ])/g, 'რომელსაც$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])მას(\s+(?:აუცილებლად\s+)?უნდა\s+(?:გაიზარდოს|გაკეთდეს|დარჩეს|მოხდეს|გახდეს|წავიდეს|მოვიდეს|დაბრუნდეს|შეიცვალოს|განვითარდეს))(?![ა-ჰ])/g, 'ის$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])მათმა(\s+(?:გავლენა|სახელი|მიზანი|აზრი|ძალა|სისტემა|მიდგომა|პრობლემა))(?![ა-ჰ])/g, 'მათი$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])არცნობიერ([ა-ჰ]*)/g, 'არაცნობიერ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])ახლახანს(?![ა-ჰ])/g, 'ახლახან');
+    out = out.replace(/(?<![\u10A0-\u10FF])ვიციტ(?![ა-ჰ])/g, 'ვიცით');
+    out = out.replace(/(?<![\u10A0-\u10FF])მიგან(?![ა-ჰ])/g, 'მისგან');
+    out = out.replace(/(?<![\u10A0-\u10FF])მიკენ(?![ა-ჰ])/g, 'მისკენ');
+    out = out.replace(/(?<![\u10A0-\u10FF])პრესიდენტ([ა-ჰ]*)/g, 'პრეზიდენტ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])ემერჯენციებ(ი|მა|ს|ის|ში|ზე|ით)?(?![ა-ჰ])/g, 'საგანგებო ვითარებებ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])პერსუაზი(ა|ის|ას|ით|ამ)(?![ა-ჰ])/g, 'დარწმუნებ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])იმპერფექტულ([ა-ჰ]*)/g, 'არასრულყოფილ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])ასასა\s+და\s+ორმოცდაათი(?![ა-ჰ])/g, 'ას ორმოცდაათი');
+    out = out.replace(/«([^»]+)»/g, '„$1“');
+
+    // Postposition მიუხედავად (+ GEN) & verb სთხოვა (+ DAT) case-government repairs
+    out = out.replace(/(?<![\u10A0-\u10FF])ყველაფერთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, 'ყველაფრის მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])(ამ|იმ)ასთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, '$1ის მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])([ა-ჰ]{3,})(?:ასთან|ესთან)\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, '$1ის მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])([ა-ჰ]{3,})ოსთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, '$1ოს მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])([ა-ჰ]{3,}[ბგდვზთკლმნპჟრსტფქღყშჩცძწჭხჯჰ])თან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, '$1ის მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])მისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, 'მას$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])მათგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, 'მათ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])(მეფ|მამ|დედ)ისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, (_, stem, rest) => `${stem === 'მეფ' ? 'მეფეს' : stem + 'ას'}${rest}`);
+    out = out.replace(/(?<![\u10A0-\u10FF])(კონფუც|გიორგ|ჰენრ|მერ|ბობ|ჯონ|ტომ|ლარ|ჯეფრ)ისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, '$1ის$2');
+    out = out.replace(/(?<![\u10A0-\u10FF])(ექიმ|ლიდერ|ავტორ|ხელმძღვანელ|მმართველ|მსახურ|კაც|ქალ|ხალხ|ღმერთ|ბრძენ|მეცნიერ|პოეტ|მწერალ|სენატორ|პრეზიდენტ|დირექტორ|პროფესორ|ოსტატ|მეომარ|ბავშვ|ბიჭ|შვილ|მრჩეველ)ისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, '$1ს$2');
 
     // 9. Series III Evidential Inversion (თურმეობითი I/II - Subject takes Dative -ს)
     const seriesIiiVerbs = '(?:დაუწერია|დაეწერა|აუშენებია|აეშენებინა|უბრძანებია|ებრძანა|შეუმჩნევია|შეემჩნია|გაუგია|გაეგო|უსწავლია|ესწავლა|უნახავს|ენახა|აღუწერია|აღეწერა|გაუკეთებია|გაეკეთებინა|უპოვია|ეპოვა|შეუქმნია|შეექმნა|მოუსმენია|მოესმინა|გაუგზავნია|გაეგზავნა|შეუტყვია|დაუვიწყებია|დაევიწყებინა|უთქვამს|ეთქვა|დაუბარებია|გაუჩენია)';
@@ -11472,6 +11511,11 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
     if (/[\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(cand)) {
         add('critical', 'foreign_script_leak', 'Non-Georgian foreign script (Arabic/Armenian/Indic/CJK) leaked into output.', 'Remove foreign script and translate into pure Georgian Mkhedruli.');
     }
+    if (/[\u10F1-\u10FA\u10FC-\u10FF]/.test(cand) && (!src || !/[\u10A0-\u10FF]/.test(src))) {
+        const archM = cand.match(/[\u10A0-\u10FF]*[\u10F1-\u10FA\u10FC-\u10FF][\u10A0-\u10FF]*/);
+        const badArch = archM ? archM[0] : '';
+        add('critical', 'archaic_georgian_gibberish', `Archaic/obsolete Georgian character leaked (MT gibberish: "${badArch}").`, 'Retranslate into clean modern Georgian Mkhedruli.', badArch);
+    }
     const mixedM = cand.match(/[A-Za-z\u10A0-\u10FF]*(?:[\u10A0-\u10FF][A-Za-z]|(?<![A-Za-z])[a-z]{1,3}[\u10A0-\u10FF])[A-Za-z\u10A0-\u10FF]*/);
     if (mixedM) {
         add('critical', 'intra_word_mixed_script', `Mixed Latin+Georgian letters inside one word ("${mixedM[0]}").`, `Rewrite "${mixedM[0]}" in pure Georgian Mkhedruli script.`, mixedM[0]);
@@ -11584,8 +11628,18 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
 
     // 6. Core Georgian grammar & morphosyntactic checks (high precision)
     const grammarChecks = [
-        ['major', 'ergative_intransitive', /(?<![\u10A0-\u10FF])მან\s+(?:[ა-ჰ]+\s+)?(?:გაფრინდა|წავიდა|მოვიდა|დაჯდა|დადგა|გაიქცა|ჩამოვიდა|ჩავარდა|გაღვიძა|გაიღვიძა|მოკვდა|დაიღუპა|გაჩნდა)(?![\u10A0-\u10FF])/, "Ergative 'მან' used with an intransitive verb.", "Use Nominative 'ის' (or pro-drop) with intransitive verbs."],
-        ['major', 'ergative_named_intransitive_or_poss', /(?<![\u10A0-\u10FF])(?!(?:მამა|ძმა|წვიმა|ხმა|თმა|ბრმა|ღრმა|თემა|სქემა|დრამა|ტრავმა|პლაზმა|პრიზმა|დოგმა|ფორმა|ნორმა|ფირმა|შეცდომა|სისტემა|პრობლემა|პროგრამა|დილემა|პანორამა|ტელეგრამა|დიაგრამა)(?![ა-ჰ]))[ა-ჰ]{3,}მა\s+(?:ჩაჯდა|დაჯდა|წავიდა|მოვიდა|ადგა|გაიქცა|ჩავარდა|გაფრინდა|შევიდა|გავიდა|დაბრუნდა|გაჩნდა|მოკვდა|ჰქონდა|ჰყავდა|აქვს|ჰყავს)(?![\u10A0-\u10FF])/, "Ergative '-მა' subject used with an intransitive or possessive verb.", 'Use Nominative (-ი) for intransitive verbs and Dative (-ს) for possession (ჰქონდა/ჰყავდა/აქვს/ჰყავს).'],
+        ['major', 'ergative_intransitive', /(?<![\u10A0-\u10FF])მან\s+(?:[ა-ჰ]+\s+)?(?:გაფრინდა|წავიდა|მოვიდა|დაჯდა|დადგა|გაიქცა|ჩამოვიდა|ჩავარდა|გაღვიძა|გაიღვიძა|მოკვდა|დაიღუპა|გაჩნდა|დაბრუნდა|დარჩეს|ეყრდნობა|იგრძნობა|მოხდეს|გახდეს)(?![\u10A0-\u10FF])/, "Ergative 'მან' used with an intransitive verb.", "Use Nominative 'ის' (or pro-drop) with intransitive verbs."],
+        ['major', 'ergative_named_intransitive_or_poss', /(?<![\u10A0-\u10FF])(?!(?:[ა-ჰ]*(?:დგომა|სხდომა|წვდომა|ცდომა|ხტომა|რტყმა|სხმა|ცემა|თქმა|აღქმა|ფორმა|სისტემა|პროგრამა|დრამა|გრამა|თემა|ნორმა|პრობლემა|ფირმა|ქარიზმა|პარადიგმა|აქსიომა|თეორემა|ფერმა|სქიზმა|ფონემა|მორფემა|ლექსემა|დილემა|ენიგმა|რეკლამა|ტრავმა|სტიგმა|პრიზმა|დოგმა|პლაზმა|სქემა|პოემა|ზომა|გეგმა|შრომა|წვიმა|ხმა|თმა|ძმა|მამა|ბრმა|ღრმა|კომა|ასთმა|ჭამა))(?![ა-ჰ]))[ა-ჰ]{3,}მა\s+(?:ჩაჯდა|დაჯდა|წავიდა|მოვიდა|ადგა|გაიქცა|ჩავარდა|გაფრინდა|შევიდა|გავიდა|დაბრუნდა|გაჩნდა|მოკვდა|მოხდეს|გახდეს|დარჩეს|იგრძნობა|ეყრდნობა|ჰქონდა|ჰყავდა|აქვს|ჰყავს)(?![\u10A0-\u10FF])/, "Ergative '-მა' subject used with an intransitive or possessive verb.", 'Use Nominative (-ი) for intransitive verbs and Dative (-ს) for possession (ჰქონდა/ჰყავდა/აქვს/ჰყავს).'],
+        ['major', 'ergative_adj_before_nom_ma', /(?<![\u10A0-\u10FF])(?:მარტივ|ახალ|ძველ|დიდ|მთავარ|საერთო|პირველ|სწორ|რეალურ|ეფექტურ|განსხვავებულ|მსგავს|რთულ|სრულ|ნამდვილ|მოდუნებულ)მა\s+(?:მიდგომა|პრობლემა|სისტემა|რეფორმა|პლატფორმა|სხდომა|შეცდომა|წვდომა|აღქმა|გამოცემა|გადაცემა|თემა|ფორმა|ნორმა|ზომა|პროგრამა|პარადიგმა)(?![ა-ჰ])/, "Ergative '-მა' adjective attached to a nominative noun ending in '-მა'.", 'Use nominative -ი on the adjective (e.g. მარტივი მიდგომა, ახალი სისტემა).'],
+        ['major', 'postposition_case_miukhedavad', /(?<![\u10A0-\u10FF])[ა-ჰ]{3,}(?:ასთან|ესთან|ოსთან|უსთან|თან)\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/, "Postposition 'მიუხედავად' used with '-თან' instead of Genitive.", "Use Genitive case before 'მიუხედავად' (e.g. გავლენის მიუხედავად, ყველაფრის მიუხედავად)."],
+        ['major', 'ablative_with_stkhova', /(?<![\u10A0-\u10FF])(?:მისგან|მათგან|[ა-ჰ]{3,}(?:ისგან|სგან))\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს)(?![ა-ჰ])/, "Verb 'სთხოვა' used with Ablative '-გან' instead of Dative '-ს'.", "Use Dative '-ს' with 'სთხოვა' (e.g. კონფუცის სთხოვა, მას სთხოვა)."],
+        ['major', 'nominative_subject_stkhova', /(?<!როგორც\s)(?<![\u10A0-\u10FF])(?:მეფე|კონფუცი|ლიდერი|მსახური|ავტორი|მწერალი|ფილოსოფოსი|მეცნიერი|მასწავლებელი|პრეზიდენტი|პრესიდენტი|მაკიაველი)\s+(?:[ა-ჰ]+\s+){0,2}(?:სთხოვა|უპასუხა|ჰკითხა|უთხრა|თქვა)(?![ა-ჰ])/, 'Nominative subject used with Series II transitive aorist verb.', 'Use Ergative (-მ/-მა) on the subject (e.g. მეფემ სთხოვა, კონფუციმ უპასუხა).'],
+        ['major', 'dative_predicate_after_aris', /(?<![\u10A0-\u10FF])არის\s+(?:მცდელობას|მიდგომას|გზას|პრობლემას|მთლიანობას|სისტემას|იდეას|მიზანს|შედეგს|პასუხს)(?=[.,;:!?]|$)/, "Dative noun used as predicate after copula 'არის'.", 'Copula predicates strictly take Nominative (e.g. არის მცდელობა, არის მთლიანობა).'],
+        ['major', 'dative_mas_deontic_intrans', /(?<![\u10A0-\u10FF])მას\s+(?:აუცილებლად\s+)?უნდა\s+(?:გაიზარდოს|გაკეთდეს|დარჩეს|მოხდეს|გახდეს|წავიდეს|მოვიდეს|დაბრუნდეს|შეიცვალოს|განვითარდეს)(?![ა-ჰ])/, "Dative 'მას' used with deontic 'უნდა' + intransitive/passive verb.", "Deontic 'უნდა' + intransitive/passive requires Nominative 'ის' (e.g. ის უნდა გაიზარდოს)."],
+        ['major', 'nominative_romelits_experiencer', /(?<![\u10A0-\u10FF])რომელიც\s+(?:სურს|უნდა|უყვარს|ეშინია|სჭირდება|მოსწონს|ახსოვს)(?![ა-ჰ])/, "Nominative relative 'რომელიც' used with experiencer verb.", "Experiencer verbs require Dative relative 'რომელსაც' (e.g. რომელსაც სურს)."],
+        ['major', 'ergative_possessive_matma', /(?<![\u10A0-\u10FF])მათმა\s+(?:გავლენა|სახელი|მიზანი|აზრი|ძალა|სისტემა|მიდგომა|პრობლემა)(?![ა-ჰ])/, "Impossible possessive 'მათმა' before nominative noun.", "Use possessive 'მათი' (e.g. მათი გავლენა)."],
+        ['major', 'genitive_drois_as_dros', /(?<![\u10A0-\u10FF])(?:(?:ჩვენი|თავისი|ახლანდელი|საათის)\s+დროს|დროს\s+(?:შემდეგ|განმავლობაში|მანძილზე|ყოველ\s+მომენტში|ნიშნებ[ა-ჰ]*|შერჩევ[ა-ჰ]*))(?![ა-ჰ])/, "Dative 'დროს' used where genitive 'დროის' is mandatory.", "Use genitive 'დროის' (e.g. ჩვენი დროის, დროის შემდეგ)."],
+        ['major', 'truncated_adamian_or_pred', /(?<![\u10A0-\u10FF])(?:ადამიან\s+(?:ფხიზლობს|ხედავს|განაგრძობს|ფიქრობს|მუშაობს|ცხოვრობს|გრძნობს|ამბობს|იწყებს|ცდილობს)|(?:მნიშვნელოვან|ნაკლოვან|დიდ|უკეთეს|კორუმპირებულ)\s+(?:იყოს|ჩანს))(?![ა-ჰ])/, "Nominative '-ი' wrongly truncated from 'ადამიანი' or predicate adjective.", "Restore nominative '-ი' (ადამიანი ფხიზლობს, მნიშვნელოვანი იყოს)."],
         ['major', 'nominative_transitive_aorist', /(?<![\u10A0-\u10FF])ის\s+(?:გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა)(?![\u10A0-\u10FF])/, "Nominative 'ის' used as subject of a Series II transitive aorist verb.", "Transitive aorist verbs require Ergative 'მან' (or pro-drop)."],
         ['major', 'ergative_series_iii', /(?<![\u10A0-\u10FF])(?:მან|[ა-ჰ]{3,}მა)\s+(?:დაუწერია|აუშენებია|უბრძანებია|შეუმჩნევია|გაუგია|უსწავლია|უნახავს|გაუკეთებია|უპოვია|შეუქმნია|მოუსმენია|დაუვიწყებია|უთქვამს)(?![\u10A0-\u10FF])/, 'Ergative subject used with Series III perfect/evidential verb.', 'Series III requires Dative subject (-ს / მას).'],
         ['major', 'nominative_experiencer', /(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])/, "Nominative 'ის' used with experiencer verb.", "Experiencer verbs require Dative 'მას'."],
@@ -11625,7 +11679,7 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         [/\bdecades?\b/, /(?<![\u10A0-\u10FF])დეკად/, "False friend 'დეკადა' (10 days) used for 'decade'.", 'Use ათწლეული.'],
         [/\bprospects?\b/, /(?<![\u10A0-\u10FF])პროსპექტ/, "False friend 'პროსპექტი' (avenue) used for 'prospect'.", 'Use პერსპექტივა / შესაძლებლობა.'],
         [/\bcomplexion\b/, /(?<![\u10A0-\u10FF])კომპლექცი/, "False friend 'კომპლექცია' (build) used for 'complexion'.", 'Use სახის ფერი.'],
-        [/\bdata\b/, /(?<![\u10A0-\u10FF])დატ[აეიოუ]/, "False friend 'დატა' (date) used for 'data'.", 'Use მონაცემები.'],
+        [/\bdata\b/, /(?<![\u10A0-\u10FF])დატ(?:ისთვის|ადან|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])/, "False friend 'დატა' (date) used for 'data'.", 'Use მონაცემები.'],
         [/\baccurate(?:ly)?\b/, /(?<![\u10A0-\u10FF])აკურატულ/, "False friend 'აკურატული' (tidy) used for 'accurate'.", 'Use ზუსტი / ზუსტად.'],
         [/\bintelligent\b/, /(?<![\u10A0-\u10FF])ინტელიგენტ/, "False friend 'ინტელიგენტი' (cultured person) used for 'intelligent'.", 'Use გონიერი / ჭკვიანი / ინტელექტუალური.'],
         [/\beventually\b/, /(?<![\u10A0-\u10FF])ევენტუალურ/, "False friend 'ევენტუალური' (contingent) used for 'eventually'.", 'Use საბოლოოდ / ბოლოს და ბოლოს.'],
@@ -11637,9 +11691,33 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         [/\bravenous(?:ly)?\b/, /(?<![\u10A0-\u10FF])(?:სძულ|ეზიზღ)/, "Opposite-meaning mistranslation used for 'ravenous'.", 'Use მოუთმენლად სწყუროდა / გაგიჟებით ელოდა.'],
         [/\bglancing\b/, /(?<![\u10A0-\u10FF])თვალწარმტაც/, "Mistranslation 'თვალწარმტაცი' used for 'glancing' (passing/brief).", 'Use გაკვრით / ზერელე.'],
         [/\bcoy(?:ly)?\b/, /(?<![\u10A0-\u10FF])თავხედ/, "Opposite-meaning mistranslation 'თავხედი' used for 'coy' (shy/demure).", 'Use მორცხვი / თავშეკავებული.'],
+        [/\bcoercive\b/, /(?<![\u10A0-\u10FF])ბაძის(?![ა-ჰ])/, "Nonsense hallucination 'ბაძის' used for 'coercive'.", 'Use იძულებითი.'],
+        [/\bcovetous\b/, /(?<![\u10A0-\u10FF])ლოცვით(?:ი|მა|ს|ის)?(?![ა-ჰ])/, "Mistranslation 'ლოცვითი' (prayerful) used for 'covetous' (greedy).", 'Use ხარბი / ანგარებიანი.'],
+        [/\bface-to-face\b/, /(?<![\u10A0-\u10FF])სახის-სახის(?![ა-ჰ])/, "Literal calque 'სახის-სახის' used for 'face-to-face'.", 'Use პირისპირ / უშუალო.'],
     ];
     for (const [sRe, kRe, msg, fix] of falseFriends) {
         if (sRe.test(srcLow) && kRe.test(cand)) add('major', 'false_friend', msg, fix);
+    }
+
+    // 7a1. Source-guarded catastrophic lexical collapses & essay false friends
+    const guardedLexicalChecks = [
+        [/\btrustees?\b/, /\b(?:criminal|offender|culprit|guilty|convict)\b/, /(?<![\u10A0-\u10FF])დამნაშავ/, "Catastrophic mistranslation 'დამნაშავე' (criminal) used for 'trustee'.", 'Use მეურვე.'],
+        [/\bwithdrawals?\b/, /\b(?:burial|funeral|corpse|coffin|grave|reburial|remains)\b/, /(?<![\u10A0-\u10FF])გადასვენებ/, "Catastrophic mistranslation 'გადასვენება' (reburial) used for 'withdrawal'.", 'Use განრიდება / განმარტოება.'],
+        [/\bservants?\b/, /\b(?:cupboard|sideboard|cabinet|furniture)\b/, /(?<![\u10A0-\u10FF])(?:სერვანტ|სამსახურიერ|ბუნებრივი\s+სამსახურ)/, "Catastrophic mistranslation used for 'servant'.", 'Use მსახური / მსახური-ლიდერი.'],
+        [/\bbrutal(?:ly)?\b/, /\b(?:brilliant|splendid|magnificent)\b/, /(?<![\u10A0-\u10FF])ბრწყინვალ/, "Opposite-meaning mistranslation 'ბრწყინვალე' used for 'brutal'.", 'Use სასტიკი / უხეში.'],
+        [/\bjoys?\b/, /\b(?:pride|proud|arrogance)\b/, /(?<![\u10A0-\u10FF])სიამაყ/, "Wrong mistranslation 'სიამაყე' (pride) used for 'joy'.", 'Use სიხარული.'],
+        [/\b(?:world\s+of\s+scholarship|modern\s+scholarship|historical\s+scholarship|literary\s+scholarship|biblical\s+scholarship)\b/, /\b(?:tuition|stipend|grant|award|fellowship)\b/, /(?<![\u10A0-\u10FF])სტიპენდი/, "False friend 'სტიპენდია' used for academic 'scholarship'.", 'Use სამეცნიერო სამყარო / მეცნიერება.'],
+        [/\bchoices?\b/, /\b(?:elections?|vote|voting|ballot|poll)\b/, /(?<![\u10A0-\u10FF])არჩევნებ/, "False friend 'არჩევნები' (elections) used for 'choices'.", 'Use არჩევანი.'],
+        [/\bpressures?\b/, /\b(?:blood\s+pressure|air\s+pressure|atmospheric|steam|barometer|systolic|diastolic|psi)\b/, /(?<![\u10A0-\u10FF])წნევ(?:ა|ას|ის|ით|ამ)(?![ა-ჰ])/, "Medical/physics false friend 'წნევა' used for social/work 'pressure'.", 'Use ზეწოლა / დაძაბულობა.'],
+        [/\btensions?\b/, /\b(?:voltage|electric|high-?tension|wire|cable|circuit)\b/, /(?<![\u10A0-\u10FF])ძაბვ(?:ა|ას|ის|ით|ამ)(?![ა-ჰ])/, "Electrical false friend 'ძაბვა' (voltage) used for psychological/social 'tension'.", 'Use დაძაბულობა.'],
+        [/\bbiases?\b|\bbias\b/, /\b(?:bios|firmware|motherboard)\b/, /(?<![\u10A0-\u10FF])ბიოს(?:ი|ის|მა|ს|ით)?(?![ა-ჰ])/, "Tech mistranslation 'ბიოსი' (BIOS) used for 'bias'.", 'Use მიკერძოება / წინასწარგანწყობა.'],
+        [/\bmaxims?\b/, /\bmaximums?\b/, /(?<![\u10A0-\u10FF])მაქსიმუმ(?:ი|ები|ის|ს)?(?![ა-ჰ])/, "False friend 'მაქსიმუმი' (maximum) used for 'maxim'.", 'Use მაქსიმა / დევიზი.'],
+        [/\bone\s+(?:man|person)\s+at\s+a\s+time\b/, /\b(?:simultaneously|at\s+once)\b/, /(?<![\u10A0-\u10FF])ერთდროულად(?![ა-ჰ])/, "Opposite-meaning mistranslation 'ერთდროულად' used for 'one man at a time'.", 'Use თითო ადამიანი ჯერზე / სათითაოდ.'],
+        [/\b(?:early|mid|middle|late)\s+twenties\b/, /\b(?:thirties|30s)\b/, /(?<![\u10A0-\u10FF])ოცდაათი\s+წლის(?![ა-ჰ])/, "Number drift 'ოცდაათი წლის' used for 'twenties'.", 'Use ოციანი წლების.'],
+        [/\b(?:his|her|my|personal)\s+journal\b/, /\b(?:magazine|periodical|medical\s+journal|scientific\s+journal)\b/, /(?<![\u10A0-\u10FF])(?:თავისი|მისი|ჩემი)\s+ჟურნალ(?:ი|ით|ის|ს|ში)?(?![ა-ჰ])/, "False friend 'ჟურნალი' used for personal 'journal' (diary).", 'Use დღიური.'],
+    ];
+    for (const [sRe, gRe, kRe, msg, fix] of guardedLexicalChecks) {
+        if (sRe.test(srcLow) && !gRe.test(srcLow) && kRe.test(cand)) add('major', 'false_friend', msg, fix);
     }
 
     // 7a2. Colloquial English idioms -> literal Georgian calque detection (source-verified!)
@@ -11776,6 +11854,35 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         }
     }
 
+    // 7d. Hallucinated heading wrapper ("„...“ სათაურით,") & English proper-name transliteration
+    if (cand) {
+        const hwM = cand.match(/(?:^|\n)\s*„[^„“\n]{2,120}“\s+სათაურით\s*,?/);
+        if (hwM && !/\b(?:titled|entitled|under\s+the\s+title|with\s+the\s+title|heading\s+of)\b/.test(srcLow)) {
+            add('major', 'hallucinated_heading_wrapper', `Hallucinated heading wrapper "${hwM[0].trim()}" added around a title.`, "Translate the heading cleanly on its own line without adding 'სათაურით,'.", hwM[0].trim());
+        }
+    }
+    if (src && /\bGeorge\b/.test(src) && !/\bGeorg\b/.test(src)) {
+        const geoM = cand.match(/(?<![\u10A0-\u10FF])გეორგ(?:ი|მა|ს|ის|ით|თან|ზე|ში)?(?![ა-ჰ])/);
+        if (geoM) {
+            add('major', 'proper_name_transliteration', `English name "George" transliterated in German form "${geoM[0]}" instead of "ჯორჯ".`, 'Transliterate English "George" as "ჯორჯ" / "ჯორჯი" (e.g. ჯორჯ უაითი).', geoM[0]);
+        }
+    }
+    if (src && /\bCamus\b/.test(src)) {
+        const camM = cand.match(/(?<![\u10A0-\u10FF])კამუს(?:ი|მა|ს|ის|ით)?(?![ა-ჰ])/);
+        if (camM) {
+            add('major', 'proper_name_transliteration', `Name "Camus" transliterated as "${camM[0]}" instead of canonical "კამიუ".`, 'Use "კამიუ" (ergative "კამიუმ").', camM[0]);
+        }
+    }
+    if (src && /\bWilliamsburg\b/.test(src) && /(?<![\u10A0-\u10FF])ვილამსფორ/.test(cand)) {
+        add('major', 'proper_name_transliteration', 'Place name "Williamsburg" corrupted as "ვილამსფორ-".', 'Transliterate as "უილიამსბურგი".', 'Williamsburg');
+    }
+    if (src && /\bMonticello\b/.test(src) && /(?<![\u10A0-\u10FF])მონტიცელო/.test(cand)) {
+        add('major', 'proper_name_transliteration', 'Place name "Monticello" transliterated as "მონტიცელო".', 'Transliterate as "მონტიჩელო".', 'Monticello');
+    }
+    if (src && /\bKen\s+Kesey\b/.test(src) && /(?<![\u10A0-\u10FF])კენ\s+ქესე/.test(cand)) {
+        add('major', 'proper_name_transliteration', 'Author name "Ken Kesey" transliterated as "კენ ქესე".', 'Transliterate as "კენ კიზი".', 'Ken Kesey');
+    }
+
     // 8. Adjacent word duplication (excluding valid Georgian reduplications) & straight/unbalanced quotes
     const dupRe = new RegExp(KA_ADJACENT_DUP_RE.source, 'g');
     let dupM;
@@ -11786,6 +11893,7 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         }
     }
     if (/"/.test(cand)) add('minor', 'straight_quotes', 'Straight ASCII quotes (") found in Georgian text.', 'Use Georgian quotation marks „…“.');
+    if (/[«»]/.test(cand)) add('minor', 'guillemet_quotes', 'French/Russian guillemets («…») found in Georgian text.', 'Use Georgian quotation marks „…“.');
     const openQ = (cand.match(/„/g) || []).length;
     const closeQ = (cand.match(/“/g) || []).length;
     if (openQ !== closeQ) add('minor', 'unbalanced_quotes', 'Unbalanced Georgian quotation marks („ vs “).', 'Ensure every opening „ has a matching closing “.');
@@ -12003,6 +12111,64 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
     ];
     for (const [re, repl] of safeGramFixes) out = out.replace(re, repl);
 
+    // 2b. Postposition, verb-government, Series II ergative, heading-wrapper & proper-name repairs
+    out = out.replace(/(?<![\u10A0-\u10FF])ყველაფერთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, 'ყველაფრის მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])(ამ|იმ)ასთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, '$1ის მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])([ა-ჰ]{3,})(?:ასთან|ესთან)\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, '$1ის მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])([ა-ჰ]{3,})ოსთან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, '$1ოს მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])([ა-ჰ]{3,}[ბგდვზთკლმნპჟრსტფქღყშჩცძწჭხჯჰ])თან\s+მიუხედავად(?!\s+იმისა)(?![ა-ჰ])/g, '$1ის მიუხედავად');
+    out = out.replace(/(?<![\u10A0-\u10FF])მისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, 'მას$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])მათგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, 'მათ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])(მეფ|მამ|დედ)ისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, (_, stem, rest) => `${stem === 'მეფ' ? 'მეფეს' : stem + 'ას'}${rest}`);
+    out = out.replace(/(?<![\u10A0-\u10FF])(კონფუც|გიორგ|ჰენრ|მერ|ბობ|ჯონ|ტომ|ლარ|ჯეფრ)ისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, '$1ის$2');
+    out = out.replace(/(?<![\u10A0-\u10FF])(ექიმ|ლიდერ|ავტორ|ხელმძღვანელ|მმართველ|მსახურ|კაც|ქალ|ხალხ|ღმერთ|ბრძენ|მეცნიერ|პოეტ|მწერალ|სენატორ|პრეზიდენტ|დირექტორ|პროფესორ|ოსტატ|მეომარ|ბავშვ|ბიჭ|შვილ|მრჩეველ)ისგან(\s+(?:[ა-ჰ]+\s+)?სთხოვ(?:ა|და|ენ|ეს|ს))(?![ა-ჰ])/g, '$1ს$2');
+    if (/\bking\b/.test(srcLow) && !/\b(?:lord\s+king|mr\.?\s+king|sir\s+king)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ბატონ(?:ი|მა)\s+მეფე(მ?)(?![ა-ჰ])/g, 'მეფე$1');
+    }
+    out = out.replace(/(?<!როგორც\s)(?<![\u10A0-\u10FF])(მეფე|კონფუცი|ჰესე|ლეო|კამიუ|სოკრატე|არისტოტელე|გოეთე)(\s+(?:[ა-ჰ]+\s+){0,2}(?:სთხოვა|უპასუხა|ჰკითხა|უთხრა|თქვა|უბრძანა|დაწერა|აღნიშნა))(?![ა-ჰ])/g, '$1მ$2');
+    out = out.replace(/(?<!როგორც\s)(?<![\u10A0-\u10FF])(ლიდერ|მსახურ|ავტორ|მწერალ|ფილოსოფოს|მეცნიერ|მასწავლებელ|პრეზიდენტ|პრესიდენტ|მაკიაველ|გრინლიფ|ჯეფერსონ|უაით|ფროსტ)ი(\s+(?:[ა-ჰ]+\s+){0,2}(?:სთხოვა|უპასუხა|ჰკითხა|უთხრა|თქვა|დაწერა|აღნიშნა))(?![ა-ჰ])/g, (_, stem, rest) => `${stem === 'პრესიდენტ' ? 'პრეზიდენტ' : stem}მა${rest}`);
+    out = out.replace(/(?<![\u10A0-\u10FF])(მარტივ|ახალ|ძველ|დიდ|მთავარ|საერთო|პირველ|სწორ|რეალურ|ეფექტურ|განსხვავებულ|მსგავს|რთულ|სრულ|ნამდვილ|მოდუნებულ)მა\s+(მიდგომა|პრობლემა|სისტემა|რეფორმა|პლატფორმა|სხდომა|შეცდომა|წვდომა|აღქმა|გამოცემა|გადაცემა|თემა|ფორმა|ნორმა|ზომა|პროგრამა|პარადიგმა)(?![ა-ჰ])/g, '$1ი $2');
+    const predNomMap = { მცდელობას: 'მცდელობა', მიდგომას: 'მიდგომა', გზას: 'გზა', პრობლემას: 'პრობლემა', მთლიანობას: 'მთლიანობა', სისტემას: 'სისტემა', იდეას: 'იდეა', მიზანს: 'მიზანი', შედეგს: 'შედეგი', პასუხს: 'პასუხი' };
+    out = out.replace(/(?<![\u10A0-\u10FF])არის\s+(მცდელობას|მიდგომას|გზას|პრობლემას|მთლიანობას|სისტემას|იდეას|მიზანს|შედეგს|პასუხს)(?=[.,;:!?]|$)/g, (_, w) => `არის ${predNomMap[w]}`);
+    out = out.replace(/(?<![\u10A0-\u10FF])მას(\s+(?:აუცილებლად\s+)?უნდა\s+(?:გაიზარდოს|გაკეთდეს|დარჩეს|მოხდეს|გახდეს|წავიდეს|მოვიდეს|დაბრუნდეს|შეიცვალოს|განვითარდეს))(?![ა-ჰ])/g, 'ის$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])რომელიც(\s+(?:სურს|უნდა|უყვარს|ეშინია|სჭირდება|მოსწონს|ახსოვს))(?![ა-ჰ])/g, 'რომელსაც$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])მან(\s+(?:[ა-ჰ]+\s+)?(?:ეყრდნობა|დარჩეს|დაბრუნდა|მოხდეს|გახდეს))(?![ა-ჰ])/g, 'ის$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])მათმა(\s+(?:გავლენა|სახელი|მიზანი|აზრი|ძალა|სისტემა|მიდგომა|პრობლემა))(?![ა-ჰ])/g, 'მათი$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])(ჩვენი|თავისი|ახლანდელი|საათის)\s+დროს(?![ა-ჰ])/g, '$1 დროის');
+    out = out.replace(/(?<![\u10A0-\u10FF])დროს(\s+(?:შემდეგ|განმავლობაში|მანძილზე|ყოველ\s+მომენტში|ნიშნებ[ა-ჰ]*|შერჩევ[ა-ჰ]*))(?![ა-ჰ])/g, 'დროის$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])ადამიან(\s+(?:ფხიზლობს|ხედავს|განაგრძობს|ფიქრობს|მუშაობს|ცხოვრობს|გრძნობს|ამბობს|იწყებს|ცდილობს|სწავლობს|მოქმედებს))(?![ა-ჰ])/g, 'ადამიანი$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])(მნიშვნელოვან|ნაკლოვან|დიდ|უკეთეს|კორუმპირებულ)(\s+(?:იყოს|ჩანს))(?![ა-ჰ])/g, '$1ი$2');
+    out = out.replace(/(?<![\u10A0-\u10FF])არცნობიერ([ა-ჰ]*)/g, 'არაცნობიერ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])ახლახანს(?![ა-ჰ])/g, 'ახლახან');
+    out = out.replace(/(?<![\u10A0-\u10FF])ვიციტ(?![ა-ჰ])/g, 'ვიცით');
+    out = out.replace(/(?<![\u10A0-\u10FF])მიგან(?![ა-ჰ])/g, 'მისგან');
+    out = out.replace(/(?<![\u10A0-\u10FF])მიკენ(?![ა-ჰ])/g, 'მისკენ');
+    out = out.replace(/(?<![\u10A0-\u10FF])პრესიდენტ([ა-ჰ]*)/g, 'პრეზიდენტ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])ემერჯენციებ(ი|მა|ს|ის|ში|ზე|ით)?(?![ა-ჰ])/g, 'საგანგებო ვითარებებ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])პერსუაზი(ა|ის|ას|ით|ამ)(?![ა-ჰ])/g, 'დარწმუნებ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])იმპერფექტულ([ა-ჰ]*)/g, 'არასრულყოფილ$1');
+    out = out.replace(/(?<![\u10A0-\u10FF])ასასა\s+და\s+ორმოცდაათი(?![ა-ჰ])/g, 'ას ორმოცდაათი');
+    out = out.replace(/«([^»]+)»/g, '„$1“');
+    if (!/\b(?:titled|entitled|under\s+the\s+title|with\s+the\s+title|heading\s+of)\b/.test(srcLow)) {
+        out = out.replace(/(^|\n)\s*„([^„“\n]{2,120})“\s+სათაურით\s*,?\s*/g, '$1$2\n\n');
+    }
+    if (/\bGeorge\b/.test(srcStr) && !/\bGeorg\b/.test(srcStr)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])გეორგ(ი|მა|ს|ის|ით|თან|ზე|ში)?(?![ა-ჰ])/g, 'ჯორჯ$1');
+    }
+    if (/\bCamus\b/.test(srcStr)) {
+        const camMap = { ი: 'კამიუ', მა: 'კამიუმ', ს: 'კამიუს', ის: 'კამიუს', ით: 'კამიუთი', '': 'კამიუ' };
+        out = out.replace(/(?<![\u10A0-\u10FF])კამუს(მა|ის|ით|ი|ს)?(?![ა-ჰ])/g, (_, suf = '') => camMap[suf] || 'კამიუ');
+    }
+    if (/\bWilliamsburg\b/.test(srcStr)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ვილამსფორ([ა-ჰ]*)/g, 'უილიამსბურგ$1');
+    }
+    if (/\bMonticello\b/.test(srcStr)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])მონტიცელო([ა-ჰ]*)/g, 'მონტიჩელო$1');
+    }
+    if (/\bKen\s+Kesey\b/.test(srcStr)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])კენ\s+ქესე(მ|ს|ი)?(?![ა-ჰ])/g, (_, suf = '') => `კენ კიზი${(suf === 'მ' || suf === 'ს') ? suf : ''}`);
+    }
+
     // 3. Source-verified false-friend repairs
     const ffRepairs = [
         [/\bgenial(?:ly)?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])გენიალურად(?![ა-ჰ])/g, 'გულთბილად'],
@@ -12044,6 +12210,69 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
     if (/\bmagazines?\b/.test(srcLow) && !/\b(?:shops?|stores?|boutiques?|markets?|grocer(?:y|ies))\b/.test(srcLow)) {
         const magMap = { ა: 'ჟურნალი', ამ: 'ჟურნალმა', ას: 'ჟურნალს', ის: 'ჟურნალის', აში: 'ჟურნალში', აზე: 'ჟურნალზე', ით: 'ჟურნალით', იდან: 'ჟურნალიდან', ისთვის: 'ჟურნალისთვის' };
         out = out.replace(/(?<![\u10A0-\u10FF])მაღაზი(ებ[ა-ჰ]*|ისთვის|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])/g, (_, suf) => suf.startsWith('ებ') ? 'ჟურნალ' + suf : (magMap[suf] || 'ჟურნალი'));
+    }
+
+    // 3a2. Leadership / philosophy / ethics essay catastrophic lexical collapse & false-friend repairs (source-guarded!)
+    if (/\btrustees?\b/.test(srcLow) && !/\b(?:criminal|offender|culprit|guilty|convict)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])დამნაშავ(ებ[ა-ჰ]*|ეებ[ა-ჰ]*|ემ|ეს|ის|ით|ე)(?![ა-ჰ])/g, 'მეურვ$1');
+    }
+    if (/\bwithdrawals?\b/.test(srcLow) && !/\b(?:burial|funeral|corpse|coffin|grave|reburial|remains)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])გადასვენებ([ა-ჰ]*)/g, 'განრიდებ$1');
+    }
+    if (/\bservants?\b/.test(srcLow) && !/\b(?:cupboard|sideboard|cabinet|furniture)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])სერვანტ-(?:დამთავრებელ|ლიდერ)([ა-ჰ]*)/g, 'მსახურ-ლიდერ$1');
+        out = out.replace(/(?<![\u10A0-\u10FF])სერვანტ(ებ[ა-ჰ]*|ისთვის|იდან|მა|ის|ით|ში|ზე|თან|ი|ს)?(?![ა-ჰ])/g, 'მსახურ$1');
+        out = out.replace(/(?<![\u10A0-\u10FF])სამსახურიერ(ებ[ა-ჰ]*|მა|ის|ით|ი|ს)?(?![ა-ჰ])/g, 'მსახურ$1');
+        if (/\bnatural\s+servants?\b/.test(srcLow)) {
+            out = out.replace(/(?<![\u10A0-\u10FF])ბუნებრივი\s+სამსახურ(ი|ია|მა|ს|ის)?(?![ა-ჰ])/g, (_, suf = '') => `ბუნებით მსახურ${suf || 'ი'}`);
+        }
+    }
+    if (/\bcoercive\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ბაძის(?![ა-ჰ])/g, 'იძულებითი');
+    }
+    if (/\bbrutal(?:ly)?\b/.test(srcLow) && !/\b(?:brilliant|splendid|magnificent)\b/.test(srcLow)) {
+        const brutMap = { ე: 'სასტიკი', ია: 'სასტიკია', ედ: 'სასტიკად', ეს: 'სასტიკს', ემ: 'სასტიკმა' };
+        out = out.replace(/(?<![\u10A0-\u10FF])ბრწყინვალ(ია|ედ|ეს|ემ|ე)(?![ა-ჰ])/g, (_, suf) => brutMap[suf] || 'სასტიკი');
+    }
+    if (/\bjoys?\b/.test(srcLow) && !/\b(?:pride|proud|arrogance)\b/.test(srcLow)) {
+        const joyMap = { ე: 'სიხარული', ის: 'სიხარულის', ემ: 'სიხარულმა', ეს: 'სიხარულს', ით: 'სიხარულით', ეში: 'სიხარულში' };
+        out = out.replace(/(?<![\u10A0-\u10FF])სიამაყ(ეში|ის|ემ|ეს|ით|ე)(?![ა-ჰ])/g, (_, suf) => joyMap[suf] || 'სიხარული');
+    }
+    if (/\bcovetous\b/.test(srcLow) && !/\b(?:prayerful|praying)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ლოცვით(ი|მა|ს|ის)?(?![ა-ჰ])/g, 'ხარბ$1');
+    }
+    if (/\b(?:world\s+of\s+scholarship|modern\s+scholarship|historical\s+scholarship|literary\s+scholarship|biblical\s+scholarship)\b/.test(srcLow) && !/\b(?:tuition|stipend|grant|award|fellowship)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])სტიპენდიის\s+სამყარო([ა-ჰ]*)/g, 'სამეცნიერო სამყარო$1');
+    }
+    if (/\bchoices?\b/.test(srcLow) && !/\b(?:elections?|vote|voting|ballot|poll)\b/.test(srcLow)) {
+        const choiceMap = { ის: 'არჩევანის', ი: 'არჩევანი', ს: 'არჩევანს', ით: 'არჩევანით', მა: 'არჩევანმა' };
+        out = out.replace(/(?<![\u10A0-\u10FF])არჩევნებ(ის|ით|მა|ი|ს)(?![ა-ჰ])/g, (_, suf) => choiceMap[suf] || 'არჩევანი');
+    }
+    if (/\bpressures?\b/.test(srcLow) && !/\b(?:blood\s+pressure|air\s+pressure|atmospheric|steam|barometer|systolic|diastolic|psi)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])წნევ(ა|ას|ის|ით|ამ)(?![ა-ჰ])/g, 'ზეწოლ$1');
+    }
+    if (/\btensions?\b/.test(srcLow) && !/\b(?:voltage|electric|high-?tension|wire|cable|circuit)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ძაბვ(ა|ას|ის|ით|ამ)(?![ა-ჰ])/g, 'დაძაბულობ$1');
+    }
+    if (/\bbiases?\b|\bbias\b/.test(srcLow) && !/\b(?:bios|firmware|motherboard)\b/.test(srcLow)) {
+        const biasMap = { ი: 'მიკერძოება', ის: 'მიკერძოების', მა: 'მიკერძოებამ', ს: 'მიკერძოებას', ით: 'მიკერძოებით' };
+        out = out.replace(/(?<![\u10A0-\u10FF])ბიოს(ის|ით|მა|ი|ს)(?![ა-ჰ])/g, (_, suf) => biasMap[suf] || 'მიკერძოება');
+    }
+    if (/\bmaxims?\b/.test(srcLow) && !/\bmaximums?\b/.test(srcLow)) {
+        const maxMap = { ი: 'მაქსიმა', ები: 'მაქსიმები', ის: 'მაქსიმის', ს: 'მაქსიმას' };
+        out = out.replace(/(?<![\u10A0-\u10FF])მაქსიმუმ(ები|ის|ი|ს)(?![ა-ჰ])/g, (_, suf) => maxMap[suf] || 'მაქსიმა');
+    }
+    if (/\bone\s+(?:man|person)\s+at\s+a\s+time\b/.test(srcLow) && !/\b(?:simultaneously|at\s+once)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ერთი\s+კაცი\s+ერთდროულად(?![ა-ჰ])/g, 'თითო ადამიანი ჯერზე');
+    }
+    if (/\bface-to-face\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])სახის-სახის(?![ა-ჰ])/g, 'პირისპირ');
+    }
+    if (/\b(?:early|mid|middle|late)\s+twenties\b/.test(srcLow) && !/\b(?:thirties|30s)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])ოცდაათი\s+წლის(?![ა-ჰ])/g, 'ოციანი წლების');
+    }
+    if (/\b(?:his|her|my|personal)\s+journal\b/.test(srcLow) && !/\b(?:magazine|periodical|medical\s+journal|scientific\s+journal)\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])(თავისი|მისი|ჩემი)\s+ჟურნალ(ი|ით|ის|ს|ში)?(?![ა-ჰ])/g, '$1 დღიურ$2');
     }
 
     // 3b. Colloquial English idioms -> natural Georgian deterministic repairs
@@ -12162,7 +12391,16 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
         if (locked.subject === 'ქვეშევრდომი' && /\bsubjects?\b/.test(srcLow) && !/\b(?:topic|grammar|experiment|research\s+subject)\b/.test(srcLow)) {
             out = out.replace(/(?<![\u10A0-\u10FF])სუბიექტ(ებ[ა-ჰ]*|იდან|ისთვის|ში|ზე|თან|მა|ის|ით|ი|ს)?(?![ა-ჰ])/g, 'ქვეშევრდომ$1');
         }
-        if ((locked.figure === 'რიცხვი' || locked.figure === 'რიცხვი/მაჩვენებელი') && /\bfigures?\b/.test(srcLow) && !/\b(?:shadow|dark|tall|hooded|cloaked|silhouette|statue|public\s+figure)\b/.test(srcLow)) {
+        if (
+            (locked.figure === 'რიცხვი' || locked.figure === 'რიცხვი/მაჩვენებელი')
+            && /\bfigures?\b/.test(srcLow)
+            && (
+                chapterContext.domain === 'financial_nonfiction'
+                || /\b(?:revenue|sales|profit|earnings|quarterly|annual|billion|million|percent|budget|cost|output|exact\s+figures?|financial\s+figures?|rose|fell|dropped|surged|exceeded)\b/.test(srcLow)
+                || /\$\d|\d+%/.test(srcLow)
+            )
+            && !/\b(?:shadow|dark|tall|hooded|cloaked|silhouette|statue|sculpture|public\s+figure|central\s+figure|key\s+figure|leading\s+figure|two\s+figures|human\s+figure|historical\s+figure|literary\s+figure|heroic\s+figure|tragic\s+figure)\b/.test(srcLow)
+        ) {
             const figMap = { ა: 'მაჩვენებელი', ამ: 'მაჩვენებელმა', ას: 'მაჩვენებელს', ის: 'მაჩვენებლის', აში: 'მაჩვენებელში', აზე: 'მაჩვენებელზე', ით: 'მაჩვენებლით', იდან: 'მაჩვენებლიდან' };
             out = out.replace(/(?<![\u10A0-\u10FF])ფიგურ(ებ[ა-ჰ]*|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])/g, (_, suf) => suf.startsWith('ებ') ? 'მაჩვენებლ' + suf : (figMap[suf] || 'მაჩვენებელი'));
         }

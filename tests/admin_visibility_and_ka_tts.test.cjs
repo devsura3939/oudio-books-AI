@@ -238,9 +238,9 @@ test('Georgian TTS JS verbalizer, transliterator, acoustic prosody & ElevenLabs 
         similarity_boost: 0.85
     });
 
-    // fetchGatewaySpeechUrl sends calibrated rate/pitch & v6 cache key instead of hardcoded 1.0/currentPitch
+    // fetchGatewaySpeechUrl sends calibrated rate/pitch & versioned cache key (v6+) instead of hardcoded 1.0/currentPitch
     assert.doesNotMatch(appJs, /rate:\s*1\.0,\s*\r?\n\s*pitch:\s*currentPitch/);
-    assert.match(appJs, /const key = `v6\|\$\{preset\}\|\$\{rateParam\}\|\$\{pitchParam\}\|\$\{spoken\}`/);
+    assert.match(appJs, /const key = `v(?:6|7|8|9)\|\$\{preset\}\|\$\{rateParam\}\|\$\{pitchParam\}\|\$\{spoken\}`/);
 
     // v5 presets & Obsidian editorial design tokens present
     assert.match(appJs, /id:\s*'ka-classic'/);

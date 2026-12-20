@@ -50,6 +50,11 @@ PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
 PRIORITY_ORDER = [
     "ka-GE-GiorgiNeural",
     "ka-GE-EkaNeural",
+    "en-US-AndrewMultilingualNeural",
+    "en-US-AvaMultilingualNeural",
+    "en-US-BrianMultilingualNeural",
+    "en-US-EmmaMultilingualNeural",
+    "en-AU-WilliamMultilingualNeural",
     "en-US-ChristopherNeural",
     "en-US-AriaNeural",
     "en-US-GuyNeural",
@@ -92,6 +97,11 @@ PRIORITY_ORDER = [
 FEATURED_VOICE_TAGS = {
     "ka-GE-GiorgiNeural": "🌟 Best Georgian Narrator (Natural & Expressive Male)",
     "ka-GE-EkaNeural": "🌟 Best Georgian Narrator (Warm & Lyrical Female)",
+    "en-US-AndrewMultilingualNeural": "🌟 Ultra-Human HD Multilingual (Warm & Expressive Male)",
+    "en-US-AvaMultilingualNeural": "🌟 Ultra-Human HD Multilingual (Warm & Natural Female)",
+    "en-US-BrianMultilingualNeural": "🌟 Ultra-Human HD Multilingual (Deep & Smooth Male)",
+    "en-US-EmmaMultilingualNeural": "🌟 Ultra-Human HD Multilingual (Bright & Articulate Female)",
+    "en-AU-WilliamMultilingualNeural": "🌟 Ultra-Human HD Multilingual (Australian Storyteller Male)",
     "en-US-ChristopherNeural": "🌟 Best Male Narrator (Authoritative & Deep)",
     "en-US-AriaNeural": "🌟 Best Female Narrator (Expressive & Engaging)",
     "en-US-GuyNeural": "🌟 Friendly & Natural (Conversational Male)",
@@ -130,6 +140,116 @@ FEATURED_VOICE_TAGS = {
     "ar-SA-HamedNeural": "Arabic (Male)",
     "hi-IN-MadhurNeural": "Hindi (Male)",
 }
+
+# Persona-calibrated vocal-tract formant scaling & broadcast EQ profiles.
+# Formant scaling uses aresample=44100,asetrate=44100*F,aresample=44100,atempo=1/F
+# with subtle, natural ratios (0.915..1.075) so each of the 6 Georgian narrators
+# has a genuinely distinct, human-sounding vocal tract & timbre without artifacts.
+VOICE_TIMBRE_PROFILES: Dict[str, Dict[str, object]] = {
+    # 🇬🇪 6 Distinct Georgian Personas
+    "ka-male": {
+        "formant": 1.00,
+        "highpass": 75,
+        "eq": (
+            "equalizer=f=165:t=q:w=1.05:g=2.5,"
+            "equalizer=f=1350:t=q:w=1.3:g=1.1,"
+            "equalizer=f=2150:t=q:w=1.7:g=1.0,"
+            "equalizer=f=3250:t=q:w=1.4:g=-2.2,"
+            "equalizer=f=5200:t=q:w=1.6:g=-1.2,"
+            "highshelf=f=7500:g=1.5"
+        ),
+        "compressor": "acompressor=threshold=-22dB:ratio=2.4:attack=6:release=110:makeup=3.2",
+        "volume_db": "2.0dB",
+        "limiter": "alimiter=limit=0.84:level=false:attack=4:release=55",
+    },
+    "ka-actor": {
+        "formant": 1.075,
+        "highpass": 80,
+        "eq": (
+            "equalizer=f=190:t=q:w=1.15:g=1.2,"
+            "equalizer=f=1800:t=q:w=1.35:g=1.8,"
+            "equalizer=f=2500:t=q:w=1.7:g=1.1,"
+            "equalizer=f=3400:t=q:w=1.5:g=-1.6,"
+            "equalizer=f=5400:t=q:w=1.6:g=-1.0,"
+            "highshelf=f=8000:g=2.0"
+        ),
+        "compressor": "acompressor=threshold=-21dB:ratio=2.5:attack=5:release=100:makeup=3.0",
+        "volume_db": "1.8dB",
+        "limiter": "alimiter=limit=0.84:level=false:attack=4:release=50",
+    },
+    "ka-classic": {
+        "formant": 0.915,
+        "highpass": 65,
+        "eq": (
+            "equalizer=f=125:t=q:w=1.0:g=3.8,"
+            "equalizer=f=240:t=q:w=1.2:g=1.2,"
+            "equalizer=f=1450:t=q:w=1.4:g=1.0,"
+            "equalizer=f=3200:t=q:w=1.4:g=-2.6,"
+            "equalizer=f=5000:t=q:w=1.6:g=-1.6,"
+            "highshelf=f=6500:g=-0.8"
+        ),
+        "compressor": "acompressor=threshold=-22dB:ratio=2.3:attack=7:release=120:makeup=3.2",
+        "volume_db": "2.1dB",
+        "limiter": "alimiter=limit=0.84:level=false:attack=4:release=60",
+    },
+    "ka-female": {
+        "formant": 1.00,
+        "highpass": 80,
+        "eq": (
+            "equalizer=f=215:t=q:w=1.05:g=2.1,"
+            "equalizer=f=1450:t=q:w=1.3:g=1.1,"
+            "equalizer=f=2200:t=q:w=1.8:g=0.9,"
+            "equalizer=f=3300:t=q:w=1.4:g=-2.2,"
+            "equalizer=f=5400:t=q:w=1.6:g=-1.4,"
+            "highshelf=f=7800:g=1.4"
+        ),
+        "compressor": "acompressor=threshold=-22dB:ratio=2.4:attack=6:release=110:makeup=3.0",
+        "volume_db": "1.9dB",
+        "limiter": "alimiter=limit=0.84:level=false:attack=4:release=55",
+    },
+    "ka-soft": {
+        "formant": 0.925,
+        "highpass": 72,
+        "eq": (
+            "equalizer=f=195:t=q:w=1.0:g=3.2,"
+            "equalizer=f=1200:t=q:w=1.4:g=0.8,"
+            "equalizer=f=3200:t=q:w=1.4:g=-2.4,"
+            "equalizer=f=4500:t=q:w=1.5:g=-2.5,"
+            "highshelf=f=7200:g=-0.6"
+        ),
+        "compressor": "acompressor=threshold=-23dB:ratio=2.1:attack=8:release=130:makeup=2.8",
+        "volume_db": "1.8dB",
+        "limiter": "alimiter=limit=0.83:level=false:attack=5:release=60",
+    },
+    "ka-modern": {
+        "formant": 1.075,
+        "highpass": 85,
+        "eq": (
+            "equalizer=f=230:t=q:w=1.15:g=1.0,"
+            "equalizer=f=1600:t=q:w=1.35:g=1.0,"
+            "equalizer=f=2400:t=q:w=1.5:g=1.8,"
+            "equalizer=f=3500:t=q:w=1.5:g=-1.5,"
+            "equalizer=f=5800:t=q:w=1.7:g=-1.0,"
+            "highshelf=f=8500:g=2.2"
+        ),
+        "compressor": "acompressor=threshold=-21dB:ratio=2.4:attack=5:release=100:makeup=3.0",
+        "volume_db": "1.8dB",
+        "limiter": "alimiter=limit=0.84:level=false:attack=4:release=50",
+    },
+}
+VOICE_TIMBRE_PROFILES["ka-ge-giorgi"] = VOICE_TIMBRE_PROFILES["ka-male"]
+VOICE_TIMBRE_PROFILES["ka-ge-eka"] = VOICE_TIMBRE_PROFILES["ka-female"]
+
+_FEMALE_VOICE_HINTS = (
+    "eka", "ava", "emma", "aria", "jenny", "sonia", "libby", "michelle",
+    "natasha", "neerja", "elvira", "denise", "katja", "elsa", "francisca",
+    "svetlana", "nanami", "xiaoxiao", "female", "soft", "modern",
+)
+
+
+def _is_female_voice(voice: Optional[str] = None, preset: Optional[str] = None) -> bool:
+    combined = f"{voice or ''} {preset or ''}".lower()
+    return any(tok in combined for tok in _FEMALE_VOICE_HINTS)
 
 _VOICE_CACHE: List[TTSVoice] = []
 
@@ -184,7 +304,7 @@ async def get_available_voices() -> List[TTSVoice]:
             fallback.append(TTSVoice(
                 short_name=sname,
                 name=sname,
-                gender="Female" if "Female" in tag or "Aria" in sname or "Sonia" in sname else "Male",
+                gender="Female" if ("Female" in tag or _is_female_voice(sname)) else "Male",
                 locale=sname.rsplit("-", 1)[0] if "-" in sname else "en-US",
                 language=sname.split("-")[0],
                 friendly_name=f"{sname} - {tag}"
@@ -197,60 +317,118 @@ def split_text_into_chunks(text: str, max_chunk_len: int = MAX_CHUNK_CHARS) -> L
     return split_bounded(text.strip(), max_chunk_len) if text and text.strip() else []
 
 
+def build_studio_audio_filter(
+    is_ka: bool = False,
+    is_female: bool = False,
+    preset: Optional[str] = None,
+    leading_pad_ms: int = 25,
+    trailing_pad_ms: int = 160,
+) -> str:
+    """
+    Constructs the single-pass FFmpeg broadcast audiobook studio mastering filter graph:
+    - Persona-calibrated vocal-tract formant sculpting (when preset has formant != 1.0)
+    - Sub-rumble highpass, gender/persona-calibrated warm chest resonance, speech presence/articulation,
+      smooth sibilance de-essing, gentle dynamic vocal compression, airy brilliance, peak-safe limiter
+    - Leading/trailing dead-air silence trim with clickless 8ms fade-in and 15ms fade-out
+    """
+    lead_s = max(0.01, leading_pad_ms / 1000.0)
+    trail_s = max(0.08, trailing_pad_ms / 1000.0)
+    clean_preset = _normalize_preset_key(preset)
+    profile = VOICE_TIMBRE_PROFILES.get(clean_preset)
+
+    stages: List[str] = []
+
+    if profile is not None:
+        formant = float(profile.get("formant", 1.0))
+        if abs(formant - 1.0) >= 0.002:
+            scaled_rate = int(round(44100 * formant))
+            tempo_comp = round(1.0 / formant, 4)
+            stages.append(f"aresample=44100,asetrate={scaled_rate},aresample=44100,atempo={tempo_comp:.4f}")
+        stages.append(
+            f"highpass=f={profile['highpass']},"
+            f"{profile['eq']},"
+            f"{profile['compressor']},"
+            f"volume={profile['volume_db']},"
+            f"{profile['limiter']}"
+        )
+    elif is_ka:
+        # Default Georgian broadcast mastering when no specific preset profile is supplied
+        fallback_profile = VOICE_TIMBRE_PROFILES["ka-female" if is_female else "ka-male"]
+        stages.append(
+            f"highpass=f={fallback_profile['highpass']},"
+            f"{fallback_profile['eq']},"
+            f"{fallback_profile['compressor']},"
+            f"volume={fallback_profile['volume_db']},"
+            f"{fallback_profile['limiter']}"
+        )
+    else:
+        # Broadcast audiobook mastering for English & all international neural voices:
+        # sub-rumble highpass, gender-calibrated warm chest resonance, speech presence/articulation,
+        # smooth sibilance de-essing (3.4kHz & 6.2kHz), airy brilliance, gentle vocal compression,
+        # and peak-safe broadcast limiter.
+        chest_freq = 210 if is_female else 150
+        chest_gain = "1.4" if is_female else "1.8"
+        presence_freq = 2100 if is_female else 1850
+        presence_gain = "1.0" if is_female else "1.1"
+        stages.append(
+            "highpass=f=70,"
+            f"equalizer=f={chest_freq}:t=q:w=1.1:g={chest_gain},"
+            f"equalizer=f={presence_freq}:t=q:w=1.4:g={presence_gain},"
+            "equalizer=f=3400:t=q:w=1.5:g=-1.2,"
+            "equalizer=f=6200:t=q:w=1.8:g=-1.6,"
+            "highshelf=f=8500:g=1.4,"
+            "acompressor=threshold=-21dB:ratio=2.1:attack=8:release=120:makeup=2.4,"
+            "volume=1.6dB,"
+            "alimiter=limit=0.84:level=false:attack=5:release=55"
+        )
+
+    # Silence trim + clickless 8ms fade-in (at actual trimmed start) + clickless 15ms fade-out (at actual trimmed end)
+    stages.append(
+        f"silenceremove=start_periods=1:start_duration=0:start_threshold=-46dB:start_silence={lead_s:.3f},"
+        "afade=t=in:ss=0:d=0.008,"
+        "areverse,"
+        f"silenceremove=start_periods=1:start_duration=0:start_threshold=-46dB:start_silence={trail_s:.3f},"
+        "afade=t=in:ss=0:d=0.015,"
+        "areverse"
+    )
+    return ",".join(stages)
+
+
+def _calibrated_trailing_pad_ms(text: str, is_ka: bool = False) -> int:
+    """Natural breath-calibrated trailing pad based on terminal punctuation."""
+    stripped = (text or "").rstrip(" \"'”’»“)]}")
+    if stripped.endswith(("...", "…")):
+        return 190 if is_ka else 205
+    if stripped.endswith(("?", "!")):
+        return 165 if is_ka else 180
+    return 145 if is_ka else 160
+
+
 def trim_speech_silence(
     audio_bytes: bytes,
     leading_pad_ms: int = 25,
     trailing_pad_ms: int = 160,
     is_ka: bool = False,
-    is_female: bool = False
+    is_female: bool = False,
+    preset: Optional[str] = None,
 ) -> bytes:
     """
     Trims excessive leading and trailing dead air silence while applying studio vocal mastering
-    (sub-rumble highpass, gender-calibrated warm chest EQ, consonant clarity, harshness de-esser,
-    gentle vocal compression, peak-safe loudness lift, clickless micro fade-in, and 44.1 kHz 160 kbps
-    CBR MP3 export for crisp intelligibility across all playback speeds 1.0x-2.0x).
+    (persona vocal-tract formant sculpting, sub-rumble highpass, gender-calibrated warm chest EQ,
+    consonant clarity, harshness & sibilance de-esser, gentle vocal compression, peak-safe loudness
+    lift, clickless micro fade-in/out, and 44.1 kHz 160 kbps CBR MP3 export for crisp intelligibility
+    across all playback speeds 1.0x-2.0x).
     Safely falls back to unmodified bytes if audio is too short or decoding fails.
     """
     if not audio_bytes or len(audio_bytes) < 400:
         return audio_bytes
 
-    lead_s = max(0.01, leading_pad_ms / 1000.0)
-    trail_s = max(0.08, trailing_pad_ms / 1000.0)
-
-    # Single-pass FFmpeg studio mastering + leading/trailing silence trim
-    if is_ka:
-        # ka-GE neural voices have thin low-mids, wide dynamic drops, and a 3.2kHz synthetic edge;
-        # gentle chest warmth + consonant articulation (2150Hz/1350Hz) + de-harshing + dynamic
-        # compressor produce warm, intimate, crystal-clear Georgian audiobook narration.
-        chest_freq = 215 if is_female else 160
-        chest_gain = "2.1" if is_female else "2.5"
-        eq_and_gain = (
-            "highpass=f=75,"
-            f"equalizer=f={chest_freq}:t=q:w=1.05:g={chest_gain},"
-            "equalizer=f=1350:t=q:w=1.3:g=1.1,"
-            "equalizer=f=2150:t=q:w=1.8:g=0.9,"
-            "equalizer=f=3250:t=q:w=1.4:g=-2.3,"
-            "equalizer=f=5200:t=q:w=1.6:g=-1.2,"
-            "highshelf=f=7500:g=1.5,"
-            "acompressor=threshold=-22dB:ratio=2.4:attack=6:release=110:makeup=3.2,"
-            "volume=2.0dB,"
-            "alimiter=limit=0.84:level=false:attack=4:release=55,"
-            "afade=t=in:ss=0:d=0.008"
-        )
-    else:
-        eq_and_gain = (
-            "highpass=f=70,"
-            "equalizer=f=180:t=q:w=1.2:g=0.8,"
-            "volume=3.0dB,"
-            "alimiter=limit=0.82:level=false:attack=5:release=60"
-        )
-
-    af = (
-        f"{eq_and_gain},"
-        f"silenceremove=start_periods=1:start_duration=0:start_threshold=-46dB:start_silence={lead_s:.3f},"
-        "areverse,"
-        f"silenceremove=start_periods=1:start_duration=0:start_threshold=-46dB:start_silence={trail_s:.3f},"
-        "areverse"
+    af = build_studio_audio_filter(
+        is_ka=is_ka,
+        is_female=is_female,
+        preset=preset,
+        leading_pad_ms=leading_pad_ms,
+        trailing_pad_ms=trailing_pad_ms,
     )
 
     if _FFMPEG_BIN:
@@ -389,41 +567,87 @@ async def synthesize_text_to_file(
         raise e
 
 async def generate_voice_preview(
-    voice: str = DEFAULT_VOICE,
+    voice: Optional[str] = None,
     text: Optional[str] = None,
-    rate: str = "+0%",
-    pitch: str = "+0Hz"
+    rate: Optional[str] = None,
+    pitch: Optional[str] = None,
+    preset: Optional[str] = None,
 ) -> str:
-    """Generate or retrieve a cached audio preview for a specific voice."""
-    is_ka = voice.startswith("ka-") or (text is not None and bool(KA_SCRIPT_RE.search(text)))
-    if not text or text == "Welcome to your high quality AI audiobook studio. Reading your favorite books with natural voice.":
+    """Generate or retrieve a cached, studio-mastered audio preview for a specific voice or preset."""
+    clean_preset = _normalize_preset_key(preset)
+    effective_voice_arg = voice or (None if clean_preset else DEFAULT_VOICE)
+    resolved_voice = resolve_tts_voice(
+        preset=clean_preset or None,
+        voice=effective_voice_arg,
+        text=text or "",
+        lang="ka" if clean_preset.startswith("ka-") else None,
+    )
+    is_ka = (
+        resolved_voice.startswith("ka-")
+        or clean_preset.startswith("ka-")
+        or (text is not None and bool(KA_SCRIPT_RE.search(text)))
+    )
+    if not text or text in (
+        "Welcome to your high quality AI audiobook studio. Reading your favorite books with natural voice.",
+        "Welcome to your high quality AI audiobook studio.",
+    ):
         if is_ka:
             text = "მოგესალმებით თქვენს მაღალი ხარისხის აუდიოწიგნების სტუდიაში. ჩვენ ვკითხულობთ თქვენს საყვარელ წიგნებს ბუნებრივი და ცოცხალი ხმით."
         else:
             text = "Welcome to your high quality AI audiobook studio. Reading your favorite books with natural voice."
 
-    spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(text)) if is_ka else text
-    eff_rate = "-5%" if (is_ka and rate == "+0%") else rate
-    eff_pitch = "-2Hz" if (is_ka and pitch == "+0Hz") else pitch
+    spoken_text = (
+        prepare_ka_tts_utterance(verbalize_georgian_for_tts(text))
+        if is_ka
+        else prepare_en_tts_utterance(text)
+    )
 
-    is_female = "eka" in voice.lower()
-    key = f"v6_{voice}_{eff_rate}_{eff_pitch}_{spoken_text}"
-    hash_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
-    filename = f"preview_{voice}_{hash_key}.mp3"
+    default_rate, default_pitch = PRESET_DEFAULT_PROSODY.get(
+        clean_preset,
+        ("-5%", "-2Hz") if is_ka else ("+0%", "+0Hz"),
+    )
+    if rate is None or (clean_preset in PRESET_DEFAULT_PROSODY and str(rate).strip() in ("", "+0%", "0%")):
+        eff_rate = default_rate
+    elif is_ka and str(rate).strip() in ("", "+0%", "0%"):
+        eff_rate = default_rate
+    else:
+        eff_rate = format_tts_rate(rate)
+
+    if pitch is None or (clean_preset in PRESET_DEFAULT_PROSODY and str(pitch).strip() in ("", "+0Hz", "0Hz")):
+        eff_pitch = default_pitch
+    elif is_ka and str(pitch).strip() in ("", "+0Hz", "0Hz"):
+        eff_pitch = default_pitch
+    else:
+        eff_pitch = format_tts_pitch(pitch)
+
+    is_female = _is_female_voice(resolved_voice, clean_preset)
+    key = f"v6_r9_{clean_preset or 'default'}_{resolved_voice}_{eff_rate}_{eff_pitch}_{spoken_text}"
+    hash_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:14]
+    preset_tag = f"_{clean_preset}" if clean_preset else ""
+    filename = f"preview_{resolved_voice}{preset_tag}_{hash_key}.mp3"
     filepath = PREVIEW_DIR / filename
-    
+
     if not filepath.exists():
-        communicate = edge_tts.Communicate(text=spoken_text, voice=voice, rate=eff_rate, pitch=eff_pitch)
+        communicate = edge_tts.Communicate(text=spoken_text, voice=resolved_voice, rate=eff_rate, pitch=eff_pitch)
         raw = bytearray()
         async for chunk_data in communicate.stream():
             if chunk_data["type"] == "audio":
                 raw.extend(chunk_data["data"])
         if raw:
-            mastered = await asyncio.to_thread(trim_speech_silence, bytes(raw), 25, 145, is_ka, is_female)
+            trail_ms = _calibrated_trailing_pad_ms(spoken_text, is_ka=is_ka)
+            mastered = await asyncio.to_thread(
+                trim_speech_silence,
+                bytes(raw),
+                25,
+                trail_ms,
+                is_ka,
+                is_female,
+                clean_preset or None,
+            )
             filepath.write_bytes(mastered)
         else:
             await communicate.save(str(filepath))
-        
+
     return f"/api/audio/preview/{filename}"
 
 
@@ -431,7 +655,7 @@ TTS_CACHE_DIR = AUDIO_DIR / "tts_cache"
 TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 PRESET_TO_EDGE_VOICE: Dict[str, str] = {
-    # 🇬🇪 Georgian Presets
+    # 🇬🇪 Georgian Presets (6 Distinct Personas via Prosody + Vocal-Tract Formant Sculpting)
     "ka-male": "ka-GE-GiorgiNeural",
     "ka-actor": "ka-GE-GiorgiNeural",
     "ka-classic": "ka-GE-GiorgiNeural",
@@ -447,40 +671,56 @@ PRESET_TO_EDGE_VOICE: Dict[str, str] = {
     "en-gb-libby": "en-GB-LibbyNeural",
     "en-gb-thomas": "en-GB-ThomasNeural",
 
-    # 🇺🇸 English American Presets
+    # 🇺🇸 English American & Ultra-Human Multilingual HD Neural Presets
+    "en-us-andrew": "en-US-AndrewMultilingualNeural",
+    "en-us-brian": "en-US-BrianMultilingualNeural",
+    "en-us-emma": "en-US-EmmaMultilingualNeural",
+    "en-us-ava": "en-US-AvaMultilingualNeural",
+    "en-us-ava-hd": "en-US-AvaMultilingualNeural",
+    "en-au-william": "en-AU-WilliamMultilingualNeural",
     "en-us-storyteller": "en-US-ChristopherNeural",
     "en-us-aria": "en-US-AriaNeural",
     "en-us-male": "en-US-GuyNeural",
     "en-us-female": "en-US-JennyNeural",
     "en-us-eric": "en-US-EricNeural",
-    "en-us-ava": "en-US-AvaNeural",
     "en-neutral": "en-US-AriaNeural",
 
-    # 🌍 Multilingual
-    "multi-puck": "en-US-GuyNeural",
-    "multi-fenrir": "en-US-ChristopherNeural",
+    # 🌍 Multilingual HD
+    "multi-puck": "en-US-AndrewMultilingualNeural",
+    "multi-fenrir": "en-US-BrianMultilingualNeural",
 }
 
 PRESET_DEFAULT_PROSODY: Dict[str, tuple[str, str]] = {
+    # 🇬🇪 6 Distinct Georgian Personas
     "ka-male": ("-5%", "-2Hz"),
-    "ka-actor": ("-2%", "-1Hz"),
-    "ka-classic": ("-8%", "-3Hz"),
-    "ka-female": ("-4%", "-1Hz"),
-    "ka-soft": ("-7%", "-2Hz"),
-    "ka-modern": ("-1%", "+0Hz"),
+    "ka-actor": ("+3%", "+3Hz"),
+    "ka-classic": ("-10%", "-5Hz"),
+    "ka-female": ("-3%", "-1Hz"),
+    "ka-soft": ("-9%", "-4Hz"),
+    "ka-modern": ("+4%", "+4Hz"),
     "ka-ge-giorgi": ("-5%", "-2Hz"),
-    "ka-ge-eka": ("-4%", "-1Hz"),
+    "ka-ge-eka": ("-3%", "-1Hz"),
+    # 🇬🇧 English British
     "en-gb-male": ("-3%", "-1Hz"),
     "en-gb-female": ("-2%", "+0Hz"),
     "en-gb-libby": ("-3%", "-1Hz"),
     "en-gb-thomas": ("-3%", "-2Hz"),
+    # 🇺🇸/🇦🇺 English HD Multilingual & Classic American
+    "en-us-andrew": ("-2%", "-1Hz"),
+    "en-us-brian": ("-3%", "-2Hz"),
+    "en-us-emma": ("-2%", "+0Hz"),
+    "en-us-ava": ("-2%", "+0Hz"),
+    "en-us-ava-hd": ("-2%", "+0Hz"),
+    "en-au-william": ("-2%", "-1Hz"),
     "en-us-storyteller": ("-4%", "-2Hz"),
     "en-us-aria": ("-2%", "+1Hz"),
     "en-us-male": ("-2%", "+0Hz"),
     "en-us-female": ("-2%", "+0Hz"),
     "en-us-eric": ("-3%", "-3Hz"),
-    "en-us-ava": ("-2%", "+0Hz"),
     "en-neutral": ("+0%", "+0Hz"),
+    # 🌍 Multilingual HD
+    "multi-puck": ("-2%", "+0Hz"),
+    "multi-fenrir": ("-3%", "-2Hz"),
 }
 
 def _normalize_preset_key(preset: Optional[str]) -> str:
@@ -503,6 +743,8 @@ def resolve_tts_voice(preset: Optional[str] = None, voice: Optional[str] = None,
         if clean:
             # Guard multilingual presets / English Edge voices accidentally sent for Georgian text
             if wants_ka and clean.lower().startswith("en-"):
+                if clean_preset in PRESET_TO_EDGE_VOICE and PRESET_TO_EDGE_VOICE[clean_preset].startswith("ka-"):
+                    return PRESET_TO_EDGE_VOICE[clean_preset]
                 return "ka-GE-GiorgiNeural"
             return clean
 
@@ -588,18 +830,31 @@ def prepare_en_tts_utterance(text: str) -> str:
     except Exception:
         pass
     out = re.sub(r"\[\s*\d+\s*\]", "", out)
-    # Expand common scientific/editorial symbols for crisp English narration
+    # Expand common scientific/editorial symbols & abbreviations for crisp human English narration
     out = re.sub(r"(\d+(?:\.\d+)?)\s*°\s*C\b", r"\1 degrees Celsius", out)
     out = re.sub(r"(\d+(?:\.\d+)?)\s*°\s*F\b", r"\1 degrees Fahrenheit", out)
     out = re.sub(r"\be\.g\.(?:\s*,)?", "for example,", out, flags=re.IGNORECASE)
     out = re.sub(r"\bi\.e\.(?:\s*,)?", "that is,", out, flags=re.IGNORECASE)
+    out = re.sub(r"\bvs\.\s+", "versus ", out, flags=re.IGNORECASE)
+    out = re.sub(r"\bapprox\.\s+", "approximately ", out, flags=re.IGNORECASE)
+    out = re.sub(r"\betc\.(?!\w)", "etcetera", out, flags=re.IGNORECASE)
+    out = re.sub(r"\bFig\.\s*(\d+)", r"Figure \1", out)
+    out = re.sub(r"\bCh\.\s*(\d+)", r"Chapter \1", out)
+    out = re.sub(r"\bpp\.\s*(\d+)", r"pages \1", out)
+    out = re.sub(r"\bp\.\s*(\d+)", r"page \1", out)
+    # Soften short parenthetical asides into natural appositive phrasing
+    out = re.sub(r"\s*\(([^()]{2,80})\)", r", \1,", out)
     out = re.sub(r"[*_#~|]", "", out)
+    out = re.sub(r"…+", "...", out)
     out = re.sub(r"\.{4,}", "...", out)
+    out = re.sub(r"\s+[—–]\s+", ", ", out)
     out = re.sub(r"(?<=\w)--+(?=\w)", ", ", out)
     out = re.sub(r"(?<=\w)[—–](?=\w)", ", ", out)
     out = re.sub(r",\.", ".", out)
     out = re.sub(r";\.", ";", out)
     out = re.sub(r",\s*,+", ",", out)
+    out = re.sub(r"([.!?])\s*,+", r"\1", out)
+    out = re.sub(r",\s*([.!?])", r"\1", out)
     out = re.sub(r"[ \t]+([.,;:!?])", r"\1", out)
     out = re.sub(r"[ \t]+", " ", out).strip()
     return out
@@ -635,10 +890,10 @@ async def synthesize_single_speech(
     pitch_str = format_tts_pitch(pitch) if pitch is not None else default_pitch
 
     spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(text)) if is_ka else prepare_en_tts_utterance(text)
-    is_female = ("eka" in chosen_voice.lower()) or any(k in clean_preset for k in ("female", "soft", "modern"))
+    is_female = _is_female_voice(chosen_voice, clean_preset)
 
-    # Compute cache key (v6_r8 includes KA decimal/currency/percent/°C/ratio/B2B/year-range/mg & EN °C/e.g. verbalization)
-    key = f"v6_r8_{chosen_voice}_{rate_str}_{pitch_str}_{spoken_text.strip()}"
+    # Compute cache key (v6_r9 includes preset vocal-tract timbre profiles + broadcast mastering for all languages)
+    key = f"v6_r9_{clean_preset or 'default'}_{chosen_voice}_{rate_str}_{pitch_str}_{spoken_text.strip()}"
     hash_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
     cache_path = TTS_CACHE_DIR / f"{hash_key}.mp3"
 
@@ -678,7 +933,16 @@ async def synthesize_single_speech(
             raise RuntimeError(f"Edge-TTS returned no audio for voice '{chosen_voice}'")
 
         raw_bytes = bytes(audio_data)
-        audio_bytes = await asyncio.to_thread(trim_speech_silence, raw_bytes, 25, 145 if is_ka else 160, is_ka, is_female)
+        trail_ms = _calibrated_trailing_pad_ms(spoken_text, is_ka=is_ka)
+        audio_bytes = await asyncio.to_thread(
+            trim_speech_silence,
+            raw_bytes,
+            25,
+            trail_ms,
+            is_ka,
+            is_female,
+            clean_preset or None,
+        )
         try:
             tmp_cache_path = TTS_CACHE_DIR / f".{hash_key}.{os.getpid()}.{id(fut)}.tmp"
             tmp_cache_path.write_bytes(audio_bytes)
@@ -781,6 +1045,7 @@ async def synthesize_speech_with_timings(
         "audio_base64": base64.b64encode(raw_bytes).decode("ascii"),
         "mime_type": "audio/mpeg",
         "voice": chosen_voice,
+        "preset": clean_preset or None,
         "rate": rate_str,
         "pitch": pitch_str,
         "boundary_type": boundary_type,

@@ -64,6 +64,9 @@
         if (target === 'ka' && /[\u0400-\u04FF\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/u.test(out)) {
             return { ok: false, reason: 'foreign_script_leak' };
         }
+        if (target === 'ka' && detectLanguage(src) === 'en' && /[\u10F1-\u10FA\u10FC-\u10FF]/u.test(out)) {
+            return { ok: false, reason: 'archaic_georgian_gibberish' };
+        }
         if (target === 'ka' && /(?:[\u10A0-\u10FF][A-Za-z]|(?<![A-Za-z])[a-z]{1,3}[\u10A0-\u10FF])/u.test(out)) {
             return { ok: false, reason: 'mixed_script_word_glitch' };
         }

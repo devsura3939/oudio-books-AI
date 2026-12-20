@@ -112,10 +112,13 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "strong_phrases": [
                     r"\blaw\s+and\s+order\b", r"\bpublic\s+order\b", r"\brestore\s+order\b",
                     r"\bkeep\s+order\b", r"\bin\s+order\s+to\b", r"\bout\s+of\s+order\b",
+                    r"\border\s+over\s+chaos\b", r"\bsocial\s+order\b", r"\bkind\s+of\s+order\b",
+                    r"\bfirst\s+order\s+of\s+business\b", r"\bnew\s+order\b", r"\bexisting\s+order\b",
+                    r"\bestablished\s+order\b", r"\bmoral\s+order\b",
                 ],
                 "signals": [
                     "chaos", "disorder", "neat", "tidy", "sequence", "alphabetical",
-                    "harmony", "discipline", "arranged", "civil",
+                    "harmony", "discipline", "arranged", "civil", "society", "institution",
                 ],
             },
         ],
@@ -516,6 +519,19 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                     "fuse", "spark", "positive", "negative",
                 ],
             },
+            {
+                "id": "responsibility_charge",
+                "ka": "პასუხისმგებლობა/ხელმძღვანელობა",
+                "label": "responsibility",
+                "ka_stems": ["პასუხისმგებ", "ხელმძღვანელ", "უფროს"],
+                "strong_phrases": [
+                    r"\bin\s+charge\s+of\b", r"\btake\s+charge\s+of\b",
+                    r"\bput\s+in\s+charge\b", r"\bperson\s+in\s+charge\b", r"\bplaced\s+in\s+charge\b",
+                ],
+                "signals": [
+                    "ward", "nurse", "manager", "leader", "institution", "department", "responsibility", "staff",
+                ],
+            },
         ],
     },
     "grave": {
@@ -643,10 +659,14 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "strong_phrases": [
                     r"\bdark\s+figure\b", r"\btall\s+figure\b", r"\bhooded\s+figure\b",
                     r"\bcloaked\s+figure\b", r"\bshadowy\s+figure\b", r"\bpublic\s+figure\b",
+                    r"\bcentral\s+figure\b", r"\bkey\s+figure\b", r"\bleading\s+figure\b",
+                    r"\bhistorical\s+figure\b", r"\bliterary\s+figure\b", r"\bheroic\s+figure\b",
+                    r"\btragic\s+figure\b", r"\bhuman\s+figure\b", r"\btwo\s+figures\b",
                 ],
                 "signals": [
                     "shadow", "hooded", "cloaked", "doorway", "fog", "mist", "stood",
                     "emerged", "slender", "silhouette", "cloak", "lantern",
+                    "sculpture", "statue", "story", "novel", "character", "hero", "protagonist", "portrayed",
                 ],
             },
             {
@@ -1670,6 +1690,7 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 "label": "nobility",
                 "ka_stems": ["გრაფ"],
                 "title_case_bonus": 7,
+                "require_title_case": True,
                 "strong_phrases": [
                     r"\bCount\s+[A-Z][a-z]+\b", r"\bthe\s+Count\b", r"\bCount(?:'s|s')\b",
                     r"\bCount\s+of\b",
@@ -1710,6 +1731,20 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                 ],
                 "signals": [
                     "total", "number", "tally", "sum", "microscope", "blood", "cells", "census", "votes",
+                ],
+            },
+            {
+                "id": "matter_count",
+                "ka": "მნიშვნელობა აქვს",
+                "label": "matter",
+                "ka_stems": ["მნიშვნელობ", "ფას"],
+                "strong_phrases": [
+                    r"\b(?:what|nothing|everything|else|that|really|truly)\s+counts\b",
+                    r"\bcounts?\s+for\s+(?:much|little|nothing|everything)\b",
+                    r"\bcount\s+on\b",
+                ],
+                "signals": [
+                    "matters", "important", "leader", "servant", "society", "character",
                 ],
             },
         ],
@@ -1785,6 +1820,20 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
                     "bread", "inheritance", "burden", "blame",
                 ],
             },
+            {
+                "id": "verb_share",
+                "ka": "გაზიარება",
+                "label": "verb_share",
+                "ka_stems": ["გაზიარ", "იზიარ"],
+                "strong_phrases": [
+                    r"\b(?:to|they|we|i|you|will|can|may|might|must|would|should|cannot|not)\s+share\b",
+                    r"\bprofit\s+sharing\b", r"\bshare\s+(?:the|a|his|her|their|our|in|with)\b",
+                    r"\bshares?\s+(?:the|a|his|her|their|our)\s+(?:vision|purpose|burden|belief|experience|values|responsibility|life|goal)\b",
+                ],
+                "signals": [
+                    "community", "vision", "purpose", "experience", "values", "responsibility", "common", "together",
+                ],
+            },
         ],
     },
     "margin": {
@@ -1823,6 +1872,207 @@ POLYSEME_LEXICON: Dict[str, Dict[str, Any]] = {
             },
         ],
     },
+    "withdrawal": {
+        "pattern": r"\bwithdrawals?\b",
+        "senses": [
+            {
+                "id": "reflective_withdrawal",
+                "ka": "განრიდება/განმარტოება",
+                "label": "detachment",
+                "ka_stems": ["განრიდებ", "განმარტოებ", "ჩამოშორებ"],
+                "strong_phrases": [
+                    r"\bart\s+of\s+withdrawal\b", r"\bwithdrawal\s+and\s+return\b",
+                    r"\bappropriate\s+withdrawal\b", r"\bstrategic\s+withdrawal\b",
+                    r"\bwithdrawal\s+—\s*finding\b",
+                ],
+                "signals": [
+                    "pacing", "optimum", "reflection", "meditation", "leader", "servant",
+                    "resources", "pressure", "awareness", "solitude", "retreat", "renewal", "stress",
+                ],
+            },
+            {
+                "id": "financial_withdrawal",
+                "ka": "თანხის გატანა",
+                "label": "banking",
+                "ka_stems": ["გატან"],
+                "strong_phrases": [
+                    r"\bcash\s+withdrawal\b", r"\bbank\s+withdrawal\b",
+                    r"\bwithdrawal\s+from\s+(?:the\s+)?account\b",
+                ],
+                "signals": [
+                    "account", "atm", "bank", "deposit", "funds", "cash", "balance", "teller",
+                ],
+            },
+        ],
+    },
+    "scholarship": {
+        "pattern": r"\bscholarships?\b",
+        "senses": [
+            {
+                "id": "academic_scholarship",
+                "ka": "მეცნიერება/სამეცნიერო სამყარო",
+                "label": "academia",
+                "ka_stems": ["სამეცნიერო", "მეცნიერებ"],
+                "strong_phrases": [
+                    r"\bworld\s+of\s+scholarship\b", r"\bmodern\s+scholarship\b",
+                    r"\bhistorical\s+scholarship\b", r"\bbiblical\s+scholarship\b",
+                    r"\bliterary\s+scholarship\b", r"\bfruit\s+of\s+scholarship\b",
+                ],
+                "signals": [
+                    "scholar", "scholars", "research", "literature", "classic", "academic",
+                    "history", "journal", "knowledge", "study", "essay", "university",
+                ],
+            },
+            {
+                "id": "financial_scholarship",
+                "ka": "სტიპენდია",
+                "label": "grant",
+                "ka_stems": ["სტიპენდი"],
+                "strong_phrases": [
+                    r"\bwon\s+a\s+scholarship\b", r"\bfull\s+scholarship\b",
+                    r"\bathletic\s+scholarship\b", r"\bscholarship\s+fund\b",
+                    r"\bapply\s+for\s+a\s+scholarship\b",
+                ],
+                "signals": [
+                    "tuition", "stipend", "grant", "award", "fee", "fees", "aid",
+                ],
+            },
+        ],
+    },
+    "journal": {
+        "pattern": r"\bjournals?\b",
+        "senses": [
+            {
+                "id": "diary_journal",
+                "ka": "დღიური",
+                "label": "diary",
+                "ka_stems": ["დღიურ"],
+                "strong_phrases": [
+                    r"\bhis\s+journal\b", r"\bher\s+journal\b", r"\bmy\s+journal\b",
+                    r"\bkept\s+a\s+journal\b", r"\bpersonal\s+journal\b", r"\bjournal\s+entries?\b",
+                ],
+                "signals": [
+                    "diary", "memoir", "classic", "autobiography", "wrote", "pages",
+                    "quaker", "personal", "reflections", "notes", "literary",
+                ],
+            },
+            {
+                "id": "periodical_journal",
+                "ka": "სამეცნიერო ჟურნალი",
+                "label": "periodical",
+                "ka_stems": ["ჟურნალ"],
+                "strong_phrases": [
+                    r"\bmedical\s+journal\b", r"\bscientific\s+journal\b",
+                    r"\bpeer-?reviewed\s+journal\b", r"\bpublished\s+in\s+the\s+journal\b",
+                ],
+                "signals": [
+                    "issue", "volume", "editorial", "published", "subscribers", "quarterly", "article",
+                ],
+            },
+        ],
+    },
+    "pressure": {
+        "pattern": r"\bpressures?\b",
+        "senses": [
+            {
+                "id": "social_pressure",
+                "ka": "ზეწოლა/დაძაბულობა",
+                "label": "stress",
+                "ka_stems": ["ზეწოლ", "დაძაბულობ"],
+                "strong_phrases": [
+                    r"\bendure\s+the\s+pressure\b", r"\bunder\s+pressure\b",
+                    r"\bpeer\s+pressure\b", r"\bsocial\s+pressure\b",
+                    r"\bpolitical\s+pressure\b", r"\bpublic\s+pressure\b",
+                    r"\bpressure\s+of\s+(?:events|work|leadership|time)\b",
+                ],
+                "signals": [
+                    "leader", "leadership", "stress", "tension", "work", "crisis",
+                    "decision", "responsibility", "events", "demand", "demands",
+                    "institution", "society", "endure", "servant",
+                ],
+            },
+            {
+                "id": "physical_pressure",
+                "ka": "წნევა",
+                "label": "physics_medical",
+                "ka_stems": ["წნევ"],
+                "strong_phrases": [
+                    r"\bblood\s+pressure\b", r"\bair\s+pressure\b",
+                    r"\batmospheric\s+pressure\b", r"\bsteam\s+pressure\b",
+                    r"\bpressure\s+gauge\b",
+                ],
+                "signals": [
+                    "systolic", "diastolic", "mmhg", "artery", "valve", "boiler",
+                    "steam", "barometer", "psi", "atmosphere",
+                ],
+            },
+        ],
+    },
+    "tension": {
+        "pattern": r"\btensions?\b",
+        "senses": [
+            {
+                "id": "psych_tension",
+                "ka": "დაძაბულობა",
+                "label": "psychological",
+                "ka_stems": ["დაძაბულობ"],
+                "strong_phrases": [
+                    r"\balleviation\s+of\s+tension\b", r"\bsocial\s+tension\b",
+                    r"\bpolitical\s+tension\b", r"\binner\s+tension\b",
+                    r"\bcreative\s+tension\b", r"\brelease\s+tension\b",
+                ],
+                "signals": [
+                    "stress", "anxiety", "conflict", "pressure", "relief", "alleviation",
+                    "emotion", "leader", "institution", "community", "society", "servant",
+                ],
+            },
+            {
+                "id": "electric_tension",
+                "ka": "ძაბვა",
+                "label": "voltage",
+                "ka_stems": ["ძაბვ"],
+                "strong_phrases": [
+                    r"\bhigh-?tension\s+(?:wire|line|cable|tower)\b", r"\belectrical\s+tension\b",
+                ],
+                "signals": [
+                    "voltage", "volt", "wire", "cable", "transformer", "current", "circuit",
+                ],
+            },
+        ],
+    },
+    "trustee": {
+        "pattern": r"\btrustees?\b",
+        "senses": [
+            {
+                "id": "board_trustee",
+                "ka": "მეურვე",
+                "label": "steward",
+                "ka_stems": ["მეურვ"],
+                "strong_phrases": [
+                    r"\bboard\s+of\s+trustees?\b", r"\btrustee\s+role\b",
+                    r"\btrustees?\s+as\s+servants?\b", r"\bseveral\s+trustees?\b",
+                    r"\bchairman\s+of\s+the\s+trustees?\b",
+                ],
+                "signals": [
+                    "institution", "institutions", "board", "chairman", "governance",
+                    "servant", "leader", "organization", "university", "hospital",
+                    "foundation", "stewardship", "purpose",
+                ],
+            },
+            {
+                "id": "legal_fiduciary_trustee",
+                "ka": "რწმუნებული",
+                "label": "fiduciary",
+                "ka_stems": ["რწმუნებულ", "მეურვ"],
+                "strong_phrases": [
+                    r"\bbankruptcy\s+trustee\b", r"\bestate\s+trustee\b", r"\btrustee\s+in\s+bankruptcy\b",
+                ],
+                "signals": [
+                    "bankruptcy", "creditor", "creditors", "liquidation", "probate", "court",
+                ],
+            },
+        ],
+    },
 }
 
 
@@ -1846,6 +2096,16 @@ _DOMAIN_SIGNALS: Dict[str, List[str]] = {
         "pilgrimage", "brotherhood", "order", "speaker", "spirit", "soul",
         "destiny", "eternity", "contemplation", "chronicle", "wisdom", "sacred",
         "monastery", "vow", "disciple", "scripture", "mystic", "relic", "conscience",
+    ],
+    "leadership_ethics_essay": [
+        "servant", "servant-leader", "servant-leadership", "leader", "leaders", "leadership",
+        "follower", "followers", "institution", "institutions", "institutional",
+        "trustee", "trustees", "stewardship", "foresight", "awareness", "persuasion",
+        "empathy", "legitimacy", "conceptualize", "conceptualizing", "ethics", "ethical",
+        "moral", "morality", "responsibility", "consensus", "mentor", "mentoring",
+        "virtue", "integrity", "alienation", "initiative", "community", "humanity",
+        "society", "democracy", "entheos", "serving", "serve", "trust", "listening",
+        "philosophy", "philosophical", "essay", "vision", "purpose", "humility", "service",
     ],
     "satirical_scifi": [
         "spaceship", "spacecraft", "starship", "planet", "martian", "galaxy",
@@ -1903,6 +2163,7 @@ _DOMAIN_REGISTER_MAP: Dict[str, str] = {
     "nautical_maritime": "literary_atmospheric",
     "legal_courtroom": "formal_legal_dramatic",
     "philosophical_literary": "philosophical_literary",
+    "leadership_ethics_essay": "philosophical_essay",
     "satirical_scifi": "satirical_scifi",
     "financial_nonfiction": "analytical_nonfiction",
     "medical_science": "scientific_medical",
@@ -1968,6 +2229,23 @@ _NAME_STOPWORDS = {
     "persian", "ottoman", "russian", "french", "british", "english", "german", "georgian",
     "greek", "roman", "european", "american", "asian", "spanish", "italian", "turkish",
     "byzantine", "venetian", "scottish", "irish", "dutch", "polish", "austrian",
+    "danish", "swedish", "norwegian", "chinese", "japanese", "indian", "african",
+    # Common essay/title/institutional words that are NOT character names
+    "servant", "leader", "leaders", "leadership", "institution", "institutions",
+    "society", "community", "journey", "create", "are", "how", "why", "folk",
+    "high", "pages", "center", "centre", "press", "suite", "university", "college",
+    "school", "schools", "church", "business", "government", "education", "foundation",
+    "trustee", "trustees", "committee", "board", "servant and", "quakers",
+    "dangerously", "declaration", "man", "men", "woman", "women", "people",
+    "paper", "essay", "world", "life", "time", "times", "work", "power", "truth",
+    "spirit", "nature", "mind", "heart", "way", "day", "days", "year", "years",
+    "new", "old", "good", "great", "best", "better", "true", "free", "real",
+    "human", "modern", "public", "private", "social", "moral", "ethical", "common",
+    "general", "special", "optimal", "optimum", "withdrawal", "acceptance", "empathy",
+    "foresight", "awareness", "persuasion", "stewardship", "healing", "listening",
+    "building", "serving", "leading", "concept", "principle", "problem", "problems",
+    "question", "answer", "meaning", "purpose", "vision", "dream", "goal", "test",
+    "art", "craft", "back", "down", "away", "upon", "toward", "towards",
 }
 
 _ALLCAPS_EXCLUDED = {
@@ -1975,6 +2253,18 @@ _ALLCAPS_EXCLUDED = {
     "CHAPTER THREE", "BOOK ONE", "BOOK TWO", "LOWER BANK", "UPPER BANK",
     "HIGH COURT", "THE ORDER", "THE SPEAKER", "THE LEAGUE",
 }
+
+
+_RUNNING_PAGE_FOOTER_RE = re.compile(
+    r"(?m)^[ \t]*(?!(?:See|On|Turn|Read|Go|From|In|At|By|Compare|Refer)\b)[^\n.!?]{3,80}\s+Page\s+\d{1,4}[ \t]*\r?(?:\n|$)"
+)
+_ALLCAPS_HEADER_CONNECTORS = {"AND", "AS", "OF", "THE", "FOR", "TO", "IN", "ON", "OR", "NOT", "WHO", "WHAT", "HOW", "WHY", "ARE", "IS"}
+
+
+def _strip_running_page_footers(text: str) -> str:
+    if not text or "\n" not in text:
+        return text or ""
+    return _RUNNING_PAGE_FOOTER_RE.sub("", text)
 
 
 def _strip_quoted_dialogue(text: str) -> str:
@@ -1985,7 +2275,7 @@ def _strip_quoted_dialogue(text: str) -> str:
 
 def detect_pov_and_tense(chapter_text: str) -> Dict[str, Any]:
     """Detect narrative POV, tense, and Series III evidential cues across the chapter."""
-    narration = _strip_quoted_dialogue(chapter_text or "")
+    narration = _strip_quoted_dialogue(_strip_running_page_footers(chapter_text or ""))
     first_p = len(re.findall(r"\b(?:I|my|me|mine|myself|we|our|ours)\b", narration))
     third_p = len(re.findall(r"\b(?:he|him|his|himself|she|her|hers|herself|they|them|their|themselves)\b", narration, re.I))
     second_p = len(re.findall(r"\b(?:you|your|yours|yourself)\b", narration, re.I))
@@ -1999,13 +2289,16 @@ def detect_pov_and_tense(chapter_text: str) -> Dict[str, Any]:
     )) + len(re.findall(r"\b[a-z]{4,}ed\b", narration))
     present_markers = len(re.findall(
         r"\b(?:is|are|has|have|does|do|means|shows|reveals|argues|explains|becomes|remains|"
-        r"moves|stands|looks|says|speaks|writes|holds|opens|walks|believes|creates)\b",
+        r"moves|stands|looks|says|speaks|writes|holds|opens|walks|believes|creates|"
+        r"leads|serves|wants|needs|seeks|asks|suggests|requires|responds|governs|"
+        r"builds|grows|counts|matters|fails|succeeds|must|cannot)\b",
         narration,
         re.I,
     ))
     analytical_markers = len(re.findall(
         r"\b(?:therefore|however|moreover|consequently|hypothesis|monopoly|market|algorithm|"
-        r"principle|evidence|analysis|strategy|economy|system|society|modern|century)\b",
+        r"principle|evidence|analysis|strategy|economy|system|society|modern|century|"
+        r"leadership|institution|institutions|servant|community|ethics|moral|purpose|responsibility)\b",
         narration,
         re.I,
     ))
@@ -2096,7 +2389,7 @@ def extract_characters_and_formality(
     Extract active character roster, ALL-CAPS proper names, definite literary entities,
     and Georgian T-V formality guidance (`თქვენ` formal vs `შენ` intimate).
     """
-    text = chapter_text or ""
+    text = _strip_running_page_footers(chapter_text or "")
     characters: Dict[str, Dict[str, Any]] = {}
 
     def _upsert(name: str, formality: str = "neutral", role: str = "", weight: int = 1, allcaps: bool = False):
@@ -2136,7 +2429,13 @@ def extract_characters_and_formality(
         mid_i = m.group(2)
         last_w = m.group(3)
         raw = " ".join(p for p in (first_w, mid_i, last_w) if p)
-        if raw in _ALLCAPS_EXCLUDED or first_w.lower() in _NAME_STOPWORDS:
+        if (
+            raw in _ALLCAPS_EXCLUDED
+            or first_w.lower() in _NAME_STOPWORDS
+            or last_w.lower() in _NAME_STOPWORDS
+            or first_w in _ALLCAPS_HEADER_CONNECTORS
+            or last_w in _ALLCAPS_HEADER_CONNECTORS
+        ):
             continue
         if re.fullmatch(r"[IVXLCDM]+", first_w) or re.fullmatch(r"[IVXLCDM]+", last_w):
             continue
@@ -2257,6 +2556,10 @@ def extract_characters_and_formality(
 
 def _score_polyseme_sense(text: str, sense: Dict[str, Any], lemma: str) -> int:
     """Compute contextual co-occurrence evidence score for one sense of a polyseme."""
+    if sense.get("require_title_case"):
+        cap_word = lemma.capitalize()
+        if not (re.search(rf"\b{cap_word}\s+[A-Z][a-z]+\b", text) or re.search(rf"\b[Tt]he\s+{cap_word}\b", text) or re.search(rf"\b{cap_word}(?:'s|s')\b", text)):
+            return 0
     low = text.lower()
     score = 0
     for phrase_pat in sense.get("strong_phrases", []):
@@ -2499,6 +2802,7 @@ def build_chapter_context_brief(
         _ka_domain_map = [
             ("medical_science", "scientific_medical", ("პაციენტ", "უჯრედ", "სისხლძარღვ", "კლინიკ", "ექიმ", "შტამ", "დიაგნოზ", "ვირუს", "საავადმყოფ")),
             ("legal_courtroom", "formal_legal_dramatic", ("სასამართლო", "მოსამართლ", "განაჩენ", "ბრალდებ", "პროკურორ", "ადვოკატ", "საკან")),
+            ("leadership_ethics_essay", "philosophical_essay", ("ლიდერ", "მსახურ", "ინსტიტუტ", "საზოგადოებ", "წინდახედულებ", "თანაგრძნობ", "პასუხისმგებლობ", "ეთიკ", "მორალ", "ნდობ")),
             ("historical_diplomatic", "historical_diplomatic", ("მეფე", "სამეფო", "დედოფალ", "ტახტ", "ელჩ", "ზავ", "ქვეშევრდომ", "თავად", "სვეტიცხოველ", "მცხეთ")),
             ("financial_nonfiction", "analytical_nonfiction", ("კაპიტალ", "აქციებ", "მარჟ", "ბაზარ", "ბანკ", "ინვესტიცი", "შემოსავალ", "ბიუჯეტ")),
         ]

@@ -974,6 +974,11 @@ def prepare_ka_tts_utterance(text: str) -> str:
     out = re.sub(r"([.,!?])\s*-\s+", r"\1 ", out)
     # Replace Georgian archaic section mark with clean pause
     out = out.replace("჻", ".")
+    # Normalize unicode ellipsis and excessive dot runs for smooth Edge-TTS breathing pauses
+    out = re.sub(r"…+", "...", out)
+    out = re.sub(r"\.{4,}", "...", out)
+    # Ensure clean spacing after colons/semicolons glued between Georgian words
+    out = re.sub(r"([ა-ჰ])([:;])([ა-ჰ])", r"\1\2 \3", out)
     # Add natural breath commas before coordinating/subordinate conjunctions if missing
     out = re.sub(
         rf"([ა-ჰ])\s+(მაგრამ|თუმცა|თუმცაღა|ხოლო|რადგანაც|რადგან|ვინაიდან|როდესაც|სანამ|ვიდრე|რომელიც|რომელსაც|რათა){KA_SUFFIX}",

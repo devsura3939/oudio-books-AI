@@ -2476,14 +2476,20 @@ function applyGeorgianProsody(text) {
     let out = window.EngbotNarration.normalize(text);
     if (!out) return '';
     // Acoustic utterance shaping: remove quote glyphs that trigger ka-GE voice pitch stutters,
-    // convert mid-sentence spaced dialogue dashes into breathing commas, and strip noise glyphs.
+    // convert mid-sentence dialogue dashes into breathing commas, and strip noise glyphs.
     out = out.replace(/[\u1C90-\u1CBA\u1CBD-\u1CBF]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x0BC0));
-    out = out.replace(/\[\s*\d+\s*\]/g, '')
+    out = out.replace(/[\u200B-\u200D\uFEFF\uFB50-\uFDFF\uFE70-\uFEFE]/g, '')
+             .replace(/\[\s*\d+\s*\]/g, '')
              .replace(/\s*\(([^()]{2,80})\)/g, ', $1,')
              .replace(/[„“”«»"`]/g, '')
+             .replace(/([ა-ჰ])[—–]([ა-ჰ])/g, '$1, $2')
              .replace(/\s*[—–]\s+/g, ', ')
              .replace(/\s+[—–]/g, ',')
+             .replace(/\s+-\s+/g, ', ')
              .replace(/჻/g, '.')
+             .replace(/…+/g, '...')
+             .replace(/\.{4,}/g, '...')
+             .replace(/([ა-ჰ])([:;])([ა-ჰ])/g, '$1$2 $3')
              .replace(/([ა-ჰ])\s+(მაგრამ|თუმცა|თუმცაღა|ხოლო|რადგანაც|რადგან|ვინაიდან|როდესაც|სანამ|ვიდრე|რომელიც|რომელსაც|რათა)(?![ა-ჰ])/g, '$1, $2')
              .replace(/[*_#~|]/g, '')
              .replace(/,\s*,+/g, ',')
@@ -2496,7 +2502,25 @@ function applyGeorgianProsody(text) {
 }
 
 function applyEnglishProsody(text) {
-    return window.EngbotNarration.normalize(text);
+    let out = window.EngbotNarration.normalize(text);
+    if (!out) return '';
+    // Smooth editorial punctuation & asides for natural human English audiobook rhythm
+    // while keeping quotation marks intact so neural voices deliver expressive dialogue intonation.
+    out = out.replace(/\[\s*\d+\s*\]/g, '')
+             .replace(/\s*\(([^()]{2,80})\)/g, ', $1,')
+             .replace(/[*_#~|]/g, '')
+             .replace(/…+/g, '...')
+             .replace(/\.{4,}/g, '...')
+             .replace(/\s+[—–]\s+/g, ', ')
+             .replace(/(\w)--+(\w)/g, '$1, $2')
+             .replace(/(\w)[—–](\w)/g, '$1, $2')
+             .replace(/,\s*,+/g, ',')
+             .replace(/([.!?])\s*,+/g, '$1')
+             .replace(/,\s*([.!?])/g, '$1')
+             .replace(/[ \t]+([.,;:!?])/g, '$1')
+             .replace(/[ \t]+/g, ' ')
+             .trim();
+    return out;
 }
 
 // ── Advanced Georgian Grammar & Literary Refinement Engine ─────────────────
@@ -7451,31 +7475,37 @@ function saveElevenLabsSettings(opts = {}) {
 // which is why the old browser-only picker looked completely blank.
 const ENGBOT_VOICES = [
     // 🇬🇧 English · British Narrators
-    { id: 'en-gb-male',        label: 'Oliver — British classic narrator (warm & deep)',     group: '🇬🇧 English · British',  lang: 'en', edgeVoice: 'en-GB-RyanNeural - en-GB (Male)', rate: -3, pitch: -1, gender: 'male', locale: 'en-GB' },
-    { id: 'en-gb-female',      label: 'Amelia — British dramatic narrator (poetic & clear)',  group: '🇬🇧 English · British',  lang: 'en', edgeVoice: 'en-GB-SoniaNeural - en-GB (Female)', rate: -2, pitch: 0, gender: 'female', locale: 'en-GB' },
-    { id: 'en-gb-libby',       label: 'Charlotte — British gentle storyteller',               group: '🇬🇧 English · British',  lang: 'en', edgeVoice: 'en-GB-LibbyNeural - en-GB (Female)', rate: -3, pitch: -1, gender: 'female', locale: 'en-GB' },
-    { id: 'en-gb-thomas',      label: 'Arthur — British classical theater reader',            group: '🇬🇧 English · British',  lang: 'en', edgeVoice: 'en-GB-ThomasNeural - en-GB (Male)', rate: -3, pitch: -2, gender: 'male', locale: 'en-GB' },
+    { id: 'en-gb-male',        label: 'Oliver — British classic narrator (warm & deep)',     group: '🇬🇧 English · British',    lang: 'en', edgeVoice: 'en-GB-RyanNeural - en-GB (Male)', rate: -3, pitch: -1, gender: 'male', locale: 'en-GB' },
+    { id: 'en-gb-female',      label: 'Amelia — British dramatic narrator (poetic & clear)',  group: '🇬🇧 English · British',    lang: 'en', edgeVoice: 'en-GB-SoniaNeural - en-GB (Female)', rate: -2, pitch: 0, gender: 'female', locale: 'en-GB' },
+    { id: 'en-gb-libby',       label: 'Charlotte — British gentle storyteller',               group: '🇬🇧 English · British',    lang: 'en', edgeVoice: 'en-GB-LibbyNeural - en-GB (Female)', rate: -3, pitch: -1, gender: 'female', locale: 'en-GB' },
+    { id: 'en-gb-thomas',      label: 'Arthur — British classical theater reader',            group: '🇬🇧 English · British',    lang: 'en', edgeVoice: 'en-GB-ThomasNeural - en-GB (Male)', rate: -3, pitch: -2, gender: 'male', locale: 'en-GB' },
 
-    // 🇺🇸 English · American Narrators
-    { id: 'en-us-storyteller', label: 'Fable — American master storyteller (expressive)',     group: '🇺🇸 English · American', lang: 'en', edgeVoice: 'en-US-ChristopherNeural - en-US (Male)', rate: -4, pitch: -2, gender: 'male', locale: 'en-US' },
-    { id: 'en-us-aria',        label: 'Aria — American bright & engaging storyteller',        group: '🇺🇸 English · American', lang: 'en', edgeVoice: 'en-US-AriaNeural - en-US (Female)', rate: -2, pitch: 1, gender: 'female', locale: 'en-US' },
-    { id: 'en-us-male',        label: 'Ethan — American casual & lively narrator',            group: '🇺🇸 English · American', lang: 'en', edgeVoice: 'en-US-GuyNeural - en-US (Male)', rate: -2, pitch: 0, gender: 'male', locale: 'en-US' },
-    { id: 'en-us-female',      label: 'Nova — American warm & natural narrator',              group: '🇺🇸 English · American', lang: 'en', edgeVoice: 'en-US-JennyNeural - en-US (Female)', rate: -2, pitch: 0, gender: 'female', locale: 'en-US' },
-    { id: 'en-us-eric',        label: 'Marcus — American deep resonance audiobook voice',    group: '🇺🇸 English · American', lang: 'en', edgeVoice: 'en-US-EricNeural - en-US (Male)', rate: -3, pitch: -3, gender: 'male', locale: 'en-US' },
-    { id: 'en-us-ava',         label: 'Ava — American expressive novel reader',               group: '🇺🇸 English · American', lang: 'en', edgeVoice: 'en-US-AvaNeural - en-US (Female)', rate: -2, pitch: 0, gender: 'female', locale: 'en-US' },
-    { id: 'en-neutral',        label: 'Alloy — balanced studio narrator',                     group: '🇺🇸 English · American', lang: 'en', edgeVoice: 'en-US-AriaNeural - en-US (Female)', rate: 0, pitch: 0, gender: 'female', locale: 'en-US' },
+    // 🇺🇸 English · American & Ultra-Human HD Neural Narrators
+    { id: 'en-us-andrew',      label: 'Andrew HD — Ultra-human warm storyteller (male)',      group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-AndrewMultilingualNeural - en-US (Male)', rate: -2, pitch: -1, gender: 'male', locale: 'en-US' },
+    { id: 'en-us-ava',         label: 'Ava HD — Ultra-human expressive novel reader',         group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-AvaMultilingualNeural - en-US (Female)', rate: -2, pitch: 0, gender: 'female', locale: 'en-US' },
+    { id: 'en-us-brian',       label: 'Brian HD — Ultra-human deep & smooth narrator',        group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-BrianMultilingualNeural - en-US (Male)', rate: -3, pitch: -2, gender: 'male', locale: 'en-US' },
+    { id: 'en-us-emma',        label: 'Emma HD — Ultra-human bright & articulate reader',     group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-EmmaMultilingualNeural - en-US (Female)', rate: -2, pitch: 0, gender: 'female', locale: 'en-US' },
+    { id: 'en-us-storyteller', label: 'Fable — American master storyteller (expressive)',     group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-ChristopherNeural - en-US (Male)', rate: -4, pitch: -2, gender: 'male', locale: 'en-US' },
+    { id: 'en-us-aria',        label: 'Aria — American bright & engaging storyteller',        group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-AriaNeural - en-US (Female)', rate: -2, pitch: 1, gender: 'female', locale: 'en-US' },
+    { id: 'en-us-male',        label: 'Ethan — American casual & lively narrator',            group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-GuyNeural - en-US (Male)', rate: -2, pitch: 0, gender: 'male', locale: 'en-US' },
+    { id: 'en-us-female',      label: 'Nova — American warm & natural narrator',              group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-JennyNeural - en-US (Female)', rate: -2, pitch: 0, gender: 'female', locale: 'en-US' },
+    { id: 'en-us-eric',        label: 'Marcus — American deep resonance audiobook voice',    group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-EricNeural - en-US (Male)', rate: -3, pitch: -3, gender: 'male', locale: 'en-US' },
+    { id: 'en-neutral',        label: 'Alloy — balanced studio narrator',                     group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-AriaNeural - en-US (Female)', rate: 0, pitch: 0, gender: 'female', locale: 'en-US' },
 
-    // 🇬🇪 ქართული (Georgian) Narrators
+    // 🇦🇺 English · Australian HD Narrator
+    { id: 'en-au-william',     label: 'William HD — Australian ultra-human warm storyteller', group: '🇦🇺 English · Australian', lang: 'en', edgeVoice: 'en-AU-WilliamMultilingualNeural - en-AU (Male)', rate: -2, pitch: -1, gender: 'male', locale: 'en-AU' },
+
+    // 🇬🇪 ქართული (Georgian) Narrators — 6 Distinct Personas (Prosody + Studio Formant Timbre)
     { id: 'ka-male',           label: 'გიორგი — ქართველი მთხრობელი (ღრმა და ბუნებრივი)',   group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-GiorgiNeural - ka-GE (Male)', rate: -5, pitch: -2, gender: 'male', locale: 'ka-GE' },
-    { id: 'ka-actor',          label: 'დავითი — დრამატული არტისტი (დინამიკური)',             group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-GiorgiNeural - ka-GE (Male)', rate: -2, pitch: -1, gender: 'male', locale: 'ka-GE' },
-    { id: 'ka-classic',        label: 'ირაკლი — ეპიკური და პოეტური თხრობა (დინჯი)',         group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-GiorgiNeural - ka-GE (Male)', rate: -8, pitch: -3, gender: 'male', locale: 'ka-GE' },
-    { id: 'ka-female',         label: 'ეკა — ქართველი მთხრობელი ქალი (მკაფიო და ცოცხალი)',    group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-EkaNeural - ka-GE (Female)', rate: -4, pitch: -1, gender: 'female', locale: 'ka-GE' },
-    { id: 'ka-soft',           label: 'ნინო — ლირიკული & რბილი კითხვა',                      group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-EkaNeural - ka-GE (Female)', rate: -7, pitch: -2, gender: 'female', locale: 'ka-GE' },
-    { id: 'ka-modern',         label: 'თამარი — დინამიკური და თანამედროვე კითხვა',          group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-EkaNeural - ka-GE (Female)', rate: -1, pitch: 0, gender: 'female', locale: 'ka-GE' },
+    { id: 'ka-actor',          label: 'დავითი — დრამატული არტისტი (დინამიკური ტენორი)',      group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-GiorgiNeural - ka-GE (Male)', rate: 3, pitch: 3, gender: 'male', locale: 'ka-GE' },
+    { id: 'ka-classic',        label: 'ირაკლი — ეპიკური და პოეტური თხრობა (ღრმა ბანი)',      group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-GiorgiNeural - ka-GE (Male)', rate: -10, pitch: -5, gender: 'male', locale: 'ka-GE' },
+    { id: 'ka-female',         label: 'ეკა — ქართველი მთხრობელი ქალი (მკაფიო და თბილი)',     group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-EkaNeural - ka-GE (Female)', rate: -3, pitch: -1, gender: 'female', locale: 'ka-GE' },
+    { id: 'ka-soft',           label: 'ნინო — ლირიკული & რბილი კითხვა (ინტიმური კონტრალტო)', group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-EkaNeural - ka-GE (Female)', rate: -9, pitch: -4, gender: 'female', locale: 'ka-GE' },
+    { id: 'ka-modern',         label: 'თამარი — დინამიკური და თანამედროვე კითხვა (ნათელი)',  group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-EkaNeural - ka-GE (Female)', rate: 4, pitch: 4, gender: 'female', locale: 'ka-GE' },
 
-    // 🌍 Multilingual
-    { id: 'multi-puck',        label: 'Puck — multilingual lively',                          group: '🌍 Multilingual',        lang: 'multi', edgeVoice: 'en-US-GuyNeural - en-US (Male)', rate: -2, pitch: 0, gender: 'male', locale: 'en-US' },
-    { id: 'multi-fenrir',      label: 'Fenrir — multilingual deep narrator',                  group: '🌍 Multilingual',        lang: 'multi', edgeVoice: 'en-US-ChristopherNeural - en-US (Male)', rate: -3, pitch: -2, gender: 'male', locale: 'en-US' },
+    // 🌍 Multilingual HD
+    { id: 'multi-puck',        label: 'Puck HD — multilingual lively',                        group: '🌍 Multilingual',        lang: 'multi', edgeVoice: 'en-US-AndrewMultilingualNeural - en-US (Male)', rate: -2, pitch: 0, gender: 'male', locale: 'en-US' },
+    { id: 'multi-fenrir',      label: 'Fenrir HD — multilingual deep narrator',               group: '🌍 Multilingual',        lang: 'multi', edgeVoice: 'en-US-BrianMultilingualNeural - en-US (Male)', rate: -3, pitch: -2, gender: 'male', locale: 'en-US' },
 ];
 
 function engbotVoice(id) {
@@ -7484,15 +7514,23 @@ function engbotVoice(id) {
 
 /** Currently selected EngBot preset for a language ('en' | 'ka'), isolated per open book. */
 function selectedEngbotPreset(lang) {
+    const targetLang = lang === 'ka' ? 'ka' : 'en';
     const activeBook = (typeof readerActive !== 'undefined' && readerActive && readerBook) ? readerBook : currentBook;
     if (activeBook && activeBook.id && typeof loadBookSettings === 'function') {
         const bs = loadBookSettings(activeBook);
-        if (lang === 'ka') return bs.voicePresetKa || 'ka-male';
+        if (targetLang === 'ka') return bs.voicePresetKa || 'ka-male';
         return bs.voicePresetEn || 'en-gb-male';
+    }
+    if (typeof activeBookVoiceChoice === 'string' && activeBookVoiceChoice.startsWith('preset:')) {
+        const activeId = activeBookVoiceChoice.slice(7);
+        const activeVoice = engbotVoice(activeId);
+        if (activeVoice && (activeVoice.lang === targetLang || activeVoice.lang === 'multi')) {
+            return activeId;
+        }
     }
     const savedEn = localStorage.getItem('lumina_voice_preset_en') || 'en-gb-male';
     const savedKa = localStorage.getItem('lumina_voice_preset_ka') || 'ka-male';
-    return lang === 'ka' ? savedKa : savedEn;
+    return targetLang === 'ka' ? savedKa : savedEn;
 }
 
 function updateVoiceModalHintText(valueOverride = null) {
@@ -7865,7 +7903,13 @@ function previewSelectedNarrator() {
 }
 
 async function testVoicePreview(presetId) {
-    const pId = presetId || selectedEngbotPreset('en');
+    let pId = presetId;
+    if (!pId && DOM.voiceModalSelect && typeof DOM.voiceModalSelect.value === 'string' && DOM.voiceModalSelect.value.startsWith('preset:')) {
+        const candidateId = DOM.voiceModalSelect.value.slice(7);
+        const candidateVoice = engbotVoice(candidateId);
+        if (candidateVoice && candidateVoice.lang !== 'ka') pId = candidateId;
+    }
+    pId = pId || selectedEngbotPreset('en');
     const v = engbotVoice(pId);
     const voiceId = v ? v.edgeVoice : 'en-GB-RyanNeural - en-GB (Male)';
     const rateDelta = v ? (v.rate || 0) : 0;
@@ -7897,7 +7941,13 @@ async function testVoicePreview(presetId) {
 }
 
 async function testGeorgianVoicePreview(presetId) {
-    const pId = presetId || selectedEngbotPreset('ka');
+    let pId = presetId;
+    if (!pId && DOM.voiceModalSelect && typeof DOM.voiceModalSelect.value === 'string' && DOM.voiceModalSelect.value.startsWith('preset:')) {
+        const candidateId = DOM.voiceModalSelect.value.slice(7);
+        const candidateVoice = engbotVoice(candidateId);
+        if (candidateVoice && candidateVoice.lang === 'ka') pId = candidateId;
+    }
+    pId = pId || selectedEngbotPreset('ka');
     const v = engbotVoice(pId);
     const voiceId = v ? v.edgeVoice : 'ka-GE-GiorgiNeural - ka-GE (Male)';
     const rateDelta = v ? (v.rate || 0) : 0;
@@ -7925,7 +7975,7 @@ async function testGeorgianVoicePreview(presetId) {
     } catch (e) {
         console.warn('Georgian neural preview failed:', e);
     }
-    speakFreeGeorgianNeural(text, voiceId);
+    speakFreeGeorgianNeural(text, voiceId, pId);
 }
 
 /** One-off neural preview that never touches the reading player state. */
@@ -14364,7 +14414,7 @@ async function speakCurrentSentence() {
         const voiceId = v ? v.edgeVoice : (currentLang === 'ka' ? 'ka-GE-GiorgiNeural - ka-GE (Male)' : 'en-GB-RyanNeural - en-GB (Male)');
         const rateDelta = v ? (v.rate || 0) : 0;
         const pitchDelta = v ? (v.pitch || 0) : 0;
-        speakFreeNeural(cleanSentence, currentLang, voiceId, rateDelta, pitchDelta);
+        speakFreeNeural(cleanSentence, currentLang, voiceId, rateDelta, pitchDelta, presetId);
     } else {
         speakStandardSentence(cleanSentence, currentLang);
     }
@@ -14418,7 +14468,7 @@ function playUltimateFallbackTTS(text, lang, token) {
         const preset = (typeof selectedEngbotPreset === 'function')
             ? selectedEngbotPreset(lang)
             : (lang === 'ka' ? 'ka-male' : 'en-gb-male');
-        const url = `${serverEndpoint}?ie=UTF-8&tl=${encodeURIComponent(lang)}&client=tw-ob&q=${encodeURIComponent(chunkText)}&text=${encodeURIComponent(chunkText)}&preset=${encodeURIComponent(preset)}`;
+        const url = `${serverEndpoint}?ie=UTF-8&tl=${encodeURIComponent(lang)}&client=tw-ob&q=${encodeURIComponent(chunkText)}&text=${encodeURIComponent(chunkText)}&preset=${encodeURIComponent(preset)}&lang=${encodeURIComponent(lang)}`;
         const audio = (typeof getMasterPlaybackAudio === 'function' ? getMasterPlaybackAudio() : null) || new Audio(url);
         audio.url = url;
         audio.src = url;
@@ -14563,7 +14613,7 @@ function speakStandardSentence(text, lang) {
         if (utteranceTimeout) clearTimeout(utteranceTimeout);
         const pauseTime = window.EngbotNarration.pauseMs(text, currentGlobalSpeed);
         const isParagraphEnd = /\n\s*\n\s*$/.test(String(text));
-        const delay = document.hidden ? 0 : (isParagraphEnd ? Math.min(25, pauseTime) : Math.min(8, pauseTime));
+        const delay = document.hidden ? 0 : (isParagraphEnd ? Math.min(110, pauseTime) : Math.min(50, pauseTime));
         utteranceTimeout = setTimeout(() => {
             if (myToken === currentSpeechToken && isPlaying && !isPaused) {
                 speakCurrentSentence();
@@ -14699,7 +14749,7 @@ async function fetchGatewaySpeechUrl(text, lang, overridePreset = null, priority
     const pitchHz = Math.max(-20, Math.min(20, Math.round(basePitch + typePitch + userPitchDelta)));
     const rateParam = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
     const pitchParam = `${pitchHz >= 0 ? '+' : ''}${pitchHz}Hz`;
-    const key = `v6|${preset}|${rateParam}|${pitchParam}|${spoken}`;
+    const key = `v7|${preset}|${rateParam}|${pitchParam}|${spoken}`;
     if (gatewayTTSCache.has(key)) return gatewayTTSCache.get(key);
 
     // Check persistent IndexedDB cache before hitting the network
@@ -14907,7 +14957,7 @@ async function speakGatewayNeural(text, lang) {
             sentenceRetryCount = 0;
             const breathDelay = window.EngbotNarration.pauseMs(text, currentGlobalSpeed);
             const isParagraphEnd = /\n\s*\n\s*$/.test(String(text));
-            const maxDelay = isParagraphEnd ? 25 : 8;
+            const maxDelay = isParagraphEnd ? 110 : 50;
             const delay = document.hidden ? 0 : Math.min(maxDelay, breathDelay);
             if (utteranceTimeout) clearTimeout(utteranceTimeout);
             utteranceTimeout = setTimeout(() => {
@@ -15050,16 +15100,16 @@ async function fetchGeorgianSpeechAudioUrl(text, voiceId = 'ka-GE-GiorgiNeural -
     return fetchNeuralSpeechAudioUrl(text, voiceId, ratePct, pitchHz, 'ka');
 }
 
-async function speakFreeNeural(text, lang, targetVoiceId = null, rateDelta = 0, pitchDelta = 0) {
+async function speakFreeNeural(text, lang, targetVoiceId = null, rateDelta = null, pitchDelta = null, overridePreset = null) {
     stopCurrentSpeechAudio(true); // keep the prefetch window warm
     const myToken = currentSpeechToken;
     updatePlayerUIState(true);
 
-    const presetId = selectedEngbotPreset(lang === 'ka' ? 'ka' : 'en');
+    const presetId = overridePreset || selectedEngbotPreset(lang === 'ka' ? 'ka' : 'en');
     const v = engbotVoice(presetId);
     const voiceId = targetVoiceId || (v ? v.edgeVoice : (lang === 'ka' ? 'ka-GE-GiorgiNeural - ka-GE (Male)' : 'en-GB-RyanNeural - en-GB (Male)'));
-    const finalRateDelta = rateDelta || (v ? (v.rate || 0) : 0);
-    const finalPitchDelta = pitchDelta || (v ? (v.pitch || 0) : 0);
+    const finalRateDelta = (rateDelta !== null && rateDelta !== undefined) ? rateDelta : (v ? (v.rate || 0) : 0);
+    const finalPitchDelta = (pitchDelta !== null && pitchDelta !== undefined) ? pitchDelta : (v ? (v.pitch || 0) : 0);
 
     const ratePct = finalRateDelta;
     const pitchHz = Math.max(-20, Math.min(20, Math.round((currentPitch - 1.0) * 40) + finalPitchDelta));
@@ -15104,7 +15154,8 @@ async function speakFreeNeural(text, lang, targetVoiceId = null, rateDelta = 0, 
         updateMediaSession();
 
         // Trigger prefetch for next sentences in background
-        for (let i = 1; i <= GATEWAY_PREFETCH_AHEAD; i++) {
+        const prefetchAhead = (typeof getAdaptivePrefetchCount === 'function') ? getAdaptivePrefetchCount() : 4;
+        for (let i = 1; i <= prefetchAhead; i++) {
             prefetchNextNeuralSentence(currentSentenceIndex + i, voiceId, ratePct, pitchHz, lang);
         }
 
@@ -15115,7 +15166,7 @@ async function speakFreeNeural(text, lang, targetVoiceId = null, rateDelta = 0, 
             if (myToken !== currentSpeechToken || !isPlaying || isPaused) return;
             const breathDelay = window.EngbotNarration.pauseMs(text, currentGlobalSpeed);
             const isParagraphEnd = /\n\s*\n\s*$/.test(String(text));
-            const maxDelay = isParagraphEnd ? 25 : 8;
+            const maxDelay = isParagraphEnd ? 110 : 50;
             const delay = document.hidden ? 0 : Math.min(maxDelay, breathDelay);
             if (utteranceTimeout) clearTimeout(utteranceTimeout);
             utteranceTimeout = setTimeout(() => {
@@ -15143,9 +15194,11 @@ async function speakFreeNeural(text, lang, targetVoiceId = null, rateDelta = 0, 
     }
 }
 
-async function speakFreeGeorgianNeural(text, voiceId = 'ka-GE-GiorgiNeural - ka-GE (Male)') {
-    const v = ENGBOT_VOICES.find(x => x.edgeVoice === voiceId) || engbotVoice('ka-male');
-    return speakFreeNeural(text, 'ka', voiceId, v ? v.rate : 0, v ? v.pitch : 0);
+async function speakFreeGeorgianNeural(text, voiceId = null, presetId = null) {
+    const activePreset = presetId || selectedEngbotPreset('ka') || 'ka-male';
+    const v = engbotVoice(activePreset) || ENGBOT_VOICES.find(x => x.lang === 'ka' && x.edgeVoice === voiceId) || engbotVoice('ka-male');
+    const resolvedVoice = voiceId || (v ? v.edgeVoice : 'ka-GE-GiorgiNeural - ka-GE (Male)');
+    return speakFreeNeural(text, 'ka', resolvedVoice, v ? v.rate : -5, v ? v.pitch : -2, v ? v.id : activePreset);
 }
 
 // ElevenLabs: per-sentence expressive delivery. v3 (eleven_v3) understands

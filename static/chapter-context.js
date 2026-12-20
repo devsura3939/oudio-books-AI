@@ -39,8 +39,8 @@
                 },
                 {
                     id: 'tidiness_order', ka: 'წესრიგი', label: 'tidiness', kaStems: ['წესრიგ'],
-                    strongPhrases: [/\blaw\s+and\s+order\b/gi, /\bpublic\s+order\b/gi, /\brestore\s+order\b/gi, /\bkeep\s+order\b/gi, /\bin\s+order\s+to\b/gi, /\bout\s+of\s+order\b/gi],
-                    signals: ['chaos', 'disorder', 'neat', 'tidy', 'sequence', 'alphabetical', 'harmony', 'discipline', 'arranged', 'civil'],
+                    strongPhrases: [/\blaw\s+and\s+order\b/gi, /\bpublic\s+order\b/gi, /\brestore\s+order\b/gi, /\bkeep\s+order\b/gi, /\bin\s+order\s+to\b/gi, /\bout\s+of\s+order\b/gi, /\border\s+over\s+chaos\b/gi, /\bsocial\s+order\b/gi, /\bkind\s+of\s+order\b/gi, /\bfirst\s+order\s+of\s+business\b/gi, /\bnew\s+order\b/gi, /\bexisting\s+order\b/gi, /\bestablished\s+order\b/gi, /\bmoral\s+order\b/gi],
+                    signals: ['chaos', 'disorder', 'neat', 'tidy', 'sequence', 'alphabetical', 'harmony', 'discipline', 'arranged', 'civil', 'society', 'institution'],
                 },
             ],
         },
@@ -202,6 +202,11 @@
                     strongPhrases: [/\belectric\s+charge\b/gi, /\bpowder\s+charge\b/gi, /\bexplosive\s+charge\b/gi],
                     signals: ['electric', 'battery', 'volt', 'powder', 'dynamite', 'blast', 'fuse', 'spark', 'positive', 'negative'],
                 },
+                {
+                    id: 'responsibility_charge', ka: 'პასუხისმგებლობა/ხელმძღვანელობა', label: 'responsibility', kaStems: ['პასუხისმგებ', 'ხელმძღვანელ', 'უფროს'],
+                    strongPhrases: [/\bin\s+charge\s+of\b/gi, /\btake\s+charge\s+of\b/gi, /\bput\s+in\s+charge\b/gi, /\bperson\s+in\s+charge\b/gi, /\bplaced\s+in\s+charge\b/gi],
+                    signals: ['ward', 'nurse', 'manager', 'leader', 'institution', 'department', 'responsibility', 'staff'],
+                },
             ],
         },
         grave: {
@@ -259,8 +264,8 @@
             senses: [
                 {
                     id: 'person_figure', ka: 'ფიგურა/სილუეტი', label: 'silhouette', kaStems: ['ფიგურ', 'სილუეტ', 'პიროვნებ'],
-                    strongPhrases: [/\bdark\s+figure\b/gi, /\btall\s+figure\b/gi, /\bhooded\s+figure\b/gi, /\bcloaked\s+figure\b/gi, /\bshadowy\s+figure\b/gi, /\bpublic\s+figure\b/gi],
-                    signals: ['shadow', 'hooded', 'cloaked', 'doorway', 'fog', 'mist', 'stood', 'emerged', 'slender', 'silhouette', 'cloak', 'lantern'],
+                    strongPhrases: [/\bdark\s+figure\b/gi, /\btall\s+figure\b/gi, /\bhooded\s+figure\b/gi, /\bcloaked\s+figure\b/gi, /\bshadowy\s+figure\b/gi, /\bpublic\s+figure\b/gi, /\bcentral\s+figure\b/gi, /\bkey\s+figure\b/gi, /\bleading\s+figure\b/gi, /\bhistorical\s+figure\b/gi, /\bliterary\s+figure\b/gi, /\bheroic\s+figure\b/gi, /\btragic\s+figure\b/gi, /\bhuman\s+figure\b/gi, /\btwo\s+figures\b/gi],
+                    signals: ['shadow', 'hooded', 'cloaked', 'doorway', 'fog', 'mist', 'stood', 'emerged', 'slender', 'silhouette', 'cloak', 'lantern', 'sculpture', 'statue', 'story', 'novel', 'character', 'hero', 'protagonist', 'portrayed'],
                 },
                 {
                     id: 'number_figure', ka: 'რიცხვი', label: 'number', kaStems: ['რიცხვ', 'მაჩვენებელ', 'ციფრ'],
@@ -703,7 +708,7 @@
             pattern: /\bcounts?\b/gi,
             senses: [
                 {
-                    id: 'noble_count', ka: 'გრაფი', label: 'nobility', kaStems: ['გრაფ'], titleCaseBonus: 7,
+                    id: 'noble_count', ka: 'გრაფი', label: 'nobility', kaStems: ['გრაფ'], titleCaseBonus: 7, requireTitleCase: true,
                     strongPhrases: [/\bCount\s+[A-Z][a-z]+\b/g, /\bthe\s+Count\b/g, /\bCount(?:'s|s')\b/g, /\bCount\s+of\b/gi],
                     signals: ['king', 'queen', 'palace', 'throne', 'court', 'courtier', 'courtiers', 'duke', 'duchess', 'baron', 'lord', 'lady', 'noble', 'nobles', 'nobility', 'ambassador', 'envoy', 'diplomat', 'diplomatic', 'treaty', 'chancellor', 'emperor', 'realm', 'estate', 'estates', 'royal', 'imperial', 'subject', 'subjects'],
                 },
@@ -716,6 +721,11 @@
                     id: 'tally_count', ka: 'თვლა/რაოდენობა', label: 'tally', kaStems: ['თვლ', 'რაოდენობ', 'მაჩვენებელ'],
                     strongPhrases: [/\bblood\s+count\b/gi, /\bcell\s+count\b/gi, /\bwhite\s+blood\s+cell\s+count\b/gi, /\bword\s+count\b/gi, /\bhead\s+count\b/gi, /\blost\s+count\b/gi, /\bkeep\s+count\b/gi],
                     signals: ['total', 'number', 'tally', 'sum', 'microscope', 'blood', 'cells', 'census', 'votes'],
+                },
+                {
+                    id: 'matter_count', ka: 'მნიშვნელობა აქვს', label: 'matter', kaStems: ['მნიშვნელობ', 'ფას'],
+                    strongPhrases: [/\b(?:what|nothing|everything|else|that|really|truly)\s+counts\b/gi, /\bcounts?\s+for\s+(?:much|little|nothing|everything)\b/gi, /\bcount\s+on\b/gi],
+                    signals: ['matters', 'important', 'leader', 'servant', 'society', 'character'],
                 },
             ],
         },
@@ -747,6 +757,11 @@
                     strongPhrases: [/\bfair\s+share\b/gi, /\blion(?:'s)?\s+share\b/gi, /\bequal\s+shares?\b/gi],
                     signals: ['divide', 'divided', 'split', 'portion', 'harvest', 'food', 'bread', 'inheritance', 'burden', 'blame'],
                 },
+                {
+                    id: 'verb_share', ka: 'გაზიარება', label: 'verb_share', kaStems: ['გაზიარ', 'იზიარ'],
+                    strongPhrases: [/\b(?:to|they|we|i|you|will|can|may|might|must|would|should|cannot|not)\s+share\b/gi, /\bprofit\s+sharing\b/gi, /\bshare\s+(?:the|a|his|her|their|our|in|with)\b/gi, /\bshares?\s+(?:the|a|his|her|their|our)\s+(?:vision|purpose|burden|belief|experience|values|responsibility|life|goal)\b/gi],
+                    signals: ['community', 'vision', 'purpose', 'experience', 'values', 'responsibility', 'common', 'together'],
+                },
             ],
         },
         margin: {
@@ -764,12 +779,103 @@
                 },
             ],
         },
+        withdrawal: {
+            pattern: /\bwithdrawals?\b/gi,
+            senses: [
+                {
+                    id: 'reflective_withdrawal', ka: 'განრიდება/განმარტოება', label: 'detachment', kaStems: ['განრიდებ', 'განმარტოებ', 'ჩამოშორებ'],
+                    strongPhrases: [/\bart\s+of\s+withdrawal\b/gi, /\bwithdrawal\s+and\s+return\b/gi, /\bappropriate\s+withdrawal\b/gi, /\bstrategic\s+withdrawal\b/gi, /\bwithdrawal\s+—\s*finding\b/gi],
+                    signals: ['pacing', 'optimum', 'reflection', 'meditation', 'leader', 'servant', 'resources', 'pressure', 'awareness', 'solitude', 'retreat', 'renewal', 'stress'],
+                },
+                {
+                    id: 'financial_withdrawal', ka: 'თანხის გატანა', label: 'banking', kaStems: ['გატან'],
+                    strongPhrases: [/\bcash\s+withdrawal\b/gi, /\bbank\s+withdrawal\b/gi, /\bwithdrawal\s+from\s+(?:the\s+)?account\b/gi],
+                    signals: ['account', 'atm', 'bank', 'deposit', 'funds', 'cash', 'balance', 'teller'],
+                },
+            ],
+        },
+        scholarship: {
+            pattern: /\bscholarships?\b/gi,
+            senses: [
+                {
+                    id: 'academic_scholarship', ka: 'მეცნიერება/სამეცნიერო სამყარო', label: 'academia', kaStems: ['სამეცნიერო', 'მეცნიერებ'],
+                    strongPhrases: [/\bworld\s+of\s+scholarship\b/gi, /\bmodern\s+scholarship\b/gi, /\bhistorical\s+scholarship\b/gi, /\bbiblical\s+scholarship\b/gi, /\bliterary\s+scholarship\b/gi, /\bfruit\s+of\s+scholarship\b/gi],
+                    signals: ['scholar', 'scholars', 'research', 'literature', 'classic', 'academic', 'history', 'journal', 'knowledge', 'study', 'essay', 'university'],
+                },
+                {
+                    id: 'financial_scholarship', ka: 'სტიპენდია', label: 'grant', kaStems: ['სტიპენდი'],
+                    strongPhrases: [/\bwon\s+a\s+scholarship\b/gi, /\bfull\s+scholarship\b/gi, /\bathletic\s+scholarship\b/gi, /\bscholarship\s+fund\b/gi, /\bapply\s+for\s+a\s+scholarship\b/gi],
+                    signals: ['tuition', 'stipend', 'grant', 'award', 'fee', 'fees', 'aid'],
+                },
+            ],
+        },
+        journal: {
+            pattern: /\bjournals?\b/gi,
+            senses: [
+                {
+                    id: 'diary_journal', ka: 'დღიური', label: 'diary', kaStems: ['დღიურ'],
+                    strongPhrases: [/\bhis\s+journal\b/gi, /\bher\s+journal\b/gi, /\bmy\s+journal\b/gi, /\bkept\s+a\s+journal\b/gi, /\bpersonal\s+journal\b/gi, /\bjournal\s+entries?\b/gi],
+                    signals: ['diary', 'memoir', 'classic', 'autobiography', 'wrote', 'pages', 'quaker', 'personal', 'reflections', 'notes', 'literary'],
+                },
+                {
+                    id: 'periodical_journal', ka: 'სამეცნიერო ჟურნალი', label: 'periodical', kaStems: ['ჟურნალ'],
+                    strongPhrases: [/\bmedical\s+journal\b/gi, /\bscientific\s+journal\b/gi, /\bpeer-?reviewed\s+journal\b/gi, /\bpublished\s+in\s+the\s+journal\b/gi],
+                    signals: ['issue', 'volume', 'editorial', 'published', 'subscribers', 'quarterly', 'article'],
+                },
+            ],
+        },
+        pressure: {
+            pattern: /\bpressures?\b/gi,
+            senses: [
+                {
+                    id: 'social_pressure', ka: 'ზეწოლა/დაძაბულობა', label: 'stress', kaStems: ['ზეწოლ', 'დაძაბულობ'],
+                    strongPhrases: [/\bendure\s+the\s+pressure\b/gi, /\bunder\s+pressure\b/gi, /\bpeer\s+pressure\b/gi, /\bsocial\s+pressure\b/gi, /\bpolitical\s+pressure\b/gi, /\bpublic\s+pressure\b/gi, /\bpressure\s+of\s+(?:events|work|leadership|time)\b/gi],
+                    signals: ['leader', 'leadership', 'stress', 'tension', 'work', 'crisis', 'decision', 'responsibility', 'events', 'demand', 'demands', 'institution', 'society', 'endure', 'servant'],
+                },
+                {
+                    id: 'physical_pressure', ka: 'წნევა', label: 'physics_medical', kaStems: ['წნევ'],
+                    strongPhrases: [/\bblood\s+pressure\b/gi, /\bair\s+pressure\b/gi, /\batmospheric\s+pressure\b/gi, /\bsteam\s+pressure\b/gi, /\bpressure\s+gauge\b/gi],
+                    signals: ['systolic', 'diastolic', 'mmhg', 'artery', 'valve', 'boiler', 'steam', 'barometer', 'psi', 'atmosphere'],
+                },
+            ],
+        },
+        tension: {
+            pattern: /\btensions?\b/gi,
+            senses: [
+                {
+                    id: 'psych_tension', ka: 'დაძაბულობა', label: 'psychological', kaStems: ['დაძაბულობ'],
+                    strongPhrases: [/\balleviation\s+of\s+tension\b/gi, /\bsocial\s+tension\b/gi, /\bpolitical\s+tension\b/gi, /\binner\s+tension\b/gi, /\bcreative\s+tension\b/gi, /\brelease\s+tension\b/gi],
+                    signals: ['stress', 'anxiety', 'conflict', 'pressure', 'relief', 'alleviation', 'emotion', 'leader', 'institution', 'community', 'society', 'servant'],
+                },
+                {
+                    id: 'electric_tension', ka: 'ძაბვა', label: 'voltage', kaStems: ['ძაბვ'],
+                    strongPhrases: [/\bhigh-?tension\s+(?:wire|line|cable|tower)\b/gi, /\belectrical\s+tension\b/gi],
+                    signals: ['voltage', 'volt', 'wire', 'cable', 'transformer', 'current', 'circuit'],
+                },
+            ],
+        },
+        trustee: {
+            pattern: /\btrustees?\b/gi,
+            senses: [
+                {
+                    id: 'board_trustee', ka: 'მეურვე', label: 'steward', kaStems: ['მეურვ'],
+                    strongPhrases: [/\bboard\s+of\s+trustees?\b/gi, /\btrustee\s+role\b/gi, /\btrustees?\s+as\s+servants?\b/gi, /\bseveral\s+trustees?\b/gi, /\bchairman\s+of\s+the\s+trustees?\b/gi],
+                    signals: ['institution', 'institutions', 'board', 'chairman', 'governance', 'servant', 'leader', 'organization', 'university', 'hospital', 'foundation', 'stewardship', 'purpose'],
+                },
+                {
+                    id: 'legal_fiduciary_trustee', ka: 'რწმუნებული', label: 'fiduciary', kaStems: ['რწმუნებულ', 'მეურვ'],
+                    strongPhrases: [/\bbankruptcy\s+trustee\b/gi, /\bestate\s+trustee\b/gi, /\btrustee\s+in\s+bankruptcy\b/gi],
+                    signals: ['bankruptcy', 'creditor', 'creditors', 'liquidation', 'probate', 'court'],
+                },
+            ],
+        },
     };
 
     const DOMAIN_SIGNALS = {
         nautical_maritime: ['river', 'riverbank', 'barge', 'ship', 'vessel', 'prow', 'bow', 'harbor', 'harbour', 'dock', 'wharf', 'current', 'tide', 'sail', 'anchor', 'oars', 'captain', 'crew', 'canal', 'quay', 'pier', 'shore', 'hull', 'voyage', 'sea', 'maritime', 'ferry', 'boat', 'deck', 'moored', 'downstream'],
         legal_courtroom: ['court', 'courtroom', 'judge', 'magistrate', 'jury', 'trial', 'verdict', 'sentence', 'charge', 'charges', 'accusation', 'prison', 'cell', 'bars', 'bailiff', 'witness', 'prosecutor', 'defendant', 'indictment', 'testimony', 'arrest', 'dungeon', 'warden', 'gavel', 'custody', 'guilty', 'treason'],
         philosophical_literary: ['pilgrimage', 'brotherhood', 'order', 'speaker', 'spirit', 'soul', 'destiny', 'eternity', 'contemplation', 'chronicle', 'wisdom', 'sacred', 'monastery', 'vow', 'disciple', 'scripture', 'mystic', 'relic', 'conscience'],
+        leadership_ethics_essay: ['servant', 'servant-leader', 'servant-leadership', 'leader', 'leaders', 'leadership', 'follower', 'followers', 'institution', 'institutions', 'institutional', 'trustee', 'trustees', 'stewardship', 'foresight', 'awareness', 'persuasion', 'empathy', 'legitimacy', 'conceptualize', 'conceptualizing', 'ethics', 'ethical', 'moral', 'morality', 'responsibility', 'consensus', 'mentor', 'mentoring', 'virtue', 'integrity', 'alienation', 'initiative', 'community', 'humanity', 'society', 'democracy', 'entheos', 'serving', 'serve', 'trust', 'listening', 'philosophy', 'philosophical', 'essay', 'vision', 'purpose', 'humility', 'service'],
         satirical_scifi: ['spaceship', 'spacecraft', 'starship', 'planet', 'martian', 'galaxy', 'orbit', 'teleport', 'rocket', 'colony', 'alien', 'chronosynclastic', 'mars', 'titan', 'mercury', 'interplanetary', 'satellite', 'android', 'cosmos'],
         financial_nonfiction: ['vault', 'ledger', 'merchant', 'interest', 'credit', 'loan', 'capital', 'currency', 'profit', 'monopoly', 'market', 'startup', 'venture', 'investor', 'investors', 'revenue', 'equity', 'debt', 'shares', 'dividend', 'tariff', 'economy', 'guild', 'margin', 'margins', 'valuation', 'quarterly', 'earnings', 'fiscal', 'stock', 'stocks', 'shareholder', 'plant', 'manufacturing', 'semiconductor', 'figure', 'figures', 'billion', 'tech', 'technology', 'software'],
         medical_science: ['patient', 'patients', 'hospital', 'clinic', 'clinical', 'doctor', 'physician', 'surgeon', 'nurse', 'blood', 'cell', 'cells', 'tissue', 'organ', 'artery', 'arteries', 'vein', 'veins', 'vessel', 'vessels', 'diagnosis', 'symptom', 'symptoms', 'fever', 'virus', 'viral', 'bacteria', 'bacterial', 'pathogen', 'strain', 'strains', 'culture', 'cultures', 'laboratory', 'microscope', 'dna', 'rna', 'genome', 'protein', 'antibody', 'vaccine', 'trial', 'dose', 'dosage', 'therapy', 'treatment', 'ward', 'discharge', 'discharged', 'infection', 'immune', 'pathology', 'biopsy', 'mutation', 'membrane', 'biology', 'biological', 'medicine', 'medical', 'specimen', 'cardiology', 'coronary', 'lesion', 'benign', 'antiviral', 'aspirin', 'mg', 'spasm', 'stenosis', 'systolic', 'diastolic'],
@@ -783,6 +889,7 @@
         nautical_maritime: 'literary_atmospheric',
         legal_courtroom: 'formal_legal_dramatic',
         philosophical_literary: 'philosophical_literary',
+        leadership_ethics_essay: 'philosophical_essay',
         satirical_scifi: 'satirical_scifi',
         financial_nonfiction: 'analytical_nonfiction',
         medical_science: 'scientific_medical',
@@ -819,6 +926,22 @@
         'persian', 'ottoman', 'russian', 'french', 'british', 'english', 'german', 'georgian',
         'greek', 'roman', 'european', 'american', 'asian', 'spanish', 'italian', 'turkish',
         'byzantine', 'venetian', 'scottish', 'irish', 'dutch', 'polish', 'austrian',
+        'danish', 'swedish', 'norwegian', 'chinese', 'japanese', 'indian', 'african',
+        'servant', 'leader', 'leaders', 'leadership', 'institution', 'institutions',
+        'society', 'community', 'journey', 'create', 'are', 'how', 'why', 'folk',
+        'high', 'pages', 'center', 'centre', 'press', 'suite', 'university', 'college',
+        'school', 'schools', 'church', 'business', 'government', 'education', 'foundation',
+        'trustee', 'trustees', 'committee', 'board', 'servant and', 'quakers',
+        'dangerously', 'declaration', 'man', 'men', 'woman', 'women', 'people',
+        'paper', 'essay', 'world', 'life', 'time', 'times', 'work', 'power', 'truth',
+        'spirit', 'nature', 'mind', 'heart', 'way', 'day', 'days', 'year', 'years',
+        'new', 'old', 'good', 'great', 'best', 'better', 'true', 'free', 'real',
+        'human', 'modern', 'public', 'private', 'social', 'moral', 'ethical', 'common',
+        'general', 'special', 'optimal', 'optimum', 'withdrawal', 'acceptance', 'empathy',
+        'foresight', 'awareness', 'persuasion', 'stewardship', 'healing', 'listening',
+        'building', 'serving', 'leading', 'concept', 'principle', 'problem', 'problems',
+        'question', 'answer', 'meaning', 'purpose', 'vision', 'dream', 'goal', 'test',
+        'art', 'craft', 'back', 'down', 'away', 'upon', 'toward', 'towards',
     ]);
 
     const ALLCAPS_EXCLUDED = new Set([
@@ -845,12 +968,21 @@
         return n;
     }
 
+    const RUNNING_PAGE_FOOTER_RE = /^[ \t]*(?!(?:See|On|Turn|Read|Go|From|In|At|By|Compare|Refer)\b)[^\n.!?]{3,80}\s+Page\s+\d{1,4}[ \t]*\r?(?:\n|$)/gm;
+    const ALLCAPS_HEADER_CONNECTORS = new Set(['AND', 'AS', 'OF', 'THE', 'FOR', 'TO', 'IN', 'ON', 'OR', 'NOT', 'WHO', 'WHAT', 'HOW', 'WHY', 'ARE', 'IS']);
+
+    function stripRunningPageFooters(text) {
+        const s = String(text || '');
+        if (!s.includes('\n')) return s;
+        return s.replace(RUNNING_PAGE_FOOTER_RE, '');
+    }
+
     function stripQuotedDialogue(text) {
         return String(text || '').replace(/[„“"][^„“”"\n]{1,600}[“”"]/g, ' ');
     }
 
     function detectPovAndTense(chapterText) {
-        const narration = stripQuotedDialogue(chapterText || '');
+        const narration = stripQuotedDialogue(stripRunningPageFooters(chapterText || ''));
         const firstP = countMatches(narration, /\b(?:I|my|me|mine|myself|we|our|ours)\b/g);
         const thirdP = countMatches(narration, /\b(?:he|him|his|himself|she|her|hers|herself|they|them|their|themselves)\b/gi);
         const secondP = countMatches(narration, /\b(?:you|your|yours|yourself)\b/gi);
@@ -861,11 +993,11 @@
         ) + countMatches(narration, /\b[a-z]{4,}ed\b/g);
         const presentMarkers = countMatches(
             narration,
-            /\b(?:is|are|has|have|does|do|means|shows|reveals|argues|explains|becomes|remains|moves|stands|looks|says|speaks|writes|holds|opens|walks|believes|creates)\b/gi
+            /\b(?:is|are|has|have|does|do|means|shows|reveals|argues|explains|becomes|remains|moves|stands|looks|says|speaks|writes|holds|opens|walks|believes|creates|leads|serves|wants|needs|seeks|asks|suggests|requires|responds|governs|builds|grows|counts|matters|fails|succeeds|must|cannot)\b/gi
         );
         const analyticalMarkers = countMatches(
             narration,
-            /\b(?:therefore|however|moreover|consequently|hypothesis|monopoly|market|algorithm|principle|evidence|analysis|strategy|economy|system|society|modern|century)\b/gi
+            /\b(?:therefore|however|moreover|consequently|hypothesis|monopoly|market|algorithm|principle|evidence|analysis|strategy|economy|system|society|modern|century|leadership|institution|institutions|servant|community|ethics|moral|purpose|responsibility)\b/gi
         );
         const evidentialCues = /\b(?:apparently|allegedly|evidently|reportedly|supposedly|rumor\s+had\s+it|rumour\s+had\s+it|had\s+apparently|had\s+evidently|must\s+have\s+\w+(?:ed|en|written|spoken|taken|given))\b/i.test(chapterText || '');
 
@@ -922,7 +1054,7 @@
     }
 
     function extractCharactersAndFormality(chapterText, bookGlossary = null) {
-        const text = String(chapterText || '');
+        const text = stripRunningPageFooters(chapterText || '');
         const characters = new Map();
 
         function upsert(name, formality = 'neutral', role = '', weight = 1, allcaps = false) {
@@ -948,7 +1080,13 @@
         for (const m of text.matchAll(ALLCAPS_NAME_RE)) {
             const firstW = m[1], midI = m[2], lastW = m[3];
             const raw = [firstW, midI, lastW].filter(Boolean).join(' ');
-            if (ALLCAPS_EXCLUDED.has(raw) || NAME_STOPWORDS.has(firstW.toLowerCase())) continue;
+            if (
+                ALLCAPS_EXCLUDED.has(raw)
+                || NAME_STOPWORDS.has(firstW.toLowerCase())
+                || NAME_STOPWORDS.has(lastW.toLowerCase())
+                || ALLCAPS_HEADER_CONNECTORS.has(firstW)
+                || ALLCAPS_HEADER_CONNECTORS.has(lastW)
+            ) continue;
             if (/^[IVXLCDM]+$/.test(firstW) || /^[IVXLCDM]+$/.test(lastW)) continue;
             const norm = raw.split(' ').map(tok => /^[A-Z]\.$/.test(tok) ? tok : (tok[0] + tok.slice(1).toLowerCase())).join(' ');
             if (!allcapsNames.includes(norm)) allcapsNames.push(norm);
@@ -1033,6 +1171,13 @@
     }
 
     function scorePolysemeSense(text, sense, lemma) {
+        if (sense.requireTitleCase) {
+            const cap = lemma.charAt(0).toUpperCase() + lemma.slice(1);
+            const hasCap = new RegExp(`\\b${cap}\\s+[A-Z][a-z]+\\b`).test(text)
+                || new RegExp(`\\b[Tt]he\\s+${cap}\\b`).test(text)
+                || new RegExp(`\\b${cap}(?:'s|s')\\b`).test(text);
+            if (!hasCap) return 0;
+        }
         const low = String(text || '').toLowerCase();
         let score = 0;
         for (const pat of (sense.strongPhrases || [])) {
@@ -1229,6 +1374,7 @@
             const kaDomainMap = [
                 ['medical_science', 'scientific_medical', ['პაციენტ', 'უჯრედ', 'სისხლძარღვ', 'კლინიკ', 'ექიმ', 'შტამ', 'დიაგნოზ', 'ვირუს', 'საავადმყოფ']],
                 ['legal_courtroom', 'formal_legal_dramatic', ['სასამართლო', 'მოსამართლ', 'განაჩენ', 'ბრალდებ', 'პროკურორ', 'ადვოკატ', 'საკან']],
+                ['leadership_ethics_essay', 'philosophical_essay', ['ლიდერ', 'მსახურ', 'ინსტიტუტ', 'საზოგადოებ', 'წინდახედულებ', 'თანაგრძნობ', 'პასუხისმგებლობ', 'ეთიკ', 'მორალ', 'ნდობ']],
                 ['historical_diplomatic', 'historical_diplomatic', ['მეფე', 'სამეფო', 'დედოფალ', 'ტახტ', 'ელჩ', 'ზავ', 'ქვეშევრდომ', 'თავად', 'სვეტიცხოველ', 'მცხეთ']],
                 ['financial_nonfiction', 'analytical_nonfiction', ['კაპიტალ', 'აქციებ', 'მარჟ', 'ბაზარ', 'ბანკ', 'ინვესტიცი', 'შემოსავალ', 'ბიუჯეტ']],
             ];

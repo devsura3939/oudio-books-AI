@@ -191,7 +191,35 @@ def rescue_corrupted_english_ocr(text: str) -> str:
     t = re.sub(r"\b(1\d|20)(\d)os\b", r"\g<1>\g<2>0s", t)
 
     # 5. Unambiguous I/l OCR swaps (never valid English words starting with capital I + lowercase)
-    t = re.sub(r"\bI(ife|ived|iving|ike|iked|ikely|ittle|ong|onger|ongest|ook|ooked|ooking|ove|oved|oving|ight|ighted|ast|asted|eft|ine|ines|ater|atest|earn|earned|earning|ead|eading|eader|et|etter|etters|ost|ose|osing|arge|arger|argest|ocal|ow|ower|owest|aws?|and|ands|anguage|anguages)\b", r"l\1", t)
+    t = re.sub(r"\bI(ife|ived|iving|ike|iked|ikely|ittle|ong|onger|ongest|ook|ooked|ooking|ove|oved|oving|ight|ighted|ast|asted|eft|ine|ines|ater|atest|earn|earned|earning|ead|eading|eaders?|eadership|evel|evels|et|etter|etters|ost|ose|osing|arge|arger|argest|ocal|ow|ower|owest|aws?|and|ands|anguage|anguages)\b", r"l\1", t)
+
+    # 5b. Broken hyphen+space OCR splits & glued PDF line-break compounds (high-confidence, zero false positives)
+    t = re.sub(
+        r"\b([Ii])n-\s+(sight|sights|stitution|stitutions|stitutional|itiative|itiatives|fluence|fluences|dividual|dividuals|terest|terests|formation|tegrity|spiration|tuition|tuitive)\b",
+        r"\1n\2",
+        t,
+    )
+    t = re.sub(
+        r"\b(self|well|servant|high|low|long|short|day|face|non|co|ever|here)-\s+([a-z]{2,})\b",
+        r"\1-\2",
+        t,
+        flags=re.IGNORECASE,
+    )
+    _glued_compounds = [
+        (r"\b([Ss])ervantleaders\b", r"\1ervant-leaders"),
+        (r"\b([Ss])ervantleader\b", r"\1ervant-leader"),
+        (r"\b([Ss])ervantleadership\b", r"\1ervant-leadership"),
+        (r"\b([Ss])ervantfirst\b", r"\1ervant-first"),
+        (r"\b([Pp])lausiblyargued\b", r"\1lausibly argued"),
+        (r"\b([Ee])verthreatened\b", r"\1ver-threatened"),
+        (r"\b([Hh])ereand-now\b", r"\1ere-and-now"),
+        (r"\b([Dd])ayto-day\b", r"\1ay-to-day"),
+        (r"\b([Ss])eparate-fromcommunity\b", r"\1eparate-from-community"),
+        (r"\b([Pp])eoplebuilding\b", r"\1eople-building"),
+        (r"\b([Pp])eopleuser\b", r"\1eople-user"),
+    ]
+    for pat, repl in _glued_compounds:
+        t = re.sub(pat, repl, t)
 
     # 6. Line-initial drop-cap split in ALL-CAPS names/headings (e.g. "H ERMANN HESSE" -> "HERMANN HESSE")
     t = re.sub(r"(^|\n)([BCDEFGHJKLMNOPQRSTUVWXYZ])\s+([A-Z]{4,})\b", r"\1\2\3", t)
@@ -220,8 +248,20 @@ def clean_english_ocr(text: str) -> str:
     t = re.sub(r'([A-Za-z0-9=+_\-|])\1{4,}', ' ', t)
     t = re.sub(r'(?:^|\s)[=+|/_#%*~<>]{1,3}(?=\s|$)', ' ', t)
 
+    # Strip standalone running PDF page footer lines (e.g. "The Servant as Leader Page 7") in multi-line text
+    if "\n" in t:
+        t = re.sub(
+            r"(?m)^[ \t]*(?!(?:See|On|Turn|Read|Go|From|In|At|By|Compare|Refer)\b)[^\n.!?]{3,80}\s+Page\s+\d{1,4}[ \t]*\r?(?:\n|$)",
+            "",
+            t,
+        )
+
     # Rejoin soft-hyphenated line breaks (word- \n word -> wordword or compound)
-    compound_prefixes = {"self", "well", "cross", "state", "half", "co", "pre", "post", "non", "multi", "twenty", "thirty", "forty", "fifty"}
+    compound_prefixes = {
+        "self", "well", "cross", "state", "half", "co", "pre", "post", "non", "multi",
+        "twenty", "thirty", "forty", "fifty", "servant", "high", "low", "long", "short",
+        "ever", "here", "day", "face", "people", "decision", "goal", "institution", "value",
+    }
     def _join_hyphen(m):
         before, after = m.group(1), m.group(2)
         if before.lower() in compound_prefixes or after.lower() in {"year", "old", "known", "conscious", "made", "like"}:

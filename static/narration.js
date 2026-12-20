@@ -23,11 +23,12 @@
     }
     function pauseMs(text, speed = 1) {
         const t = terminal(text);
-        // Calibrated for seamless human audiobook flow (50% tighter pauses).
-        // Strongly scales down with playback speeds (1.25x, 1.5x) so accelerated listening has zero sluggish stops.
-        const gap = /\n\s*\n\s*$/.test(String(text)) ? 30
-            : /(?:\.{3}|…)$/.test(t) ? 25 : /[?!]$/.test(t) ? 18 : /[.჻]$/.test(t) ? 10
-                : /[;:]$/.test(t) ? 5 : /[,—–]$/.test(t) ? 3 : 1;
+        // Calibrated for natural human audiobook breathing rhythm on top of studio trailing pad:
+        // distinct paragraph breaths, thoughtful suspense/question beats, crisp clause flow,
+        // scaling down smoothly at accelerated playback speeds (1.25x, 1.5x, 2.0x).
+        const gap = /\n\s*\n\s*$/.test(String(text)) ? 95
+            : /(?:\.{3}|…)$/.test(t) ? 45 : /[?!]$/.test(t) ? 34 : /[.჻]$/.test(t) ? 18
+                : /[;:]$/.test(t) ? 10 : /[,—–]$/.test(t) ? 6 : 2;
         const spd = Math.max(0.5, Math.min(3, Number(speed) || 1));
         const speedScale = spd > 1.0 ? Math.pow(spd, 1.7) : spd;
         return Math.max(1, Math.round(gap / speedScale));
