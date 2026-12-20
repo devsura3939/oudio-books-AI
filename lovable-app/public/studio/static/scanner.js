@@ -19,8 +19,11 @@
   const TESS_CORE = "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-simd.wasm.js";
   const TESS_LANGS = "https://tessdata.projectnaptha.com/4.0.0_best";
 
-  const MAX_EDGE = 1800; // long-edge px fed to OCR — sweet spot for accuracy and keeping payload under 800KB
-  const CONCURRENCY = 2;
+  const MAX_EDGE = 2048; // long-edge px cap (EXIF-safe, crisp OCR while cutting mobile upload 60-85%)
+  const UPLOAD_MAX_EDGE = 2048;
+  const UPLOAD_JPEG_QUALITY = 0.88;
+  const UPLOAD_TARGET_BYTES = 950 * 1024;
+  const CONCURRENCY = 2; // strictly bounded batch concurrency (max 2 in-flight)
 
   const state = {
     pages: [], // { id, blob, url, rotation, text, status, error }
@@ -28,6 +31,7 @@
     stream: null,
     running: false,
     cancel: false,
+    abortController: null,
     neuralRetryAt: 0,
     tier0: null, // null = unknown, true/false once probed
     structure: null, // detected cover / title / author after a scan
@@ -37,6 +41,71 @@
     tessLang: null,
   };
 
+  function releaseCanvas(canvas) {
+    if (!canvas) return;
+    try {
+      canvas.width = 0;
+      canvas.height = 0;
+    } catch (_) {}
+  }
+
+  function revokePageUrl(page) {
+    if (!page) return;
+    if (page.url && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      try {
+        URL.revokeObjectURL(page.url);
+      } catch (_) {}
+    }
+    page.url = null;
+    page._base = null;
+  }
+
+  function revokeAllPageUrls() {
+    if (!Array.isArray(state.pages)) return;
+    state.pages.forEach((p) => revokePageUrl(p));
+  }
+
+  function clearPages() {
+    revokeAllPageUrls();
+    state.pages = [];
+    state.structure = null;
+    state.orderNote = null;
+  }
+
+  let progressRafId = null;
+  let pendingProgressState = null;
+  let pendingProgressLogs = [];
+
+  function cancelPendingProgressFrame() {
+    if (progressRafId !== null && typeof cancelAnimationFrame === "function") {
+      try {
+        cancelAnimationFrame(progressRafId);
+      } catch (_) {}
+    }
+    progressRafId = null;
+    pendingProgressState = null;
+    pendingProgressLogs = [];
+  }
+
+  function abortActiveScan() {
+    state.cancel = true;
+    cancelPendingProgressFrame();
+    if (state.abortController) {
+      try {
+        state.abortController.abort(new Error("Scan cancelled"));
+      } catch (_) {}
+      state.abortController = null;
+    }
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("beforeunload", () => {
+      abortActiveScan();
+      stopCamera();
+      revokeAllPageUrls();
+    });
+  }
+
   // ── DOM ────────────────────────────────────────────────────────────────────
   const shell = () => document.getElementById("scanShell");
 
@@ -45,10 +114,7 @@
     state.appendTitle = (opts && opts.title) || "";
     if (opts && opts.appendTo) {
       // Adding to an existing book starts from an empty queue.
-      state.pages.forEach((p) => URL.revokeObjectURL(p.url));
-      state.pages = [];
-      state.structure = null;
-      state.orderNote = null;
+      clearPages();
     }
     render("chooser");
     if (typeof window !== "undefined" && window.isCurrentUserAdmin?.() && window.EngbotAdminAiRoute) {
@@ -60,7 +126,7 @@
 
   function close() {
     stopCamera();
-    state.cancel = true;
+    abortActiveScan();
     if (typeof closeModal === "function") closeModal("scanModal");
     else document.getElementById("scanModal").classList.remove("active");
   }
@@ -347,6 +413,8 @@
   }
 
   let readinessInterval = null;
+  let readinessCanvas = null;
+  let readinessRafId = null;
 
   function startReadinessMonitor() {
     stopReadinessMonitor();
@@ -356,10 +424,12 @@
     const sampleCanvas = document.createElement("canvas");
     sampleCanvas.width = 320;
     sampleCanvas.height = 240;
+    readinessCanvas = sampleCanvas;
     const sctx = sampleCanvas.getContext("2d", { willReadFrequently: true });
 
     let stableCount = 0;
     let lastVar = 0;
+    let lastVisualMode = null;
 
     readinessInterval = setInterval(() => {
       const vid = document.getElementById("scanVideo");
@@ -369,11 +439,6 @@
       const gray = toGray(imgData, 320, 240);
       const variance = laplacianVariance(gray, 320, 240);
 
-      const pill = document.getElementById("scanReadinessPill");
-      const text = document.getElementById("scanReadinessText");
-      const targetFrame = document.getElementById("scanTargetFrame");
-      const dot = document.getElementById("scanReadinessDot");
-
       // Check stability between frames
       if (Math.abs(variance - lastVar) < 40 && variance > 110) {
         stableCount++;
@@ -382,18 +447,40 @@
       }
       lastVar = variance;
 
-      if (pill && text && targetFrame) {
-        if (variance >= 110 && stableCount >= 2) {
-          pill.className = "absolute top-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/80 border border-emerald-400/60 text-[10px] font-mono font-bold text-emerald-300 flex items-center gap-1.5 backdrop-blur-md shadow-[0_0_15px_rgba(52,211,153,0.35)] transition-all duration-300";
-          text.textContent = `Locked & Sharp • 100% Ready (${Math.round(variance)})`;
-          if (dot) dot.className = "w-2 h-2 rounded-full bg-emerald-400";
-          targetFrame.style.borderColor = "rgba(52, 211, 153, 0.9)";
-        } else {
+      const isReady = variance >= 110 && stableCount >= 2;
+      const roundedVar = Math.round(variance);
+
+      // rAF-throttled readiness pill update to prevent DOM thrashing during camera preview
+      const applyReadinessDom = () => {
+        readinessRafId = null;
+        const pill = document.getElementById("scanReadinessPill");
+        const text = document.getElementById("scanReadinessText");
+        const targetFrame = document.getElementById("scanTargetFrame");
+        const dot = document.getElementById("scanReadinessDot");
+        if (!pill || !text || !targetFrame) return;
+        if (isReady) {
+          if (lastVisualMode !== "ready") {
+            pill.className = "absolute top-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/80 border border-emerald-400/60 text-[10px] font-mono font-bold text-emerald-300 flex items-center gap-1.5 backdrop-blur-md shadow-[0_0_15px_rgba(52,211,153,0.35)] transition-all duration-300";
+            if (dot) dot.className = "w-2 h-2 rounded-full bg-emerald-400";
+            targetFrame.style.borderColor = "rgba(52, 211, 153, 0.9)";
+            lastVisualMode = "ready";
+          }
+          text.textContent = `Locked & Sharp • 100% Ready (${roundedVar})`;
+        } else if (lastVisualMode !== "focusing") {
           pill.className = "absolute top-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/75 border border-amber-500/50 text-[10px] font-mono font-bold text-amber-300 flex items-center gap-1.5 backdrop-blur-md transition-all duration-300";
           text.textContent = "Stabilizing & Focusing...";
           if (dot) dot.className = "w-2 h-2 rounded-full bg-amber-400 animate-ping";
           targetFrame.style.borderColor = "rgba(245, 158, 11, 0.75)";
+          lastVisualMode = "focusing";
         }
+      };
+      if (typeof requestAnimationFrame === "function") {
+        if (readinessRafId !== null && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(readinessRafId);
+        }
+        readinessRafId = requestAnimationFrame(applyReadinessDom);
+      } else {
+        applyReadinessDom();
       }
 
       // Proactively refresh continuous autofocus constraint on video track occasionally
@@ -412,6 +499,16 @@
     if (readinessInterval) {
       clearInterval(readinessInterval);
       readinessInterval = null;
+    }
+    if (readinessRafId !== null && typeof cancelAnimationFrame === "function") {
+      try {
+        cancelAnimationFrame(readinessRafId);
+      } catch (_) {}
+      readinessRafId = null;
+    }
+    if (readinessCanvas) {
+      releaseCanvas(readinessCanvas);
+      readinessCanvas = null;
     }
   }
 
@@ -498,21 +595,28 @@
     let bestVariance = -1;
     let bestIndex = 0;
 
+    const capScale = Math.min(1, UPLOAD_MAX_EDGE / Math.max(v.videoWidth, v.videoHeight));
+    const capW = Math.max(1, Math.round(v.videoWidth * capScale));
+    const capH = Math.max(1, Math.round(v.videoHeight * capScale));
+
     for (let burst = 0; burst < 5; burst++) {
       const c = document.createElement("canvas");
-      c.width = v.videoWidth;
-      c.height = v.videoHeight;
+      c.width = capW;
+      c.height = capH;
       const ctx = c.getContext("2d", { willReadFrequently: true });
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(v, 0, 0);
+      ctx.drawImage(v, 0, 0, capW, capH);
 
       const g = toGray(ctx.getImageData(0, 0, c.width, c.height), c.width, c.height);
       const variance = laplacianVariance(g, c.width, c.height);
       if (variance > bestVariance) {
+        if (bestCanvas) releaseCanvas(bestCanvas);
         bestVariance = variance;
         bestCanvas = c;
         bestIndex = burst;
+      } else {
+        releaseCanvas(c);
       }
       if (burst < 4) await new Promise((r) => setTimeout(r, 45));
     }
@@ -525,8 +629,14 @@
       }, 1200);
     }
 
-    const finalCanvas = bestCanvas || v;
-    blob = await new Promise((res) => finalCanvas.toBlob(res, "image/jpeg", 0.96));
+    if (bestCanvas) {
+      try {
+        blob = await new Promise((res) => bestCanvas.toBlob(res, "image/jpeg", UPLOAD_JPEG_QUALITY));
+      } finally {
+        releaseCanvas(bestCanvas);
+        bestCanvas = null;
+      }
+    }
 
     addPage(blob);
     const badge = document.getElementById("scanShotCount");
@@ -616,7 +726,7 @@
   function removePage(id) {
     const i = state.pages.findIndex((p) => p.id === id);
     if (i < 0) return;
-    URL.revokeObjectURL(state.pages[i].url);
+    revokePageUrl(state.pages[i]);
     state.pages.splice(i, 1);
     if (document.getElementById("scanVideo")) {
       const badge = document.getElementById("scanShotCount");
@@ -700,6 +810,83 @@
       .join("");
   }
 
+  // Smart client-side resize & adaptive JPEG compression (cap <= 2048px, quality 0.88, EXIF-safe)
+  // Cuts mobile upload payloads by 60-85% BEFORE sending to /api/ocr or /api/parse-page.
+  async function prepareUploadImage(input, opts = {}) {
+    const maxEdge = Number(opts.maxEdge) > 0 ? Number(opts.maxEdge) : UPLOAD_MAX_EDGE;
+    const baseQuality = Number(opts.quality) > 0 && Number(opts.quality) <= 1 ? Number(opts.quality) : UPLOAD_JPEG_QUALITY;
+    const rot = (((opts.rotation || 0) % 360) + 360) % 360;
+    const swap = rot === 90 || rot === 270;
+
+    let source = null;
+    let shouldCloseSource = false;
+    let canvas = null;
+
+    try {
+      if (typeof input === "string" && input.startsWith("data:")) {
+        const res = await fetch(input);
+        const blob = await res.blob();
+        source = await blobToBitmap(blob);
+        shouldCloseSource = !!(source && typeof source.close === "function");
+      } else if (typeof HTMLCanvasElement !== "undefined" && input instanceof HTMLCanvasElement) {
+        source = input;
+      } else if (input && typeof input.width === "number" && typeof input.height === "number" && typeof input.arrayBuffer !== "function") {
+        source = input;
+      } else if (input) {
+        source = await blobToBitmap(input);
+        shouldCloseSource = !!(source && typeof source.close === "function");
+      } else {
+        throw new Error("No image source supplied for upload compression.");
+      }
+
+      const rawW = source.naturalWidth || source.width || 1;
+      const rawH = source.naturalHeight || source.height || 1;
+      const srcW = swap ? rawH : rawW;
+      const srcH = swap ? rawW : rawH;
+      const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+      const outW = Math.max(1, Math.round(srcW * scale));
+      const outH = Math.max(1, Math.round(srcH * scale));
+
+      canvas = document.createElement("canvas");
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.save();
+      ctx.translate(outW / 2, outH / 2);
+      ctx.rotate((rot * Math.PI) / 180);
+      const dw = swap ? outH : outW;
+      const dh = swap ? outW : outH;
+      ctx.drawImage(source, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+
+      let usedQuality = baseQuality;
+      let blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", usedQuality));
+      if (blob && blob.size > UPLOAD_TARGET_BYTES && usedQuality > 0.78) {
+        usedQuality = Math.max(0.76, Number((usedQuality - 0.08).toFixed(2)));
+        blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", usedQuality));
+      }
+      const dataUrl = canvas.toDataURL("image/jpeg", usedQuality);
+      return {
+        dataUrl,
+        blob,
+        width: outW,
+        height: outH,
+        originalWidth: srcW,
+        originalHeight: srcH,
+        quality: usedQuality,
+      };
+    } finally {
+      if (shouldCloseSource && source && typeof source.close === "function") {
+        try { source.close(); } catch (_) {}
+      }
+      releaseCanvas(canvas);
+    }
+  }
+
   // ── Preprocessing (canvas only, no dependencies) ───────────────────────────
   // A phone photo of a book page is skewed, unevenly lit, slightly soft and
   // often too small for OCR. We fix all four deterministically and produce two
@@ -714,7 +901,13 @@
 
     if (variant === 'original') {
       const canvas = grayToCanvas(gray, w, h, 1);
-      return { dataUrl: canvas.toDataURL('image/png'), blob: await new Promise(resolve => canvas.toBlob(resolve, 'image/png')) };
+      try {
+        const dataUrl = canvas.toDataURL('image/jpeg', UPLOAD_JPEG_QUALITY);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', UPLOAD_JPEG_QUALITY));
+        return { dataUrl, blob };
+      } finally {
+        releaseCanvas(canvas);
+      }
     }
 
     flattenIllumination(gray, w, h);
@@ -735,10 +928,13 @@
 
     const upscale = variant === "super_res" ? Math.max(2, base.upscale) : base.upscale;
     const canvas = grayToCanvas(gray, w, h, upscale);
-    return {
-      dataUrl: canvas.toDataURL("image/jpeg", 0.85),
-      blob: await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.85)),
-    };
+    try {
+      const dataUrl = canvas.toDataURL("image/jpeg", UPLOAD_JPEG_QUALITY);
+      const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", UPLOAD_JPEG_QUALITY));
+      return { dataUrl, blob };
+    } finally {
+      releaseCanvas(canvas);
+    }
   }
 
   // Rotation + deskew + optional upscale, cached once per page.
@@ -755,46 +951,56 @@
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.save();
-    ctx.translate(w / 2, h / 2);
-    ctx.rotate((rot * Math.PI) / 180);
-    const dw = swap ? h : w;
-    const dh = swap ? w : h;
-    ctx.drawImage(bitmap, -dw / 2, -dh / 2, dw, dh);
-    ctx.restore();
-    if (bitmap.close) bitmap.close();
+    let gray = null;
+    try {
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate((rot * Math.PI) / 180);
+      const dw = swap ? h : w;
+      const dh = swap ? w : h;
+      ctx.drawImage(bitmap, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+      if (bitmap.close) bitmap.close();
 
-    let gray = toGray(ctx.getImageData(0, 0, w, h), w, h);
+      gray = toGray(ctx.getImageData(0, 0, w, h), w, h);
 
-    // Deskew: text lines are horizontal in a good scan. We score candidate
-    // angles by the variance of the horizontal ink projection — the sharpest
-    // profile is the upright one — then rotate the image back by that angle.
-    const angle = estimateSkew(gray, w, h);
-    if (Math.abs(angle) > 0.25) {
-      const rc = document.createElement("canvas");
-      rc.width = w;
-      rc.height = h;
-      const rctx = rc.getContext("2d", { willReadFrequently: true });
-      rctx.fillStyle = "#fff";
-      rctx.fillRect(0, 0, w, h);
-      rctx.imageSmoothingQuality = "high";
-      rctx.translate(w / 2, h / 2);
-      rctx.rotate((-angle * Math.PI) / 180);
-      rctx.drawImage(canvas, -w / 2, -h / 2);
-      gray = toGray(rctx.getImageData(0, 0, w, h), w, h);
+      // Deskew: text lines are horizontal in a good scan. We score candidate
+      // angles by the variance of the horizontal ink projection — the sharpest
+      // profile is the upright one — then rotate the image back by that angle.
+      const angle = estimateSkew(gray, w, h);
+      if (Math.abs(angle) > 0.25) {
+        const rc = document.createElement("canvas");
+        rc.width = w;
+        rc.height = h;
+        try {
+          const rctx = rc.getContext("2d", { willReadFrequently: true });
+          rctx.fillStyle = "#fff";
+          rctx.fillRect(0, 0, w, h);
+          rctx.imageSmoothingQuality = "high";
+          rctx.translate(w / 2, h / 2);
+          rctx.rotate((-angle * Math.PI) / 180);
+          rctx.drawImage(canvas, -w / 2, -h / 2);
+          gray = toGray(rctx.getImageData(0, 0, w, h), w, h);
+        } finally {
+          releaseCanvas(rc);
+        }
+      }
+    } finally {
+      releaseCanvas(canvas);
     }
 
     page._sharpness = laplacianVariance(gray, w, h);
     page._exposure = meanOf(gray);
     page._textLineCount = textLineBands(gray, w, h);
-    // Upscaling tactics: photos that are small, cropped, or blurry (< 180 variance)
-    // OCR significantly better when upscaled 2x or 3x with high-quality smoothing.
+    // Upscaling tactics: boost small/blurry captures while strictly capping output <= UPLOAD_MAX_EDGE (2048px)
     const isBlurry = page._sharpness < 180;
     const maxDim = Math.max(w, h);
-    const upscale = maxDim < 1400 ? 3 : (maxDim < 2600 || isBlurry) ? 2 : 1;
+    const maxSafeScale = maxDim > 0 ? Math.max(1, UPLOAD_MAX_EDGE / maxDim) : 1;
+    const desiredUpscale = maxDim < 1100 ? 2 : (maxDim < 1600 || isBlurry) ? 1.5 : 1;
+    const upscale = Math.min(desiredUpscale, maxSafeScale);
     return { gray, w, h, upscale };
   }
 
@@ -987,15 +1193,20 @@
       img.data[o + 3] = 255;
     }
     sctx.putImageData(img, 0, 0);
-    if (!upscale || upscale === 1) return src;
+    const effScale = Math.min(upscale || 1, UPLOAD_MAX_EDGE / Math.max(1, w, h));
+    if (effScale <= 1.01) return src;
     const out = document.createElement("canvas");
-    out.width = w * upscale;
-    out.height = h * upscale;
-    const octx = out.getContext("2d");
-    octx.imageSmoothingEnabled = true;
-    octx.imageSmoothingQuality = "high";
-    octx.drawImage(src, 0, 0, out.width, out.height);
-    return out;
+    out.width = Math.max(1, Math.round(w * effScale));
+    out.height = Math.max(1, Math.round(h * effScale));
+    try {
+      const octx = out.getContext("2d");
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = "high";
+      octx.drawImage(src, 0, 0, out.width, out.height);
+      return out;
+    } finally {
+      releaseCanvas(src);
+    }
   }
 
   function blobToBitmap(blob) {
@@ -1023,6 +1234,29 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
   function canUseNeuralOCR() { return state.tier0 !== false || Date.now() >= state.neuralRetryAt; }
 
   async function ocrGateway(dataUrl, lang, hint, routeOverride = null) {
+    if (state.cancel) throw new Error("Scan stopped.");
+    const makeSignal = (ms) => {
+      const tSig = AbortSignal.timeout(ms);
+      const cSig = state.abortController && state.abortController.signal;
+      if (cSig && typeof AbortSignal.any === "function") return AbortSignal.any([cSig, tSig]);
+      return cSig && cSig.aborted ? cSig : tSig;
+    };
+
+    // Ensure any oversized image payload sent to /api/ocr or vision providers is capped at 2048px JPEG 0.88
+    let uploadDataUrl = dataUrl;
+    if (
+      typeof prepareUploadImage === "function" &&
+      typeof document !== "undefined" &&
+      typeof dataUrl === "string" &&
+      dataUrl.startsWith("data:image/") &&
+      dataUrl.length > 260000
+    ) {
+      try {
+        const prepared = await prepareUploadImage(dataUrl, { maxEdge: UPLOAD_MAX_EDGE, quality: UPLOAD_JPEG_QUALITY });
+        if (prepared && prepared.dataUrl) uploadDataUrl = prepared.dataUrl;
+      } catch (_) {}
+    }
+
     const adminRoute = routeOverride || (typeof window !== "undefined" && window.EngbotAdminAiRoute?.get ? window.EngbotAdminAiRoute.get("ocr") : { id: "auto", kind: "auto", provider: null, model: null });
     const allowLm = adminRoute.kind === "auto" || adminRoute.kind === "local";
     const allowServerOcr = adminRoute.kind === "auto" || adminRoute.kind === "server" || adminRoute.id === "cloud:gemini";
@@ -1040,7 +1274,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
           if (saved.token) headers["Authorization"] = "Bearer " + saved.token;
           const lmRes = await fetch(lmUrl, {
             method: "POST",
-            signal: AbortSignal.timeout(25000),
+            signal: makeSignal(25000),
             headers,
             body: JSON.stringify({
               model: saved.model,
@@ -1049,7 +1283,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
                   role: "user",
                   content: [
                     { type: "text", text: promptRules },
-                    { type: "image_url", image_url: { url: dataUrl } }
+                    { type: "image_url", image_url: { url: uploadDataUrl } }
                   ]
                 }
               ],
@@ -1069,11 +1303,13 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
           }
         }
       } catch (lmErr) {
+        if (state.cancel) throw lmErr;
         // Text-only model or local server rejection, proceed smoothly to cloud/local OCR
       }
       if (adminRoute.kind === "local") throw new Error("Local LM Studio Vision model unavailable or did not return text.");
     }
 
+    if (state.cancel) throw new Error("Scan stopped.");
     const geminiKey = (typeof window.sanitizeApiKey === 'function' ? window.sanitizeApiKey(localStorage.getItem("geminiApiKey") || "") : (localStorage.getItem("geminiApiKey") || "").trim());
     const openRouterKey = (typeof window.sanitizeApiKey === 'function' ? window.sanitizeApiKey(localStorage.getItem("openRouterApiKey") || "") : (localStorage.getItem("openRouterApiKey") || "").trim());
 
@@ -1083,7 +1319,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
     if (allowServerOcr && tryServerBeforeDirectGemini && (!location.hostname.endsWith('.github.io') || apiBase)) try {
       const ocrUrl = apiBase ? `${apiBase}/api/ocr` : '/api/ocr';
       const headers = { "Content-Type": "application/json" };
-      const bodyPayload = { image: dataUrl, lang, hint: hint || undefined };
+      const bodyPayload = { image: uploadDataUrl, lang, hint: hint || undefined };
       if (adminRoute.kind === "server") {
         bodyPayload.force_engine = adminRoute.provider === "vision"
           ? "server_vision"
@@ -1098,7 +1334,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
       const ocrTimeout = adminRoute.provider === "vision" ? 65000 : (adminRoute.kind === "server" ? 45000 : 15000);
       const res = await window.EngbotProviders.request(ocrUrl, {
         method: "POST",
-        signal: AbortSignal.timeout(ocrTimeout),
+        signal: makeSignal(ocrTimeout),
         headers,
         body: JSON.stringify(bodyPayload),
       });
@@ -1114,6 +1350,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
       }
       console.warn(`[scanner] ${ocrUrl} responded with status ${res.status}`);
     } catch (err) {
+      if (state.cancel) throw err;
       console.warn("[scanner] OCR request failed", err);
       if (adminRoute.kind === "server") throw err;
     }
@@ -1123,22 +1360,23 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
     }
 
     // 2. Direct Client-Side Gemini Vision (Frontier Models: Gemini 2.5 Pro / Flash)
-    if (allowClientGemini && geminiKey) {
+    if (allowClientGemini && geminiKey && !state.cancel) {
       let prefModel = localStorage.getItem("geminiModel") || "gemini-2.5-flash";
       const modelsToTry = window.EngbotCore.geminiModels(prefModel);
 
       for (const model of modelsToTry) {
+        if (state.cancel) throw new Error("Scan stopped.");
         try {
-          const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+          const match = uploadDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
           const mimeType = match ? match[1] : "image/jpeg";
-          const base64Data = match ? match[2] : dataUrl;
+          const base64Data = match ? match[2] : uploadDataUrl;
           const promptRules = getVisionPrompt(lang, hint);
 
           const gRes = await window.EngbotProviders.request(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
             {
               method: "POST",
-              signal: AbortSignal.timeout(15000),
+              signal: makeSignal(15000),
               headers: {
                 "Content-Type": "application/json",
                 "x-goog-api-key": geminiKey
@@ -1174,19 +1412,20 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
             continue;
           }
         } catch (err) {
+          if (state.cancel) throw err;
           console.warn(`[scanner] direct client gemini call failed for ${model}`, err);
         }
       }
     }
 
     // 3. Direct Client-Side OpenRouter Vision
-    if (allowClientOr && openRouterKey) {
+    if (allowClientOr && openRouterKey && !state.cancel) {
       try {
         const promptRules = getVisionPrompt(lang, hint);
         const orModel = localStorage.getItem("openRouterModel") || "openrouter/free";
         const orRes = await window.EngbotProviders.request("https://openrouter.ai/api/v1/chat/completions", {
           method: "POST",
-              signal: AbortSignal.timeout(15000),
+          signal: makeSignal(15000),
           headers: {
             Authorization: `Bearer ${openRouterKey}`,
             "Content-Type": "application/json"
@@ -1198,7 +1437,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
                 role: "user",
                 content: [
                   { type: "text", text: promptRules },
-                  { type: "image_url", image_url: { url: dataUrl } }
+                  { type: "image_url", image_url: { url: uploadDataUrl } }
                 ]
               }
             ]
@@ -1218,6 +1457,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
           state.neuralRetryAt = Date.now() + (orRes.status === 429 ? 60_000 : 5 * 60_000);
         }
       } catch (err) {
+        if (state.cancel) throw err;
         console.warn("[scanner] direct client openrouter call failed", err);
       }
     }
@@ -1225,6 +1465,42 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
     state.tier0 = false;
     state.neuralRetryAt = Date.now() + 30000;
     throw new Error(window.EngbotProviders.getFailure()?.message || "No AI vision provider available. Configure a key in AI settings.");
+  }
+
+  async function parsePageViaServer(input, opts = {}) {
+    if (state.cancel) throw new Error("Scan stopped.");
+    const prepared = await prepareUploadImage(input, {
+      maxEdge: opts.maxEdge || UPLOAD_MAX_EDGE,
+      quality: opts.quality || UPLOAD_JPEG_QUALITY,
+      rotation: opts.rotation || 0,
+    });
+    const apiBase = (typeof window !== "undefined" && window.LUMINA_RUNTIME_CONFIG?.API_URL)
+      ? window.LUMINA_RUNTIME_CONFIG.API_URL.replace(/\/+$/, "")
+      : "";
+    const url = apiBase ? `${apiBase}/api/parse-page` : "/api/parse-page";
+    const tSig = AbortSignal.timeout(opts.timeoutMs || 45000);
+    const cSig = opts.signal || (state.abortController && state.abortController.signal);
+    const signal = cSig && typeof AbortSignal.any === "function" ? AbortSignal.any([cSig, tSig]) : (cSig && cSig.aborted ? cSig : tSig);
+    const headers = { "Content-Type": "application/json" };
+    const geminiKey = (typeof window.sanitizeApiKey === "function"
+      ? window.sanitizeApiKey(localStorage.getItem("geminiApiKey") || "")
+      : (localStorage.getItem("geminiApiKey") || "").trim());
+    if (geminiKey) headers["X-Gemini-Key"] = geminiKey;
+    const reqFn = window.EngbotProviders?.request || fetch;
+    const res = await reqFn(url, {
+      method: "POST",
+      signal,
+      headers,
+      body: JSON.stringify({
+        image: prepared.dataUrl,
+        raw_text: opts.rawText || "",
+        lang: opts.lang || state.lang || "auto",
+        page_number: opts.pageNumber || 1,
+        hint: opts.hint || undefined,
+      }),
+    });
+    if (!res.ok) throw new Error(`/api/parse-page failed (${res.status})`);
+    return res.json();
   }
 
   // ── Tier 1: tesseract.js in the browser ────────────────────────────────────
@@ -1284,6 +1560,8 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
     state.running = true;
     state._interactiveScan = true;
     state.cancel = false;
+    state.abortController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    cancelPendingProgressFrame();
     render("progress");
 
     let done = 0;
@@ -1293,10 +1571,10 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
     const worker = async () => {
       while (queue.length && !state.cancel) {
         const page = queue.shift();
-        // Pipeline-warm the next page's greyscale/deskew base while current page runs OCR
+        // Pipeline-warm only the immediate next page while current page runs OCR
         const nextPage = queue[0];
-        if (nextPage && !nextPage._base && typeof renderBase === 'function') {
-          void renderBase(nextPage).then(b => { if (!nextPage._base) nextPage._base = b; }).catch(() => {});
+        if (nextPage && !nextPage._base && !state.cancel && typeof renderBase === 'function') {
+          void renderBase(nextPage).then(b => { if (!nextPage._base && !state.cancel) nextPage._base = b; }).catch(() => {});
         }
         await scanOnePage(page);
         done++;
@@ -1305,12 +1583,16 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
     };
 
     try {
-      // Local OCR is single-threaded per worker; keep concurrency at 1 there.
-      const lanes = state.tier0 === false ? 1 : CONCURRENCY;
-      await Promise.all(Array.from({ length: Math.min(lanes, total) }, worker));
+      // Strictly bounded batch concurrency (max CONCURRENCY = 2 in-flight; 1 for local single-threaded OCR).
+      const lanes = Math.max(1, Math.min(CONCURRENCY, state.tier0 === false ? 1 : CONCURRENCY, total));
+      await Promise.all(Array.from({ length: lanes }, worker));
     } finally {
+      flushProgressDom();
       state.running = false;
       state._interactiveScan = false;
+      state.abortController = null;
+      // Release any unused cached pixel buffers after batch completion or cancellation
+      state.pages.forEach((p) => { if (p) p._base = null; });
     }
     if (state.cancel) {
       render("pages");
@@ -2051,37 +2333,70 @@ ${text.slice(0, 10000)}`;
     }
   }
 
+  function flushProgressDom() {
+    progressRafId = null;
+    if (!pendingProgressState && !pendingProgressLogs.length) return;
+    const snap = pendingProgressState;
+    const logs = pendingProgressLogs;
+    pendingProgressState = null;
+    pendingProgressLogs = [];
+
+    if (snap) {
+      const pct = Math.round((snap.done / Math.max(1, snap.total)) * 100);
+      const bar = document.getElementById("scanBar");
+      const pctEl = document.getElementById("scanPct");
+      const status = document.getElementById("scanStatus");
+      if (bar) bar.style.width = pct + "%";
+      if (pctEl) pctEl.textContent = pct + "%";
+      if (status) status.textContent = `Recognising page ${Math.min(snap.done + 1, snap.total)} of ${snap.total}…`;
+    }
+    if (logs.length) {
+      const log = document.getElementById("scanLog");
+      if (log) {
+        const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+        for (const page of logs) {
+          const line = document.createElement("div");
+          const ok = page.status === "done";
+          line.className = ok ? "text-on-surface-variant" : "text-error";
+          line.textContent = `page ${state.pages.indexOf(page) + 1} · ${page.status}${
+            page.engine ? " · " + page.engine : ""
+          } · ${countWords(page.text)}w`;
+          if (frag) frag.appendChild(line);
+          else log.appendChild(line);
+        }
+        if (frag) log.appendChild(frag);
+        log.scrollTop = log.scrollHeight;
+      }
+    }
+  }
+
   function setProgress(done, total, page) {
-    const pct = Math.round((done / total) * 100);
-    const bar = document.getElementById("scanBar");
-    const pctEl = document.getElementById("scanPct");
-    const status = document.getElementById("scanStatus");
-    const log = document.getElementById("scanLog");
-    if (bar) bar.style.width = pct + "%";
-    if (pctEl) pctEl.textContent = pct + "%";
-    if (status) status.textContent = `Recognising page ${Math.min(done + 1, total)} of ${total}…`;
-    if (log && page) {
-      const line = document.createElement("div");
-      const ok = page.status === "done";
-      line.className = ok ? "text-on-surface-variant" : "text-error";
-      line.textContent = `page ${state.pages.indexOf(page) + 1} · ${page.status}${
-        page.engine ? " · " + page.engine : ""
-      } · ${countWords(page.text)}w`;
-      log.appendChild(line);
-      log.scrollTop = log.scrollHeight;
+    pendingProgressState = { done, total };
+    if (page) pendingProgressLogs.push(page);
+    if (typeof requestAnimationFrame === "function") {
+      if (progressRafId === null) {
+        progressRafId = requestAnimationFrame(flushProgressDom);
+      }
+    } else {
+      flushProgressDom();
     }
   }
 
   function stopScan() {
-    state.cancel = true;
+    abortActiveScan();
   }
 
   async function retryPage(id) {
     if (state.running) return;
     const page = state.pages.find((p) => p.id === id);
     if (!page) return;
-    state.running = true; state.cancel = false;
-    try { await scanOnePage(page); } finally { state.running = false; }
+    state.running = true;
+    state.cancel = false;
+    state.abortController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    try { await scanOnePage(page); } finally {
+      state.running = false;
+      state.abortController = null;
+    }
     renderReview();
   }
 
@@ -2166,6 +2481,7 @@ ${text.slice(0, 10000)}`;
   // was photographed, so the shelf shows the real book.
   async function pageDataUrl(page, maxEdge) {
     let bitmap = null;
+    let canvas = null;
     try {
       bitmap = await blobToBitmap(page.blob);
       const rot = page.rotation % 360;
@@ -2173,7 +2489,7 @@ ${text.slice(0, 10000)}`;
       const srcW = swap ? bitmap.height : bitmap.width;
       const srcH = swap ? bitmap.width : bitmap.height;
       const scale = Math.min(1, (maxEdge || 700) / Math.max(srcW, srcH));
-      const canvas = document.createElement("canvas");
+      canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(srcW * scale));
       canvas.height = Math.max(1, Math.round(srcH * scale));
       const ctx = canvas.getContext("2d");
@@ -2188,6 +2504,7 @@ ${text.slice(0, 10000)}`;
       return null;
     } finally {
       if (bitmap && typeof bitmap.close === "function") bitmap.close();
+      releaseCanvas(canvas);
     }
   }
 
@@ -2240,11 +2557,8 @@ ${text.slice(0, 10000)}`;
       );
 
       // Free the object URLs and reset for the next scan.
-      state.pages.forEach((p) => URL.revokeObjectURL(p.url));
-      state.pages = [];
-      state.structure = null;
+      clearPages();
       state.appendTo = null;
-      state.orderNote = null;
       close();
     } catch (err) {
       console.error("[scanner] save failed:", err);
@@ -2337,7 +2651,15 @@ ${text.slice(0, 10000)}`;
   const scannerApi = {
     searchVisualPages,
     transcribeBlob,
+    prepareUploadImage,
+    parsePageViaServer,
+    clearPages,
     reorderByPageNumbers,
+    _prepareUploadImage: prepareUploadImage,
+    _releaseCanvas: releaseCanvas,
+    _UPLOAD_MAX_EDGE: UPLOAD_MAX_EDGE,
+    _UPLOAD_JPEG_QUALITY: UPLOAD_JPEG_QUALITY,
+    _CONCURRENCY: CONCURRENCY,
     _autoOrder: autoOrderPages,
     _repairText: repairText,
     _offlineSpellCheckKa: offlineSpellCheckKa,

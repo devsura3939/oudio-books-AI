@@ -45,7 +45,6 @@ body {
     border-radius: 26px !important;
     backdrop-filter: blur(28px) !important;
     -webkit-backdrop-filter: blur(28px) !important;
-    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.11) !important;
     overflow-y: auto;
     contain: layout paint;
 }
@@ -93,7 +92,6 @@ body {
     color: var(--studio-accent-ink) !important;
     border: 0 !important;
     border-radius: 14px !important;
-    box-shadow: 0 8px 24px -6px rgba(62, 244, 200, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
     min-height: 43px;
     font-size: 13px;
     font-weight: 700;
@@ -125,7 +123,6 @@ body {
     background: rgba(10, 14, 22, 0.76) !important;
     border: 1px solid var(--studio-line) !important;
     border-radius: 20px !important;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.09) !important;
     backdrop-filter: blur(26px) !important;
     -webkit-backdrop-filter: blur(26px) !important;
 }
@@ -199,7 +196,7 @@ body {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
-/* ── Spatial Futuristic Now-Playing Hero Stage ───────────────────────────── */
+/* ── Spatial Futuristic Now-Playing Hero Stage (opaque glass, zero scroll blur cost) ── */
 #heroSection {
     display: flex;
     flex-direction: row;
@@ -208,18 +205,17 @@ body {
     background:
         radial-gradient(circle at 14% 20%, rgba(62, 244, 200, 0.10) 0%, transparent 45%),
         radial-gradient(circle at 90% 10%, rgba(96, 165, 250, 0.10) 0%, transparent 48%),
-        linear-gradient(135deg, rgba(16, 22, 34, 0.92) 0%, rgba(10, 14, 22, 0.96) 100%) !important;
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    border-radius: 26px;
+        linear-gradient(142deg, rgba(18, 24, 42, 0.95) 0%, rgba(11, 15, 28, 0.97) 55%, rgba(16, 20, 38, 0.96) 100%) !important;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 28px;
     box-shadow:
-        0 28px 68px -14px rgba(0, 0, 0, 0.78),
-        inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
-    backdrop-filter: blur(22px) !important;
-    -webkit-backdrop-filter: blur(22px) !important;
+        0 24px 56px -18px rgba(2, 6, 23, 0.80),
+        inset 0 1px 0 rgba(255, 255, 255, 0.11) !important;
     overflow: hidden;
     min-height: 222px;
     position: relative;
     isolation: isolate;
+    contain: layout style;
 }
 /* Top prismatic horizon sheen */
 #heroSection::before {
@@ -311,7 +307,6 @@ body {
     place-items: center;
     background: linear-gradient(135deg, #3ef4c8 0%, #56ccf2 100%);
     color: var(--studio-accent-ink);
-    box-shadow: 0 6px 20px rgba(62, 244, 200, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.45);
     border: 2px solid #0a0e16;
     z-index: 4;
     transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -401,7 +396,6 @@ body {
     font-weight: 700 !important;
     border-radius: 13px !important;
     padding: 10px 22px !important;
-    box-shadow: 0 8px 24px -6px rgba(62, 244, 200, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.4) !important;
     border: 0 !important;
 }
 .hero-btn-listen:hover { filter: brightness(1.06); transform: translateY(-1px); }
@@ -492,7 +486,6 @@ body {
     background: linear-gradient(135deg, rgba(62, 244, 200, 0.18), rgba(96, 165, 250, 0.14));
     border: 1px solid rgba(62, 244, 200, 0.28);
     color: #ffffff;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 #mobileShelfSearch { display: none; }
 
@@ -501,7 +494,9 @@ body {
     grid-template-columns: repeat(auto-fill, minmax(174px, 1fr));
     gap: 26px 20px;
 }
-.studio-book {
+.studio-book,
+.book-card,
+.lib-card {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -509,21 +504,22 @@ body {
     background: transparent;
     border: 0;
     padding: 0;
-    animation: studio-enter 0.26s ease both;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 320px;
+    contain: layout style;
+    animation: studio-enter 0.24s ease both;
 }
 .studio-book-cover {
     position: relative;
     width: 100%;
     aspect-ratio: 2 / 3;
-    border-radius: 6px 14px 14px 6px;
+    border-radius: 7px 18px 18px 7px;
     overflow: hidden;
     background: #101520;
     border: 1px solid rgba(255, 255, 255, 0.13);
-    box-shadow:
-        -4px 6px 14px rgba(0, 0, 0, 0.45),
-        0 14px 32px rgba(0, 0, 0, 0.56);
+    box-shadow: inset 3px 0 0 rgba(255, 255, 255, 0.20), 0 18px 36px -14px rgba(2, 6, 23, 0.78);
     transform-origin: left center;
-    transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.28s ease, border-color 0.28s ease;
+    transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.24s ease;
 }
 /* Glass Specular Diagonal Sweep on Hover */
 .studio-book-cover::before {
@@ -619,13 +615,11 @@ body {
     right: 8px;
     z-index: 4;
     display: flex;
-    gap: 6px;
+    gap: 5px;
     padding: 4px;
-    border-radius: 12px;
-    background: rgba(8, 11, 18, 0.78);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    border-radius: 9999px;
+    background: rgba(8, 12, 22, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.15);
     opacity: 0;
     transform: translateY(6px);
     transition: opacity 0.18s ease, transform 0.18s ease;
@@ -661,14 +655,13 @@ body {
     height: 32px;
     display: grid;
     place-items: center;
-    background: rgba(8, 12, 20, 0.72);
+    background: rgba(8, 12, 22, 0.90);
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 10px;
     color: #e2e8f0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
     opacity: 0;
+    transition: opacity 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 .studio-book .studio-delete .material-symbols-outlined { font-size: 17px; }
 .studio-book:hover .studio-delete,
@@ -679,31 +672,41 @@ body {
     box-shadow: 0 0 0 2px rgba(62, 244, 200, 0.42), 0 18px 40px rgba(0, 0, 0, 0.65);
 }
 
-/* ── Chapter Index Console ───────────────────────────────────────────────── */
+/* ── Chapter Index Console (zero scrolling backdrop-filter stall) ── */
 #chaptersContainer {
     margin-top: 34px;
     padding: 24px 26px;
-    background: rgba(11, 15, 23, 0.85) !important;
-    box-shadow: 0 22px 52px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
-    backdrop-filter: blur(20px) !important;
-    -webkit-backdrop-filter: blur(20px) !important;
-    border-color: var(--studio-line);
-    border-radius: 22px;
+    background: linear-gradient(160deg, rgba(15, 20, 35, 0.93) 0%, rgba(10, 14, 24, 0.96) 100%) !important;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+    border-color: rgba(148, 163, 184, 0.15);
+    border-radius: 26px;
+    contain: layout style;
 }
 #chaptersList { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 #chaptersList > div,
 #chaptersList > div > div { min-width: 0; max-width: 100%; }
 #chaptersList > div {
-    border-radius: 14px;
+    border-radius: 16px;
     background: rgba(255, 255, 255, 0.025);
     border: 1px solid rgba(255, 255, 255, 0.065);
     padding: 12px 16px !important;
     box-shadow: none !important;
     backdrop-filter: none !important;
     content-visibility: auto;
-    contain: layout paint;
+    contain: layout style;
     contain-intrinsic-size: auto 66px;
     transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+#scanShelfGrid > div {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 156px;
+    contain: layout style;
+}
+#view-discover,
+#view-scanner,
+#view-server-stats,
+.home-bookmarks-hub {
+    contain: layout style;
 }
 #chaptersList > div:hover {
     background: rgba(255, 255, 255, 0.055);
@@ -898,15 +901,17 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
     #mobileShelfSearch { display: block; width: 100%; padding: 10px 14px; margin: 0 0 16px; font-size: 16px; min-height: 44px; }
 
     #booksGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }
+    .studio-book { contain-intrinsic-size: auto 260px; }
     .studio-book:hover .studio-book-cover { transform: none; }
+    .studio-book-cover { box-shadow: 0 10px 22px -10px rgba(2, 6, 23, 0.65) !important; }
     .studio-book h4 { font-size: 13px; margin-top: 8px; }
     .studio-book-meta { font-size: 10px; }
     .studio-book-actions { opacity: 1; transform: none; left: 6px; right: 6px; bottom: 7px; gap: 4px; padding: 3px; border-radius: 10px; }
     .studio-book-actions button { min-height: 32px; font-size: 10.5px; border-radius: 7px; }
     .studio-book .studio-delete { opacity: 1; width: 32px; height: 32px; right: 6px; top: 6px; }
 
-    #chaptersContainer { padding: 16px 14px; margin-top: 24px; border-radius: 18px; }
-    #chaptersList > div { content-visibility: visible; padding: 11px 12px !important; }
+    #chaptersContainer { padding: 16px 14px; margin-top: 24px; border-radius: 18px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42) !important; }
+    #chaptersList > div { content-visibility: auto; contain-intrinsic-size: auto 84px; contain: layout style; padding: 11px 12px !important; }
 
     /* Floating Spatial Mini-Player Capsule strictly above Dynamic Nav Island (zero hit-target overlap) */
     #playerDock {
@@ -1077,12 +1082,6 @@ body {
     border-color: rgba(129, 140, 248, 0.42) !important;
     transform: translateY(-1px);
 }
-#heroSection {
-    border-radius: 28px !important;
-    background: linear-gradient(142deg, rgba(18, 24, 42, 0.90) 0%, rgba(11, 15, 28, 0.94) 55%, rgba(16, 20, 38, 0.92) 100%) !important;
-    border: 1px solid rgba(148, 163, 184, 0.16) !important;
-    box-shadow: 0 26px 64px -24px rgba(2, 6, 23, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
-}
 .hero-play {
     bottom: 12px !important;
     right: 15px !important;
@@ -1092,8 +1091,7 @@ body {
     background: linear-gradient(135deg, #2ee6c5 0%, #38bdf8 55%, #818cf8 100%) !important;
     color: #031a21 !important;
     border: 1px solid rgba(255, 255, 255, 0.42) !important;
-    box-shadow: 0 8px 22px -4px rgba(2, 6, 23, 0.65), 0 0 18px rgba(56, 189, 248, 0.35) !important;
-    backdrop-filter: blur(12px);
+    box-shadow: 0 8px 20px -4px rgba(2, 6, 23, 0.60), 0 0 14px rgba(56, 189, 248, 0.30) !important;
 }
 #gateTabs button.text-slate-950,
 #gateTabs button.bg-primary-container {
@@ -1116,25 +1114,8 @@ body {
     color: #f8fafc !important;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 12px -4px rgba(46, 230, 197, 0.28);
 }
-.studio-book-cover {
-    border-radius: 7px 18px 18px 7px !important;
-    box-shadow: inset 3px 0 0 rgba(255, 255, 255, 0.20), 0 20px 38px -16px rgba(2, 6, 23, 0.82) !important;
-}
-.studio-book-actions {
-    border-radius: 9999px !important;
-    padding: 4px !important;
-    gap: 5px !important;
-}
 .studio-book-actions button {
     border-radius: 9999px !important;
-}
-#chaptersContainer {
-    border-radius: 26px !important;
-    background: linear-gradient(160deg, rgba(15, 20, 35, 0.86) 0%, rgba(10, 14, 24, 0.94) 100%) !important;
-    border: 1px solid rgba(148, 163, 184, 0.15) !important;
-}
-#chaptersList > div {
-    border-radius: 16px !important;
 }
 #playerDock {
     border-radius: 24px !important;
@@ -1494,7 +1475,18 @@ html.theme-light .studio-book-actions button:first-child {
 .book-page-card { padding: clamp(22px, 2.8vw, 44px) !important; border-radius: 16px !important; contain: layout paint; }
 .book-page-card .book-page-text-flow > div { width: min(100%, 70ch); margin-inline: auto; }
 .book-prose { text-align: start !important; text-justify: auto !important; line-height: 1.85; }
-#readerScrollContainer .book-prose { content-visibility: auto; contain-intrinsic-size: auto 60px; }
+#readerScrollContainer .book-prose,
+#readerScrollContainer .reader-para {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 64px;
+    contain: layout style;
+}
+#tocDrawerList .toc-chapter-item,
+#tocDrawerList .toc-bookmark-item {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 58px;
+    contain: layout style;
+}
 .reader-sentence { transition: background-color 0.15s ease, color 0.15s ease; }
 #readerView[data-reader-lang="ka"] .book-prose { hyphens: none; letter-spacing: 0; }
 #readerBottomToolbar > div:first-child { min-height: 44px; }
@@ -1526,9 +1518,38 @@ html.theme-light .studio-book-actions button:first-child {
     #readerTopToolbar .reader-btn { min-width: 36px; min-height: 36px; padding-inline: 6px; }
 }
 
+@media (max-width: 768px) {
+    .studio-book-actions,
+    .studio-book .studio-delete,
+    .studio-book .studio-recap-btn,
+    .reader-overflow-menu,
+    .modal-overlay {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+    }
+    .studio-book-actions,
+    .studio-book .studio-recap-btn,
+    .studio-book .studio-delete {
+        background: rgba(8, 12, 22, 0.94);
+    }
+    .reader-overflow-menu {
+        background: rgba(13, 18, 30, 0.98);
+    }
+    .modal-overlay {
+        background: rgba(4, 6, 12, 0.88) !important;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
     #readerView { transition: none !important; }
+    .hero-wave span,
+    .recap-skeleton,
+    .studio-book,
+    #studioActionStatus::before { animation: none !important; }
+    .studio-book:hover .studio-book-cover,
+    .studio-book:hover img,
+    #heroPlayBtn:hover #heroCover { transform: none !important; }
 }
 
 /* Language training controls */
@@ -1562,11 +1583,9 @@ html.theme-light .sleep-timer-active {
     border-color: rgba(79, 70, 229, 0.35) !important;
 }
 .reader-overflow-menu {
-    background: rgba(15, 20, 32, 0.97);
+    background: rgba(15, 20, 32, 0.98);
     border: 1px solid rgba(255, 255, 255, 0.14);
     color: #f4f3ef;
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
 }
 .reader-overflow-item:hover {
     background: rgba(255, 255, 255, 0.08);
@@ -1590,7 +1609,7 @@ html.theme-light .home-bookmarks-hub {
     border-color: rgba(180, 122, 20, 0.28);
 }
 
-/* Always-visible AI Recap Pill directly on Home Book Cards */
+/* Always-visible AI Recap Pill directly on Home Book Cards (crisp high-opacity glass, zero per-card blur stall) */
 .studio-book .studio-recap-btn {
     position: absolute;
     left: 8px;
@@ -1602,17 +1621,15 @@ html.theme-light .home-bookmarks-hub {
     height: 30px;
     padding: 0 9px;
     border-radius: 9999px;
-    background: rgba(8, 12, 22, 0.80);
+    background: rgba(8, 14, 26, 0.92);
     border: 1px solid rgba(62, 244, 200, 0.45);
     color: #a5f3fc;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.01em;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 12px rgba(62, 244, 200, 0.16);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
     cursor: pointer;
-    transition: transform 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    transition: transform 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
 }
 .studio-book .studio-recap-btn .material-symbols-outlined {
     font-size: 14px;

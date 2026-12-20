@@ -13,10 +13,17 @@
  *
  * Bump CACHE_VERSION to drop every old cache on the next visit.
  */
-const CACHE_VERSION = 'engbot-v1.59.0-r46';
+const CACHE_VERSION = 'engbot-v1.59.0-r47';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
+
+const MAX_ASSET_CACHE_ENTRIES = 60;
+const MAX_CDN_CACHE_ENTRIES = 45;
+const CACHE_LIMITS = {
+  [ASSET_CACHE]: MAX_ASSET_CACHE_ENTRIES,
+  [CDN_CACHE]: MAX_CDN_CACHE_ENTRIES,
+};
 
 const SCOPE_URL = self.registration.scope;               // e.g. https://host/  or  https://host/repo/
 const BASE_PATH = new URL(SCOPE_URL).pathname;           // e.g. /              or  /repo/
@@ -61,6 +68,14 @@ self.addEventListener('activate', (event) => {
       const keep = new Set([SHELL_CACHE, ASSET_CACHE, CDN_CACHE]);
       const keys = await caches.keys();
       await Promise.all(keys.filter((k) => !keep.has(k)).map((k) => caches.delete(k)));
+      await Promise.all(
+        Object.entries(CACHE_LIMITS).map(async ([name, limit]) => {
+          try {
+            const c = await caches.open(name);
+            await pruneCacheEntries(c, limit);
+          } catch (_) { /* ignore */ }
+        })
+      );
       if (self.registration.navigationPreload) {
         try { await self.registration.navigationPreload.enable(); } catch (_) { /* ignore */ }
       }
@@ -115,6 +130,14 @@ async function evictOldVersions(cache, request) {
   );
 }
 
+async function pruneCacheEntries(cache, maxEntries) {
+  if (!maxEntries || maxEntries <= 0) return;
+  const keys = await cache.keys();
+  if (keys.length <= maxEntries) return;
+  const excess = keys.slice(0, keys.length - maxEntries);
+  await Promise.all(excess.map((k) => cache.delete(k)));
+}
+
 async function cacheFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
   const hit = await cache.match(request);
@@ -123,6 +146,8 @@ async function cacheFirst(request, cacheName) {
   if (isCacheable(response)) {
     await cache.put(request, response.clone());
     evictOldVersions(cache, request).catch(() => undefined);
+    const limit = CACHE_LIMITS[cacheName];
+    if (limit) pruneCacheEntries(cache, limit).catch(() => undefined);
   }
   return response;
 }
@@ -131,8 +156,12 @@ async function staleWhileRevalidate(request, cacheName) {
   const cache = await caches.open(cacheName);
   const hit = await cache.match(request);
   const refresh = fetch(request)
-    .then((response) => {
-      if (isCacheable(response)) cache.put(request, response.clone());
+    .then(async (response) => {
+      if (isCacheable(response)) {
+        await cache.put(request, response.clone());
+        const limit = CACHE_LIMITS[cacheName];
+        if (limit) pruneCacheEntries(cache, limit).catch(() => undefined);
+      }
       return response;
     })
     .catch(() => undefined);

@@ -434,16 +434,58 @@ def verbalize_georgian_for_tts(text: str) -> str:
         flags=re.IGNORECASE
     )
 
-    # B. Centuries: "XXI საუკუნე" -> "ოცდამეერთე საუკუნე"
+    # B. Centuries: "XXI საუკუნე" -> "ოცდამეერთე საუკუნე", "XIX ს." -> "მეცხრამეტე საუკუნე",
+    #    "XX ს-ში" -> "მეოცე საუკუნეში", "XIX-XX სს." -> "მეცხრამეტე-მეოცე საუკუნეები"
+    _CENTURY_SHORT_SUFFIX = {
+        "": "საუკუნე",
+        "ში": "საუკუნეში",
+        "ის": "საუკუნის",
+        "დან": "საუკუნიდან",
+        "იდან": "საუკუნიდან",
+        "მდე": "საუკუნემდე",
+        "ს": "საუკუნეს",
+    }
+
+    def _replace_roman_century_range(m):
+        r1, r2 = m.group(1).upper(), m.group(2).upper()
+        o1 = ROMAN_TO_ORDINAL_KA.get(r1)
+        o2 = ROMAN_TO_ORDINAL_KA.get(r2)
+        if not o1 or not o2:
+            return m.group(0)
+        return f"{o1} და {o2} საუკუნეები"
+
+    out = re.sub(
+        rf"(?<![A-Za-z{KA_CHARS}])([IVXLCDM]+)\s*[-–—]\s*([IVXLCDM]+)\s+სს\.{KA_SUFFIX}",
+        _replace_roman_century_range,
+        out,
+    )
+
     def _replace_roman_century(m):
         rom, suffix = m.group(1).upper(), m.group(2)
-        return f"{ROMAN_TO_ORDINAL_KA.get(rom, rom)} {suffix}"
+        ord_w = ROMAN_TO_ORDINAL_KA.get(rom)
+        if not ord_w:
+            return m.group(0)
+        return f"{ord_w} {suffix}"
 
     out = re.sub(
         rf"{KA_PREFIX}([IVXLCDM]+)\s+(საუკუნ(?:ე|ის|ეში|ედან|ემდე|ეს|ედ|ეები|ეების|ისა)?){KA_SUFFIX}",
         _replace_roman_century,
         out,
         flags=re.IGNORECASE
+    )
+
+    def _replace_roman_century_abbrev(m):
+        rom = m.group(1).upper()
+        ord_w = ROMAN_TO_ORDINAL_KA.get(rom)
+        if not ord_w:
+            return m.group(0)
+        case_sfx = m.group(2) or ""
+        return f"{ord_w} {_CENTURY_SHORT_SUFFIX.get(case_sfx, 'საუკუნე')}"
+
+    out = re.sub(
+        rf"(?<![A-Za-z{KA_CHARS}])([IVXLCDM]+)\s+ს(?:ს\.|\.|-(ში|ის|დან|იდან|მდე|ს)){KA_SUFFIX}",
+        _replace_roman_century_abbrev,
+        out,
     )
 
     # B2. Suffixed Roman numerals: "XXI-ე" -> "ოცდამეერთე", "XX-ში" -> "მეოცეში"
@@ -517,6 +559,28 @@ def verbalize_georgian_for_tts(text: str) -> str:
         rf"{KA_PREFIX}(\d+)-(ლი|ე){KA_SUFFIX}",
         lambda m: _ordinal_with_suffix(int(m.group(1)), m.group(2)),
         out
+    )
+
+    # 2.5 Century abbreviation "ს." / "ს-ში" / "ს-ის" after ordinal words or century numbers (1..30)
+    # Guards initials like "ს. ორბელიანი" by requiring a preceding ordinal or number.
+    def _replace_num_century_abbrev(m):
+        num = int(m.group(1))
+        if 1 <= num <= 30:
+            case_sfx = m.group(2) or ""
+            return f"{georgian_ordinal_to_words(num)} {_CENTURY_SHORT_SUFFIX.get(case_sfx, 'საუკუნე')}"
+        return m.group(0)
+
+    out = re.sub(
+        rf"(?<![\d{KA_CHARS}])(\d{{1,2}})\s+ს(?:\.|-(ში|ის|დან|იდან|მდე|ს)){KA_SUFFIX}",
+        _replace_num_century_abbrev,
+        out,
+    )
+
+    _KA_ORDINAL_PREFIX = r"(?:პირველი|მეორე|მესამე|მეოთხე|მეხუთე|მეექვსე|მეშვიდე|მერვე|მეცხრე|მეათე|მე[ა-ჰ]+ე|ოცდაპირველი|ოცდამე[ა-ჰ]+ე)"
+    out = re.sub(
+        rf"({_KA_ORDINAL_PREFIX})\s+ს(?:\.|-(ში|ის|დან|იდან|მდე|ს)){KA_SUFFIX}",
+        lambda m: f"{m.group(1)} {_CENTURY_SHORT_SUFFIX.get(m.group(2) or '', 'საუკუნე')}",
+        out,
     )
 
     # 2a. Hyphenated Numeral Decades & Oblique Case Suffixes:
@@ -606,22 +670,67 @@ def verbalize_georgian_for_tts(text: str) -> str:
         out,
     )
 
-    # Currencies with decimals & optional scale word (e.g. "$4.2 მილიარდი" -> "ოთხი მთელი ორი მილიარდი დოლარი")
+    # Currencies with decimals, thousands & optional scale words / Georgian case suffixes
+    # Supports BOTH prefix ("$4.2 მილიარდი", "₾50", "€12.5") and suffix ("50 ₾", "100$", "25.5€")
     _SCALE_WORDS_RE = r"(მილიარდ[ა-ჰ]*|მილიონ[ა-ჰ]*|ათას[ა-ჰ]*)"
+    _CURRENCY_CASE_MAP = {
+        "დოლარი": {
+            "": "დოლარი", "ად": "დოლარად", "ის": "დოლარის", "ით": "დოლარით",
+            "ში": "დოლარში", "ზე": "დოლარზე", "დან": "დოლარიდან", "მდე": "დოლარამდე", "ს": "დოლარს",
+        },
+        "ევრო": {
+            "": "ევრო", "ად": "ევროდ", "ის": "ევროს", "ით": "ევროთი",
+            "ში": "ევროში", "ზე": "ევროზე", "დან": "ევროდან", "მდე": "ევრომდე", "ს": "ევროს",
+        },
+        "ფუნტი": {
+            "": "ფუნტი", "ად": "ფუნტად", "ის": "ფუნტის", "ით": "ფუნტით",
+            "ში": "ფუნტში", "ზე": "ფუნტზე", "დან": "ფუნტიდან", "მდე": "ფუნტამდე", "ს": "ფუნტს",
+        },
+        "ლარი": {
+            "": "ლარი", "ად": "ლარად", "ის": "ლარის", "ით": "ლარით",
+            "ში": "ლარში", "ზე": "ლარზე", "დან": "ლარიდან", "მდე": "ლარამდე", "ს": "ლარს",
+        },
+    }
+    _CURR_SFX_RE = r"(?:-(ად|ის|ით|ში|ზე|დან|მდე|ს))?(?![ა-ჰ])"
+
+    def _curr_unit(base_unit: str, sfx: Optional[str]) -> str:
+        return _CURRENCY_CASE_MAP[base_unit].get(sfx or "", base_unit)
+
     for sym, unit in ((r"\$", "დოლარი"), ("€", "ევრო"), ("£", "ფუნტი"), ("₾", "ლარი")):
+        # Prefix with decimal + scale word: "$4.2 მილიარდი"
         out = re.sub(
-            rf"{sym}\s*(\d{{1,9}})[.,](\d{{1,4}})\s*{_SCALE_WORDS_RE}",
-            lambda m, _u=unit: f"{_format_ka_decimal(m.group(1), m.group(2))} {m.group(3)} {_u}",
+            rf"{sym}\s*(\d{{1,9}})(?:\.(\d{{1,4}})|,(\d{{1,2}})(?!\d))\s*{_SCALE_WORDS_RE}",
+            lambda m, _u=unit: f"{_format_ka_decimal(m.group(1), m.group(2) or m.group(3))} {m.group(4)} {_u}",
             out,
         )
+        # Prefix with decimal (non-thousands comma): "$4.2", "₾12,5", "€9.99-ად"
         out = re.sub(
-            rf"{sym}\s*(\d{{1,9}})[.,](\d{{1,4}})\b",
-            lambda m, _u=unit: f"{_format_ka_decimal(m.group(1), m.group(2))} {_u}",
+            rf"{sym}\s*(\d{{1,9}})(?:\.(\d{{1,4}})|,(\d{{1,2}})(?!\d))\b{_CURR_SFX_RE}",
+            lambda m, _u=unit: f"{_format_ka_decimal(m.group(1), m.group(2) or m.group(3))} {_curr_unit(_u, m.group(4))}",
             out,
         )
+        # Prefix integer/thousands + scale word: "$5 მილიონი", "$1,000 ათასი"
         out = re.sub(
             rf"{sym}\s*(\d+[\d,]*)\s*{_SCALE_WORDS_RE}",
             lambda m, _u=unit: f"{georgian_number_to_words(int(m.group(1).replace(',', '')))} {m.group(2)} {_u}",
+            out,
+        )
+        # Suffix decimal + optional case suffix: "50.5 ₾", "12,5€-ად"
+        out = re.sub(
+            rf"(\b\d{{1,9}})(?:\.(\d{{1,4}})|,(\d{{1,2}})(?!\d))\s*{sym}{_CURR_SFX_RE}",
+            lambda m, _u=unit: f"{_format_ka_decimal(m.group(1), m.group(2) or m.group(3))} {_curr_unit(_u, m.group(4))}",
+            out,
+        )
+        # Prefix integer/thousands (comma or space separated) + optional case suffix: "$100", "$10 000", "₾50", "€1,200-მდე"
+        out = re.sub(
+            rf"{sym}\s*(\d{{1,3}}(?:[ ,]\d{{3}})+|\d{{1,9}})\b{_CURR_SFX_RE}",
+            lambda m, _u=unit: f"{georgian_number_to_words(int(m.group(1).replace(',', '').replace(' ', '')))} {_curr_unit(_u, m.group(2))}",
+            out,
+        )
+        # Suffix integer/thousands (comma or space separated) + optional case suffix: "10 000 ₾", "50 ₾", "100$-ის", "25 €"
+        out = re.sub(
+            rf"(\b\d{{1,3}}(?:[ ,]\d{{3}})+|\b\d{{1,9}})\s*{sym}{_CURR_SFX_RE}",
+            lambda m, _u=unit: f"{georgian_number_to_words(int(m.group(1).replace(',', '').replace(' ', '')))} {_curr_unit(_u, m.group(2))}",
             out,
         )
 
@@ -792,14 +901,18 @@ def verbalize_georgian_for_tts(text: str) -> str:
     out = re.sub(rf"{KA_PREFIX}წმ\.\s*(?=[{KA_CHARS}])", "წმინდა ", out)
     abbrev_replacements = [
         (rf"{KA_PREFIX}და\s*ა\.\s*შ\.{KA_SUFFIX}", "და ასე შემდეგ"),
+        (rf"{KA_PREFIX}ა\.\s*შ\.{KA_SUFFIX}", "ასე შემდეგ"),
         (rf"{KA_PREFIX}და\s*სხვ\.{KA_SUFFIX}", "და სხვა"),
+        (rf"{KA_PREFIX}ძვ\.?\s*წ\.?\s*აღ\.?{KA_SUFFIX}", "ძველი წელთაღრიცხვით"),
+        (rf"{KA_PREFIX}ახ\.?\s*წ\.?\s*აღ\.?{KA_SUFFIX}", "ახალი წელთაღრიცხვით"),
+        (rf"{KA_PREFIX}ჩვ\.?\s*წ\.?\s*აღ\.?{KA_SUFFIX}", "ჩვენი წელთაღრიცხვით"),
         (rf"{KA_PREFIX}ძვ\.?\s*წ\.{KA_SUFFIX}", "ძველი წელთაღრიცხვით"),
         (rf"{KA_PREFIX}ახ\.?\s*წ\.{KA_SUFFIX}", "ახალი წელთაღრიცხვით"),
         (rf"{KA_PREFIX}ჩვ\.?\s*წ\.{KA_SUFFIX}", "ჩვენი წელთაღრიცხვით"),
-        (rf"{KA_PREFIX}ე\.ი\.{KA_SUFFIX}", "ესე იგი"),
-        (rf"{KA_PREFIX}ე\.წ\.{KA_SUFFIX}", "ეგრეთ წოდებული"),
-        (rf"{KA_PREFIX}მ\.შ\.{KA_SUFFIX}", "მათ შორის"),
-        (rf"{KA_PREFIX}თ\.შ\.{KA_SUFFIX}", "თავისთავად"),
+        (rf"{KA_PREFIX}ე\.\s*ი\.{KA_SUFFIX}", "ესე იგი"),
+        (rf"{KA_PREFIX}ე\.\s*წ\.{KA_SUFFIX}", "ეგრეთ წოდებული"),
+        (rf"{KA_PREFIX}მ\.\s*შ\.{KA_SUFFIX}", "მათ შორის"),
+        (rf"{KA_PREFIX}თ\.\s*შ\.{KA_SUFFIX}", "თავისთავად"),
         (rf"{KA_PREFIX}მაგ\.{KA_SUFFIX}", "მაგალითად"),
         (rf"{KA_PREFIX}ბ-ნი{KA_SUFFIX}", "ბატონი"),
         (rf"{KA_PREFIX}ქ-ნი{KA_SUFFIX}", "ქალბატონი"),
@@ -818,7 +931,7 @@ def verbalize_georgian_for_tts(text: str) -> str:
         (rf"{KA_PREFIX}წთ\.?{KA_SUFFIX}", "წუთი"),
         (rf"{KA_PREFIX}წმ\.?{KA_SUFFIX}", "წამი"),
         (rf"{KA_PREFIX}წ\.{KA_SUFFIX}", "წელი"),
-        (rf"{KA_PREFIX}წწ\.{KA_SUFFIX}", "წლები"),
+        (rf"{KA_PREFIX}წწ\.{KA_SUFFIX}", "წლებში"),
         (rf"{KA_PREFIX}სს\.{KA_SUFFIX}", "საუკუნე"),
         (rf"{KA_PREFIX}გვ\.{KA_SUFFIX}", "გვერდი"),
         (rf"{KA_PREFIX}ტ\.{KA_SUFFIX}", "ტომი"),
@@ -963,22 +1076,30 @@ def prepare_ka_tts_utterance(text: str) -> str:
     out = re.sub(r"\[\s*\d+\s*\]", "", out)
     # Soften short parenthetical Georgian asides into natural lowered-pitch comma clauses
     out = re.sub(r"\s*\(([^()]{2,80})\)", r", \1,", out)
+    # Prevent glued Georgian words when stripping OCR-jammed quotes ("„მზე“ამოვიდა" -> "მზე ამოვიდა")
+    out = re.sub(r"([ა-ჰ])[„“”«»\"]([ა-ჰ])", r"\1 \2", out)
     # Strip decorative quotation marks that cause Edge-TTS ka-GE pitch stutters
     out = re.sub(r"[„“”«»\"`]", "", out)
-    # Replace spaced AND unspaced dialogue em/en dashes AND spaced ASCII hyphens (" - ") with breathing commas
-    # (preserves intra-word ASCII hyphens like "ერთ-ნახევარი" and "ა-შე-შე")
-    out = re.sub(r"([ა-ჰ])[—–]([ა-ჰ])", r"\1, \2", out)
-    out = re.sub(r"\s*[—–]\s+", ", ", out)
-    out = re.sub(r"\s+[—–]", ",", out)
+    # Replace spaced AND unspaced dialogue em/en dashes, double ASCII hyphens, and asymmetric clause hyphens
+    # with breathing commas while preserving short intra-word compounds/acronyms ("ერთ-ნახევარი", "ა-შე-შე")
+    out = re.sub(r"([ა-ჰ])(?:[—–]|--+)([ა-ჰ])", r"\1, \2", out)
+    out = re.sub(r"\s*(?:[—–]|--+)\s+", ", ", out)
+    out = re.sub(r"\s+(?:[—–]|--+)", ",", out)
     out = re.sub(r"\s+-\s+", ", ", out)
+    out = re.sub(r"([ა-ჰ])-\s+([ა-ჰ])", r"\1, \2", out)
+    out = re.sub(r"([ა-ჰ])\s+-([ა-ჰ])", r"\1, \2", out)
     out = re.sub(r"([.,!?])\s*-\s+", r"\1 ", out)
+    # Give long Georgian compound hyphen stems (5+ chars each side) natural breath spacing
+    # so Edge-TTS ka-GE stresses both stems cleanly without a glottal catch
+    out = re.sub(r"([ა-ჰ]{5,})-([ა-ჰ]{5,})", r"\1 \2", out)
     # Replace Georgian archaic section mark with clean pause
     out = out.replace("჻", ".")
-    # Normalize unicode ellipsis and excessive dot runs for smooth Edge-TTS breathing pauses
+    # Normalize unicode ellipsis and excessive dot runs, with clean breathing space before next word
     out = re.sub(r"…+", "...", out)
     out = re.sub(r"\.{4,}", "...", out)
-    # Ensure clean spacing after colons/semicolons glued between Georgian words
-    out = re.sub(r"([ა-ჰ])([:;])([ა-ჰ])", r"\1\2 \3", out)
+    out = re.sub(r"\.\.\.(?=[ა-ჰA-Za-z])", "... ", out)
+    # Ensure clean breathing space after colons/semicolons/commas glued between Georgian words
+    out = re.sub(r"([ა-ჰ])([:;,])([ა-ჰ])", r"\1\2 \3", out)
     # Add natural breath commas before coordinating/subordinate conjunctions if missing
     out = re.sub(
         rf"([ა-ჰ])\s+(მაგრამ|თუმცა|თუმცაღა|ხოლო|რადგანაც|რადგან|ვინაიდან|როდესაც|სანამ|ვიდრე|რომელიც|რომელსაც|რათა){KA_SUFFIX}",

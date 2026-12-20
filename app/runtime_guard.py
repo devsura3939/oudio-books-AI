@@ -9,6 +9,7 @@ cannot stall the async event loop, thrash CPU/RAM, or cascade into timeouts.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -17,7 +18,7 @@ import time
 import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 import httpx
 
@@ -167,12 +168,17 @@ class _Bulkhead:
                 self.active = max(0, self.active - 1)
             self._sem.release()
 
+    def is_saturated(self) -> bool:
+        with self._lock:
+            return self.active >= self.limit
+
     def stats(self) -> Dict[str, Any]:
         with self._lock:
             return {
                 "limit": self.limit,
                 "active": self.active,
                 "available": max(0, self.limit - self.active),
+                "saturated": self.active >= self.limit,
                 "peak": self.peak,
                 "acquired_total": self.acquired_total,
                 "rejected_total": self.rejected_total,
@@ -189,14 +195,91 @@ CLOUD_API_BULKHEAD = _Bulkhead("cloud_api", _env_int("ENGBOT_MAX_CLOUD_CONCURREN
 _REDIS_LOCK = threading.Lock()
 _REDIS_CLIENT: Any = None
 _REDIS_LAST_FAIL: float = 0.0
+_REDIS_STATS_LOCK = threading.Lock()
+_REDIS_STATS: Dict[str, int] = {
+    "cache_hits": 0,
+    "cache_misses": 0,
+    "cache_writes": 0,
+    "singleflight_waits": 0,
+    "singleflight_coalesced": 0,
+    "book_memory_hits": 0,
+    "book_memory_writes": 0,
+    "errors": 0,
+}
 _EXPRESS_WAITERS_LOCK = threading.Lock()
 _LOCAL_EXPRESS_WAITERS = 0
+
+_LOCAL_SF_LOCK = threading.Lock()
+_LOCAL_SF_INFLIGHT: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+_REDIS_UNLOCK_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+_REDIS_TOKEN_BUCKET_LUA = """
+local key = KEYS[1]
+local capacity = tonumber(ARGV[1])
+local refill = tonumber(ARGV[2])
+local now = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+local data = redis.call('HMGET', key, 'tokens', 'ts')
+local tokens = tonumber(data[1])
+local last = tonumber(data[2])
+if not tokens or not last then
+    tokens = capacity
+    last = now
+else
+    local elapsed = now - last
+    if elapsed < 0 then
+        elapsed = 0
+    end
+    tokens = math.min(capacity, tokens + elapsed * refill)
+end
+local allowed = 0
+local retry_after = 0
+if tokens >= 1.0 then
+    tokens = tokens - 1.0
+    allowed = 1
+else
+    local denom = refill
+    if denom < 0.01 then
+        denom = 0.01
+    end
+    retry_after = math.max(1.0, (1.0 - tokens) / denom)
+end
+redis.call('HSET', key, 'tokens', tostring(tokens), 'ts', tostring(now))
+redis.call('EXPIRE', key, ttl)
+return {allowed, tostring(retry_after)}
+"""
+
+
+def _inc_redis_stat(name: str, delta: int = 1) -> None:
+    with _REDIS_STATS_LOCK:
+        _REDIS_STATS[name] = _REDIS_STATS.get(name, 0) + delta
+
+
+def get_redis_stats() -> Dict[str, Any]:
+    with _REDIS_STATS_LOCK:
+        snap = dict(_REDIS_STATS)
+    snap["connected"] = get_redis_client() is not None
+    return snap
+
+
+def reset_redis_client() -> None:
+    """Clear cached Redis client/backoff state (useful for tests or reconnect)."""
+    global _REDIS_CLIENT, _REDIS_LAST_FAIL
+    with _REDIS_LOCK:
+        _REDIS_CLIENT = None
+        _REDIS_LAST_FAIL = 0.0
 
 
 def get_redis_client() -> Any:
     """
     Lazily connect to local Redis (`REDIS_URL` or `redis://127.0.0.1:6379/0`) for
-    cross-worker bulkhead coordination and shared translation/recap caching.
+    cross-worker bulkhead coordination, rate limiting, singleflight, and shared caching.
     Returns None cleanly (with 60s retry backoff) when Redis is absent (dev/tests).
     """
     global _REDIS_CLIENT, _REDIS_LAST_FAIL
@@ -219,6 +302,7 @@ def get_redis_client() -> Any:
                 socket_connect_timeout=0.35,
                 socket_timeout=0.35,
                 decode_responses=True,
+                health_check_interval=30,
             )
             client.ping()
             _REDIS_CLIENT = client
@@ -234,8 +318,13 @@ def redis_cache_get(namespace: str, key: str) -> Optional[Any]:
         return None
     try:
         raw = r.get(f"engbot:cache:{namespace}:{key}")
-        return json.loads(raw) if raw else None
+        if raw:
+            _inc_redis_stat("cache_hits")
+            return json.loads(raw)
+        _inc_redis_stat("cache_misses")
+        return None
     except Exception:
+        _inc_redis_stat("errors")
         return None
 
 
@@ -245,9 +334,345 @@ def redis_cache_set(namespace: str, key: str, value: Any, ttl_sec: int = 3600) -
         return False
     try:
         r.setex(f"engbot:cache:{namespace}:{key}", max(30, int(ttl_sec)), json.dumps(value, ensure_ascii=False))
+        _inc_redis_stat("cache_writes")
         return True
     except Exception:
+        _inc_redis_stat("errors")
         return False
+
+
+def get_redis_book_memory(book_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Read shared per-book translation memory (entity locks & anchors) from Redis
+    (`engbot:btm:{book_id}`) so all 4 Uvicorn workers stay terminologically synchronized.
+    Fails open (returns None) when Redis is disabled, absent, or transiently unreachable.
+    """
+    bid = str(book_id or "").strip()
+    if not bid:
+        return None
+    r = get_redis_client()
+    if r is None:
+        return None
+    try:
+        raw = r.get(f"engbot:btm:{bid}")
+        if not raw:
+            return None
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            _inc_redis_stat("book_memory_hits")
+            return parsed
+        return None
+    except Exception:
+        _inc_redis_stat("errors")
+        return None
+
+
+def set_redis_book_memory(book_id: str, memory_payload: Dict[str, Any], ttl_sec: int = 86400) -> bool:
+    """
+    Persist shared per-book translation memory (`engbot:btm:{book_id}`) in Redis with 24h default TTL
+    so later chapters handled by a different Uvicorn worker reuse Chapter 1 entity locks cleanly.
+    """
+    bid = str(book_id or "").strip()
+    if not bid or not isinstance(memory_payload, dict):
+        return False
+    r = get_redis_client()
+    if r is None:
+        return False
+    try:
+        r.setex(f"engbot:btm:{bid}", max(60, int(ttl_sec)), json.dumps(memory_payload, ensure_ascii=False))
+        _inc_redis_stat("book_memory_writes")
+        return True
+    except Exception:
+        _inc_redis_stat("errors")
+        return False
+
+
+def merge_redis_book_entity_locks(
+    book_id: str,
+    source_lang: str,
+    target_lang: str,
+    new_locks: Dict[str, str],
+    ttl_sec: int = 86400,
+    max_locks: int = 64,
+) -> Dict[str, str]:
+    """
+    Merge new first-write-wins entity locks into `engbot:btm:{book_id}` in Redis (24h TTL)
+    and return the combined entity-lock map for `(source_lang, target_lang)`.
+    """
+    bid = str(book_id or "").strip()
+    if not bid:
+        return dict(new_locks or {})
+    pair_key = f"{str(source_lang or 'en').lower()[:2]}:{str(target_lang or 'ka').lower()[:2]}"
+    existing = get_redis_book_memory(bid) or {}
+    entity_locks = existing.get("entity_locks")
+    if not isinstance(entity_locks, dict):
+        entity_locks = {}
+    pair_map = entity_locks.get(pair_key)
+    if not isinstance(pair_map, dict):
+        pair_map = {}
+    changed = False
+    for src_term, tgt_term in (new_locks or {}).items():
+        if src_term and tgt_term and src_term not in pair_map and len(pair_map) < max_locks:
+            pair_map[src_term] = tgt_term
+            changed = True
+    if changed:
+        entity_locks[pair_key] = pair_map
+        existing["entity_locks"] = entity_locks
+        existing["updated_at"] = time.time()
+        set_redis_book_memory(bid, existing, ttl_sec=ttl_sec)
+    return dict(pair_map)
+
+
+def _release_redis_lock(r: Any, lock_key: str, token: str) -> None:
+    try:
+        if hasattr(r, "eval"):
+            try:
+                r.eval(_REDIS_UNLOCK_LUA, 1, lock_key, token)
+                return
+            except (AttributeError, NotImplementedError):
+                pass
+        if r.get(lock_key) == token:
+            r.delete(lock_key)
+    except Exception:
+        _inc_redis_stat("errors")
+
+
+def redis_singleflight_or_run(
+    namespace: str,
+    key: str,
+    compute_fn: Callable[[], Any],
+    *,
+    ttl_sec: int = 3600,
+    lock_ttl_sec: int = 45,
+    wait_timeout: float = 15.0,
+    poll_interval: float = 0.05,
+    should_cache: Optional[Callable[[Any], bool]] = None,
+    bypass_cache: bool = False,
+) -> Tuple[Any, bool]:
+    """
+    Cross-worker distributed singleflight + cache helper (sync/threadpool version).
+    Returns `(result, from_cache)`.
+
+    - Checks Redis shared cache first (unless `bypass_cache=True`).
+    - When Redis is connected, coordinates across all 4 Uvicorn workers via an atomic
+      `SET NX EX` lock + short-poll wait so identical concurrent OCR/glossary/recap
+      requests execute only ONCE across the whole cluster.
+    - When Redis is absent (dev/tests), falls back cleanly to process-local singleflight
+      event coalescing so concurrent threads in the same worker still deduplicate.
+    """
+    cache_ok = should_cache or (lambda val: val is not None)
+    if not bypass_cache:
+        hit = redis_cache_get(namespace, key)
+        if hit is not None:
+            return hit, True
+
+    r = get_redis_client()
+    if r is not None:
+        lock_key = f"engbot:sf:lock:{namespace}:{key}"
+        token = f"{os.getpid()}:{uuid.uuid4().hex[:12]}"
+        acquired = False
+        try:
+            acquired = bool(r.set(lock_key, token, nx=True, ex=max(5, int(lock_ttl_sec))))
+        except Exception:
+            _inc_redis_stat("errors")
+            acquired = False
+            r = None
+
+        if r is not None and not acquired:
+            _inc_redis_stat("singleflight_waits")
+            deadline = time.monotonic() + max(0.05, float(wait_timeout))
+            sleep_s = max(0.01, min(0.25, float(poll_interval)))
+            while time.monotonic() < deadline:
+                if not bypass_cache:
+                    hit = redis_cache_get(namespace, key)
+                    if hit is not None:
+                        _inc_redis_stat("singleflight_coalesced")
+                        return hit, True
+                try:
+                    # If peer released/crashed without caching, try claiming the lock ourselves
+                    if r.set(lock_key, token, nx=True, ex=max(5, int(lock_ttl_sec))):
+                        acquired = True
+                        break
+                except Exception:
+                    _inc_redis_stat("errors")
+                    break
+                time.sleep(sleep_s)
+
+            if not acquired and not bypass_cache:
+                hit = redis_cache_get(namespace, key)
+                if hit is not None:
+                    _inc_redis_stat("singleflight_coalesced")
+                    return hit, True
+
+        if r is not None and acquired:
+            try:
+                if not bypass_cache:
+                    hit = redis_cache_get(namespace, key)
+                    if hit is not None:
+                        _inc_redis_stat("singleflight_coalesced")
+                        return hit, True
+                result = compute_fn()
+                if cache_ok(result):
+                    redis_cache_set(namespace, key, result, ttl_sec=ttl_sec)
+                return result, False
+            finally:
+                _release_redis_lock(r, lock_key, token)
+
+        # Wait timed out without peer populating cache -> fail-open and compute independently
+        result = compute_fn()
+        if cache_ok(result):
+            redis_cache_set(namespace, key, result, ttl_sec=ttl_sec)
+        return result, False
+
+    # Process-local singleflight fallback when Redis is absent
+    if bypass_cache:
+        return compute_fn(), False
+
+    sf_key = (namespace, key)
+    with _LOCAL_SF_LOCK:
+        flight = _LOCAL_SF_INFLIGHT.get(sf_key)
+        if flight is None:
+            flight = {"event": threading.Event(), "result": None, "ok": False}
+            _LOCAL_SF_INFLIGHT[sf_key] = flight
+            is_owner = True
+        else:
+            is_owner = False
+
+    if not is_owner:
+        finished = flight["event"].wait(timeout=max(0.05, float(wait_timeout)))
+        if finished and flight["ok"]:
+            return flight["result"], True
+        return compute_fn(), False
+
+    try:
+        result = compute_fn()
+        if cache_ok(result):
+            flight["result"] = result
+            flight["ok"] = True
+        return result, False
+    finally:
+        flight["event"].set()
+        with _LOCAL_SF_LOCK:
+            if _LOCAL_SF_INFLIGHT.get(sf_key) is flight:
+                _LOCAL_SF_INFLIGHT.pop(sf_key, None)
+
+
+_ASYNC_SF_INFLIGHT: Dict[Tuple[int, str, str], Dict[str, Any]] = {}
+
+
+async def async_redis_singleflight_or_run(
+    namespace: str,
+    key: str,
+    compute_coro_fn: Callable[[], Awaitable[Any]],
+    *,
+    ttl_sec: int = 3600,
+    lock_ttl_sec: int = 45,
+    wait_timeout: float = 15.0,
+    poll_interval: float = 0.05,
+    should_cache: Optional[Callable[[Any], bool]] = None,
+    bypass_cache: bool = False,
+) -> Tuple[Any, bool]:
+    """
+    Non-blocking async cross-worker singleflight + Redis cache helper for FastAPI routes.
+    Runs Redis I/O via `asyncio.to_thread` and polls with `await asyncio.sleep` so the
+    event loop NEVER blocks under concurrent multi-user load.
+    Returns `(result, from_cache)`.
+    """
+    cache_ok = should_cache or (lambda val: val is not None)
+    if not bypass_cache:
+        hit = await asyncio.to_thread(redis_cache_get, namespace, key)
+        if hit is not None:
+            return hit, True
+
+    r = await asyncio.to_thread(get_redis_client)
+    if r is not None:
+        lock_key = f"engbot:sf:lock:{namespace}:{key}"
+        token = f"{os.getpid()}:{uuid.uuid4().hex[:12]}"
+        acquired = False
+        try:
+            acquired = bool(await asyncio.to_thread(lambda: r.set(lock_key, token, nx=True, ex=max(5, int(lock_ttl_sec)))))
+        except Exception:
+            _inc_redis_stat("errors")
+            acquired = False
+            r = None
+
+        if r is not None and not acquired:
+            _inc_redis_stat("singleflight_waits")
+            deadline = time.monotonic() + max(0.05, float(wait_timeout))
+            sleep_s = max(0.01, min(0.25, float(poll_interval)))
+            while time.monotonic() < deadline:
+                if not bypass_cache:
+                    hit = await asyncio.to_thread(redis_cache_get, namespace, key)
+                    if hit is not None:
+                        _inc_redis_stat("singleflight_coalesced")
+                        return hit, True
+                try:
+                    if await asyncio.to_thread(lambda: r.set(lock_key, token, nx=True, ex=max(5, int(lock_ttl_sec)))):
+                        acquired = True
+                        break
+                except Exception:
+                    _inc_redis_stat("errors")
+                    break
+                await asyncio.sleep(sleep_s)
+
+            if not acquired and not bypass_cache:
+                hit = await asyncio.to_thread(redis_cache_get, namespace, key)
+                if hit is not None:
+                    _inc_redis_stat("singleflight_coalesced")
+                    return hit, True
+
+        if r is not None and acquired:
+            try:
+                if not bypass_cache:
+                    hit = await asyncio.to_thread(redis_cache_get, namespace, key)
+                    if hit is not None:
+                        _inc_redis_stat("singleflight_coalesced")
+                        return hit, True
+                result = await compute_coro_fn()
+                if cache_ok(result):
+                    await asyncio.to_thread(redis_cache_set, namespace, key, result, ttl_sec)
+                return result, False
+            finally:
+                await asyncio.to_thread(_release_redis_lock, r, lock_key, token)
+
+        result = await compute_coro_fn()
+        if cache_ok(result):
+            await asyncio.to_thread(redis_cache_set, namespace, key, result, ttl_sec)
+        return result, False
+
+    # Process-local async singleflight fallback when Redis is absent
+    if bypass_cache:
+        return await compute_coro_fn(), False
+
+    loop_id = id(asyncio.get_running_loop())
+    sf_key = (loop_id, namespace, key)
+    flight = _ASYNC_SF_INFLIGHT.get(sf_key)
+    if flight is None:
+        flight = {"event": asyncio.Event(), "result": None, "ok": False}
+        _ASYNC_SF_INFLIGHT[sf_key] = flight
+        is_owner = True
+    else:
+        is_owner = False
+
+    if not is_owner:
+        try:
+            await asyncio.wait_for(flight["event"].wait(), timeout=max(0.05, float(wait_timeout)))
+            if flight["ok"]:
+                return flight["result"], True
+        except asyncio.TimeoutError:
+            pass
+        return await compute_coro_fn(), False
+
+    try:
+        result = await compute_coro_fn()
+        if cache_ok(result):
+            flight["result"] = result
+            flight["ok"] = True
+        return result, False
+    finally:
+        flight["event"].set()
+        if _ASYNC_SF_INFLIGHT.get(sf_key) is flight:
+            _ASYNC_SF_INFLIGHT.pop(sf_key, None)
 
 
 def is_local_llm_busy() -> bool:
@@ -499,20 +924,185 @@ TRANSLATION_CACHE = TranslationCache(
 )
 
 
-# ── Lightweight Per-IP Token Bucket Rate Limiter ─────────────────────────────
-class TokenBucketLimiter:
-    """In-memory per-client token bucket limiter with bounded table size."""
+# ── Reusable Thread-Safe Bounded TTL + LRU In-Memory Cache ───────────────────
+class BoundedTTLCache:
+    """Thread-safe bounded LRU cache with proactive TTL eviction so workers never leak RAM."""
 
-    def __init__(self, max_clients: int = 2048):
+    def __init__(self, max_entries: int = 128, ttl_seconds: float = 3600.0):
+        self.max_entries = max(1, int(max_entries))
+        self.ttl_seconds = max(1.0, float(ttl_seconds))
+        self._lock = threading.Lock()
+        self._store: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()
+        self.hits = 0
+        self.misses = 0
+        self.evictions = 0
+
+    def _purge_expired_locked(self, now: float) -> None:
+        expired_keys = [k for k, (exp, _) in self._store.items() if exp <= now]
+        for k in expired_keys:
+            self._store.pop(k, None)
+            self.evictions += 1
+
+    def get(self, key: str) -> Optional[Any]:
+        now = time.monotonic()
+        with self._lock:
+            item = self._store.get(key)
+            if item is None:
+                self.misses += 1
+                return None
+            expires_at, val = item
+            if expires_at <= now:
+                self._store.pop(key, None)
+                self.evictions += 1
+                self.misses += 1
+                return None
+            self._store.move_to_end(key)
+            self.hits += 1
+            return val
+
+    def set(self, key: str, value: Any, ttl_seconds: Optional[float] = None) -> None:
+        now = time.monotonic()
+        ttl = self.ttl_seconds if ttl_seconds is None else max(0.01, float(ttl_seconds))
+        with self._lock:
+            self._purge_expired_locked(now)
+            self._store[key] = (now + ttl, value)
+            self._store.move_to_end(key)
+            while len(self._store) > self.max_entries:
+                self._store.popitem(last=False)
+                self.evictions += 1
+
+    def delete(self, key: str) -> None:
+        with self._lock:
+            self._store.pop(key, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._store.clear()
+            self.hits = 0
+            self.misses = 0
+            self.evictions = 0
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._store)
+
+    def stats(self) -> Dict[str, Any]:
+        now = time.monotonic()
+        with self._lock:
+            self._purge_expired_locked(now)
+            total = self.hits + self.misses
+            return {
+                "entries": len(self._store),
+                "max_entries": self.max_entries,
+                "ttl_seconds": self.ttl_seconds,
+                "hits": self.hits,
+                "misses": self.misses,
+                "evictions": self.evictions,
+                "hit_rate_pct": round((self.hits / total) * 100.0, 1) if total else 0.0,
+            }
+
+
+_CACHE_PROVIDERS_LOCK = threading.Lock()
+_CACHE_STATS_PROVIDERS: Dict[str, Callable[[], Dict[str, Any]]] = {}
+
+
+def register_cache_stats_provider(name: str, provider: Callable[[], Dict[str, Any]]) -> None:
+    """Register a lightweight telemetry callback included in `/api/health` under `caches`."""
+    with _CACHE_PROVIDERS_LOCK:
+        _CACHE_STATS_PROVIDERS[str(name)] = provider
+
+
+# ── Distributed Redis + Bounded LRU Token Bucket Rate Limiter ────────────────
+class TokenBucketLimiter:
+    """
+    Cross-worker per-client token bucket rate limiter:
+    - Uses an atomic Redis Lua token bucket when Redis is connected so all 4 Uvicorn
+      workers enforce a single shared quota per IP/user instead of 4x loose limits.
+    - Seamlessly falls back to a bounded in-memory LRU table with idle TTL eviction
+      when Redis is absent, disabled, or transiently unreachable.
+    """
+
+    def __init__(self, max_clients: int = 2048, idle_ttl_seconds: float = 3600.0, redis_client: Any = None):
         self._lock = threading.Lock()
         self._buckets: "OrderedDict[Tuple[str, str], Tuple[float, float]]" = OrderedDict()
-        self._max_clients = max_clients
+        self._max_clients = max(16, int(max_clients))
+        self._idle_ttl_seconds = max(60.0, float(idle_ttl_seconds))
+        self._explicit_redis = redis_client
         self.dropped_total = 0
+        self.redis_checks_total = 0
+        self.redis_dropped_total = 0
+        self.redis_fallback_total = 0
 
-    def allow(self, scope: str, client_id: str, capacity: float, refill_per_sec: float) -> Tuple[bool, float]:
-        """Returns (allowed, retry_after_seconds)."""
-        if is_testing_env() or os.environ.get("ENGBOT_DISABLE_RATE_LIMIT") == "1":
-            return True, 0.0
+    def _get_redis(self) -> Any:
+        if self._explicit_redis is not None:
+            return self._explicit_redis
+        return get_redis_client()
+
+    def _allow_redis(
+        self,
+        r: Any,
+        scope: str,
+        client_id: str,
+        capacity: float,
+        refill_per_sec: float,
+    ) -> Optional[Tuple[bool, float]]:
+        now = time.time()
+        rkey = f"engbot:rl:{scope}:{client_id or 'unknown'}"
+        ttl = max(60, int(capacity / max(0.01, refill_per_sec)) + 60)
+
+        # Path A: Atomic Lua script on real Redis (single RTT, zero cross-worker races)
+        if hasattr(r, "eval"):
+            try:
+                res = r.eval(_REDIS_TOKEN_BUCKET_LUA, 1, rkey, capacity, refill_per_sec, now, ttl)
+                if isinstance(res, (list, tuple)) and len(res) >= 2:
+                    allowed = bool(int(res[0]))
+                    retry_after = round(float(res[1]), 1) if not allowed else 0.0
+                    with self._lock:
+                        self.redis_checks_total += 1
+                        if not allowed:
+                            self.dropped_total += 1
+                            self.redis_dropped_total += 1
+                    return allowed, retry_after
+            except (AttributeError, NotImplementedError):
+                pass
+            except Exception:
+                _inc_redis_stat("errors")
+                return None
+
+        # Path B: Pure-Python Redis hash fallback for lightweight mock clients without Lua eval
+        if hasattr(r, "hmget") and hasattr(r, "hset"):
+            try:
+                with self._lock:
+                    raw_tokens, raw_ts = r.hmget(rkey, "tokens", "ts")
+                    if raw_tokens is None or raw_ts is None:
+                        tokens = float(capacity)
+                        last = now
+                    else:
+                        tokens = float(raw_tokens)
+                        last = float(raw_ts)
+                        tokens = min(float(capacity), tokens + max(0.0, now - last) * float(refill_per_sec))
+                    if tokens >= 1.0:
+                        tokens -= 1.0
+                        allowed = True
+                        retry_after = 0.0
+                    else:
+                        allowed = False
+                        retry_after = round(max(1.0, (1.0 - tokens) / max(0.01, float(refill_per_sec))), 1)
+                    r.hset(rkey, mapping={"tokens": str(tokens), "ts": str(now)})
+                    if hasattr(r, "expire"):
+                        r.expire(rkey, ttl)
+                    self.redis_checks_total += 1
+                    if not allowed:
+                        self.dropped_total += 1
+                        self.redis_dropped_total += 1
+                    return allowed, retry_after
+            except Exception:
+                _inc_redis_stat("errors")
+                return None
+
+        return None
+
+    def _allow_memory(self, scope: str, client_id: str, capacity: float, refill_per_sec: float) -> Tuple[bool, float]:
         now = time.monotonic()
         bkey = (scope, client_id or "unknown")
         with self._lock:
@@ -522,7 +1112,10 @@ class TokenBucketLimiter:
                 last = now
             else:
                 tokens, last = entry
-                tokens = min(capacity, tokens + (now - last) * refill_per_sec)
+                if now - last > self._idle_ttl_seconds:
+                    tokens = capacity
+                else:
+                    tokens = min(capacity, tokens + (now - last) * refill_per_sec)
                 self._buckets.move_to_end(bkey)
             if tokens >= 1.0:
                 self._buckets[bkey] = (tokens - 1.0, now)
@@ -534,15 +1127,136 @@ class TokenBucketLimiter:
             retry_after = max(1.0, (1.0 - tokens) / max(0.01, refill_per_sec))
             return False, round(retry_after, 1)
 
+    def allow(
+        self,
+        scope: str,
+        client_id: str,
+        capacity: float,
+        refill_per_sec: float,
+        *,
+        force: bool = False,
+    ) -> Tuple[bool, float]:
+        """Returns (allowed, retry_after_seconds)."""
+        if not force and (is_testing_env() or os.environ.get("ENGBOT_DISABLE_RATE_LIMIT") == "1"):
+            return True, 0.0
+        r = self._get_redis()
+        if r is not None:
+            redis_res = self._allow_redis(r, scope, client_id, capacity, refill_per_sec)
+            if redis_res is not None:
+                return redis_res
+            with self._lock:
+                self.redis_fallback_total += 1
+        return self._allow_memory(scope, client_id, capacity, refill_per_sec)
+
     def stats(self) -> Dict[str, Any]:
+        backend = "redis" if self._get_redis() is not None else "memory"
         with self._lock:
             return {
+                "backend": backend,
                 "tracked_buckets": len(self._buckets),
+                "max_clients": self._max_clients,
                 "dropped_total": self.dropped_total,
+                "redis_checks_total": self.redis_checks_total,
+                "redis_dropped_total": self.redis_dropped_total,
+                "redis_fallback_total": self.redis_fallback_total,
             }
 
 
+_RateLimiter = TokenBucketLimiter
 RATE_LIMITER = TokenBucketLimiter()
+
+
+# ── Event-Loop Lag & Live Concurrency Telemetry ──────────────────────────────
+class RuntimeMetrics:
+    """Lightweight worker-local HTTP concurrency & asyncio event-loop lag tracker."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.in_flight_requests = 0
+        self.peak_in_flight_requests = 0
+        self.total_requests = 0
+        self.shed_503_total = 0
+        self.event_loop_lag_ms = 0.0
+        self.event_loop_max_lag_ms = 0.0
+        self.event_loop_samples = 0
+
+    def on_request_start(self) -> None:
+        with self._lock:
+            self.in_flight_requests += 1
+            self.total_requests += 1
+            if self.in_flight_requests > self.peak_in_flight_requests:
+                self.peak_in_flight_requests = self.in_flight_requests
+
+    def on_request_end(self) -> None:
+        with self._lock:
+            self.in_flight_requests = max(0, self.in_flight_requests - 1)
+
+    def record_shed_503(self) -> None:
+        with self._lock:
+            self.shed_503_total += 1
+
+    def record_loop_lag(self, lag_ms: float) -> None:
+        val = max(0.0, float(lag_ms))
+        with self._lock:
+            self.event_loop_samples += 1
+            if self.event_loop_samples == 1:
+                self.event_loop_lag_ms = val
+            else:
+                self.event_loop_lag_ms = round(self.event_loop_lag_ms * 0.7 + val * 0.3, 2)
+            if val > self.event_loop_max_lag_ms:
+                self.event_loop_max_lag_ms = round(val, 2)
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "lag_ms": round(self.event_loop_lag_ms, 2),
+                "max_lag_ms": round(self.event_loop_max_lag_ms, 2),
+                "samples": self.event_loop_samples,
+                "in_flight_requests": self.in_flight_requests,
+                "peak_in_flight_requests": self.peak_in_flight_requests,
+                "total_requests": self.total_requests,
+                "shed_503_total": self.shed_503_total,
+            }
+
+
+RUNTIME_METRICS = RuntimeMetrics()
+_LOOP_MONITOR_TASK: Optional[asyncio.Task] = None
+
+
+async def start_event_loop_monitor(interval_sec: float = 1.0) -> Optional[asyncio.Task]:
+    """Start periodic event-loop lag sampler for this worker."""
+    global _LOOP_MONITOR_TASK
+    if _LOOP_MONITOR_TASK is not None and not _LOOP_MONITOR_TASK.done():
+        return _LOOP_MONITOR_TASK
+    step = max(0.1, float(interval_sec))
+
+    async def _sampler() -> None:
+        try:
+            while True:
+                t0 = time.perf_counter()
+                await asyncio.sleep(step)
+                lag_ms = max(0.0, (time.perf_counter() - t0 - step) * 1000.0)
+                RUNTIME_METRICS.record_loop_lag(lag_ms)
+        except asyncio.CancelledError:
+            return
+
+    _LOOP_MONITOR_TASK = asyncio.create_task(_sampler())
+    return _LOOP_MONITOR_TASK
+
+
+async def stop_event_loop_monitor() -> None:
+    """Stop periodic event-loop lag sampler cleanly on worker shutdown."""
+    global _LOOP_MONITOR_TASK
+    task = _LOOP_MONITOR_TASK
+    _LOOP_MONITOR_TASK = None
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
 
 
 def extract_client_ip(request: Any) -> str:
@@ -562,18 +1276,32 @@ def extract_client_ip(request: Any) -> str:
 
 
 def get_runtime_health() -> Dict[str, Any]:
-    """Return live concurrency, bulkhead, cache, and rate-limiter telemetry for this worker."""
+    """Return live concurrency, bulkhead, Redis, cache, rate-limiter, and event-loop telemetry."""
+    redis_stats = get_redis_stats()
+    caches_map: Dict[str, Any] = {
+        "translation": TRANSLATION_CACHE.stats(),
+    }
+    with _CACHE_PROVIDERS_LOCK:
+        providers = list(_CACHE_STATS_PROVIDERS.items())
+    for name, fn in providers:
+        try:
+            caches_map[name] = fn()
+        except Exception:
+            pass
     return {
         "status": "ok",
         "pid": os.getpid(),
         "cpu_count": _CPU_COUNT,
-        "redis_connected": get_redis_client() is not None,
+        "redis_connected": bool(redis_stats["connected"]),
+        "redis": redis_stats,
         "bulkheads": {
             "local_llm": LOCAL_LLM_BULKHEAD.stats(),
             "ocr_cpu": OCR_CPU_BULKHEAD.stats(),
             "ffmpeg": FFMPEG_BULKHEAD.stats(),
             "cloud_api": CLOUD_API_BULKHEAD.stats(),
         },
-        "translation_cache": TRANSLATION_CACHE.stats(),
+        "translation_cache": caches_map["translation"],
+        "caches": caches_map,
         "rate_limiter": RATE_LIMITER.stats(),
+        "event_loop": RUNTIME_METRICS.stats(),
     }

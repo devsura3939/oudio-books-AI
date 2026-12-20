@@ -2,8 +2,8 @@
 
 :root {
     --bg-cosmic: #070911;
-    --card-bg: rgba(14, 19, 32, 0.82);
-    --card-border: rgba(148, 163, 184, 0.14);
+    --card-bg: rgba(14, 19, 32, 0.90);
+    --card-border: rgba(148, 163, 184, 0.15);
     --card-hover-border: rgba(46, 230, 197, 0.48);
     --accent-indigo: #818cf8;
     --accent-purple: #f5c451;
@@ -12,7 +12,7 @@
 
 html.theme-light {
     --bg-cosmic: #f4f6fb;
-    --card-bg: rgba(255, 255, 255, 0.90);
+    --card-bg: rgba(255, 255, 255, 0.95);
     --card-border: rgba(15, 23, 42, 0.10);
     --card-hover-border: rgba(79, 70, 229, 0.36);
     --accent-indigo: #4f46e5;
@@ -47,19 +47,18 @@ body {
     text-rendering: optimizeLegibility;
 }
 
-/* Spatial Frosted Surface Card */
+/* Spatial Crisp Surface Card (zero per-card backdrop-filter GPU stall) */
 .bento-card {
     background: var(--card-bg);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
     border: 1px solid var(--card-border);
-    box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.72), inset 0 1px 0 0 rgba(255, 255, 255, 0.09);
-    transition: border-color 0.22s ease, box-shadow 0.22s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.65), inset 0 1px 0 0 rgba(255, 255, 255, 0.09);
+    contain: layout style;
+    transition: border-color 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
 }
 
 .bento-card:hover {
     border-color: var(--card-hover-border);
-    box-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.8), 0 0 28px -12px rgba(62, 244, 200, 0.28), inset 0 1px 0 0 rgba(255, 255, 255, 0.14);
+    box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.72), 0 0 22px -10px rgba(62, 244, 200, 0.24), inset 0 1px 0 0 rgba(255, 255, 255, 0.13);
 }
 
 /* Universal Fast-Action Interactive Controls & Zero Mobile Touch Delay */
@@ -101,22 +100,20 @@ button:disabled,
 
 /* Hardware Spatial Audio Dock */
 .player-dock {
-    background: rgba(11, 15, 28, 0.92);
-    backdrop-filter: blur(28px);
-    -webkit-backdrop-filter: blur(28px);
+    background: rgba(11, 15, 28, 0.94);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
     border: 1px solid rgba(148, 163, 184, 0.16);
-    box-shadow: 0 24px 64px rgba(2, 6, 23, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    transform: translateZ(0);
-    will-change: transform, opacity;
+    box-shadow: 0 20px 52px rgba(2, 6, 23, 0.74), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    contain: layout style;
 }
 
 /* Prismatic Primary Action */
 .btn-stitch-primary {
     background: linear-gradient(135deg, #2ee6c5 0%, #38bdf8 52%, #818cf8 100%);
     color: #031a21;
-    box-shadow: 0 8px 24px -6px rgba(56, 189, 248, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.45);
-    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease, filter 0.16s ease;
-    will-change: transform, box-shadow;
+    box-shadow: 0 8px 22px -6px rgba(56, 189, 248, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease, filter 0.16s ease;
 }
 
 .btn-stitch-primary:hover {
@@ -194,10 +191,12 @@ input[type="range"]::-moz-range-thumb {
     100% { height: 100%; }
 }
 
-/* Active Track Row & Snappy Tactile Hover */
+/* Active Track Row & Snappy Tactile Hover (virtualized via content-visibility) */
 .track-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 64px;
+    contain: layout style;
     transition: transform 0.12s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.14s ease, border-color 0.14s ease;
-    will-change: transform;
     touch-action: manipulation;
 }
 
@@ -258,7 +257,7 @@ html.theme-light ::-webkit-scrollbar-thumb:hover {
 .book-jacket {
     transform: perspective(1000px) rotateY(-8deg) rotateX(4deg);
     transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-    will-change: transform;
+    contain: layout style;
 }
 
 .book-jacket:hover {
@@ -284,7 +283,7 @@ html.theme-light ::-webkit-scrollbar-thumb:hover {
     background: #334155;
 }
 
-/* ===== Responsive Modal System (Snappy 160ms GPU Transitions) ===== */
+/* ===== Responsive Modal System (Snappy 160ms GPU Transitions, Zero Idle VRAM) ===== */
 .modal-overlay {
     visibility: hidden;
     position: fixed;
@@ -293,18 +292,15 @@ html.theme-light ::-webkit-scrollbar-thumb:hover {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(5, 7, 14, 0.82);
+    background: rgba(5, 7, 14, 0.84);
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
     padding: 12px;
     transition: opacity 0.15s ease;
-    will-change: opacity;
 }
 
 .modal-content {
-    background: rgba(12, 17, 29, 0.92);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
+    background: rgba(12, 17, 29, 0.96);
     border: 1px solid rgba(99, 102, 241, 0.35);
     border-radius: 24px;
     width: 100%;
@@ -316,7 +312,7 @@ html.theme-light ::-webkit-scrollbar-thumb:hover {
     transform: scale(0.96) translateZ(0);
     opacity: 0;
     transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.14s ease;
-    will-change: transform, opacity;
+    contain: layout style;
     z-index: 201;
 }
 
@@ -401,20 +397,55 @@ body.modal-open {
     }
 
     .book-prose,
+    .reader-para,
+    .sentence-block,
     .reader-sentence {
         contain: layout style;
     }
 
+    .bento-card,
+    .glass-card,
     .glass-panel,
     .modal-overlay {
-        backdrop-filter: blur(8px) !important;
-        -webkit-backdrop-filter: blur(8px) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+    }
+
+    .glass-panel,
+    .bento-card {
+        background: rgba(13, 18, 30, 0.95) !important;
+    }
+
+    html.theme-light .glass-panel,
+    html.theme-light .bento-card {
+        background: rgba(255, 255, 255, 0.97) !important;
+    }
+
+    .modal-overlay {
+        background: rgba(4, 6, 12, 0.88) !important;
     }
 
     .dock-blur {
-        backdrop-filter: blur(10px) !important;
-        -webkit-backdrop-filter: blur(10px) !important;
-        background: rgba(13, 17, 28, 0.94) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        background: rgba(13, 17, 28, 0.96) !important;
+    }
+}
+
+/* Tablet & Mobile GPU Compositing Budget (<= 768px): keep 60fps locked */
+@media (max-width: 768px) {
+    .bento-card,
+    .book-card,
+    .lib-card,
+    .studio-book,
+    .studio-book-actions,
+    .studio-book .studio-recap-btn,
+    .studio-book .studio-delete,
+    .toc-bookmark-item,
+    .toc-chapter-item,
+    .track-row {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
     }
 }
 
@@ -536,13 +567,16 @@ select:focus-visible,
     transform: scale(0.97);
 }
 
-/* Live chunk feed rows */
+/* Live chunk feed rows (content-visibility prevents off-screen layout/paint) */
 #wbChunkLog > div {
     display: flex;
     align-items: baseline;
     gap: 6px;
     padding: 2px 4px;
     border-radius: 4px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 24px;
+    contain: layout style;
     animation: chunkRowIn 0.2s ease;
 }
 
@@ -581,13 +615,16 @@ select:focus-visible,
     to { opacity: 1; transform: translateY(0); }
 }
 
-/* Chapter queue rows */
+/* Chapter queue rows (content-visibility isolates long chapter queues) */
 #wbChapterQueue > div {
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 2px 4px;
     border-radius: 4px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 28px;
+    contain: layout style;
 }
 
 #wbChapterQueue .ch-status-icon {
@@ -761,8 +798,16 @@ select optgroup {
     border: 1px solid rgba(234, 179, 8, 0.25);
     border-radius: 12px;
     padding: 8px 12px;
-    transition: all 0.2s ease;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 56px;
+    contain: layout style;
+    transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
     cursor: pointer;
+}
+.toc-chapter-item {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 58px;
+    contain: layout style;
 }
 .toc-bookmark-item:hover {
     background: rgba(234, 179, 8, 0.1);
@@ -808,4 +853,73 @@ select optgroup {
 @keyframes resumeAnchorPulse {
     0% { background: rgba(0, 240, 255, 0.45); box-shadow: 0 0 15px rgba(0, 240, 255, 0.6); }
     100% { background: rgba(0, 240, 255, 0.18); box-shadow: none; }
+}
+
+/* ── Virtualized Reader Paragraphs & Library Card Containment ── */
+.reader-para,
+.sentence-block,
+#readerScrollContainer .book-prose {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 64px;
+    contain: layout style;
+}
+
+.book-card,
+.lib-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 280px;
+    contain: layout style;
+}
+
+/* ── Smooth GPU-Friendly Skeleton Shimmer ── */
+.ui-skeleton {
+    position: relative;
+    overflow: hidden;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.07);
+}
+.ui-skeleton::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent 0%, rgba(46, 230, 197, 0.14) 50%, transparent 100%);
+    animation: uiSkeletonShimmer 1.35s ease-in-out infinite;
+}
+@keyframes uiSkeletonShimmer {
+    to { transform: translateX(100%); }
+}
+html.theme-light .ui-skeleton {
+    background: rgba(15, 23, 42, 0.07);
+}
+html.theme-light .ui-skeleton::after {
+    background: linear-gradient(90deg, transparent 0%, rgba(79, 70, 229, 0.12) 50%, transparent 100%);
+}
+
+/* ── Reduced Motion Accessibility & Battery Saver ── */
+@media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto !important; }
+    .equalizer-bar,
+    #luminaResumeBanner,
+    .reading-resume-anchor,
+    #wbChunkLog > div,
+    .ui-skeleton::after {
+        animation: none !important;
+    }
+    .bento-card,
+    .track-row,
+    .book-jacket,
+    .btn-stitch-primary,
+    .studio-cta-primary,
+    .modal-overlay,
+    .modal-content,
+    .toc-bookmark-item,
+    button {
+        transition-duration: 0.01ms !important;
+    }
+    .book-jacket:hover,
+    .track-row:hover,
+    button:active {
+        transform: none !important;
+    }
 }

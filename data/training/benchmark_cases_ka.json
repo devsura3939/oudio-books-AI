@@ -11583,5 +11583,945 @@
     "weight": 2.0,
     "origin": "iter2_native_trainer_2026",
     "note": "Experiencer verb უყვარს requires Dative subject (მას)"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rom-is-mushaobs",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ვიცი, რომ ის მუშაობს დღედაღამ.",
+    "expected": "ვიცი, რომ მუშაობს დღედაღამ.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3sg subject after რომ"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rodesac-is-tsavida",
+    "language": "ka",
+    "kind": "translate",
+    "source": "როდესაც ის წავიდა, ოთახში სიჩუმე ჩამოვარდა.",
+    "expected": "როდესაც წავიდა, ოთახში სიჩუმე ჩამოვარდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3sg subject after როდესაც"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-radgan-is-fiqrobs",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ჩუმად ზის, რადგან ის ფიქრობს მომავალზე.",
+    "expected": "ჩუმად ზის, რადგან ფიქრობს მომავალზე.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3sg subject after რადგან"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-tu-is-cdilobs",
+    "language": "ka",
+    "kind": "translate",
+    "source": "თუ ის ცდილობს დახმარებას, შედეგი გამოჩნდება.",
+    "expected": "თუ ცდილობს დახმარებას, შედეგი გამოჩნდება.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3sg subject after თუ"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-sadac-is-cxovrobs",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ქალაქი, სადაც ის ცხოვრობს, მთებითაა გარშემორტყმული.",
+    "expected": "ქალაქი, სადაც ცხოვრობს, მთებითაა გარშემორტყმული.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3sg subject after სადაც"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-sanam-is-laparakobs",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ყველა უსმენს, სანამ ის ლაპარაკობს დარბაზში.",
+    "expected": "ყველა უსმენს, სანამ ლაპარაკობს დარბაზში.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3sg subject after სანამ"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rom-is-usmens",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ჩანს, რომ ის უსმენს თანამოსაუბრეს ყურადღებით.",
+    "expected": "ჩანს, რომ უსმენს თანამოსაუბრეს ყურადღებით.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3sg subject before უსმენს"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-roca-is-qreba",
+    "language": "ka",
+    "kind": "translate",
+    "source": "როცა ის ქრება, ჯგუფი წონასწორობას კარგავს.",
+    "expected": "როცა ქრება, ჯგუფი წონასწორობას კარგავს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3sg subject after როცა"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rom-me-vfiqrob",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მგონია, რომ მე ვფიქრობ ამ იდეაზე ყოველდღე.",
+    "expected": "მგონია, რომ ვფიქრობ ამ იდეაზე ყოველდღე.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 1sg subject after რომ"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rom-me-vici",
+    "language": "ka",
+    "kind": "translate",
+    "source": "დარწმუნებული ხარ, რომ მე ვიცი პასუხი?",
+    "expected": "დარწმუნებული ხარ, რომ ვიცი პასუხი?",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 1sg subject before ვიცი"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rom-chven-vmushaobt",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ცხადია, რომ ჩვენ ვმუშაობთ საერთო მიზნისთვის.",
+    "expected": "ცხადია, რომ ვმუშაობთ საერთო მიზნისთვის.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 1pl subject after რომ"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rom-chven-vcdilobt",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ყველამ დაინახა, რომ ჩვენ ვცდილობთ გამოსავლის პოვნას.",
+    "expected": "ყველამ დაინახა, რომ ვცდილობთ გამოსავლის პოვნას.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 1pl subject before ვცდილობთ"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-radgan-chven-vicit",
+    "language": "ka",
+    "kind": "translate",
+    "source": "არ გვეშინია, რადგან ჩვენ ვიცით სიმართლე.",
+    "expected": "არ გვეშინია, რადგან ვიცით სიმართლე.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 1pl subject after რადგან"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rom-isini-cxovroben",
+    "language": "ka",
+    "kind": "translate",
+    "source": "გავიგეთ, რომ ისინი ცხოვრობენ მშვიდ ხეობაში.",
+    "expected": "გავიგეთ, რომ ცხოვრობენ მშვიდ ხეობაში.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3pl subject after რომ"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rom-isini-fiqroben",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ჩანდა, რომ ისინი ფიქრობენ ახალ გეგმაზე.",
+    "expected": "ჩანდა, რომ ფიქრობენ ახალ გეგმაზე.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3pl subject before ფიქრობენ"
+  },
+  {
+    "id": "case-ka-iter3-prodrop-rodesac-isini-dabrundnen",
+    "language": "ka",
+    "kind": "translate",
+    "source": "როდესაც ისინი დაბრუნდნენ, საღამო უკვე დამდგარიყო.",
+    "expected": "როდესაც დაბრუნდნენ, საღამო უკვე დამდგარიყო.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Pro-drop redundant 3pl subject after როდესაც"
+  },
+  {
+    "id": "case-ka-iter3-calque-me-maqvs-mikerdzoeba",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მე მაქვს მიკერძოება ამის შესახებ, რაც ჩემს მიდგომას განსაზღვრავს.",
+    "expected": "ამ საკითხზე მიკერძოება მაქვს, რაც ჩემს მიდგომას განსაზღვრავს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Natural Georgian SOV phrasing for Greenleaf bias clause"
+  },
+  {
+    "id": "case-ka-iter3-reflexive-chemi-tavi",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მინდა ვიცოდე, როგორ გამოვიყენო ჩემი თავი სხვების სასიკეთოდ.",
+    "expected": "მინდა ვიცოდე, როგორ გამოვიყენო საკუთარი თავი სხვების სასიკეთოდ.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Reflexive pronoun საკუთარი თავი instead of literal ჩემი თავი"
+  },
+  {
+    "id": "case-ka-iter3-pass-damushavebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მონაცემები სრულად დამუშავებულ იქნა.",
+    "expected": "მონაცემები სრულად დამუშავდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive დამუშავდა"
+  },
+  {
+    "id": "case-ka-iter3-pass-shemushavebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალი სტრატეგია შემუშავებულ იქნა გუნდის მიერ.",
+    "expected": "ახალი სტრატეგია შემუშავდა გუნდის მიერ.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive შემუშავდა"
+  },
+  {
+    "id": "case-ka-iter3-pass-gamocemul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "წიგნი გამოცემულ იქნა 1970 წელს.",
+    "expected": "წიგნი გამოიცა 1970 წელს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive გამოიცა"
+  },
+  {
+    "id": "case-ka-iter3-pass-tsardgenil",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ანგარიში წარდგენილ იქნა სხდომაზე.",
+    "expected": "ანგარიში წარადგინეს სხდომაზე.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic active/passive წარადგინეს"
+  },
+  {
+    "id": "case-ka-iter3-pass-dakavebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეჭვმიტანილი დაკავებულ იქნა საზღვართან.",
+    "expected": "ეჭვმიტანილი დააკავეს საზღვართან.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian დააკავეს"
+  },
+  {
+    "id": "case-ka-iter3-pass-gatavisuflebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ტყვე გათავისუფლებულ იქნა ზავის შემდეგ.",
+    "expected": "ტყვე გათავისუფლდა ზავის შემდეგ.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive გათავისუფლდა"
+  },
+  {
+    "id": "case-ka-iter3-pass-gaanalizebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "შედეგები დეტალურად გაანალიზებულ იქნა.",
+    "expected": "შედეგები დეტალურად გაანალიზდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive გაანალიზდა"
+  },
+  {
+    "id": "case-ka-iter3-pass-gadamotsmebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ფაქტები ორჯერ გადამოწმებულ იქნა.",
+    "expected": "ფაქტები ორჯერ გადამოწმდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive გადამოწმდა"
+  },
+  {
+    "id": "case-ka-iter3-pass-shefasebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ნაშრომი მაღალ დონეზე შეფასებულ იქნა.",
+    "expected": "ნაშრომი მაღალ დონეზე შეფასდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive შეფასდა"
+  },
+  {
+    "id": "case-ka-iter3-pass-mopovebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მტკიცებულება მოპოვებულ იქნა არქივში.",
+    "expected": "მტკიცებულება მოიპოვეს არქივში.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic verb მოიპოვეს"
+  },
+  {
+    "id": "case-ka-iter3-pass-dadasturebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ჰიპოთეზა ექსპერიმენტით დადასტურებულ იქნა.",
+    "expected": "ჰიპოთეზა ექსპერიმენტით დადასტურდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive დადასტურდა"
+  },
+  {
+    "id": "case-ka-iter3-pass-uaryofil",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ბრალდება სრულად უარყოფილ იქნა.",
+    "expected": "ბრალდება სრულად უარყვეს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic verb უარყვეს"
+  },
+  {
+    "id": "case-ka-iter3-pass-gaumjobesebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "სისტემა მნიშვნელოვნად გაუმჯობესებულ იქნა.",
+    "expected": "სისტემა მნიშვნელოვნად გაუმჯობესდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive გაუმჯობესდა"
+  },
+  {
+    "id": "case-ka-iter3-pass-dafinansebul",
+    "language": "ka",
+    "kind": "translate",
+    "source": "პროექტი ფონდის მიერ დაფინანსებულ იქნა.",
+    "expected": "პროექტი ფონდის მიერ დაფინანსდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic passive დაფინანსდა"
+  },
+  {
+    "id": "case-ka-iter3-copula-shesadzlebelia",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის შესაძლებელი, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს შესაძლებელია, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula შესაძლებელია instead of analytical არის შესაძლებელი"
+  },
+  {
+    "id": "case-ka-iter3-copula-mnishvnelovania",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის მნიშვნელოვანი, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს მნიშვნელოვანია, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula მნიშვნელოვანია instead of analytical არის მნიშვნელოვანი"
+  },
+  {
+    "id": "case-ka-iter3-copula-aucilebelia",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის აუცილებელი, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს აუცილებელია, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula აუცილებელია instead of analytical არის აუცილებელი"
+  },
+  {
+    "id": "case-ka-iter3-copula-natelia",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის ნათელი, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს ნათელია, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula ნათელია instead of analytical არის ნათელი"
+  },
+  {
+    "id": "case-ka-iter3-copula-sainteresoa",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის საინტერესო, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს საინტერესოა, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula საინტერესოა instead of analytical არის საინტერესო"
+  },
+  {
+    "id": "case-ka-iter3-copula-rtulia",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის რთული, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს რთულია, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula რთულია instead of analytical არის რთული"
+  },
+  {
+    "id": "case-ka-iter3-copula-martivia",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის მარტივი, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს მარტივია, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula მარტივია instead of analytical არის მარტივი"
+  },
+  {
+    "id": "case-ka-iter3-copula-cxadia",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის ცხადი, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს ცხადია, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula ცხადია instead of analytical არის ცხადი"
+  },
+  {
+    "id": "case-ka-iter3-copula-sachiroa",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის საჭირო, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს საჭიროა, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula საჭიროა instead of analytical არის საჭირო"
+  },
+  {
+    "id": "case-ka-iter3-copula-bunebrivia",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის ბუნებრივი, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს ბუნებრივია, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula ბუნებრივია instead of analytical არის ბუნებრივი"
+  },
+  {
+    "id": "case-ka-iter3-copula-sheudzlebelia",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის შეუძლებელი, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს შეუძლებელია, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula შეუძლებელია instead of analytical არის შეუძლებელი"
+  },
+  {
+    "id": "case-ka-iter3-copula-ashkaraa",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის აშკარა, რადგან დრო აღარ ითმენს.",
+    "expected": "ეს აშკარაა, რადგან დრო აღარ ითმენს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic Georgian copula აშკარაა instead of analytical არის აშკარა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-mosamartle",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ მოსამართლედ გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ მოსამართლე გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement მოსამართლე with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-mecnieri",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ მეცნიერად გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ მეცნიერი გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement მეცნიერი with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-mkhatvari",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ მხატვრად გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ მხატვარი გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement მხატვარი with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-direqtori",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ დირექტორად გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ დირექტორი გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement დირექტორი with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-profesori",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ პროფესორად გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ პროფესორი გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement პროფესორი with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-injineri",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ ინჟინრად გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ ინჟინერი გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement ინჟინერი with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-damfudznebeli",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ დამფუძნებლად გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ დამფუძნებელი გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement დამფუძნებელი with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-mmartveli",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ მმართველად გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ მმართველი გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement მმართველი with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-poeti",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ პოეტად გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ პოეტი გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement პოეტი with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-gakhda-istorikosi",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა წლების შრომის შემდეგ ისტორიკოსად გახდა.",
+    "expected": "ახალგაზრდა წლების შრომის შემდეგ ისტორიკოსი გახდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nominative complement ისტორიკოსი with გახდა"
+  },
+  {
+    "id": "case-ka-iter3-nf-power-law",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ვენჩურულ ინვესტიციებში ძალაუფლების კანონი მოქმედებს.",
+    "expected": "ვენჩურულ ინვესტიციებში ხარისხობრივი კანონი მოქმედებს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One: power law -> ხარისხობრივი კანონი"
+  },
+  {
+    "id": "case-ka-iter3-nf-feedback-loop",
+    "language": "ka",
+    "kind": "translate",
+    "source": "საინფორმაციო ქსელში გამოხმაურების მარყუჟი მთავარია.",
+    "expected": "საინფორმაციო ქსელში უკუკავშირის მარყუჟი მთავარია.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus: feedback loop -> უკუკავშირის მარყუჟი"
+  },
+  {
+    "id": "case-ka-iter3-nf-printing-press",
+    "language": "ka",
+    "kind": "translate",
+    "source": "გუტენბერგის ბეჭდვითი პრესა ევროპაში სწრაფად გავრცელდა.",
+    "expected": "გუტენბერგის საბეჭდი დაზგა ევროპაში სწრაფად გავრცელდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus: printing press -> საბეჭდი დაზგა"
+  },
+  {
+    "id": "case-ka-iter3-nf-witch-hunt",
+    "language": "ka",
+    "kind": "translate",
+    "source": "პროპაგანდამ მასობრივი ჯადოქრებზე ნადირობა გამოიწვია.",
+    "expected": "პროპაგანდამ მასობრივი კუდიანებზე ნადირობა გამოიწვია.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus: witch hunt -> კუდიანებზე ნადირობა"
+  },
+  {
+    "id": "case-ka-iter3-nf-economies-scale",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მონოპოლიას ხშირად მასშტაბის ეკონომიკა აძლიერებს.",
+    "expected": "მონოპოლიას ხშირად მასშტაბის ეფექტი აძლიერებს.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One: economies of scale -> მასშტაბის ეფექტი"
+  },
+  {
+    "id": "case-ka-iter3-nf-self-correcting",
+    "language": "ka",
+    "kind": "translate",
+    "source": "დემოკრატიას ძლიერი თვითგამასწორებელი მექანიზმი სჭირდება.",
+    "expected": "დემოკრატიას ძლიერი თვითკორექტირებადი მექანიზმი სჭირდება.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus: self-correcting mechanism -> თვითკორექტირებადი მექანიზმი"
+  },
+  {
+    "id": "case-ka-iter3-nf-venture-capital",
+    "language": "ka",
+    "kind": "translate",
+    "source": "სტარტაპმა სარისკო დედაქალაქი მოიზიდა.",
+    "expected": "სტარტაპმა ვენჩურული კაპიტალი მოიზიდა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One: venture capital -> ვენჩურული კაპიტალი"
+  },
+  {
+    "id": "case-ka-iter3-gl-power-law",
+    "language": "ka",
+    "kind": "translate",
+    "source": "power law",
+    "expected": "ხარისხობრივი კანონი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One term"
+  },
+  {
+    "id": "case-ka-iter3-gl-feedback-loop",
+    "language": "ka",
+    "kind": "translate",
+    "source": "feedback loop",
+    "expected": "უკუკავშირის მარყუჟი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-venture-capital",
+    "language": "ka",
+    "kind": "translate",
+    "source": "venture capital",
+    "expected": "ვენჩურული კაპიტალი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One term"
+  },
+  {
+    "id": "case-ka-iter3-gl-self-correcting-mech",
+    "language": "ka",
+    "kind": "translate",
+    "source": "self-correcting mechanism",
+    "expected": "თვითკორექტირებადი მექანიზმი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-printing-press",
+    "language": "ka",
+    "kind": "translate",
+    "source": "printing press",
+    "expected": "საბეჭდი დაზგა",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-information-network",
+    "language": "ka",
+    "kind": "translate",
+    "source": "information network",
+    "expected": "საინფორმაციო ქსელი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-witch-hunt",
+    "language": "ka",
+    "kind": "translate",
+    "source": "witch hunt",
+    "expected": "კუდიანებზე ნადირობა",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-fictional-entity",
+    "language": "ka",
+    "kind": "translate",
+    "source": "fictional entity",
+    "expected": "ფიქციური სუბიექტი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-creative-monopoly",
+    "language": "ka",
+    "kind": "translate",
+    "source": "creative monopoly",
+    "expected": "შემოქმედებითი მონოპოლია",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One term"
+  },
+  {
+    "id": "case-ka-iter3-gl-network-effect",
+    "language": "ka",
+    "kind": "translate",
+    "source": "network effect",
+    "expected": "ქსელური ეფექტი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One term"
+  },
+  {
+    "id": "case-ka-iter3-gl-economies-scale",
+    "language": "ka",
+    "kind": "translate",
+    "source": "economies of scale",
+    "expected": "მასშტაბის ეფექტი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One term"
+  },
+  {
+    "id": "case-ka-iter3-gl-last-mover",
+    "language": "ka",
+    "kind": "translate",
+    "source": "last-mover advantage",
+    "expected": "ბოლო სვლის უპირატესობა",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One term"
+  },
+  {
+    "id": "case-ka-iter3-gl-proprietary-tech",
+    "language": "ka",
+    "kind": "translate",
+    "source": "proprietary technology",
+    "expected": "უნიკალური ტექნოლოგია",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One term"
+  },
+  {
+    "id": "case-ka-iter3-gl-intersubjective",
+    "language": "ka",
+    "kind": "translate",
+    "source": "intersubjective reality",
+    "expected": "ინტერსუბიექტური რეალობა",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-silicon-curtain",
+    "language": "ka",
+    "kind": "translate",
+    "source": "silicon curtain",
+    "expected": "სილიკონის ფარდა",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-algorithmic-bias",
+    "language": "ka",
+    "kind": "translate",
+    "source": "algorithmic bias",
+    "expected": "ალგორითმული მიკერძოება",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "AI nonfiction term"
+  },
+  {
+    "id": "case-ka-iter3-gl-bureaucratic-apparatus",
+    "language": "ka",
+    "kind": "translate",
+    "source": "bureaucratic apparatus",
+    "expected": "ბიუროკრატიული აპარატი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-mass-propaganda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "mass propaganda",
+    "expected": "მასობრივი პროპაგანდა",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Nexus term"
+  },
+  {
+    "id": "case-ka-iter3-gl-startup-founder",
+    "language": "ka",
+    "kind": "translate",
+    "source": "startup founder",
+    "expected": "სტარტაპის დამფუძნებელი",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Zero to One term"
+  },
+  {
+    "id": "case-ka-iter3-dlg-rogor-grdznob-tavs",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მეგობარო, დღეს როგორ გრძნობ შენს თავს?",
+    "expected": "მეგობარო, დღეს როგორ გრძნობ თავს?",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Natural Georgian dialogue without redundant შენს"
+  },
+  {
+    "id": "case-ka-iter3-dlg-damijere",
+    "language": "ka",
+    "kind": "translate",
+    "source": "დამიჯერე მე, ყველაფერი მოგვარდება.",
+    "expected": "დამიჯერე, ყველაფერი მოგვარდება.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Drop redundant მე after 1sg-object imperative დამიჯერე"
+  },
+  {
+    "id": "case-ka-iter3-dlg-mitkhari",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მითხარი მე სიმართლე დაუყოვნებლივ.",
+    "expected": "მითხარი სიმართლე დაუყოვნებლივ.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Drop redundant მე after მითხარი"
+  },
+  {
+    "id": "case-ka-iter3-dlg-gaaketa-shecdoma",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მან მძიმე დროს გააკეთა შეცდომა.",
+    "expected": "მან მძიმე დროს შეცდომა დაუშვა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Idiomatic collocation შეცდომა დაუშვა"
+  },
+  {
+    "id": "case-ka-iter3-dlg-miigho-shtabechdileba",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მკითხველს მიიღო შთაბეჭდილება, რომ გზა შორია.",
+    "expected": "მკითხველს შთაბეჭდილება დარჩა, რომ გზა შორია.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Idiomatic Georgian შთაბეჭდილება დარჩა"
+  },
+  {
+    "id": "case-ka-iter3-dlg-gaaketa-aghmochena",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მეცნიერმა მოულოდნელად გააკეთა აღმოჩენა.",
+    "expected": "მეცნიერმა მოულოდნელად აღმოაჩინა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic verb აღმოაჩინა"
+  },
+  {
+    "id": "case-ka-iter3-dlg-gaaketa-progresi",
+    "language": "ka",
+    "kind": "translate",
+    "source": "გუნდმა ერთ წელიწადში გააკეთა პროგრესი.",
+    "expected": "გუნდმა ერთ წელიწადში წინ წაიწია.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Idiomatic Georgian წინ წაიწია"
+  },
+  {
+    "id": "case-ka-iter3-dlg-gaaketa-daskvna",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მთხრობელმა საბოლოოდ გააკეთა დასკვნა.",
+    "expected": "მთხრობელმა საბოლოოდ დაასკვნა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic verb დაასკვნა"
+  },
+  {
+    "id": "case-ka-iter3-dlg-gaaketa-shemotavazeba",
+    "language": "ka",
+    "kind": "translate",
+    "source": "დამფუძნებელმა პარტნიორს გააკეთა შეთავაზება.",
+    "expected": "დამფუძნებელმა პარტნიორს შესთავაზა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Synthetic verb შესთავაზა"
+  },
+  {
+    "id": "case-ka-iter3-dlg-hqonda-sashualeba",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მგზავრს ჰქონდა შესაძლებლობა, რომ ენახა აღმოსავლეთი.",
+    "expected": "მგზავრს შეეძლო ენახა აღმოსავლეთი.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Concise literary modal შეეძლო ენახა"
+  },
+  {
+    "id": "case-ka-iter3-dlg-didi-madloba-dzalian",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ძალიან დიდი მადლობა ძალიან დახმარებისთვის!",
+    "expected": "დიდი მადლობა დახმარებისთვის!",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Clean dialogue pleonasm"
+  },
+  {
+    "id": "case-ka-iter3-dlg-chemi-tavis-damcveli",
+    "language": "ka",
+    "kind": "translate",
+    "source": "უფლება მაქვს დავიცვა ჩემი თავი სასამართლოში.",
+    "expected": "უფლება მაქვს დავიცვა საკუთარი თავი სასამართლოში.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Reflexive საკუთარი თავი"
+  },
+  {
+    "id": "case-ka-iter3-dlg-shematyo-tavis-tavs",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ჩუმად ჩემს თავს ვკითხე, ღირდა თუ არა წასვლა.",
+    "expected": "ჩუმად საკუთარ თავს ვკითხე, ღირდა თუ არა წასვლა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Reflexive dative საკუთარ თავს"
+  },
+  {
+    "id": "case-ka-iter3-dlg-mis-tavs-hkitkha",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ლიდერმა მის თავს ჰკითხა, სწორი გზა აირჩია თუ არა.",
+    "expected": "ლიდერმა საკუთარ თავს ჰკითხა, სწორი გზა აირჩია თუ არა.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Reflexive dative საკუთარ თავს ჰკითხა"
   }
 ]

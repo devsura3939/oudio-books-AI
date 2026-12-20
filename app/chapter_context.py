@@ -2239,6 +2239,33 @@ _DOMAIN_SIGNALS: Dict[str, List[str]] = {
         "family", "sister", "brother", "mother", "father", "husband", "wife",
         "wedding", "neighbor", "cottage", "garden", "doorway",
     ],
+    "technology_ai_business": [
+        "startup", "startups", "founder", "founders", "algorithm", "algorithms",
+        "algorithmic", "ai", "automation", "autonomous", "neural", "alignment",
+        "compute", "silicon", "platform", "platforms", "software", "proprietary",
+        "scalability", "scalable", "innovation", "innovator", "entrepreneur",
+        "entrepreneurs", "entrepreneurship", "unicorn", "moat", "defensibility",
+        "distribution", "exponential", "superintelligence", "transformer",
+        "power law", "venture capital", "feedback loop", "feedback loops",
+        "network effect", "network effects", "creative monopoly", "zero to one",
+        "artificial intelligence", "machine learning", "last mover", "economies of scale",
+        "proprietary technology", "silicon valley", "product-market",
+    ],
+    "history_information_networks": [
+        "bureaucracy", "bureaucratic", "bureaucracies", "propaganda", "censorship",
+        "inquisition", "heresy", "heretics", "totalitarian", "totalitarianism",
+        "populism", "democracy", "democratic", "algorithm", "algorithms", "algorithmic",
+        "database", "databases", "surveillance", "disinformation", "misinformation",
+        "codex", "scroll", "scrolls", "manuscript", "manuscripts", "canon", "dogma",
+        "infallible", "infallibility", "mythology", "intersubjective", "telegraph",
+        "newspaper", "newspapers", "printing", "pamphlet", "pamphlets", "self-correcting",
+        "autocracy", "autocratic", "dictatorship", "gutenberg",
+        "information network", "information networks", "printing press",
+        "self-correcting mechanism", "self-correcting mechanisms", "witch hunt",
+        "witch hunts", "fictional entity", "fictional entities", "feedback loop",
+        "feedback loops", "mass media", "social media", "intersubjective reality",
+        "clay tablet", "silicon curtain",
+    ],
 }
 
 _DOMAIN_REGISTER_MAP: Dict[str, str] = {
@@ -2248,12 +2275,51 @@ _DOMAIN_REGISTER_MAP: Dict[str, str] = {
     "leadership_ethics_essay": "philosophical_essay",
     "satirical_scifi": "satirical_scifi",
     "financial_nonfiction": "analytical_nonfiction",
+    "technology_ai_business": "analytical_tech_nonfiction",
+    "history_information_networks": "analytical_historical_nonfiction",
     "medical_science": "scientific_medical",
     "historical_diplomatic": "historical_diplomatic",
     "clockwork_craft": "literary_historical",
     "military_conflict": "dramatic_historical",
     "domestic_drama": "intimate_domestic_literary",
     "literary_narrative": "literary_narrative",
+}
+
+# Domain-specific modern nonfiction terminology locks (Zero to One, Nexus, AI & Info History)
+NONFICTION_DOMAIN_GLOSSARY: Dict[str, Dict[str, str]] = {
+    "technology_ai_business": {
+        "power law": "ხარისხობრივი კანონი",
+        "venture capital": "ვენჩურული კაპიტალი",
+        "feedback loop": "უკუკავშირის მარყუჟი",
+        "startup": "სტარტაპი",
+        "monopoly": "მონოპოლია",
+        "creative monopoly": "შემოქმედებითი მონოპოლია",
+        "founder": "დამფუძნებელი",
+        "algorithm": "ალგორითმი",
+        "alignment": "თანხვედრა",
+        "network effect": "ქსელური ეფექტი",
+        "economies of scale": "მასშტაბის ეფექტი",
+        "proprietary technology": "უნიკალური ტექნოლოგია",
+        "last-mover advantage": "ბოლო სვლის უპირატესობა",
+        "artificial intelligence": "ხელოვნური ინტელექტი",
+        "self-correcting": "თვითკორექტირებადი",
+    },
+    "history_information_networks": {
+        "information network": "საინფორმაციო ქსელი",
+        "printing press": "საბეჭდი დაზგა",
+        "self-correcting mechanism": "თვითკორექტირებადი მექანიზმი",
+        "self-correcting": "თვითკორექტირებადი",
+        "witch hunt": "კუდიანებზე ნადირობა",
+        "fictional entity": "ფიქციური სუბიექტი",
+        "feedback loop": "უკუკავშირის მარყუჟი",
+        "bureaucracy": "ბიუროკრატია",
+        "propaganda": "პროპაგანდა",
+        "algorithm": "ალგორითმი",
+        "disinformation": "დეზინფორმაცია",
+        "intersubjective reality": "ინტერსუბიექტური რეალობა",
+        "alignment": "თანხვედრა",
+        "censorship": "ცენზურა",
+    },
 }
 
 _FORMAL_TITLES = (
@@ -2440,7 +2506,11 @@ def detect_domain_and_register(chapter_text: str, book_title: str = "") -> Dict[
     for domain, words in _DOMAIN_SIGNALS.items():
         score = 0
         for w in words:
-            if w in tok_counts:
+            if " " in w:
+                hits = len(re.findall(r"\b" + re.escape(w) + r"\b", combined))
+                if hits:
+                    score += min(6, hits * 3)
+            elif w in tok_counts:
                 # Cap per-word contribution at 4 so one repeated word can't hijack the domain
                 score += min(4, tok_counts[w])
         if score > 0:
@@ -2823,6 +2893,10 @@ def format_chapter_context_brief(brief: Dict[str, Any], max_chars: int = 680) ->
     if brief.get("source_lang") == "ka" and brief.get("target_lang") == "en" and brief.get("evidential_cues"):
         lines.append("KA->EN Nuance: preserve Series III evidentials (თურმე => apparently/evidently/it turned out) and natural idiomatic English.")
 
+    dom_glossary_hits = brief.get("domain_glossary_hits") or []
+    if dom_glossary_hits and brief.get("target_lang", "ka") == "ka" and domain in NONFICTION_DOMAIN_GLOSSARY:
+        lines.append("Domain Terms: " + "; ".join(f"{en}=>{ka}" for en, ka in dom_glossary_hits[:10]))
+
     lines.append("[/Chapter Context Brief]")
     rendered = "\n".join(lines)
     if len(rendered) > max_chars:
@@ -2992,6 +3066,24 @@ def build_chapter_context_brief(
                 ka_canonical_names.append((ka_lbl, en_lbl))
                 seen_en.add(en_lbl)
 
+    dom_glossary_hits: List[Tuple[str, str]] = []
+    if src == "en" and tgt == "ka":
+        seen_dom_terms = set()
+        for dom_key in (dom_info["domain"], dom_info["secondary_domain"]):
+            g_map = NONFICTION_DOMAIN_GLOSSARY.get(dom_key)
+            if not g_map:
+                continue
+            for en_t, ka_t in sorted(g_map.items(), key=lambda kv: (-len(kv[0]), kv[0])):
+                if en_t in seen_dom_terms:
+                    continue
+                if en_t.endswith("y") and len(en_t) >= 3 and en_t[-2] not in "aeiou":
+                    en_pat = r"\b" + re.escape(en_t[:-1]) + r"(?:y|ies)\b"
+                else:
+                    en_pat = r"\b" + re.escape(en_t) + r"(?:s|es)?\b"
+                if re.search(en_pat, text, re.I):
+                    dom_glossary_hits.append((en_t, ka_t))
+                    seen_dom_terms.add(en_t)
+
     brief: Dict[str, Any] = {
         "version": CHAPTER_CONTEXT_VERSION,
         "source_lang": src,
@@ -3012,6 +3104,7 @@ def build_chapter_context_brief(
         "intimate_names": char_info["intimate_names"],
         "tv_guidance": char_info["tv_guidance"],
         "glossary_hits": char_info["glossary_hits"],
+        "domain_glossary_hits": dom_glossary_hits,
         "polysemes": polysemes,
         "ka_canonical_names": ka_canonical_names,
         "character_genders": character_genders,

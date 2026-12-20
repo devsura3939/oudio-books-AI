@@ -2764,6 +2764,8 @@ function cacheDOM() {
         playerProgressBar: document.getElementById('playerProgressBar'),
         playerCurrentTime: document.getElementById('playerCurrentTime'),
         playerTotalTime: document.getElementById('playerTotalTime'),
+        playerSeekTooltip: document.getElementById('playerSeekTooltip'),
+        dockResumePill: document.getElementById('dockResumePill'),
         btnDockSpeed: document.getElementById('btnDockSpeed'),
         btnDockSpeedMobile: document.getElementById('btnDockSpeedMobile'),
         btnDockLangToggle: document.getElementById('btnDockLangToggle'),
@@ -2771,6 +2773,7 @@ function cacheDOM() {
         dockLangBadgeMobile: document.getElementById('dockLangBadgeMobile'),
 
         searchInput: document.getElementById('searchInput'),
+        mobileShelfSearch: document.getElementById('mobileShelfSearch'),
         topVoiceBadge: document.getElementById('topVoiceBadge'),
         topProfileBtn: document.getElementById('topProfileBtn'),
         topAvatarBadge: document.getElementById('topAvatarBadge'),
@@ -2805,6 +2808,10 @@ function cacheDOM() {
         readerReadingProgressText: document.getElementById('readerReadingProgressText'),
         readerPageStatusBottom: document.getElementById('readerPageStatusBottom'),
         readerBookProgressText: document.getElementById('readerBookProgressText'),
+        floatingPageText: document.getElementById('floatingPageText'),
+        readerTopToolbar: document.getElementById('readerTopToolbar'),
+        readerBottomToolbar: document.getElementById('readerBottomToolbar'),
+        readerFloatingPageIndicator: document.getElementById('readerFloatingPageIndicator'),
         btnReaderLangToggle: document.getElementById('btnReaderLangToggle'),
         readerLangLabel: document.getElementById('readerLangLabel'),
         readerFullscreenIcon: document.getElementById('readerFullscreenIcon'),
@@ -5152,11 +5159,17 @@ function renderToCDrawerList() {
     const book = readerBook || currentBook;
     if (!DOM.tocDrawerList || !book) return;
     if (!readerBook) readerBook = book;
-    DOM.tocDrawerList.innerHTML = '';
 
     const allBookmarks = (typeof window.EngbotReadingUI?.getBookmarks === 'function')
         ? window.EngbotReadingUI.getBookmarks(book)
         : [];
+    const bookmarksByChapter = new Map();
+    for (let i = 0; i < allBookmarks.length; i++) {
+        const key = String(allBookmarks[i].chapterId);
+        bookmarksByChapter.set(key, (bookmarksByChapter.get(key) || 0) + 1);
+    }
+
+    const tocFrag = document.createDocumentFragment();
 
     // 1. Dedicated Bookmarks Section at Top (always visible for quick access & sync clarity)
     const bmSection = document.createElement('div');
@@ -5176,6 +5189,7 @@ function renderToCDrawerList() {
     `;
     const bmContainer = bmSection.querySelector('#tocBookmarksContainer');
     if (allBookmarks.length > 0) {
+        const bmFrag = document.createDocumentFragment();
         allBookmarks.forEach(bm => {
             const chap = book.chapters.find(c => String(c.id) === String(bm.chapterId));
             const chapTitle = chap ? EngbotCore.chapterTitle(chap, readerActive ? readerLang : currentLang) : `Chapter ${bm.chapterId}`;
@@ -5225,8 +5239,9 @@ function renderToCDrawerList() {
                     </button>
                 </div>
             `;
-            bmContainer.appendChild(item);
+            bmFrag.appendChild(item);
         });
+        bmContainer.appendChild(bmFrag);
     } else {
         bmContainer.innerHTML = `
             <div class="px-3 py-2.5 rounded-xl bg-white/[0.03] border border-dashed border-white/10 text-[11px] text-on-surface-variant flex items-center gap-2">
@@ -5235,7 +5250,7 @@ function renderToCDrawerList() {
             </div>
         `;
     }
-    DOM.tocDrawerList.appendChild(bmSection);
+    tocFrag.appendChild(bmSection);
 
     // 2. Chapters Section Header
     const chHeader = document.createElement('div');
@@ -5243,13 +5258,13 @@ function renderToCDrawerList() {
     chHeader.innerHTML = `
         <span class="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">Chapters (${book.chapters.length})</span>
     `;
-    DOM.tocDrawerList.appendChild(chHeader);
+    tocFrag.appendChild(chHeader);
 
-    // 3. Chapters List with Clean Index Pill & Bookmark Badges
+    // 3. Chapters List with Clean Index Pill & Bookmark Badges (batched in DocumentFragment)
     book.chapters.forEach((chap, idx) => {
         const isCurrent = String(chap.id) === String(readerChapterId);
         const hasKa = !!(chap.text_ka && chap.text_ka.trim().length > 0) || chap.translation_state?.ka?.status === 'complete';
-        const chapBms = allBookmarks.filter(b => String(b.chapterId) === String(chap.id));
+        const chapBmCount = bookmarksByChapter.get(String(chap.id)) || 0;
         const btn = document.createElement('button');
         btn.className = `toc-chapter-item w-full text-left p-2.5 rounded-xl border transition flex items-center justify-between gap-2.5 ${isCurrent ? 'bg-primary-container/18 border-primary-container/50 text-white font-semibold shadow-[0_0_0_1px_rgba(46,230,197,0.18)]' : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.08] text-on-surface'}`;
         btn.onclick = () => {
@@ -5257,8 +5272,8 @@ function renderToCDrawerList() {
             onReaderChapterChange(chap.id);
         };
 
-        const bmBadge = chapBms.length > 0
-            ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-georgian-gold/20 text-georgian-gold font-bold border border-georgian-gold/30 flex items-center gap-0.5 flex-shrink-0" title="${chapBms.length} bookmark(s) in this chapter"><span class="material-symbols-outlined text-xs">bookmark</span>${chapBms.length}</span>`
+        const bmBadge = chapBmCount > 0
+            ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-georgian-gold/20 text-georgian-gold font-bold border border-georgian-gold/30 flex items-center gap-0.5 flex-shrink-0" title="${chapBmCount} bookmark(s) in this chapter"><span class="material-symbols-outlined text-xs">bookmark</span>${chapBmCount}</span>`
             : '';
 
         const stats = EngbotCore.chapterStats(chap);
@@ -5280,8 +5295,15 @@ function renderToCDrawerList() {
                 ${hasKa ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-georgian-gold/20 text-georgian-gold font-bold">🇬🇪</span>' : ''}
             </div>
         `;
-        DOM.tocDrawerList.appendChild(btn);
+        tocFrag.appendChild(btn);
     });
+
+    if (typeof DOM.tocDrawerList.replaceChildren === 'function') {
+        DOM.tocDrawerList.replaceChildren(tocFrag);
+    } else {
+        DOM.tocDrawerList.innerHTML = '';
+        DOM.tocDrawerList.appendChild(tocFrag);
+    }
 }
 
 
@@ -7300,9 +7322,13 @@ async function previewElevenLabsVoice(lang = 'en') {
 
         if (!res.ok) throw new Error(`ElevenLabs API returned ${res.status}`);
         const blob = await res.blob();
-        const testAudio = new Audio(URL.createObjectURL(blob));
+        const previewUrl = URL.createObjectURL(blob);
+        const testAudio = new Audio(previewUrl);
+        const cleanupPreviewUrl = () => { try { URL.revokeObjectURL(previewUrl); } catch (_) {} };
+        testAudio.onended = cleanupPreviewUrl;
+        testAudio.onerror = cleanupPreviewUrl;
         startBackgroundKeepAlive();
-        await testAudio.play();
+        await testAudio.play().catch(err => { cleanupPreviewUrl(); throw err; });
     } catch (e) {
         console.warn('[ElevenLabs] preview failed:', e);
         if (typeof showToast === 'function') showToast("Voice preview failed. Verify your ElevenLabs API Key and Voice ID.");
@@ -8170,6 +8196,8 @@ async function openReader(bookId, chapterId, lang, savedPosition = null) {
 }
 
 function closeReader() {
+    if (typeof cancelPendingReaderRender === 'function') cancelPendingReaderRender();
+    if (typeof cancelPendingReaderHighlight === 'function') cancelPendingReaderHighlight();
     window.EngbotReadingUI?.capture('read', true);
     readerActive = false;
     DOM.readerView.classList.remove('active');
@@ -9079,11 +9107,11 @@ function updateReaderStatusBar(chap, pageInChapter, sentenceIdx) {
         pageStatusString = `Page ${curPageInfo.bookPage} of ${curPageInfo.totalBookPages}`;
     }
 
-    if (DOM.readerPageStatusBottom) {
+    if (DOM.readerPageStatusBottom && DOM.readerPageStatusBottom.textContent !== pageStatusString) {
         DOM.readerPageStatusBottom.textContent = pageStatusString;
     }
-    const floatingText = document.getElementById('floatingPageText');
-    if (floatingText) {
+    const floatingText = DOM.floatingPageText || (DOM.floatingPageText = document.getElementById('floatingPageText'));
+    if (floatingText && floatingText.textContent !== pageStatusString) {
         floatingText.textContent = pageStatusString;
     }
 
@@ -9154,7 +9182,180 @@ function getChapterPageBadge(chap) {
 }
 window.getChapterPageBadge = getChapterPageBadge;
 
+const READER_CHUNK_THRESHOLD = 250;
+const READER_CHUNK_SENTENCES = 120;
+let _readerRenderGeneration = 0;
+let _readerChunkRafId = null;
+
+function cancelPendingReaderRender() {
+    _readerRenderGeneration++;
+    if (_readerChunkRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(_readerChunkRafId);
+    }
+    _readerChunkRafId = null;
+}
+window.cancelPendingReaderRender = cancelPendingReaderRender;
+
+function buildReaderParagraphNode(items, bookmarkMap, isDropCap) {
+    const p = document.createElement('p');
+    p.className = isDropCap ? 'book-prose reader-para indent-6 book-drop-cap' : 'book-prose reader-para indent-6';
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const idx = item.globalIndex;
+        const bm = bookmarkMap ? bookmarkMap.get(Number(idx)) : null;
+        const span = document.createElement('span');
+        span.className = bm ? 'reader-sentence bookmarked-sentence has-bookmark' : 'reader-sentence';
+        span.id = `rsentence_${idx}`;
+        span.onclick = () => onReaderSentenceClick(idx);
+        if (bm) {
+            const pin = document.createElement('span');
+            pin.className = 'reader-bookmark-pin';
+            pin.title = `Bookmark: ${bm.label || 'Saved bookmark'}`;
+            pin.onclick = (e) => {
+                if (e && e.stopPropagation) e.stopPropagation();
+                showReaderBookmarkOptions(bm.slot, idx);
+            };
+            const icon = document.createElement('span');
+            icon.className = 'material-symbols-outlined text-[13px] text-georgian-gold align-middle';
+            icon.textContent = 'bookmark';
+            pin.appendChild(icon);
+            span.appendChild(pin);
+        }
+        span.appendChild(document.createTextNode(String(item.text || '')));
+        p.appendChild(span);
+        p.appendChild(document.createTextNode(' '));
+    }
+    return p;
+}
+
+function renderScrollChapterChunked(chap, bookmarkMap) {
+    const renderGen = ++_readerRenderGeneration;
+    if (_readerChunkRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(_readerChunkRafId);
+        _readerChunkRafId = null;
+    }
+
+    const headingOrQuoteRe = /^(?:თავი|chapter|part|კარი|წიგნი|ნაწილი)\b|^[„“"'\-—]|^\S{1,20}$/i;
+    const paragraphs = [];
+    let pItems = [];
+    let totalSentences = 0;
+    let isFirstParagraph = true;
+
+    for (let pi = 0; pi < readerPages.length; pi++) {
+        const page = readerPages[pi];
+        for (let si = 0; si < page.length; si++) {
+            const item = page[si];
+            pItems.push(item);
+            totalSentences++;
+            if (item.isParaBreak) {
+                const firstText = String(pItems[0]?.text || '').trim();
+                const isHeadingOrQuote = headingOrQuoteRe.test(firstText);
+                const dropCap = isFirstParagraph && !isHeadingOrQuote;
+                paragraphs.push({ items: pItems, dropCap, startIdx: pItems[0].globalIndex, endIdx: item.globalIndex });
+                pItems = [];
+                if (!isHeadingOrQuote) isFirstParagraph = false;
+            }
+        }
+    }
+    if (pItems.length > 0) {
+        paragraphs.push({ items: pItems, dropCap: false, startIdx: pItems[0].globalIndex, endIdx: pItems[pItems.length - 1].globalIndex });
+    }
+
+    const card = document.createElement('div');
+    card.className = 'book-page-card w-full max-w-4xl mx-auto';
+
+    const chapTitleText = EngbotCore.chapterTitle(chap, readerActive ? readerLang : currentLang);
+    const pageBadge = getChapterPageBadge(chap);
+    const header = document.createElement('header');
+    header.className = 'mb-6 text-center border-b border-black/10 dark:border-white/10 pb-4 select-none';
+    header.innerHTML = `
+        <span class="text-xs font-label-caps font-bold tracking-widest uppercase opacity-75">✦ ${escapeHtml(window.EngbotUI.displayTitle(readerBook.title))} ✦</span>
+        <h1 class="text-2xl sm:text-3xl md:text-4xl font-extrabold mt-1 mb-2 tracking-tight ${readerLang === 'ka' ? 'font-georgian-sans' : 'font-cinzel'}">${escapeHtml(chapTitleText)}</h1>
+        <div class="flex items-center justify-center gap-3 text-xs opacity-75">
+            ${pageBadge ? `<span>${escapeHtml(pageBadge)}</span><span>•</span>` : ''}
+            <span>${(chap.word_count || 0).toLocaleString()} words</span>
+            <span>•</span>
+            <span>~${formatChapterDuration(EngbotCore.chapterStats(chap).seconds)}</span>
+        </div>
+        <div class="mt-3 text-xs opacity-60">── ❖ ──</div>
+    `;
+
+    const bodyEl = document.createElement('div');
+    bodyEl.className = `space-y-5 reader-scroll-body ${readerFontFamily}`;
+    bodyEl.style.fontSize = `${readerFontSize}px`;
+    bodyEl.style.lineHeight = '1.85';
+
+    const footer = document.createElement('footer');
+    footer.className = 'mt-10 pt-6 border-t border-black/10 dark:border-white/10 text-center opacity-60 text-xs select-none';
+    footer.innerHTML = `
+        <p>── ❦ ──</p>
+        <p class="mt-1">End of ${escapeHtml(chapTitleText)}</p>
+    `;
+
+    card.appendChild(header);
+    card.appendChild(bodyEl);
+    card.appendChild(footer);
+
+    const mountParagraphRange = (startParaIdx, sentenceBudget) => {
+        const frag = document.createDocumentFragment();
+        let pIdx = startParaIdx;
+        let renderedSents = 0;
+        let maxGlobalIdx = -1;
+        while (pIdx < paragraphs.length) {
+            const para = paragraphs[pIdx];
+            frag.appendChild(buildReaderParagraphNode(para.items, bookmarkMap, para.dropCap));
+            renderedSents += para.items.length;
+            if (para.endIdx > maxGlobalIdx) maxGlobalIdx = para.endIdx;
+            pIdx++;
+            if (sentenceBudget > 0 && renderedSents >= sentenceBudget) break;
+        }
+        bodyEl.appendChild(frag);
+        return { nextParaIdx: pIdx, maxGlobalIdx };
+    };
+
+    const syncPendingTargetsAfterChunk = (maxGlobalIdx) => {
+        const pendingRestore = typeof window !== 'undefined' ? window._pendingReaderScrollRestore : null;
+        if (pendingRestore && String(pendingRestore.chapterId) === String(readerChapterId) && pendingRestore.sentenceIdx <= maxGlobalIdx) {
+            window._pendingReaderScrollRestore = null;
+            try { pendingRestore.apply(); } catch (_) {}
+        }
+        if (isPlaying && String(currentPlayingChapterId) === String(readerChapterId) && currentSentenceIndex <= maxGlobalIdx && (!_currentActiveReaderSentenceEl || _currentActiveReaderSentenceEl.id !== `rsentence_${currentSentenceIndex}`)) {
+            highlightReaderSentence(currentSentenceIndex);
+        }
+    };
+
+    const shouldChunk = totalSentences > READER_CHUNK_THRESHOLD && typeof requestAnimationFrame === 'function';
+    const firstBatch = mountParagraphRange(0, shouldChunk ? READER_CHUNK_SENTENCES : 0);
+
+    const rootFrag = document.createDocumentFragment();
+    rootFrag.appendChild(card);
+    if (typeof DOM.readerPageSpread.replaceChildren === 'function') {
+        DOM.readerPageSpread.replaceChildren(rootFrag);
+    } else {
+        DOM.readerPageSpread.innerHTML = '';
+        DOM.readerPageSpread.appendChild(rootFrag);
+    }
+    syncPendingTargetsAfterChunk(firstBatch.maxGlobalIdx);
+
+    if (shouldChunk && firstBatch.nextParaIdx < paragraphs.length) {
+        let cursor = firstBatch.nextParaIdx;
+        const pumpNextChunk = () => {
+            _readerChunkRafId = null;
+            if (renderGen !== _readerRenderGeneration || !readerActive || readerMode !== 'scroll') return;
+            const step = mountParagraphRange(cursor, READER_CHUNK_SENTENCES);
+            cursor = step.nextParaIdx;
+            syncPendingTargetsAfterChunk(step.maxGlobalIdx);
+            if (cursor < paragraphs.length) {
+                _readerChunkRafId = requestAnimationFrame(pumpNextChunk);
+            }
+        };
+        _readerChunkRafId = requestAnimationFrame(pumpNextChunk);
+    }
+}
+
 function renderCurrentPage() {
+    cancelPendingReaderRender();
+    if (typeof cancelPendingReaderHighlight === 'function') cancelPendingReaderHighlight();
     window.EngbotReadingUI?.followAudio();
     if (readerActive) {
         const persistPageProgress = () => {
@@ -9203,62 +9404,14 @@ function renderCurrentPage() {
     );
     const bookmarkMap = new Map();
     chapBookmarks.forEach(b => bookmarkMap.set(Number(b.sentence), b));
-
-    let html = '';
+    _currentActiveReaderSentenceEl = null;
 
     if (readerMode === 'scroll') {
-        // CONTINUOUS SCROLL MODE
-        html = `
-            <div class="book-page-card w-full max-w-4xl mx-auto">
-                <header class="mb-6 text-center border-b border-black/10 dark:border-white/10 pb-4 select-none">
-                    <span class="text-xs font-label-caps font-bold tracking-widest uppercase opacity-75">✦ ${escapeHtml(window.EngbotUI.displayTitle(readerBook.title))} ✦</span>
-                    <h1 class="text-2xl sm:text-3xl md:text-4xl font-extrabold mt-1 mb-2 tracking-tight ${readerLang === 'ka' ? 'font-georgian-sans' : 'font-cinzel'}">${escapeHtml(EngbotCore.chapterTitle(chap, readerActive ? readerLang : currentLang))}</h1>
-                    <div class="flex items-center justify-center gap-3 text-xs opacity-75">
-                        ${getChapterPageBadge(chap) ? `<span>${escapeHtml(getChapterPageBadge(chap))}</span><span>•</span>` : ''}
-                        <span>${(chap.word_count || 0).toLocaleString()} words</span>
-                        <span>•</span>
-                        <span>~${formatChapterDuration(EngbotCore.chapterStats(chap).seconds)}</span>
-                    </div>
-                    <div class="mt-3 text-xs opacity-60">── ❖ ──</div>
-                </header>
-                <div class="space-y-5 ${readerFontFamily}" style="font-size: ${readerFontSize}px; line-height: 1.85;">
-        `;
-
-        let pBuffer = [];
-        let isFirstParagraph = true;
-
-        readerPages.forEach(p => {
-            p.forEach(item => {
-                const bm = bookmarkMap.get(Number(item.globalIndex));
-                const bmClass = bm ? ' bookmarked-sentence has-bookmark' : '';
-                const pinHtml = bm ? `<span class="reader-bookmark-pin" title="Bookmark: ${escapeHtml(bm.label || 'Saved bookmark')}" onclick="event.stopPropagation(); showReaderBookmarkOptions('${escapeHtml(bm.slot)}', ${item.globalIndex})"><span class="material-symbols-outlined text-[13px] text-georgian-gold align-middle">bookmark</span></span>` : '';
-                pBuffer.push(`<span class="reader-sentence${bmClass}" id="rsentence_${item.globalIndex}" onclick="onReaderSentenceClick(${item.globalIndex})">${pinHtml}${escapeHtml(item.text)}</span> `);
-                if (item.isParaBreak) {
-                    const firstText = (pBuffer[0] || '').replace(/<[^>]+>/g, '').trim();
-                    const isHeadingOrQuote = /^(?:თავი|chapter|part|კარი|წიგნი|ნაწილი)\b|^[„“"'\-—]|^\S{1,20}$/i.test(firstText);
-                    const dropCapClass = (isFirstParagraph && !isHeadingOrQuote) ? 'book-drop-cap' : '';
-                    html += `<p class="book-prose indent-6 ${dropCapClass}">${pBuffer.join('')}</p>`;
-                    pBuffer = [];
-                    if (!isHeadingOrQuote) isFirstParagraph = false;
-                }
-            });
-        });
-
-        if (pBuffer.length > 0) {
-            html += `<p class="book-prose indent-6">${pBuffer.join('')}</p>`;
-        }
-
-        html += `
-                </div>
-                <footer class="mt-10 pt-6 border-t border-black/10 dark:border-white/10 text-center opacity-60 text-xs select-none">
-                    <p>── ❦ ──</p>
-                    <p class="mt-1">End of ${escapeHtml(EngbotCore.chapterTitle(chap, readerActive ? readerLang : currentLang))}</p>
-                </footer>
-            </div>
-        `;
-
+        // CONTINUOUS SCROLL MODE: DocumentFragment + rAF chunking for > 250 sentences (<16ms initial paint)
+        renderScrollChapterChunked(chap, bookmarkMap);
     } else if (isDual) {
         // DUAL PAGE OPEN BOOK SPREAD (Left Page & Right Page)
+        let html = '';
         const leftPageNum = readerCurrentPage % 2 === 0 ? readerCurrentPage - 1 : readerCurrentPage;
         const rightPageNum = leftPageNum + 1;
 
@@ -9268,10 +9421,10 @@ function renderCurrentPage() {
         const leftInfo = getRealBookPageInfo(chap, leftPageNum);
         const rightInfo = rightSentences ? getRealBookPageInfo(chap, rightPageNum) : null;
 
-        html += renderSinglePageCard(leftInfo.bookPage, leftInfo.totalBookPages, leftSentences, chap, leftPageNum === 1, 'book-spine-left');
+        html += renderSinglePageCard(leftInfo.bookPage, leftInfo.totalBookPages, leftSentences, chap, leftPageNum === 1, 'book-spine-left', bookmarkMap);
 
         if (rightSentences) {
-            html += renderSinglePageCard(rightInfo.bookPage, rightInfo.totalBookPages, rightSentences, chap, false, 'book-spine-right');
+            html += renderSinglePageCard(rightInfo.bookPage, rightInfo.totalBookPages, rightSentences, chap, false, 'book-spine-right', bookmarkMap);
         } else {
             html += `
                 <div class="book-page-card book-spine-right hidden md:flex items-center justify-center text-center opacity-30 select-none">
@@ -9282,15 +9435,13 @@ function renderCurrentPage() {
                 </div>
             `;
         }
-
+        DOM.readerPageSpread.innerHTML = html;
     } else {
         // SINGLE FULL-WIDTH PAGE
         const pageSentences = readerPages[readerCurrentPage - 1] || [];
         const pageInfo = getRealBookPageInfo(chap, readerCurrentPage);
-        html += renderSinglePageCard(pageInfo.bookPage, pageInfo.totalBookPages, pageSentences, chap, readerCurrentPage === 1, '');
+        DOM.readerPageSpread.innerHTML = renderSinglePageCard(pageInfo.bookPage, pageInfo.totalBookPages, pageSentences, chap, readerCurrentPage === 1, '', bookmarkMap);
     }
-
-    DOM.readerPageSpread.innerHTML = html;
 
     // Update Status Bars with REAL book page numbers and progress
     updateReaderStatusBar(chap, readerCurrentPage, isPlaying ? currentSentenceIndex : null);
@@ -9311,17 +9462,20 @@ function renderCurrentPage() {
     }
 }
 
-function renderSinglePageCard(pageNumber, totalPages, sentences, chap, isFirstPage, spineClass) {
-    const isBilingualChapter = Boolean(chap && chap.text_ka && chap.text_ka.trim().length > 0);
-    const activeBookmarks = (readerBook && typeof window.EngbotReadingUI?.getBookmarks === 'function')
-        ? window.EngbotReadingUI.getBookmarks(readerBook)
-        : [];
-    const chapBookmarks = activeBookmarks.filter(b =>
-        String(b.chapterId) === String(readerChapterId) &&
-        (!isBilingualChapter || !b.language || b.language === readerLang)
-    );
-    const bookmarkMap = new Map();
-    chapBookmarks.forEach(b => bookmarkMap.set(Number(b.sentence), b));
+function renderSinglePageCard(pageNumber, totalPages, sentences, chap, isFirstPage, spineClass, precomputedBookmarkMap = null) {
+    let bookmarkMap = precomputedBookmarkMap;
+    if (!bookmarkMap) {
+        const isBilingualChapter = Boolean(chap && chap.text_ka && chap.text_ka.trim().length > 0);
+        const activeBookmarks = (readerBook && typeof window.EngbotReadingUI?.getBookmarks === 'function')
+            ? window.EngbotReadingUI.getBookmarks(readerBook)
+            : [];
+        const chapBookmarks = activeBookmarks.filter(b =>
+            String(b.chapterId) === String(readerChapterId) &&
+            (!isBilingualChapter || !b.language || b.language === readerLang)
+        );
+        bookmarkMap = new Map();
+        chapBookmarks.forEach(b => bookmarkMap.set(Number(b.sentence), b));
+    }
 
     let cardHtml = `
         <div class="book-page-card ${spineClass}">
@@ -9353,14 +9507,14 @@ function renderSinglePageCard(pageNumber, totalPages, sentences, chap, isFirstPa
             const firstText = (pBuffer[0] || '').replace(/<[^>]+>/g, '').trim();
             const isHeadingOrQuote = /^(?:თავი|chapter|part|კარი|წიგნი|ნაწილი)\b|^[„“"'\-—]|^\S{1,20}$/i.test(firstText);
             const dropCapClass = (isFirstParagraph && !isHeadingOrQuote) ? 'book-drop-cap' : '';
-            cardHtml += `<p class="book-prose indent-6 ${dropCapClass}">${pBuffer.join('')}</p>`;
+            cardHtml += `<p class="book-prose reader-para indent-6 ${dropCapClass}">${pBuffer.join('')}</p>`;
             pBuffer = [];
             if (!isHeadingOrQuote) isFirstParagraph = false;
         }
     });
 
     if (pBuffer.length > 0) {
-        cardHtml += `<p class="book-prose indent-6">${pBuffer.join('')}</p>`;
+        cardHtml += `<p class="book-prose reader-para indent-6">${pBuffer.join('')}</p>`;
     }
 
     cardHtml += `</div></div>`;
@@ -9593,8 +9747,19 @@ async function onReaderSentenceClick(sentenceIdx) {
 
 let _currentActiveReaderSentenceEl = null;
 let _lastUserScrollTime = 0;
+let _highlightRafId = null;
+let _pendingHighlightReq = null;
 
-function highlightReaderSentence(sentenceIdx, forceSync = false) {
+function cancelPendingReaderHighlight() {
+    _pendingHighlightReq = null;
+    if (_highlightRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(_highlightRafId);
+    }
+    _highlightRafId = null;
+}
+window.cancelPendingReaderHighlight = cancelPendingReaderHighlight;
+
+function _flushReaderHighlight(sentenceIdx, forceSync = false) {
     if (forceSync) {
         isUserManuallyNavigating = false;
     }
@@ -9629,31 +9794,40 @@ function highlightReaderSentence(sentenceIdx, forceSync = false) {
         }
     }
 
-    // O(1) active sentence removal - avoid expensive full-DOM tree query
-    if (_currentActiveReaderSentenceEl && _currentActiveReaderSentenceEl.classList) {
-        _currentActiveReaderSentenceEl.classList.remove('active-sentence');
-    } else {
-        const oldActive = document.querySelector('.reader-sentence.active-sentence');
-        if (oldActive) oldActive.classList.remove('active-sentence');
+    const targetEl = document.getElementById(`rsentence_${sentenceIdx}`);
+
+    // Read layout geometry BEFORE mutating classList to prevent forced synchronous layout thrash
+    let shouldScrollIntoView = false;
+    if (targetEl && readerMode === 'scroll' && DOM.readerScrollContainer) {
+        const now = Date.now();
+        const recentlyTouched = (now - _lastUserScrollTime) < 3000;
+        if (!isUserManuallyNavigating && !recentlyTouched) {
+            const cRect = DOM.readerScrollContainer.getBoundingClientRect();
+            const eRect = targetEl.getBoundingClientRect();
+            const isComfortablyVisible = eRect.top >= (cRect.top + 32) && eRect.bottom <= (cRect.bottom - 32);
+            shouldScrollIntoView = !isComfortablyVisible;
+        }
     }
 
-    const targetEl = document.getElementById(`rsentence_${sentenceIdx}`);
+    // O(1) active sentence swap - avoid expensive full-DOM tree query
+    if (_currentActiveReaderSentenceEl && _currentActiveReaderSentenceEl !== targetEl && _currentActiveReaderSentenceEl.classList) {
+        _currentActiveReaderSentenceEl.classList.remove('active-sentence');
+    } else if (!_currentActiveReaderSentenceEl) {
+        const oldActive = document.querySelector('.reader-sentence.active-sentence');
+        if (oldActive && oldActive !== targetEl) oldActive.classList.remove('active-sentence');
+    }
+
     if (targetEl) {
-        targetEl.classList.add('active-sentence');
+        if (!targetEl.classList.contains('active-sentence')) {
+            targetEl.classList.add('active-sentence');
+        }
         _currentActiveReaderSentenceEl = targetEl;
 
-        if (readerMode === 'scroll' && DOM.readerScrollContainer) {
-            const now = Date.now();
-            const recentlyTouched = (now - _lastUserScrollTime) < 3000;
-            if (!isUserManuallyNavigating && !recentlyTouched) {
-                const cRect = DOM.readerScrollContainer.getBoundingClientRect();
-                const eRect = targetEl.getBoundingClientRect();
-                const isComfortablyVisible = eRect.top >= (cRect.top + 32) && eRect.bottom <= (cRect.bottom - 32);
-                if (!isComfortablyVisible) {
-                    const behavior = isLowTierHardware() ? 'auto' : 'smooth';
-                    targetEl.scrollIntoView({ behavior, block: 'nearest' });
-                }
-            }
+        if (shouldScrollIntoView) {
+            const prefersReduced = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+                && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const behavior = (prefersReduced || (typeof isLowTierHardware === 'function' && isLowTierHardware())) ? 'auto' : 'smooth';
+            targetEl.scrollIntoView({ behavior, block: 'nearest' });
         }
     }
 
@@ -9666,6 +9840,32 @@ function highlightReaderSentence(sentenceIdx, forceSync = false) {
         }
     } else if (DOM.readerReadingProgressText && sentenceQueue.length > 0) {
         DOM.readerReadingProgressText.textContent = `Sentence ${sentenceIdx + 1} / ${sentenceQueue.length}`;
+    }
+}
+
+// Coalesce highlight & auto-scroll updates into a single rAF per frame so rapid
+// next/prev taps, seeks, or scrubbing never queue redundant layout/scroll thrash.
+function highlightReaderSentence(sentenceIdx, forceSync = false) {
+    if (forceSync) {
+        isUserManuallyNavigating = false;
+    }
+    if (!readerActive) return;
+
+    _pendingHighlightReq = { sentenceIdx, forceSync };
+    if (typeof requestAnimationFrame === 'function') {
+        if (_highlightRafId !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(_highlightRafId);
+        }
+        _highlightRafId = requestAnimationFrame(() => {
+            _highlightRafId = null;
+            const req = _pendingHighlightReq;
+            _pendingHighlightReq = null;
+            if (req) _flushReaderHighlight(req.sentenceIdx, req.forceSync);
+        });
+    } else {
+        const req = _pendingHighlightReq;
+        _pendingHighlightReq = null;
+        if (req) _flushReaderHighlight(req.sentenceIdx, req.forceSync);
     }
 }
 
@@ -9718,9 +9918,9 @@ function setReaderMode(mode) {
 
 function toggleReaderToolbars(forceState) {
     readerToolbarsVisible = typeof forceState === 'boolean' ? forceState : !readerToolbarsVisible;
-    const topBar = document.getElementById('readerTopToolbar');
-    const bottomBar = document.getElementById('readerBottomToolbar');
-    const floating = document.getElementById('readerFloatingPageIndicator');
+    const topBar = DOM.readerTopToolbar || (DOM.readerTopToolbar = document.getElementById('readerTopToolbar'));
+    const bottomBar = DOM.readerBottomToolbar || (DOM.readerBottomToolbar = document.getElementById('readerBottomToolbar'));
+    const floating = DOM.readerFloatingPageIndicator || (DOM.readerFloatingPageIndicator = document.getElementById('readerFloatingPageIndicator'));
 
     if (topBar) {
         topBar.style.transform = readerToolbarsVisible ? 'translateY(0)' : 'translateY(-100%)';
@@ -14737,22 +14937,73 @@ function inspectAudioSpeechBounds(blob, cacheKey) {
     return Promise.resolve(null);
 }
 
-// ── Lookahead Georgian Audio Prefetch Buffer ───────────────────────────────
+// ── Lookahead Audio Prefetch Buffer (2-sentence lookahead + strict blob cleanup) ──
 const georgianAudioPrefetchCache = new Map(); // sentenceIndex -> Audio instance
-// Bound the prefetch cache: a long reading session must not accumulate every
-// synthesized chunk (memory creep kills mobile tabs). Evict the oldest entry.
-const GEORGIAN_PREFETCH_LIMIT = 30;
+// Tightly bound both the Audio lookahead buffer and blob URL cache so 5-hour
+// audiobooks never leak blob RAM or audio decoder memory on mobile/desktop.
+const GEORGIAN_PREFETCH_LIMIT = 8;
+const GATEWAY_TTS_BLOB_CACHE_LIMIT = 24;
+const TTS_LOOKAHEAD_SENTENCES = 2;
+const _deferredRevokeBlobUrls = new Set();
+
+function revokeBlobUrlSafe(url) {
+    if (!url || typeof url !== 'string' || !url.startsWith('blob:')) return;
+    if (typeof currentElevenAudio !== 'undefined' && currentElevenAudio && currentElevenAudio.src === url) {
+        _deferredRevokeBlobUrls.add(url);
+        return;
+    }
+    try { URL.revokeObjectURL(url); } catch (e) {}
+}
+
+function flushDeferredRevokeUrls(activeSrc = '') {
+    if (_deferredRevokeBlobUrls.size === 0) return;
+    for (const url of [..._deferredRevokeBlobUrls]) {
+        if (activeSrc && url === activeSrc) continue;
+        _deferredRevokeBlobUrls.delete(url);
+        try { URL.revokeObjectURL(url); } catch (e) {}
+    }
+}
+
+function putGatewayTTSCache(key, url) {
+    if (gatewayTTSCache.has(key)) {
+        const existing = gatewayTTSCache.get(key);
+        gatewayTTSCache.delete(key);
+        if (existing && existing !== url) revokeBlobUrlSafe(existing);
+    }
+    while (gatewayTTSCache.size >= GATEWAY_TTS_BLOB_CACHE_LIMIT) {
+        const oldest = gatewayTTSCache.keys().next().value;
+        const evictedUrl = gatewayTTSCache.get(oldest);
+        gatewayTTSCache.delete(oldest);
+        revokeBlobUrlSafe(evictedUrl);
+    }
+    gatewayTTSCache.set(key, url);
+}
 
 function prefetchCachePut(index, audio) {
-    if (georgianAudioPrefetchCache.size >= GEORGIAN_PREFETCH_LIMIT) {
+    if (georgianAudioPrefetchCache.has(index)) {
+        const prev = georgianAudioPrefetchCache.get(index);
+        georgianAudioPrefetchCache.delete(index);
+        if (prev && prev !== audio) {
+            try { prev.pause(); prev.src = ''; } catch (e) {}
+        }
+    }
+    while (georgianAudioPrefetchCache.size >= GEORGIAN_PREFETCH_LIMIT) {
         const oldest = georgianAudioPrefetchCache.keys().next().value;
         const evicted = georgianAudioPrefetchCache.get(oldest);
         georgianAudioPrefetchCache.delete(oldest);
         if (evicted) {
+            const evictedSrc = evicted.src || '';
             try {
                 evicted.pause();
                 evicted.src = '';
             } catch (e) {}
+            if (evictedSrc.startsWith('blob:')) {
+                let stillCached = false;
+                for (const v of gatewayTTSCache.values()) {
+                    if (v === evictedSrc) { stillCached = true; break; }
+                }
+                if (!stillCached) revokeBlobUrlSafe(evictedSrc);
+            }
         }
     }
     georgianAudioPrefetchCache.set(index, audio);
@@ -14811,6 +15062,7 @@ function clearNarrationBuffers() {
     georgianAudioPrefetchCache.clear();
     gatewayTTSCache.forEach(url => { try { URL.revokeObjectURL(url); } catch (e) {} });
     gatewayTTSCache.clear();
+    flushDeferredRevokeUrls();
 }
 window.clearNarrationBuffers = clearNarrationBuffers;
 
@@ -14843,7 +15095,12 @@ async function fetchGatewaySpeechUrl(text, lang, overridePreset = null, priority
     const rateParam = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
     const pitchParam = `${pitchHz >= 0 ? '+' : ''}${pitchHz}Hz`;
     const key = `v7|${preset}|${rateParam}|${pitchParam}|${spoken}`;
-    if (gatewayTTSCache.has(key)) return gatewayTTSCache.get(key);
+    if (gatewayTTSCache.has(key)) {
+        const hit = gatewayTTSCache.get(key);
+        gatewayTTSCache.delete(key);
+        gatewayTTSCache.set(key, hit);
+        return hit;
+    }
 
     // Check persistent IndexedDB cache before hitting the network
     try {
@@ -14852,12 +15109,7 @@ async function fetchGatewaySpeechUrl(text, lang, overridePreset = null, priority
             const url = URL.createObjectURL(cachedBlob);
             void inspectAudioSpeechBounds(cachedBlob, key);
             void inspectAudioSpeechBounds(cachedBlob, url);
-            if (gatewayTTSCache.size > 80) {
-                const oldest = gatewayTTSCache.keys().next().value;
-                try { URL.revokeObjectURL(gatewayTTSCache.get(oldest)); } catch (e) {}
-                gatewayTTSCache.delete(oldest);
-            }
-            gatewayTTSCache.set(key, url);
+            putGatewayTTSCache(key, url);
             return url;
         }
     } catch (dbErr) {
@@ -14899,12 +15151,7 @@ async function fetchGatewaySpeechUrl(text, lang, overridePreset = null, priority
         const url = URL.createObjectURL(blob);
         void inspectAudioSpeechBounds(blob, key);
         void inspectAudioSpeechBounds(blob, url);
-        if (gatewayTTSCache.size > 80) {
-            const oldest = gatewayTTSCache.keys().next().value;
-            try { URL.revokeObjectURL(gatewayTTSCache.get(oldest)); } catch (e) {}
-            gatewayTTSCache.delete(oldest);
-        }
-        gatewayTTSCache.set(key, url);
+        putGatewayTTSCache(key, url);
         return url;
     } catch (e) {
         gatewayConsecutiveFailures++;
@@ -14913,40 +15160,38 @@ async function fetchGatewaySpeechUrl(text, lang, overridePreset = null, priority
     }
 }
 
-// ── Rolling adaptive prefetch window ───────────────────────────────────────
-// Keep ahead adaptively: on slow/mobile connections or saveData, prefetch up to 6 sentences
-// ahead to avoid audio stutter or silence during packet jitter.
+// ── Rolling 2-sentence lookahead prefetch queue ────────────────────────────
+// Clean 2-sentence lookahead by default (3 on slow/2g/3g/saveData links) so
+// transitions stay gapless without flooding network bandwidth or mobile RAM.
 function getAdaptivePrefetchCount() {
     const conn = (typeof navigator !== 'undefined') ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection) : null;
     if (conn) {
-        if (conn.saveData) return 6;
-        if (conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g' || conn.effectiveType === '3g') return 6;
-        if (conn.downlink && conn.downlink < 2.5) return 6;
+        if (conn.saveData) return 3;
+        if (conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g' || conn.effectiveType === '3g') return 3;
+        if (conn.downlink && conn.downlink < 2.0) return 3;
     }
-    if (typeof isLowTierHardware === 'function' && isLowTierHardware()) {
-        return 5;
-    }
-    return 4;
+    return TTS_LOOKAHEAD_SENTENCES;
 }
 
 const gatewayPrefetchInFlight = new Set();
 
 function prefetchNextGatewaySentence(index, lang, retryCount = 0) {
-    if (index >= sentenceQueue.length || index < 0) return;
-    if (georgianAudioPrefetchCache.has(index) || gatewayPrefetchInFlight.has(index)) return;
+    if (index >= sentenceQueue.length || index < 0) return Promise.resolve(false);
+    if (georgianAudioPrefetchCache.has(index) || gatewayPrefetchInFlight.has(index)) return Promise.resolve(true);
     const nextText = sentenceQueue[index];
-    if (!nextText || !nextText.trim()) return;
+    if (!nextText || !nextText.trim()) return Promise.resolve(false);
     const myGen = narrationGeneration;
     gatewayPrefetchInFlight.add(index);
-    fetchGatewaySpeechUrl(nextText, lang, null, 'low').then(url => {
+    return fetchGatewaySpeechUrl(nextText, lang, null, 'low').then(url => {
         gatewayPrefetchInFlight.delete(index);
-        if (myGen !== narrationGeneration) return;
+        if (myGen !== narrationGeneration) return false;
         if (url) {
             const audio = new Audio(url);
             audio.preload = 'auto';
             applyAudioPlaybackRate(audio, currentGlobalSpeed);
             try { audio.load(); } catch (e) {}
             prefetchCachePut(index, audio);
+            return true;
         } else if (retryCount < 2 && isPlaying && !isPaused) {
             // Adaptive retry with backoff on transient drops
             setTimeout(() => {
@@ -14955,6 +15200,7 @@ function prefetchNextGatewaySentence(index, lang, retryCount = 0) {
                 }
             }, 1200 * (retryCount + 1));
         }
+        return false;
     }).catch(() => {
         gatewayPrefetchInFlight.delete(index);
         if (retryCount < 2 && isPlaying && !isPaused && myGen === narrationGeneration) {
@@ -14964,15 +15210,23 @@ function prefetchNextGatewaySentence(index, lang, retryCount = 0) {
                 }
             }, 1200 * (retryCount + 1));
         }
+        return false;
     });
 }
 
-/** Keeps the adaptive prefetch window warm, in reading order — including the opening of the next chapter. */
+/** Keeps a prioritized 2-sentence lookahead prefetch queue warm in strict reading order. */
 let _prefetchedNextChapterKey = '';
 function primeGatewayPrefetchWindow(fromIndex, lang) {
-    const ahead = getAdaptivePrefetchCount();
+    const ahead = Math.max(TTS_LOOKAHEAD_SENTENCES, getAdaptivePrefetchCount());
+    const myGen = narrationGeneration;
+    // Prioritized sequential queue: sentence N+1 always warms first before N+2 so transitions stay gapless
+    let chain = Promise.resolve();
     for (let i = 1; i <= ahead; i++) {
-        prefetchNextGatewaySentence(fromIndex + i, lang);
+        const targetIdx = fromIndex + i;
+        chain = chain.then(() => {
+            if (myGen !== narrationGeneration) return;
+            return prefetchNextGatewaySentence(targetIdx, lang);
+        });
     }
     // Near end of chapter: pre-warm the first 2 sentences of Chapter N+1 in the exact same language & voice
     // so the chapter boundary is instant and gapless with zero buffering pause.
@@ -14987,7 +15241,7 @@ function primeGatewayPrefetchWindow(fromIndex, lang) {
                     ? ((nextChap.text_ka && nextChap.text_ka.trim()) ? nextChap.text_ka : (nextChap.text || ''))
                     : (nextChap.text_en || nextChap.text || '');
                 if (nextRaw && nextRaw.trim()) {
-                    const nextSents = prepareChapterSentences(nextRaw, lang).slice(0, 2);
+                    const nextSents = prepareChapterSentences(nextRaw, lang).slice(0, TTS_LOOKAHEAD_SENTENCES);
                     nextSents.forEach(s => {
                         const t = String(s?.text || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
                         if (t) fetchGatewaySpeechUrl(t, lang, null, 'low').catch(() => {});
@@ -15014,8 +15268,7 @@ async function speakGatewayNeural(text, lang) {
         if (audioToPlay && audioToPlay.src) {
             audioUrl = audioToPlay.src;
         } else {
-            // Nothing buffered: start the window immediately so the *following*
-            // sentences are fetched in parallel with this one.
+            // Nothing buffered: start the 2-sentence lookahead queue in parallel with this one.
             primeGatewayPrefetchWindow(currentSentenceIndex, lang);
             audioUrl = await fetchGatewaySpeechUrl(text, lang);
         }
@@ -15034,6 +15287,7 @@ async function speakGatewayNeural(text, lang) {
         if (targetSrc && currentElevenAudio.src !== targetSrc) {
             currentElevenAudio.src = targetSrc;
         }
+        flushDeferredRevokeUrls(targetSrc);
         try { currentElevenAudio.currentTime = 0; } catch (_) {}
 
         startBackgroundKeepAlive();
@@ -15046,6 +15300,7 @@ async function speakGatewayNeural(text, lang) {
         const advanceToNextSentence = () => {
             if (hasAdvanced) return;
             hasAdvanced = true;
+            flushDeferredRevokeUrls('');
             if (myToken !== currentSpeechToken || !isPlaying || isPaused) return;
             sentenceRetryCount = 0;
             const breathDelay = window.EngbotNarration.pauseMs(text, currentGlobalSpeed);
@@ -15478,6 +15733,7 @@ function stopCurrentSpeechAudio(keepBuffers = false) {
         georgianAudioPrefetchCache.forEach(a => { try { a.pause(); a.src = ''; } catch (e) {} });
         georgianAudioPrefetchCache.clear();
         gatewayPrefetchInFlight.clear();
+        flushDeferredRevokeUrls('');
     }
     isSpeakingLock = false;
 
@@ -15727,7 +15983,7 @@ function updatePlayerUIState(speaking) {
         else DOM.dockVisualizer.classList.add('hidden');
     }
     if (speaking && typeof document !== 'undefined') {
-        const resumePill = document.getElementById('dockResumePill');
+        const resumePill = DOM.dockResumePill || (DOM.dockResumePill = document.getElementById('dockResumePill'));
         if (resumePill) resumePill.classList.add('hidden');
     }
     const uiKey = `${currentBook?.id || ''}:${currentPlayingChapterId || ''}:${speaking ? 1 : 0}`;
@@ -15757,20 +16013,84 @@ function stopSpeech() {
     saveActiveSession('stopSpeech');
 }
 
+let _timerCachedChapId = null;
+let _timerCachedChap = null;
+let _timerLastWidthStr = '';
+let _timerLastTimeStr = '';
+let _audioTimeUpdateBound = false;
+let _audioTimeUpdateRafId = null;
+
+function _bindMasterAudioTimeUpdate() {
+    if (_audioTimeUpdateBound || typeof getMasterPlaybackAudio !== 'function') return;
+    const master = getMasterPlaybackAudio();
+    if (!master || typeof master.addEventListener !== 'function') return;
+    _audioTimeUpdateBound = true;
+    // Coalesce 60Hz timeupdate ticks into rAF using cached DOM refs (zero layout reads)
+    master.addEventListener('timeupdate', () => {
+        if (!isPlaying || isPaused || _audioTimeUpdateRafId !== null) return;
+        const sync = () => {
+            _audioTimeUpdateRafId = null;
+            if (!isPlaying || isPaused) return;
+            const bar = DOM.playerProgressBar;
+            if (!bar) return;
+            if (String(_timerCachedChapId) !== String(currentPlayingChapterId)) {
+                _timerCachedChapId = currentPlayingChapterId;
+                _timerCachedChap = currentBook?.chapters?.find(c => String(c.id) === String(currentPlayingChapterId)) || null;
+            }
+            const chapDuration = (typeof getChapterTotalSeconds === 'function')
+                ? getChapterTotalSeconds(_timerCachedChap, sentenceQueue)
+                : ((_timerCachedChap && _timerCachedChap.estimated_duration_sec) || (sentenceQueue && sentenceQueue.length > 0 ? sentenceQueue.length * 4 : 60));
+            if (chapDuration > 0) {
+                const subSec = Number.isFinite(master.currentTime) ? Math.min(master.currentTime, 30) : 0;
+                const progressRatio = Math.max(0, Math.min(1, (secondsElapsed + Math.min(0.9, subSec % 1)) / chapDuration));
+                const widthStr = `${(progressRatio * 100).toFixed(1)}%`;
+                if (widthStr !== _timerLastWidthStr) {
+                    _timerLastWidthStr = widthStr;
+                    bar.style.width = widthStr;
+                }
+            }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            _audioTimeUpdateRafId = requestAnimationFrame(sync);
+        } else {
+            sync();
+        }
+    }, { passive: true });
+}
+
 function startTimer() {
     stopTimer();
+    _bindMasterAudioTimeUpdate();
+    _timerCachedChapId = currentPlayingChapterId;
+    _timerCachedChap = currentBook && currentBook.chapters ? currentBook.chapters.find(c => String(c.id) === String(currentPlayingChapterId)) : null;
+    _timerLastWidthStr = '';
+    _timerLastTimeStr = '';
+    const barEl = DOM.playerProgressBar;
+    const timeEl = DOM.playerCurrentTime;
     timerInterval = setInterval(() => {
         secondsElapsed++;
-        const currentChap = currentBook && currentBook.chapters ? currentBook.chapters.find(c => String(c.id) === String(currentPlayingChapterId)) : null;
+        if (String(_timerCachedChapId) !== String(currentPlayingChapterId) || !_timerCachedChap) {
+            _timerCachedChapId = currentPlayingChapterId;
+            _timerCachedChap = currentBook && currentBook.chapters ? currentBook.chapters.find(c => String(c.id) === String(currentPlayingChapterId)) : null;
+        }
+        const currentChap = _timerCachedChap;
         const chapDuration = (typeof getChapterTotalSeconds === 'function')
             ? getChapterTotalSeconds(currentChap, sentenceQueue)
             : ((currentChap && currentChap.estimated_duration_sec) || (sentenceQueue && sentenceQueue.length > 0 ? sentenceQueue.length * 4 : 60));
         if (chapDuration > 0) {
             if (secondsElapsed > chapDuration) secondsElapsed = chapDuration;
             const progressRatio = Math.max(0, Math.min(1, secondsElapsed / chapDuration));
-            if (DOM.playerProgressBar) DOM.playerProgressBar.style.width = `${(progressRatio * 100).toFixed(1)}%`;
+            const widthStr = `${(progressRatio * 100).toFixed(1)}%`;
+            if (barEl && widthStr !== _timerLastWidthStr) {
+                _timerLastWidthStr = widthStr;
+                barEl.style.width = widthStr;
+            }
         }
-        if (DOM.playerCurrentTime) DOM.playerCurrentTime.textContent = formatTime(secondsElapsed);
+        const formattedTime = formatTime(secondsElapsed);
+        if (timeEl && formattedTime !== _timerLastTimeStr) {
+            _timerLastTimeStr = formattedTime;
+            timeEl.textContent = formattedTime;
+        }
         if (secondsElapsed % 2 === 0 && 'mediaSession' in navigator && 'setPositionState' in navigator.mediaSession) {
             if (currentChap) {
                 try {
@@ -15789,6 +16109,10 @@ function stopTimer() {
     if (timerInterval) {
         clearInterval(timerInterval);
         timerInterval = null;
+    }
+    if (_audioTimeUpdateRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(_audioTimeUpdateRafId);
+        _audioTimeUpdateRafId = null;
     }
 }
 
@@ -17190,8 +17514,23 @@ function escapeHtml(s) {
         .replace(/'/g, '&#39;');
 }
 
+const LIBRARY_SEARCH_DEBOUNCE_MS = 120;
+let _librarySearchDebounceTimer = null;
+let _lastShelfRenderSig = '';
+
+function debouncedRenderDigitalShelf(filterText) {
+    if (_librarySearchDebounceTimer !== null) {
+        clearTimeout(_librarySearchDebounceTimer);
+    }
+    _librarySearchDebounceTimer = setTimeout(() => {
+        _librarySearchDebounceTimer = null;
+        void renderDigitalShelf(filterText);
+    }, LIBRARY_SEARCH_DEBOUNCE_MS);
+}
+window.debouncedRenderDigitalShelf = debouncedRenderDigitalShelf;
+
 let shelfRenderRevision = 0;
-async function renderDigitalShelf(filterText = document.getElementById('searchInput')?.value || document.getElementById('mobileShelfSearch')?.value || '') {
+async function renderDigitalShelf(filterText = (DOM.searchInput || document.getElementById('searchInput'))?.value || (DOM.mobileShelfSearch || document.getElementById('mobileShelfSearch'))?.value || '') {
     const revision = ++shelfRenderRevision;
     const books = await getAllBooks();
     if (revision !== shelfRenderRevision || !DOM.booksGrid) return;
@@ -17203,6 +17542,9 @@ async function renderDigitalShelf(filterText = document.getElementById('searchIn
         return (language === 'all' || primaryLang === language || (language === 'ka' && hasKaTranslation))
             && (!query || `${window.EngbotUI.displayTitle(book.title)} ${book.author || ''}`.toLocaleLowerCase().includes(query));
     });
+    const shelfSig = `${language}|${query}|${currentBook?.id || ''}|${filtered.map(b => `${b.id}:${b.progressPct || 0}:${b.title}:${bookHasGeorgianTranslation(b) ? 1 : 0}`).join(',')}`;
+    if (shelfSig === _lastShelfRenderSig && DOM.booksGrid.childElementCount > 0) return;
+    _lastShelfRenderSig = shelfSig;
     if (DOM.shelfMetaText) DOM.shelfMetaText.textContent = query || language !== 'all' ? `${filtered.length} of ${books.length} books` : `${books.length} books in your library`;
     const fragment = document.createDocumentFragment();
     for (const book of filtered) {
@@ -17670,22 +18012,55 @@ function setupEventListeners() {
         DOM.btnPlayerForward.addEventListener('click', () => playerForward(10));
     }
 
+    // Debounced live library search/filter (120ms) keeping desktop & mobile inputs in sync
+    const searchFields = [
+        DOM.searchInput || document.getElementById('searchInput'),
+        DOM.mobileShelfSearch || document.getElementById('mobileShelfSearch')
+    ].filter(Boolean);
+    searchFields.forEach(field => {
+        if (field.dataset && field.dataset.engbotSearchBound === '1') return;
+        if (field.dataset) field.dataset.engbotSearchBound = '1';
+        field.addEventListener('input', (e) => {
+            const q = e.target.value;
+            searchFields.forEach(other => {
+                if (other !== e.target && other.value !== q) other.value = q;
+            });
+            debouncedRenderDigitalShelf(q);
+        });
+    });
+
     if (DOM.playerProgressContainer) {
         const progressContainer = DOM.playerProgressContainer;
-        const seekTooltip = document.getElementById('playerSeekTooltip');
+        const seekTooltip = DOM.playerSeekTooltip || document.getElementById('playerSeekTooltip');
         let isScrubbing = false;
         let lastScrubClientX = 0;
+        let cachedBarRect = null;
+        let scrubPreviewRafId = null;
+        let pendingScrubX = null;
+
+        const readBarRect = () => {
+            if (!cachedBarRect || cachedBarRect.width <= 0) {
+                cachedBarRect = progressContainer.getBoundingClientRect();
+            }
+            return cachedBarRect;
+        };
+        const clearBarRect = () => { cachedBarRect = null; };
+        window.addEventListener('resize', clearBarRect, { passive: true });
+        progressContainer.addEventListener('mouseenter', () => {
+            cachedBarRect = progressContainer.getBoundingClientRect();
+        }, { passive: true });
 
         const getProgressRatio = (clientX) => {
-            const rect = progressContainer.getBoundingClientRect();
+            const rect = readBarRect();
             const clickX = Math.max(0, Math.min(clientX - rect.left, rect.width));
-            return rect.width > 0 ? clickX / rect.width : 0;
+            return { ratio: rect.width > 0 ? clickX / rect.width : 0, hoverX: clickX };
         };
 
-        const updateScrubPreview = (clientX) => {
+        const flushScrubPreview = (clientX) => {
             if (!sentenceQueue || sentenceQueue.length === 0) return;
             lastScrubClientX = clientX;
-            const pct = Math.max(0, Math.min(1, getProgressRatio(clientX)));
+            const { ratio, hoverX } = getProgressRatio(clientX);
+            const pct = Math.max(0, Math.min(1, ratio));
 
             const currentChap = currentBook && currentBook.chapters ? currentBook.chapters.find(c => String(c.id) === String(currentPlayingChapterId)) : null;
             const totalDuration = (typeof getChapterTotalSeconds === 'function')
@@ -17701,8 +18076,6 @@ function setupEventListeners() {
             if (DOM.playerCurrentTime) DOM.playerCurrentTime.textContent = formatTime(previewSeconds);
 
             if (seekTooltip) {
-                const rect = progressContainer.getBoundingClientRect();
-                const hoverX = Math.max(0, Math.min(clientX - rect.left, rect.width));
                 seekTooltip.textContent = formatTime(previewSeconds);
                 seekTooltip.style.left = `${hoverX}px`;
                 seekTooltip.classList.remove('hidden', 'opacity-0');
@@ -17714,9 +18087,32 @@ function setupEventListeners() {
             }
         };
 
+        const updateScrubPreview = (clientX) => {
+            pendingScrubX = clientX;
+            if (typeof requestAnimationFrame === 'function') {
+                if (scrubPreviewRafId !== null) return;
+                scrubPreviewRafId = requestAnimationFrame(() => {
+                    scrubPreviewRafId = null;
+                    if (pendingScrubX !== null) {
+                        const x = pendingScrubX;
+                        pendingScrubX = null;
+                        flushScrubPreview(x);
+                    }
+                });
+            } else {
+                flushScrubPreview(clientX);
+            }
+        };
+
         const commitSeek = (clientX) => {
+            if (scrubPreviewRafId !== null && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(scrubPreviewRafId);
+                scrubPreviewRafId = null;
+            }
+            pendingScrubX = null;
             if (!sentenceQueue || sentenceQueue.length === 0) return;
-            const pct = Math.max(0, Math.min(1, getProgressRatio(clientX)));
+            const { ratio } = getProgressRatio(clientX);
+            const pct = Math.max(0, Math.min(1, ratio));
 
             const currentChap = currentBook && currentBook.chapters ? currentBook.chapters.find(c => String(c.id) === String(currentPlayingChapterId)) : null;
             const totalDuration = (typeof getChapterTotalSeconds === 'function')
@@ -17740,11 +18136,13 @@ function setupEventListeners() {
         };
 
         progressContainer.addEventListener('click', (e) => {
+            cachedBarRect = progressContainer.getBoundingClientRect();
             commitSeek(e.clientX);
         });
 
         progressContainer.addEventListener('mousedown', (e) => {
             isScrubbing = true;
+            cachedBarRect = progressContainer.getBoundingClientRect();
             updateScrubPreview(e.clientX);
         });
 
@@ -17754,19 +18152,23 @@ function setupEventListeners() {
             } else if (progressContainer.matches && progressContainer.matches(':hover')) {
                 updateScrubPreview(e.clientX);
             }
-        });
+        }, { passive: true });
 
         window.addEventListener('mouseup', (e) => {
             if (isScrubbing) {
                 isScrubbing = false;
                 commitSeek(e.clientX);
+                clearBarRect();
             }
         });
 
         progressContainer.addEventListener('mouseleave', () => {
-            if (!isScrubbing && seekTooltip) {
-                seekTooltip.classList.add('opacity-0');
-                setTimeout(() => { if (seekTooltip && seekTooltip.classList.contains('opacity-0')) seekTooltip.classList.add('hidden'); }, 150);
+            if (!isScrubbing) {
+                clearBarRect();
+                if (seekTooltip) {
+                    seekTooltip.classList.add('opacity-0');
+                    setTimeout(() => { if (seekTooltip && seekTooltip.classList.contains('opacity-0')) seekTooltip.classList.add('hidden'); }, 150);
+                }
             }
         });
 
@@ -17774,6 +18176,7 @@ function setupEventListeners() {
         progressContainer.addEventListener('touchstart', (e) => {
             if (e.touches && e.touches.length > 0) {
                 isScrubbing = true;
+                cachedBarRect = progressContainer.getBoundingClientRect();
                 updateScrubPreview(e.touches[0].clientX);
             }
         }, { passive: true });
@@ -17789,6 +18192,7 @@ function setupEventListeners() {
                 isScrubbing = false;
                 const clientX = (e.changedTouches && e.changedTouches.length > 0) ? e.changedTouches[0].clientX : lastScrubClientX;
                 commitSeek(clientX);
+                clearBarRect();
                 if (seekTooltip) {
                     seekTooltip.classList.add('opacity-0');
                     setTimeout(() => { if (seekTooltip && seekTooltip.classList.contains('opacity-0')) seekTooltip.classList.add('hidden'); }, 150);
@@ -18854,7 +19258,7 @@ function _paintScanShelfBooks(grid, books) {
         const card = document.createElement('div');
         card.className = 'glass-card rounded-2xl p-4 flex gap-4';
         card.innerHTML = `
-            <img src="${coverSrc}" class="w-20 h-28 rounded-xl object-cover bg-surface-container flex-shrink-0" alt="">
+            <img src="${coverSrc}" class="w-20 h-28 rounded-xl object-cover bg-surface-container flex-shrink-0" alt="" loading="lazy" decoding="async">
             <div class="flex-grow min-w-0">
                 <div class="flex items-start gap-2">
                     <h4 class="font-bold text-white text-sm truncate flex-grow">${escapeHtml(book.title)}</h4>

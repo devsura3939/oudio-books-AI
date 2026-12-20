@@ -36,7 +36,19 @@
                 && (readerAnchor.scrollLocked || Math.abs(DOM.readerScrollContainer.scrollTop - readerAnchor.scrollTop) < 2)) return readerAnchor.index;
             const top = DOM.readerScrollContainer.getBoundingClientRect().top;
             const spans = DOM.readerScrollContainer.querySelectorAll('.reader-sentence');
-            for (const span of spans) if (span.getBoundingClientRect().bottom > top + 12) return Number(span.id.replace('rsentence_', '')) || 0;
+            const threshold = top + 12;
+            // O(log N) binary search over monotonically ordered sentence spans (avoids O(N) layout queries)
+            let lo = 0, hi = spans.length - 1, firstVisible = -1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                if (spans[mid].getBoundingClientRect().bottom > threshold) {
+                    firstVisible = mid;
+                    hi = mid - 1;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            if (firstVisible >= 0) return Number(spans[firstVisible].id.replace('rsentence_', '')) || 0;
         }
         if (readerAnchor?.book === readerBook?.id && readerAnchor.chapter === readerChapterId && readerAnchor.page === readerCurrentPage) return readerAnchor.index;
         return readerPages[readerCurrentPage - 1]?.[0]?.globalIndex || 0;
@@ -326,17 +338,60 @@
         el.showModal();
         input.select();
     }
+    let restoreScrollRafId = null;
+    function applyRestoreAnchor(idx, chapId) {
+        const anchor = document.getElementById('rsentence_' + idx);
+        if (!anchor) return false;
+        anchor.classList.add('reading-resume-anchor');
+        anchor.setAttribute('title', 'Your saved place');
+        if (readerMode === 'scroll') {
+            const doScroll = () => {
+                if (String(readerChapterId) !== String(chapId)) return;
+                const el = document.getElementById('rsentence_' + idx);
+                el?.scrollIntoView({ block: 'start', behavior: 'instant' });
+                if (readerAnchor && DOM.readerScrollContainer) {
+                    readerAnchor.scrollTop = DOM.readerScrollContainer.scrollTop;
+                    readerAnchor.scrollLocked = true;
+                }
+            };
+            if (typeof cancelAnimationFrame === 'function' && restoreScrollRafId !== null) {
+                cancelAnimationFrame(restoreScrollRafId);
+                restoreScrollRafId = null;
+            }
+            doScroll();
+        }
+        return true;
+    }
     function restore(saved) {
         const chap = readerBook?.chapters.find(c => String(c.id) === String(readerChapterId)); if (!chap) return;
         restorePending = true;
         const idx = EngbotReading.resolve(saved, chap, readerLang, prepareChapterSentences(textFor(chap, readerLang)));
         readerCurrentPage = (readerSentenceToPageMap[idx] ?? 0) + 1;
         readerAnchor = { book: readerBook.id, chapter: readerChapterId, page: readerCurrentPage, index: idx };
-        renderCurrentPage();
-        const anchor = document.getElementById('rsentence_' + idx);
-        if (anchor) { anchor.classList.add('reading-resume-anchor'); anchor.setAttribute('title', 'Your saved place'); }
         if (readerMode === 'scroll') {
-            document.getElementById('rsentence_' + idx)?.scrollIntoView({ block: 'start', behavior: 'instant' });
+            readerAnchor.scrollLocked = true;
+        }
+        renderCurrentPage();
+        const applied = applyRestoreAnchor(idx, readerChapterId);
+        if (!applied && readerMode === 'scroll' && typeof window !== 'undefined') {
+            const targetChap = readerChapterId;
+            window._pendingReaderScrollRestore = {
+                chapterId: targetChap,
+                sentenceIdx: idx,
+                apply: () => {
+                    if (String(readerChapterId) !== String(targetChap)) return;
+                    if (typeof requestAnimationFrame === 'function') {
+                        if (restoreScrollRafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(restoreScrollRafId);
+                        restoreScrollRafId = requestAnimationFrame(() => {
+                            restoreScrollRafId = null;
+                            applyRestoreAnchor(idx, targetChap);
+                        });
+                    } else {
+                        applyRestoreAnchor(idx, targetChap);
+                    }
+                }
+            };
+        } else if (readerMode === 'scroll' && DOM.readerScrollContainer) {
             readerAnchor.scrollTop = DOM.readerScrollContainer.scrollTop;
             readerAnchor.scrollLocked = true;
         }

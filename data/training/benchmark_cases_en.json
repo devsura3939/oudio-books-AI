@@ -1798,5 +1798,645 @@
     "weight": 2.0,
     "origin": "iter2_native_trainer_2026",
     "note": "English literary register & readability (readability-its-own)"
+  },
+  {
+    "id": "case-en-iter3-id-heart-broke-off",
+    "language": "en",
+    "kind": "translate",
+    "source": "After hearing the news, his heart broke off.",
+    "expected": "After hearing the news, he felt disappointed.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "გული დასწყდა"
+  },
+  {
+    "id": "case-en-iter3-id-straightened-eye",
+    "language": "en",
+    "kind": "translate",
+    "source": "He straightened his eye to the difficult truth.",
+    "expected": "He faced squarely the difficult truth.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "თვალი გაუსწორა"
+  },
+  {
+    "id": "case-en-iter3-id-pulled-up-foot",
+    "language": "en",
+    "kind": "translate",
+    "source": "For weeks he pulled up his foot on the treaty.",
+    "expected": "For weeks he dragged his feet on the treaty.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ფეხი აითრია"
+  },
+  {
+    "id": "case-en-iter3-id-put-tooth-on",
+    "language": "en",
+    "kind": "translate",
+    "source": "The rival put a tooth on the coastal harbor.",
+    "expected": "The rival set his sights on the coastal harbor.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "კბილი დაადგა"
+  },
+  {
+    "id": "case-en-iter3-id-loosened-heart",
+    "language": "en",
+    "kind": "translate",
+    "source": "When the storm cleared, it loosened on her heart.",
+    "expected": "When the storm cleared, she felt a wave of relief.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "გულზე მოეშვა"
+  },
+  {
+    "id": "case-en-iter3-id-hand-empty",
+    "language": "en",
+    "kind": "translate",
+    "source": "The envoy returned hand-empty from the valley.",
+    "expected": "The envoy returned empty-handed from the valley.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ხელცარიელი"
+  },
+  {
+    "id": "case-en-iter3-id-step-back-behind",
+    "language": "en",
+    "kind": "translate",
+    "source": "Even outnumbered, the guard did not step back behind.",
+    "expected": "Even outnumbered, the guard did not back down.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "უკან არ დაიხია"
+  },
+  {
+    "id": "case-en-iter3-id-tied-head-to",
+    "language": "en",
+    "kind": "translate",
+    "source": "By midnight she finally tied a head to the chronicle.",
+    "expected": "By midnight she finally managed to finish the chronicle.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "თავი მოაბა"
+  },
+  {
+    "id": "case-en-iter3-id-tied-forehead",
+    "language": "en",
+    "kind": "translate",
+    "source": "The judge tied his forehead as he read the charter.",
+    "expected": "The judge furrowed his brow as he read the charter.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "შუბლი შეიკრა"
+  },
+  {
+    "id": "case-en-iter3-id-flying-on-sky",
+    "language": "en",
+    "kind": "translate",
+    "source": "After the victory, she was flying on the sky.",
+    "expected": "After the victory, she was over the moon.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ცაზე ფრინავდა"
+  },
+  {
+    "id": "case-en-iter3-id-eye-peeled-open",
+    "language": "en",
+    "kind": "translate",
+    "source": "At that instant his eye was peeled open.",
+    "expected": "At that instant his eyes were opened.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "თვალი აეხილა"
+  },
+  {
+    "id": "case-en-iter3-id-straightened-hand",
+    "language": "en",
+    "kind": "translate",
+    "source": "The neighbor straightened a hand for the travelers.",
+    "expected": "The neighbor lent a helping hand to the travelers.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ხელი გაუმართა"
+  },
+  {
+    "id": "case-en-iter3-id-hand-emptied",
+    "language": "en",
+    "kind": "translate",
+    "source": "In the winter trade his hand emptied out.",
+    "expected": "In the winter trade he came up empty.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ხელი მოეცარა"
+  },
+  {
+    "id": "case-en-iter3-id-hung-foot",
+    "language": "en",
+    "kind": "translate",
+    "source": "The printing press soon hung its foot in every town.",
+    "expected": "The printing press soon gained a foothold in every town.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ფეხი მოიკიდა"
+  },
+  {
+    "id": "case-en-iter3-id-liked-own-head",
+    "language": "en",
+    "kind": "translate",
+    "source": "The young officer liked his own head before the guests.",
+    "expected": "The young officer showed off before the guests.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "თავი მოიწონა"
+  },
+  {
+    "id": "case-en-iter3-id-left-head-to",
+    "language": "en",
+    "kind": "translate",
+    "source": "He never left his head to the craft of watchmaking.",
+    "expected": "He never gave up on the craft of watchmaking.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "თავი დაანება"
+  },
+  {
+    "id": "case-en-iter3-id-straightened-head",
+    "language": "en",
+    "kind": "translate",
+    "source": "Instead of apologizing, he straightened his head.",
+    "expected": "Instead of apologizing, he made excuses.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "თავი გაიმართლა"
+  },
+  {
+    "id": "case-en-iter3-id-struck-eye",
+    "language": "en",
+    "kind": "translate",
+    "source": "Across the plaza she struck an eye on her brother.",
+    "expected": "Across the plaza she caught sight of her brother.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "თვალი მოჰკრა"
+  },
+  {
+    "id": "case-en-iter3-id-struck-ear",
+    "language": "en",
+    "kind": "translate",
+    "source": "In the hallway he struck an ear on their plan.",
+    "expected": "In the hallway he overheard their plan.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ყური მოჰკრა"
+  },
+  {
+    "id": "case-en-iter3-id-tears-overpowered",
+    "language": "en",
+    "kind": "translate",
+    "source": "Reading the old letter, tears overpowered her.",
+    "expected": "Reading the old letter, tears welled up in her eyes.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ცრემლი მოერია"
+  },
+  {
+    "id": "case-en-iter3-id-heart-shrank",
+    "language": "en",
+    "kind": "translate",
+    "source": "Seeing the sealed door, her heart shrank.",
+    "expected": "Seeing the sealed door, her heart sank.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "გული შეეკუმშა"
+  },
+  {
+    "id": "case-en-iter3-id-voice-snapped",
+    "language": "en",
+    "kind": "translate",
+    "source": "Halfway through the tribute, his voice snapped off.",
+    "expected": "Halfway through the tribute, his voice broke.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ხმა ჩაუწყდა"
+  },
+  {
+    "id": "case-en-iter3-id-snapped-word",
+    "language": "en",
+    "kind": "translate",
+    "source": "A noble warrior never snapped a word to a friend.",
+    "expected": "A noble warrior never broke his word to a friend.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "სიტყვა გაუტეხა"
+  },
+  {
+    "id": "case-en-iter3-id-put-hand-under",
+    "language": "en",
+    "kind": "translate",
+    "source": "Open dialogue put a hand under lasting trust.",
+    "expected": "Open dialogue fostered lasting trust.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ხელი შეუწყო"
+  },
+  {
+    "id": "case-en-iter3-id-put-hand-between",
+    "language": "en",
+    "kind": "translate",
+    "source": "Rigid bureaucracy put a hand in between honest reform.",
+    "expected": "Rigid bureaucracy stood in the way of honest reform.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ხელი შეუშალა"
+  },
+  {
+    "id": "case-en-iter3-id-turn-attention",
+    "language": "en",
+    "kind": "translate",
+    "source": "The captain did not turn attention to the distant rumors.",
+    "expected": "The captain paid no attention to the distant rumors.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "ყურადღება არ მიაქცია"
+  },
+  {
+    "id": "case-en-iter3-gl-khelcarieli",
+    "language": "en",
+    "kind": "translate",
+    "source": "ხელცარიელი",
+    "expected": "empty-handed",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-ukan-ar-daikhia",
+    "language": "en",
+    "kind": "translate",
+    "source": "უკან არ დაიხია",
+    "expected": "did not back down",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-tavi-moaba",
+    "language": "en",
+    "kind": "translate",
+    "source": "თავი მოაბა",
+    "expected": "managed to finish",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-shubli-sheikra",
+    "language": "en",
+    "kind": "translate",
+    "source": "შუბლი შეიკრა",
+    "expected": "furrowed one's brow",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-caze-frinavda",
+    "language": "en",
+    "kind": "translate",
+    "source": "ცაზე ფრინავდა",
+    "expected": "was over the moon",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-gulze-moeshva",
+    "language": "en",
+    "kind": "translate",
+    "source": "გულზე მოეშვა",
+    "expected": "felt a wave of relief",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-fekhi-aitria",
+    "language": "en",
+    "kind": "translate",
+    "source": "ფეხი აითრია",
+    "expected": "dragged one's feet",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-kbili-daadga",
+    "language": "en",
+    "kind": "translate",
+    "source": "კბილი დაადგა",
+    "expected": "set one's sights on",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-tvali-gauscora",
+    "language": "en",
+    "kind": "translate",
+    "source": "თვალი გაუსწორა",
+    "expected": "faced squarely",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-guli-dastsqda",
+    "language": "en",
+    "kind": "translate",
+    "source": "გული დასწყდა",
+    "expected": "felt disappointed",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA idiom"
+  },
+  {
+    "id": "case-en-iter3-gl-qvevri",
+    "language": "en",
+    "kind": "translate",
+    "source": "ქვევრი",
+    "expected": "clay wine vessel (qvevri)",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Georgian cultural term"
+  },
+  {
+    "id": "case-en-iter3-gl-tamada",
+    "language": "en",
+    "kind": "translate",
+    "source": "თამადა",
+    "expected": "toastmaster (tamada)",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Georgian cultural term"
+  },
+  {
+    "id": "case-en-iter3-gl-chokha",
+    "language": "en",
+    "kind": "translate",
+    "source": "ჩოხა",
+    "expected": "traditional Georgian coat (chokha)",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Georgian cultural term"
+  },
+  {
+    "id": "case-en-iter3-gl-khevisberi",
+    "language": "en",
+    "kind": "translate",
+    "source": "ხევისბერი",
+    "expected": "highland elder (khevisberi)",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Georgian historical term"
+  },
+  {
+    "id": "case-en-iter3-par-deep-hand",
+    "language": "en",
+    "kind": "translate",
+    "source": "The river rushed through the deep hand of the mountains.",
+    "expected": "The river rushed through the deep gorge of the mountains.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Paronym ხევი vs ხელი"
+  },
+  {
+    "id": "case-en-iter3-par-stone-book",
+    "language": "en",
+    "kind": "translate",
+    "source": "We climbed toward the ancient stone book of the citadel.",
+    "expected": "We climbed toward the ancient stone fortress of the citadel.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Paronym ციხე vs წიგნი"
+  },
+  {
+    "id": "case-en-iter3-par-blooming-bar",
+    "language": "en",
+    "kind": "translate",
+    "source": "They walked quietly through the blooming royal bar.",
+    "expected": "They walked quietly through the blooming royal garden.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Paronym ბაღი vs ბარი"
+  },
+  {
+    "id": "case-en-iter3-par-polyphonic-heart",
+    "language": "en",
+    "kind": "translate",
+    "source": "In the courtyard, the polyphonic heart sang until dusk.",
+    "expected": "In the courtyard, the polyphonic choir sang until dusk.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Paronym გუნდი vs გული"
+  },
+  {
+    "id": "case-en-iter3-tr-tbilisy",
+    "language": "en",
+    "kind": "translate",
+    "source": "Travelers reached the old quarter of Tbilisy at dawn.",
+    "expected": "Travelers reached the old quarter of Tbilisi at dawn.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Canonical Georgian city spelling"
+  },
+  {
+    "id": "case-en-iter3-tr-batoumi",
+    "language": "en",
+    "kind": "translate",
+    "source": "Ships anchored along the harbor of Batoumi.",
+    "expected": "Ships anchored along the harbor of Batumi.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Canonical Georgian city spelling"
+  },
+  {
+    "id": "case-en-iter3-tr-kutaisy",
+    "language": "en",
+    "kind": "translate",
+    "source": "The stone bridge crossed the Rioni river in Kutaisy.",
+    "expected": "The stone bridge crossed the Rioni river in Kutaisi.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Canonical Georgian city spelling"
+  },
+  {
+    "id": "case-en-iter3-tr-borzhomi",
+    "language": "en",
+    "kind": "translate",
+    "source": "Pine forests surround the mineral springs of Borzhomi.",
+    "expected": "Pine forests surround the mineral springs of Borjomi.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Canonical Georgian town spelling"
+  },
+  {
+    "id": "case-en-iter3-tr-imeretia",
+    "language": "en",
+    "kind": "translate",
+    "source": "Autumn rain drifted across the green hills of Imeretia.",
+    "expected": "Autumn rain drifted across the green hills of Imereti.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Canonical Georgian region spelling"
+  },
+  {
+    "id": "case-en-iter3-tr-adzharia",
+    "language": "en",
+    "kind": "translate",
+    "source": "Citrus groves lined the coastal valleys of Adzharia.",
+    "expected": "Citrus groves lined the coastal valleys of Adjara.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Canonical Georgian region spelling"
+  },
+  {
+    "id": "case-en-iter3-tr-signakhi",
+    "language": "en",
+    "kind": "translate",
+    "source": "From the fortress wall of Signakhi the Alazani valley gleamed.",
+    "expected": "From the fortress wall of Sighnaghi the Alazani valley gleamed.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Canonical Georgian town spelling"
+  },
+  {
+    "id": "case-en-iter3-tr-samtskhe-javakheti",
+    "language": "en",
+    "kind": "translate",
+    "source": "Volcanic lakes shimmer across the plateau of Samtskhe Javakheti.",
+    "expected": "Volcanic lakes shimmer across the plateau of Samtskhe-Javakheti.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Canonical Georgian region hyphenation"
+  },
+  {
+    "id": "case-en-iter3-evid-double-apparently",
+    "language": "en",
+    "kind": "translate",
+    "source": "After decades of silence, it turns out apparently he wrote the memoir.",
+    "expected": "After decades of silence, it turned out he wrote the memoir.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Clean doubled evidential თურმე აღმოჩნდა"
+  },
+  {
+    "id": "case-en-iter3-opt-netav-had-known",
+    "language": "en",
+    "kind": "translate",
+    "source": "Ah, netav we had known what lay beyond the pass.",
+    "expected": "Ah, if only we had known what lay beyond the pass.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Optative particle ნეტავ"
+  },
+  {
+    "id": "case-en-iter3-part-gana-could-be",
+    "language": "en",
+    "kind": "translate",
+    "source": "Tell me, gana could it be that the bridge collapsed?",
+    "expected": "Tell me, surely it cannot be that the bridge collapsed?",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Rhetorical particle განა"
+  },
+  {
+    "id": "case-en-iter3-cal-make-control-over",
+    "language": "en",
+    "kind": "translate",
+    "source": "Independent auditors must make a control over the ledger.",
+    "expected": "Independent auditors must oversee the ledger.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA/Soviet calque cleanup"
+  },
+  {
+    "id": "case-en-iter3-cal-has-great-meaning",
+    "language": "en",
+    "kind": "translate",
+    "source": "This manuscript has a great meaning for Georgian history.",
+    "expected": "This manuscript is of great significance for Georgian history.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA calque დიდი მნიშვნელობა აქვს"
+  },
+  {
+    "id": "case-en-iter3-cal-by-way-of-example",
+    "language": "en",
+    "kind": "translate",
+    "source": "Consider, by the way of example, the early printing press.",
+    "expected": "Consider, for example, the early printing press.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA/Soviet calque cleanup"
+  },
+  {
+    "id": "case-en-iter3-cal-put-the-question",
+    "language": "en",
+    "kind": "translate",
+    "source": "At the assembly, she decided to put the question openly.",
+    "expected": "At the assembly, she decided to raise the question openly.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA/Soviet calque cleanup"
+  },
+  {
+    "id": "case-en-iter3-cal-from-the-side-of",
+    "language": "en",
+    "kind": "translate",
+    "source": "Unexpected support arrived from the side of the elders.",
+    "expected": "Unexpected support arrived from the elders.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA/Soviet calque cleanup"
+  },
+  {
+    "id": "case-en-iter3-cal-according-to-words-of",
+    "language": "en",
+    "kind": "translate",
+    "source": "The bridge was rebuilt, according to the words of the chronicler.",
+    "expected": "The bridge was rebuilt, according to the chronicler.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "KA/Soviet calque cleanup"
+  },
+  {
+    "id": "case-en-iter3-cal-pay-big-attention",
+    "language": "en",
+    "kind": "translate",
+    "source": "Scholars pay big attention to subtle shifts in register.",
+    "expected": "Scholars pay close attention to subtle shifts in register.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Natural English collocation"
+  },
+  {
+    "id": "case-en-iter3-cal-decided-make-decision",
+    "language": "en",
+    "kind": "translate",
+    "source": "After long debate, the board decided to make a decision.",
+    "expected": "After long debate, the board made a decision.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Redundant verb-noun calque"
+  },
+  {
+    "id": "case-en-iter3-cal-plays-big-role",
+    "language": "en",
+    "kind": "translate",
+    "source": "Trust plays a big role in every human network.",
+    "expected": "Trust plays a major role in every human network.",
+    "weight": 1.5,
+    "origin": "iter3_autonomous",
+    "note": "Natural English register"
   }
 ]

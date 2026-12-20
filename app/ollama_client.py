@@ -29,14 +29,63 @@ import threading
 import time
 from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 
+import httpx
+
 from app.runtime_guard import acquire_llm_slot, get_sync_http_client
 
 _THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?</think>\s*", re.IGNORECASE)
 _UNCLOSED_THINK_RE = re.compile(r"<think>[\s\S]*$", re.IGNORECASE)
 
 _META_LOCK = threading.Lock()
-_PS_CACHE: Dict[str, Any] = {"ts": 0.0, "models": set()}
-_TAGS_CACHE: Dict[str, Any] = {"ts": 0.0, "models": set()}
+_PS_REFRESH_LOCK = threading.Lock()
+_TAGS_REFRESH_LOCK = threading.Lock()
+_HEALTH_REFRESH_LOCK = threading.Lock()
+
+_PS_CACHE: Dict[str, Any] = {"ts": 0.0, "initialized": False, "ok": False, "models": set()}
+_TAGS_CACHE: Dict[str, Any] = {"ts": 0.0, "initialized": False, "ok": False, "models": set()}
+_HEALTH_CACHE: Dict[str, Any] = {"ts": 0.0, "initialized": False, "payload": None}
+_PROBE_STATS: Dict[str, int] = {
+    "ps_hits": 0,
+    "ps_misses": 0,
+    "tags_hits": 0,
+    "tags_misses": 0,
+    "health_hits": 0,
+    "health_misses": 0,
+}
+
+# Default probe cache TTL (5s with double-checked refresh lock to eliminate thundering herds)
+DEFAULT_PROBE_CACHE_TTL_SEC = 5.0
+
+
+def _build_ollama_timeout(read_timeout: float, connect_timeout: float = 3.0) -> httpx.Timeout:
+    """Return split connect/write/pool/read timeouts so dead sockets fail fast in <= 3s."""
+    r_to = max(0.5, float(read_timeout))
+    return httpx.Timeout(
+        connect=min(float(connect_timeout), r_to),
+        read=r_to,
+        write=min(10.0, r_to),
+        pool=min(5.0, r_to),
+    )
+
+
+def invalidate_ollama_probe_caches() -> None:
+    """Reset cached `/api/ps`, `/api/tags`, and health probe entries (useful for tests/reconnect)."""
+    with _META_LOCK:
+        _PS_CACHE.update({"ts": 0.0, "initialized": False, "ok": False, "models": set()})
+        _TAGS_CACHE.update({"ts": 0.0, "initialized": False, "ok": False, "models": set()})
+        _HEALTH_CACHE.update({"ts": 0.0, "initialized": False, "payload": None})
+
+
+def get_ollama_probe_cache_stats() -> Dict[str, Any]:
+    """Return live hit/miss counters for Ollama probe caching."""
+    with _META_LOCK:
+        return {
+            **dict(_PROBE_STATS),
+            "ps_initialized": bool(_PS_CACHE["initialized"]),
+            "tags_initialized": bool(_TAGS_CACHE["initialized"]),
+            "ps_ok": bool(_PS_CACHE["ok"]),
+            "tags_ok": bool(_TAGS_CACHE["ok"]),
+        }
 
 # Uniform KV-cache context window across ALL Ollama requests so Ollama never reloads
 # the model (~5.4s penalty) or flushes its prompt KV-cache between translate/recap/glossary calls.
@@ -73,50 +122,138 @@ def get_ollama_base_url() -> str:
     return raw.rstrip("/") or "http://127.0.0.1:11434"
 
 
-def get_loaded_ollama_models(ttl_sec: float = 20.0) -> Set[str]:
-    """Query Ollama `/api/ps` (cached) to see which models are already hot in RAM."""
-    now = time.time()
+def get_loaded_ollama_models(ttl_sec: float = DEFAULT_PROBE_CACHE_TTL_SEC) -> Set[str]:
+    """
+    Query Ollama `/api/ps` (cached 5s by default with double-checked refresh lock)
+    to see which models are already hot in RAM without stampeding Ollama under load.
+    """
+    ttl = max(0.0, float(ttl_sec))
+    now = time.monotonic()
     with _META_LOCK:
-        if now - _PS_CACHE["ts"] < ttl_sec:
+        if _PS_CACHE["initialized"] and (now - _PS_CACHE["ts"]) < ttl:
+            _PROBE_STATS["ps_hits"] += 1
             return set(_PS_CACHE["models"])
-    models: Set[str] = set()
-    try:
-        resp = get_sync_http_client().get(f"{get_ollama_base_url()}/api/ps", timeout=1.5)
-        if resp.status_code == 200:
-            data = resp.json()
-            for item in data.get("models", []) or []:
-                name = str(item.get("name") or item.get("model") or "").strip()
-                if name:
-                    models.add(name)
-    except Exception:
-        pass
-    with _META_LOCK:
-        _PS_CACHE["ts"] = now
-        _PS_CACHE["models"] = models
-    return set(models)
+
+    with _PS_REFRESH_LOCK:
+        now = time.monotonic()
+        with _META_LOCK:
+            if _PS_CACHE["initialized"] and (now - _PS_CACHE["ts"]) < ttl:
+                _PROBE_STATS["ps_hits"] += 1
+                return set(_PS_CACHE["models"])
+
+        models: Set[str] = set()
+        ok = False
+        try:
+            resp = get_sync_http_client().get(
+                f"{get_ollama_base_url()}/api/ps",
+                timeout=_build_ollama_timeout(1.5, connect_timeout=1.0),
+            )
+            if resp.status_code == 200:
+                ok = True
+                data = resp.json()
+                for item in data.get("models", []) or []:
+                    name = str(item.get("name") or item.get("model") or "").strip()
+                    if name:
+                        models.add(name)
+        except Exception:
+            pass
+
+        with _META_LOCK:
+            _PROBE_STATS["ps_misses"] += 1
+            _PS_CACHE["ts"] = time.monotonic()
+            _PS_CACHE["initialized"] = True
+            _PS_CACHE["ok"] = ok
+            _PS_CACHE["models"] = models
+        return set(models)
 
 
-def get_installed_ollama_models(ttl_sec: float = 60.0) -> Set[str]:
-    """Query Ollama `/api/tags` (cached) to discover installed local models."""
-    now = time.time()
+def get_installed_ollama_models(ttl_sec: float = DEFAULT_PROBE_CACHE_TTL_SEC) -> Set[str]:
+    """
+    Query Ollama `/api/tags` (cached 5s by default with double-checked refresh lock)
+    to discover installed local models without repeated blocking probes under load.
+    """
+    ttl = max(0.0, float(ttl_sec))
+    now = time.monotonic()
     with _META_LOCK:
-        if now - _TAGS_CACHE["ts"] < ttl_sec:
+        if _TAGS_CACHE["initialized"] and (now - _TAGS_CACHE["ts"]) < ttl:
+            _PROBE_STATS["tags_hits"] += 1
             return set(_TAGS_CACHE["models"])
-    models: Set[str] = set()
-    try:
-        resp = get_sync_http_client().get(f"{get_ollama_base_url()}/api/tags", timeout=1.5)
-        if resp.status_code == 200:
-            data = resp.json()
-            for item in data.get("models", []) or []:
-                name = str(item.get("name") or item.get("model") or "").strip()
-                if name:
-                    models.add(name)
-    except Exception:
-        pass
+
+    with _TAGS_REFRESH_LOCK:
+        now = time.monotonic()
+        with _META_LOCK:
+            if _TAGS_CACHE["initialized"] and (now - _TAGS_CACHE["ts"]) < ttl:
+                _PROBE_STATS["tags_hits"] += 1
+                return set(_TAGS_CACHE["models"])
+
+        models: Set[str] = set()
+        ok = False
+        try:
+            resp = get_sync_http_client().get(
+                f"{get_ollama_base_url()}/api/tags",
+                timeout=_build_ollama_timeout(1.5, connect_timeout=1.0),
+            )
+            if resp.status_code == 200:
+                ok = True
+                data = resp.json()
+                for item in data.get("models", []) or []:
+                    name = str(item.get("name") or item.get("model") or "").strip()
+                    if name:
+                        models.add(name)
+        except Exception:
+            pass
+
+        with _META_LOCK:
+            _PROBE_STATS["tags_misses"] += 1
+            _TAGS_CACHE["ts"] = time.monotonic()
+            _TAGS_CACHE["initialized"] = True
+            _TAGS_CACHE["ok"] = ok
+            _TAGS_CACHE["models"] = models
+        return set(models)
+
+
+def check_ollama_health(ttl_sec: float = DEFAULT_PROBE_CACHE_TTL_SEC) -> Dict[str, Any]:
+    """
+    Fast cached Ollama liveness & model residency probe (5s TTL with singleflight lock).
+    Uses shared persistent keep-alive HTTP pooling and never blocks concurrent callers.
+    """
+    ttl = max(0.0, float(ttl_sec))
+    now = time.monotonic()
     with _META_LOCK:
-        _TAGS_CACHE["ts"] = now
-        _TAGS_CACHE["models"] = models
-    return set(models)
+        if _HEALTH_CACHE["initialized"] and _HEALTH_CACHE["payload"] is not None and (now - _HEALTH_CACHE["ts"]) < ttl:
+            _PROBE_STATS["health_hits"] += 1
+            cached = dict(_HEALTH_CACHE["payload"])
+            cached["cached"] = True
+            return cached
+
+    with _HEALTH_REFRESH_LOCK:
+        now = time.monotonic()
+        with _META_LOCK:
+            if _HEALTH_CACHE["initialized"] and _HEALTH_CACHE["payload"] is not None and (now - _HEALTH_CACHE["ts"]) < ttl:
+                _PROBE_STATS["health_hits"] += 1
+                cached = dict(_HEALTH_CACHE["payload"])
+                cached["cached"] = True
+                return cached
+
+        t0 = time.perf_counter()
+        loaded = get_loaded_ollama_models(ttl_sec=ttl)
+        installed = get_installed_ollama_models(ttl_sec=ttl)
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        with _META_LOCK:
+            reachable = bool(_PS_CACHE["ok"] or _TAGS_CACHE["ok"])
+            payload = {
+                "reachable": reachable,
+                "base_url": get_ollama_base_url(),
+                "loaded_models": sorted(loaded),
+                "installed_count": len(installed),
+                "latency_ms": latency_ms,
+                "cached": False,
+            }
+            _PROBE_STATS["health_misses"] += 1
+            _HEALTH_CACHE["ts"] = time.monotonic()
+            _HEALTH_CACHE["initialized"] = True
+            _HEALTH_CACHE["payload"] = dict(payload)
+        return payload
 
 
 def _match_model_prefix(candidates: Set[str], prefixes: List[str]) -> Optional[str]:
@@ -227,28 +364,36 @@ def select_local_model(
     en_env = os.environ.get("ENGBOT_EN_LLM_MODEL", "").strip()
     vision_env = os.environ.get("ENGBOT_VISION_LLM_MODEL", "").strip()
 
-    loaded = get_loaded_ollama_models()
-    installed = get_installed_ollama_models()
-
+    # Fast paths with 0 probe HTTP calls when explicit env overrides are configured
     if vision:
         if vision_env:
             return vision_env
         vision_prefs = ["qwen3.5:4b", "qwen3.5", "gemma4:e4b", "gemma4", "qwen2.5vl", "llama3.2-vision"]
-        found = _match_model_prefix(loaded, vision_prefs) or _match_model_prefix(installed, vision_prefs)
-        return found  # None if no vision model is installed locally
+        loaded = get_loaded_ollama_models()
+        found = _match_model_prefix(loaded, vision_prefs)
+        if found:
+            return found
+        installed = get_installed_ollama_models()
+        return _match_model_prefix(installed, vision_prefs)  # None if no vision model is installed locally
 
     lang = str(language or "en").strip().lower()[:2]
     if lang == "ka":
         if os.environ.get("ENGBOT_KA_LLM_MODEL"):
             return ka_default
         ka_prefs = [ka_default, "kona2-small-3.8B", "gemma4:e4b", "gemma4"]
-        return _match_model_prefix(loaded, ka_prefs) or _match_model_prefix(installed, ka_prefs) or ka_default
+        loaded = get_loaded_ollama_models()
+        found = _match_model_prefix(loaded, ka_prefs)
+        if found:
+            return found
+        installed = get_installed_ollama_models()
+        return _match_model_prefix(installed, ka_prefs) or ka_default
 
     # English tasks (recaps, analysis, KA->EN translation, glossary)
     if en_env:
         return en_env
 
     en_prefs = ["qwen3.5:4b", "qwen3.5", "qwen2.5:3b", "gemma4:e4b", "gemma4"]
+    loaded = get_loaded_ollama_models()
     # 1. Prefer an English-strong model if ALREADY hot in RAM (zero swap latency!)
     hot_en = _match_model_prefix(loaded, en_prefs)
     if hot_en:
@@ -257,6 +402,7 @@ def select_local_model(
     # 2. If dual-model residency is enabled or nothing is loaded yet, prefer qwen3.5:4b if installed
     allow_multi = int(os.environ.get("OLLAMA_MAX_LOADED_MODELS", "1") or "1") >= 2
     if allow_multi or not loaded:
+        installed = get_installed_ollama_models()
         installed_en = _match_model_prefix(installed, ["qwen3.5:4b", "qwen3.5", "gemma4:e4b"])
         if installed_en:
             return installed_en
@@ -295,12 +441,16 @@ def ollama_chat(
     think: bool = False,
     timeout: float = 75.0,
     wait_timeout: Optional[float] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Tuple[Optional[str], str]:
     """
     Execute a non-streaming chat completion via Ollama's native `/api/chat` with
-    `"think": false`, priority-aware cross-worker bulkhead, and clean OpenAI fallback.
+    `"think": false`, priority-aware cross-worker bulkhead, pooled HTTP keep-alive,
+    cancellation check, and clean OpenAI fallback.
     Returns `(content_text, short_model_name)` or `(None, "")`.
     """
+    if cancel_event is not None and cancel_event.is_set():
+        return None, ""
     chosen_model = model or select_local_model(language=language, task_type=task_type)
     if not chosen_model:
         return None, ""
@@ -309,9 +459,10 @@ def ollama_chat(
     base_url = get_ollama_base_url()
     keep_alive = _parse_keep_alive()
     num_thread = int(os.environ.get("OLLAMA_NUM_THREAD", str(os.cpu_count() or 4)))
+    req_timeout = _build_ollama_timeout(timeout)
 
     with acquire_llm_slot(priority=priority, timeout=slot_wait) as acquired:
-        if not acquired:
+        if not acquired or (cancel_event is not None and cancel_event.is_set()):
             return None, ""
 
         client = get_sync_http_client()
@@ -337,7 +488,7 @@ def ollama_chat(
         }
         allow_v1_fallback = False
         try:
-            resp = client.post(f"{base_url}/api/chat", json=native_payload, timeout=timeout)
+            resp = client.post(f"{base_url}/api/chat", json=native_payload, timeout=req_timeout)
             if resp.status_code == 200:
                 data = resp.json()
                 raw_text = (data.get("message", {}).get("content", "") or "").strip()
@@ -354,7 +505,7 @@ def ollama_chat(
             elif resp.status_code == 400 and not think:
                 # Older Ollama builds reject unknown `think` field -> retry once without it
                 native_payload.pop("think", None)
-                resp2 = client.post(f"{base_url}/api/chat", json=native_payload, timeout=timeout)
+                resp2 = client.post(f"{base_url}/api/chat", json=native_payload, timeout=req_timeout)
                 if resp2.status_code == 200:
                     data = resp2.json()
                     cleaned = strip_thinking_tags((data.get("message", {}).get("content", "") or "").strip())
@@ -376,7 +527,7 @@ def ollama_chat(
                 return None, ""
             allow_v1_fallback = True
 
-        if not allow_v1_fallback:
+        if not allow_v1_fallback or (cancel_event is not None and cancel_event.is_set()):
             return None, ""
 
         # 2. Fallback to OpenAI-compatible `/v1/chat/completions` ONLY if custom proxy doesn't expose `/api/chat`
@@ -392,7 +543,7 @@ def ollama_chat(
                     "keep_alive": keep_alive,
                     "stream": False,
                 },
-                timeout=timeout,
+                timeout=req_timeout,
             )
             if resp_v1.status_code == 200:
                 data = resp_v1.json()
@@ -418,11 +569,16 @@ def ollama_chat_stream(
     num_ctx: Optional[int] = None,
     think: bool = False,
     timeout: float = 60.0,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Generator[Tuple[str, str], None, None]:
     """
     Stream text chunks live from Ollama native `/api/chat` (`stream: true`, `think: false`).
     Yields `(delta_text, short_model_name)` while stripping any `<think>...</think>` blocks.
+    Respects `cancel_event` so disconnected SSE clients immediately close the upstream
+    stream and release the cross-worker Ollama bulkhead slot.
     """
+    if cancel_event is not None and cancel_event.is_set():
+        return
     chosen_model = model or select_local_model(language=language, task_type=task_type)
     if not chosen_model:
         return
@@ -430,10 +586,11 @@ def ollama_chat_stream(
     base_url = get_ollama_base_url()
     keep_alive = _parse_keep_alive()
     num_thread = int(os.environ.get("OLLAMA_NUM_THREAD", str(os.cpu_count() or 4)))
+    req_timeout = _build_ollama_timeout(timeout)
 
     slot_wait = 8.0 if priority == "express" else 0.5
     with acquire_llm_slot(priority=priority, timeout=slot_wait) as acquired:
-        if not acquired:
+        if not acquired or (cancel_event is not None and cancel_event.is_set()):
             return
 
         effective_ctx = get_uniform_num_ctx(num_ctx)
@@ -486,12 +643,14 @@ def ollama_chat_stream(
             return "".join(out)
 
         def _stream_once(req_payload: Dict[str, Any]):
-            with client.stream("POST", f"{base_url}/api/chat", json=req_payload, timeout=timeout) as resp:
+            with client.stream("POST", f"{base_url}/api/chat", json=req_payload, timeout=req_timeout) as resp:
                 if resp.status_code == 400 and "think" in req_payload:
                     return False
                 if resp.status_code != 200:
                     return True
                 for line in resp.iter_lines():
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
                     if not line:
                         continue
                     try:
@@ -505,7 +664,7 @@ def ollama_chat_stream(
                             yield clean_delta, short_name
                     if obj.get("done"):
                         break
-                if pending and not in_think:
+                if pending and not in_think and not (cancel_event is not None and cancel_event.is_set()):
                     yield pending, short_name
                 return True
 
@@ -518,7 +677,7 @@ def ollama_chat_stream(
             except StopIteration as stop:
                 if stop.value is False:
                     need_retry = True
-            if need_retry:
+            if need_retry and not (cancel_event is not None and cancel_event.is_set()):
                 payload.pop("think", None)
                 gen2 = _stream_once(payload)
                 try:

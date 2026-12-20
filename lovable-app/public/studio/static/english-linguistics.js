@@ -525,7 +525,38 @@
         { ka: 'სიტყვა მისცა', ka_stem: 'სიტყვა მისც', en: "gave one's word / promised", literal_trap: 'handed a word', register: 'general' },
         { ka: 'ხელი არ ახლო', ka_stem: 'ხელი არ ახლ', en: 'did not lay a finger on / left untouched', literal_trap: 'did not bring hand near', register: 'narrative' },
         { ka: 'სისხლი გაეყინა', ka_stem: 'სისხლი გაეყინ', en: "one's blood ran cold", literal_trap: 'blood froze in veins', register: 'narrative' },
-        { ka: 'გულზე მოეშვა', ka_stem: 'გულზე მოეშვ', en: "felt a weight lift from one's chest / felt relieved", literal_trap: "it loosened on one's heart", register: 'narrative' },
+        { ka: 'გულზე მოეშვა', ka_stem: 'გულზე მოეშვ', en: "felt a wave of relief / felt a weight lift", literal_trap: "it loosened on one's heart", register: 'narrative' },
+        // Iteration 3 expansion: 30 high-frequency Georgian literary & conversational idioms
+        { ka: 'ფეხი აითრია', ka_stem: 'ფეხი აითრი', en: "dragged one's feet / hesitated", literal_trap: "pulled up one's foot", register: 'narrative' },
+        { ka: 'კბილი დაადგა', ka_stem: 'კბილი დაადგ', en: "set one's sights on / coveted", literal_trap: 'put a tooth on', register: 'colloquial' },
+        { ka: 'ყურადღება არ მიაქცია', ka_stem: 'ყურადღება არ მიაქცი', en: 'paid no attention / brushed aside', literal_trap: 'did not turn attention', register: 'general' },
+        { ka: 'ხელცარიელი', ka_stem: 'ხელცარიელ', en: 'empty-handed', literal_trap: 'hand-empty', register: 'general' },
+        { ka: 'უკან არ დაიხია', ka_stem: 'უკან არ დაიხი', en: "did not back down / stood one's ground", literal_trap: 'did not step back behind', register: 'narrative' },
+        { ka: 'თავი მოაბა', ka_stem: 'თავი მოაბ', en: 'managed to finish / pulled together', literal_trap: 'tied a head to', register: 'colloquial' },
+        { ka: 'შუბლი შეიკრა', ka_stem: 'შუბლი შეიკრ', en: "furrowed one's brow / frowned", literal_trap: "tied one's forehead", register: 'narrative' },
+        { ka: 'ცაზე ფრინავდა', ka_stem: 'ცაზე ფრინავ', en: 'was over the moon / walking on air', literal_trap: 'was flying on the sky', register: 'colloquial' },
+        { ka: 'ენა მოიბრუნა', ka_stem: 'ენა მოიბრუნ', en: "found one's tongue / spoke up at last", literal_trap: "turned one's tongue around", register: 'narrative' },
+        { ka: 'თვალი აეხილა', ka_stem: 'თვალი აეხილ', en: "had one's eyes opened / saw the truth", literal_trap: 'eye was peeled open', register: 'literary' },
+        { ka: 'გული დაიმძიმა', ka_stem: 'გული დაიმძიმ', en: 'grew heavy-hearted / was weighed down', literal_trap: "made one's heart heavy", register: 'literary' },
+        { ka: 'გული გაიმაგრა', ka_stem: 'გული გაიმაგრ', en: 'took courage / steeled oneself', literal_trap: "hardened one's heart", register: 'narrative' },
+        { ka: 'ხელი გაუმართა', ka_stem: 'ხელი გაუმართ', en: "lent a helping hand / came to one's aid", literal_trap: 'straightened a hand for', register: 'general' },
+        { ka: 'ხელი მოეცარა', ka_stem: 'ხელი მოეცარ', en: 'failed / came up empty', literal_trap: 'hand emptied out', register: 'narrative' },
+        { ka: 'ფეხი მოიკიდა', ka_stem: 'ფეხი მოიკიდ', en: 'took root / gained a foothold', literal_trap: "hung one's foot", register: 'analytical' },
+        { ka: 'ფეხზე დადგა', ka_stem: 'ფეხზე დადგ', en: "got back on one's feet / recovered", literal_trap: 'stood up on foot', register: 'general' },
+        { ka: 'თავი მოიწონა', ka_stem: 'თავი მოიწონ', en: 'showed off / prided oneself', literal_trap: "liked one's own head", register: 'narrative' },
+        { ka: 'თავი დაანება', ka_stem: 'თავი დაანებ', en: 'gave up on / walked away from / quit', literal_trap: "left one's head to", register: 'general' },
+        { ka: 'თვალი მოჰკრა', ka_stem: 'თვალი მოჰკრ', en: 'caught sight of / spotted', literal_trap: 'struck an eye on', register: 'narrative' },
+        { ka: 'თვალი დაადგა', ka_stem: 'თვალი დაადგ', en: "set one's eye on / took a fancy to", literal_trap: 'placed an eye on', register: 'colloquial' },
+        { ka: 'ყური მოჰკრა', ka_stem: 'ყური მოჰკრ', en: 'overheard / caught wind of', literal_trap: 'struck an ear on', register: 'narrative' },
+        { ka: 'პირი დააღო', ka_stem: 'პირი დააღ', en: 'gaped in astonishment / was stunned', literal_trap: "opened one's mouth wide", register: 'narrative' },
+        { ka: 'სახე შეეცვალა', ka_stem: 'სახე შეეცვალ', en: "one's expression darkened / paled", literal_trap: 'face changed itself', register: 'narrative' },
+        { ka: 'სისხლი აუდუღდა', ka_stem: 'სისხლი აუდუღდ', en: "one's blood boiled", literal_trap: 'blood boiled up', register: 'narrative' },
+        { ka: 'ცრემლი მოერია', ka_stem: 'ცრემლი მოერი', en: "tears welled up in one's eyes", literal_trap: 'tears overpowered', register: 'literary' },
+        { ka: 'თავი გაიმართლა', ka_stem: 'თავი გაიმართლ', en: 'justified oneself / made excuses', literal_trap: "straightened one's head", register: 'general' },
+        { ka: 'სიტყვა გაუტეხა', ka_stem: 'სიტყვა გაუტეხ', en: "broke one's word / went back on a promise", literal_trap: 'snapped a word to', register: 'literary' },
+        { ka: 'ნირი წაუხდა', ka_stem: 'ნირი წაუხდ', en: "lost one's composure / fell into dismay", literal_trap: 'manner spoiled', register: 'literary' },
+        { ka: 'გული შეეკუმშა', ka_stem: 'გული შეეკუმშ', en: "one's heart sank / felt a pang of dread", literal_trap: 'heart shrank', register: 'literary' },
+        { ka: 'ხმა ჩაუწყდა', ka_stem: 'ხმა ჩაუწყდ', en: "one's voice broke / fell silent", literal_trap: 'voice snapped off', register: 'literary' },
     ];
 
     const SOVIET_EN_CALQUES = [
@@ -594,6 +625,35 @@
         [/ნეტავ[\s\S]{0,80}გვეთქვ/, /(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])/, /\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+(?:told\s+us|said\s+to\s+us)\b/gi, 'If only we had told them', "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვეთქვა'.", "Translate 'ნეტავ ... გვეთქვა' as 'If only we had told them' or 'If only we had said'."],
         [/ნეტავ[\s\S]{0,80}გვცოდნოდ/, /(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])/, /\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+known(?:\s+us)?\b/gi, 'If only we had known', "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვცოდნოდა'.", "Translate 'ნეტავ ... გვცოდნოდა' as 'If only we had known'."],
         [/ნეტავ[\s\S]{0,80}გვექნ/, /(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])/, /\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+done(?:\s+(?:it\s+)?(?:for|to)\s+us)?\b/gi, 'If only we had done', "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვექნა'.", "Translate 'ნეტავ ... გვექნა' as 'If only we had done'."],
+        // Iteration 3 deterministic KA -> EN idiom calque repairs (parity with Python)
+        [/გული\s+დასწყდ/, /(?!)^/, /\b(?:his|her|their|my)\s+heart\s+(?:broke\s+off|snapped\s+off|fell\s+short)\b/gi, 'felt disappointed', "Literal calque for Georgian idiom 'გული დასწყდა'.", "Translate 'გული დასწყდა' as 'felt disappointed / heartbroken'."],
+        [/თვალი\s+გაუსწორ/, /(?!)^/, /\bstraightened\s+(?:his|her|their|my)\s+eyes?\b/gi, 'faced squarely', "Literal calque for Georgian idiom 'თვალი გაუსწორა'.", "Translate 'თვალი გაუსწორა' as 'faced squarely' or 'looked straight in the eye'."],
+        [/ფეხი\s+აითრი/, /(?!)^/, /\b(?:pulled|lifted|dragged)\s+up\s+(his|her|their|my)\s+(?:foot|leg)\b/gi, 'dragged $1 feet', "Literal calque for Georgian idiom 'ფეხი აითრია'.", "Translate 'ფეხი აითრია' as 'dragged one's feet' or 'hesitated'."],
+        [/კბილი\s+დაადგ/, /(?!)^/, /\b(?:put|placed|set)\s+(his|her|their|my)\s+tooth\s+on\b/gi, 'set $1 sights on', "Literal calque for Georgian idiom 'კბილი დაადგა'.", "Translate 'კბილი დაადგა' as 'set one's sights on'."],
+        [/კბილი\s+დაადგ/, /(?!)^/, /\b(?:put|placed|set)\s+a\s+tooth\s+on\b/gi, 'set sights on', "Literal calque for Georgian idiom 'კბილი დაადგა'.", "Translate 'კბილი დაადგა' as 'set one's sights on'."],
+        [/გულზე\s+მოეშვ/, /(?!)^/, /\b(?:it\s+)?loosened\s+on\s+(?:his|her|their|my)\s+heart\b/gi, 'felt a wave of relief', "Literal calque for Georgian idiom 'გულზე მოეშვა'.", "Translate 'გულზე მოეშვა' as 'felt a wave of relief'."],
+        [/ხელცარიელ/, /(?!)^/, /\bhand-?empty\b/gi, 'empty-handed', "Literal calque for Georgian 'ხელცარიელი'.", "Translate 'ხელცარიელი' as 'empty-handed'."],
+        [/უკან\s+არ\s+დაიხი/, /(?!)^/, /\bdid\s+not\s+step\s+back\s+behind\b/gi, 'did not back down', "Literal calque for Georgian idiom 'უკან არ დაიხია'.", "Translate 'უკან არ დაიხია' as 'did not back down'."],
+        [/თავი\s+მოაბ/, /(?!)^/, /\btied\s+(?:a|his|her|their|my)\s+head\s+to\b/gi, 'managed to finish', "Literal calque for Georgian idiom 'თავი მოაბა'.", "Translate 'თავი მოაბა' as 'managed to finish' or 'pulled together'."],
+        [/შუბლი\s+შეიკრ/, /(?!)^/, /\b(?:tied|bound|fastened)\s+(his|her|their|my)\s+forehead\b/gi, 'furrowed $1 brow', "Literal calque for Georgian idiom 'შუბლი შეიკრა'.", "Translate 'შუბლი შეიკრა' as 'furrowed one's brow' or 'frowned'."],
+        [/ცაზე\s+ფრინავ/, /(?!)^/, /\bwas\s+flying\s+(?:on|in)\s+the\s+sky\b/gi, 'was over the moon', "Literal calque for Georgian idiom 'ცაზე ფრინავდა'.", "Translate 'ცაზე ფრინავდა' as 'was over the moon'."],
+        [/თვალი\s+აეხილ/, /(?!)^/, /\b(his|her|their|my)\s+eye\s+was\s+peeled\s+open\b/gi, '$1 eyes were opened', "Literal calque for Georgian idiom 'თვალი აეხილა'.", "Translate 'თვალი აეხილა' as 'had one's eyes opened'."],
+        [/ხელი\s+გაუმართ/, /(?!)^/, /\bstraightened\s+(?:a|his|her|their|my)\s+hand\s+(?:for|to)\b/gi, 'lent a helping hand to', "Literal calque for Georgian idiom 'ხელი გაუმართა'.", "Translate 'ხელი გაუმართა' as 'lent a helping hand'."],
+        [/ხელი\s+მოეცარ/, /(?!)^/, /\b(?:his|her|their|my)\s+hand\s+(?:emptied\s+out|missed\s+out)\b/gi, 'came up empty', "Literal calque for Georgian idiom 'ხელი მოეცარა'.", "Translate 'ხელი მოეცარა' as 'came up empty' or 'failed'."],
+        [/ფეხი\s+მოიკიდ/, /(?!)^/, /\bhung\s+(?:his|her|their|my|its)\s+foot\b/gi, 'gained a foothold', "Literal calque for Georgian idiom 'ფეხი მოიკიდა'.", "Translate 'ფეხი მოიკიდა' as 'took root' or 'gained a foothold'."],
+        [/თავი\s+მოიწონ/, /(?!)^/, /\bliked\s+(?:his|her|their|my)\s+own\s+head\b/gi, 'showed off', "Literal calque for Georgian idiom 'თავი მოიწონა'.", "Translate 'თავი მოიწონა' as 'showed off' or 'prided oneself'."],
+        [/თავი\s+დაანებ/, /(?!)^/, /\bleft\s+(?:his|her|their|my)\s+head\s+to\b/gi, 'gave up on', "Literal calque for Georgian idiom 'თავი დაანება'.", "Translate 'თავი დაანება' as 'gave up on' or 'walked away from'."],
+        [/თავი\s+გაიმართლ/, /(?!)^/, /\bstraightened\s+(?:his|her|their|my)\s+head\b/gi, 'made excuses', "Literal calque for Georgian idiom 'თავი გაიმართლა'.", "Translate 'თავი გაიმართლა' as 'made excuses' or 'justified oneself'."],
+        [/თვალი\s+მოჰკრ/, /(?!)^/, /\bstruck\s+(?:an|his|her|their|my)\s+eye\s+on\b/gi, 'caught sight of', "Literal calque for Georgian idiom 'თვალი მოჰკრა'.", "Translate 'თვალი მოჰკრა' as 'caught sight of' or 'spotted'."],
+        [/ყური\s+მოჰკრ/, /(?!)^/, /\bstruck\s+(?:an|his|her|their|my)\s+ear\s+on\b/gi, 'overheard', "Literal calque for Georgian idiom 'ყური მოჰკრა'.", "Translate 'ყური მოჰკრა' as 'overheard' or 'caught wind of'."],
+        [/ცრემლი\s+მოერი/, /(?!)^/, /\btears\s+overpowered\s+(?:him|her|them|me)\b/gi, 'tears welled up', "Literal calque for Georgian idiom 'ცრემლი მოერია'.", "Translate 'ცრემლი მოერია' as 'tears welled up'."],
+        [/გული\s+შეეკუმშ/, /(?!)^/, /\b(his|her|their|my)\s+heart\s+(?:shrank|shrunk|squeezed)\b/gi, '$1 heart sank', "Literal calque for Georgian idiom 'გული შეეკუმშა'.", "Translate 'გული შეეკუმშა' as 'one's heart sank'."],
+        [/ხმა\s+ჩაუწყდ/, /(?!)^/, /\b(his|her|their|my)\s+voice\s+snapped(?:\s+off)?\b/gi, '$1 voice broke', "Literal calque for Georgian idiom 'ხმა ჩაუწყდა'.", "Translate 'ხმა ჩაუწყდა' as 'one's voice broke'."],
+        [/სიტყვა\s+გაუტეხ/, /(?!)^/, /\bsnapped\s+(?:a|his|her|their|my)\s+word\s+to\b/gi, 'broke a promise to', "Literal calque for Georgian idiom 'სიტყვა გაუტეხა'.", "Translate 'სიტყვა გაუტეხა' as 'broke one's word'."],
+        [/გული\s+გაუტყდ/, /(?!)^/, /\b(his|her|their|my)\s+heart\s+snapped\b/gi, '$1 heart broke', "Literal calque for Georgian idiom 'გული გაუტყდა'.", "Translate 'გული გაუტყდა' as 'lost heart / was heartbroken'."],
+        [/ხელი\s+შეუწყ/, /(?!)^/, /\bput\s+a\s+hand\s+under\b/gi, 'fostered', "Literal calque for Georgian idiom 'ხელი შეუწყო'.", "Translate 'ხელი შეუწყო' as 'fostered / facilitated'."],
+        [/ხელი\s+შეუშალ/, /(?!)^/, /\bput\s+a\s+hand\s+in\s+between\b/gi, 'stood in the way of', "Literal calque for Georgian idiom 'ხელი შეუშალა'.", "Translate 'ხელი შეუშალა' as 'hindered / stood in the way of'."],
+        [/ყურადღება\s+არ\s+მიაქცი/, /(?!)^/, /\bdid\s+not\s+turn\s+attention\s+to\b/gi, 'paid no attention to', "Literal calque for Georgian 'ყურადღება არ მიაქცია'.", "Translate 'ყურადღება არ მიაქცია' as 'paid no attention to'."],
     ];
 
     const KA_PARONYM_LOCKS = {
@@ -652,6 +712,74 @@
             forbidden_en: ['year', 'years'],
             guard_source: 'წელ',
             hint: "წყალი = water (NEVER year, which is წელი).",
+        },
+        // Iteration 3 paronym locks: ხელი/ხევი, წიგნი/ციხე, ბარი/ბაღი, გული/გუნდი
+        'ხელი': {
+            forms: ['ხელი', 'ხელმა', 'ხელს', 'ხელის', 'ხელით', 'ხელში', 'ხელებ'],
+            meaning: 'hand / arm',
+            confused_with: 'ხევი (gorge / ravine)',
+            forbidden_en: ['gorge', 'ravine'],
+            guard_source: 'ხევ(?:ი|მა|ს|ის|ში|ით|ებ)',
+            chunk_lock_requires: 'ხევ|მთ|მდინარ|კლდ',
+            hint: "ხელი = hand/arm (NEVER gorge/ravine, which is ხევი).",
+        },
+        'ხევი': {
+            forms: ['ხევი', 'ხევმა', 'ხევს', 'ხევის', 'ხევში', 'ხევით'],
+            meaning: 'gorge / ravine',
+            confused_with: 'ხელი (hand / arm)',
+            forbidden_en: ['hand', 'hands'],
+            guard_source: 'ხელ(?:ი|მა|ს|ის|ში|ით|ებ)',
+            hint: "ხევი = gorge/ravine (NEVER hand, which is ხელი).",
+        },
+        'წიგნი': {
+            forms: ['წიგნი', 'წიგნმა', 'წიგნს', 'წიგნის', 'წიგნში', 'წიგნებ'],
+            meaning: 'book',
+            confused_with: 'ციხე (fortress / prison)',
+            forbidden_en: ['fortress', 'prison'],
+            guard_source: 'ციხ(?:ე|ემ|ეს|ის|ეში|ეებ)',
+            chunk_lock_requires: 'ციხ|კოშკ|გალავან|მეფ|ომ|ჯარ',
+            hint: "წიგნი = book (NEVER fortress/prison, which is ციხე).",
+        },
+        'ციხე': {
+            forms: ['ციხე', 'ციხემ', 'ციხეს', 'ციხის', 'ციხეში', 'ციხეებ'],
+            meaning: 'fortress / prison',
+            confused_with: 'წიგნი (book)',
+            forbidden_en: ['book', 'books'],
+            guard_source: 'წიგნ',
+            hint: "ციხე = fortress/prison (NEVER book, which is წიგნი).",
+        },
+        'ბარი': {
+            forms: ['ბარი', 'ბარში', 'ბარის', 'ბარს', 'ბარიდან'],
+            meaning: 'lowland / plain / bar',
+            confused_with: 'ბაღი (garden / orchard)',
+            forbidden_en: ['garden', 'orchard'],
+            guard_source: 'ბაღ(?:ი|მა|ს|ის|ში|ებ)',
+            hint: "ბარი = lowland/plain/bar (NEVER garden/orchard, which is ბაღი).",
+        },
+        'ბაღი': {
+            forms: ['ბაღი', 'ბაღში', 'ბაღის', 'ბაღს', 'ბაღებ'],
+            meaning: 'garden / orchard',
+            confused_with: 'ბარი (bar / lowland)',
+            forbidden_en: ['tavern', 'lowland'],
+            guard_source: 'ბარ(?:ი|ში|ის|ს|იდან)',
+            hint: "ბაღი = garden/orchard (NEVER bar/tavern/lowland, which is ბარი).",
+        },
+        'გული': {
+            forms: ['გული', 'გულმა', 'გულს', 'გულის', 'გულით', 'გულში'],
+            meaning: 'heart',
+            confused_with: 'გუნდი (choir / team / squad)',
+            forbidden_en: ['choir', 'team', 'squad'],
+            guard_source: 'გუნდ(?:ი|მა|ს|ის|ში|ებ)',
+            chunk_lock_requires: 'გუნდ|სიმღერ|მგალობელ|მოთამაშ',
+            hint: "გული = heart (NEVER choir/team, which is გუნდი).",
+        },
+        'გუნდი': {
+            forms: ['გუნდი', 'გუნდმა', 'გუნდს', 'გუნდის', 'გუნდში', 'გუნდებ'],
+            meaning: 'team / choir / squad',
+            confused_with: 'გული (heart)',
+            forbidden_en: ['heart', 'hearts'],
+            guard_source: 'გულ(?:ი|მა|ს|ის|ით|ში)',
+            hint: "გუნდი = team/choir/squad (NEVER heart, which is გული).",
         },
     };
 
@@ -1116,6 +1244,24 @@
                     add('major', 'ka_paronym_drift', `Georgian "კედარი/კედრის" (cedar tree) confused with "კედელი" (wall): "${mCed[0]}".`, 'Translate "კედარი/კედრის" as "cedar" / "cedar tree".', mCed[0]);
                 }
             }
+            if (/(?<![\u10A0-\u10FF])ხევ(?:ი|მა|ს|ის|ში|ით)(?![ა-ჰ])/.test(src) && !/(?<![\u10A0-\u10FF])ხელ(?:ი|მა|ს|ის|ში|ით|ებ)/.test(src)) {
+                const mKhev = cand.match(/\b(?:deep|narrow|mountain|dark|rocky)\s+hands?\b/i);
+                if (mKhev) {
+                    add('major', 'ka_paronym_drift', `Georgian "ხევი" (gorge/ravine) confused with "ხელი" (hand): "${mKhev[0]}".`, 'Translate "ხევი" as "gorge" or "ravine".', mKhev[0]);
+                }
+            }
+            if (/(?<![\u10A0-\u10FF])ციხ(?:ე|ემ|ეს|ის|ეში|ეებ)(?![ა-ჰ])/.test(src) && !/წიგნ/.test(src)) {
+                const mTsikh = cand.match(/\b(?:ancient|stone|mountain|old)\s+books?\b/i);
+                if (mTsikh) {
+                    add('major', 'ka_paronym_drift', `Georgian "ციხე" (fortress/prison) confused with "წიგნი" (book): "${mTsikh[0]}".`, 'Translate "ციხე" as "fortress" or "prison".', mTsikh[0]);
+                }
+            }
+            if (/(?<![\u10A0-\u10FF])ბაღ(?:ი|მა|ს|ის|ში|ებ)(?![ა-ჰ])/.test(src) && !/(?<![\u10A0-\u10FF])ბარ(?:ი|ში|ის|ს|იდან)(?![ა-ჰ])/.test(src)) {
+                const mBag = cand.match(/\b(?:blooming|green|quiet|royal|old)\s+(?:bar|tavern)\b/i);
+                if (mBag) {
+                    add('major', 'ka_paronym_drift', `Georgian "ბაღი" (garden/orchard) confused with "ბარი" (bar/lowland): "${mBag[0]}".`, 'Translate "ბაღი" as "garden" or "orchard".', mBag[0]);
+                }
+            }
         }
 
         if (src && src.length >= 120) {
@@ -1301,6 +1447,15 @@
                 out = _preserveCaseReplaceEn(/\bfortress\s+walls\b/gi, 'cedar trees', out);
                 out = _preserveCaseReplaceEn(/\bfortress\s+wall\b/gi, 'cedar tree', out);
                 out = _preserveCaseReplaceEn(/\b(ancient|old|oldest|tall|great)\s+walls?\b/gi, '$1 cedar', out);
+            }
+            if (/(?<![\u10A0-\u10FF])ხევ(?:ი|მა|ს|ის|ში|ით)(?![ა-ჰ])/.test(src) && !/(?<![\u10A0-\u10FF])ხელ(?:ი|მა|ს|ის|ში|ით|ებ)/.test(src)) {
+                out = _preserveCaseReplaceEn(/\b(deep|narrow|mountain|dark|rocky)\s+hands?\b/gi, '$1 gorge', out);
+            }
+            if (/(?<![\u10A0-\u10FF])ციხ(?:ე|ემ|ეს|ის|ეში|ეებ)(?![ა-ჰ])/.test(src) && !/წიგნ/.test(src)) {
+                out = _preserveCaseReplaceEn(/\b(ancient|stone|mountain|old)\s+books?\b/gi, '$1 fortress', out);
+            }
+            if (/(?<![\u10A0-\u10FF])ბაღ(?:ი|მა|ს|ის|ში|ებ)(?![ა-ჰ])/.test(src) && !/(?<![\u10A0-\u10FF])ბარ(?:ი|ში|ის|ს|იდან)(?![ა-ჰ])/.test(src)) {
+                out = _preserveCaseReplaceEn(/\b(blooming|green|quiet|royal|old)\s+(?:bar|tavern)\b/gi, '$1 garden', out);
             }
         }
 

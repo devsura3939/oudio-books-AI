@@ -4,7 +4,25 @@
     else root.EngbotReading = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
     'use strict';
-    function hash(text) { let h = 2166136261; for (const c of String(text)) h = Math.imul(h ^ c.codePointAt(0), 16777619); return (h >>> 0).toString(36); }
+    const _hashCache = new Map();
+    const HASH_CACHE_LIMIT = 16;
+    function hash(text) {
+        const s = String(text);
+        const cached = _hashCache.get(s);
+        if (cached !== undefined) {
+            _hashCache.delete(s);
+            _hashCache.set(s, cached);
+            return cached;
+        }
+        let h = 2166136261;
+        for (const c of s) h = Math.imul(h ^ c.codePointAt(0), 16777619);
+        const out = (h >>> 0).toString(36);
+        if (_hashCache.size >= HASH_CACHE_LIMIT) {
+            _hashCache.delete(_hashCache.keys().next().value);
+        }
+        _hashCache.set(s, out);
+        return out;
+    }
     function position(chapter, language, sentences, index, mode) {
         const i = Math.max(0, Math.min(Math.floor(index) || 0, sentences.length - 1));
         return { chapterId: chapter.id, language, sentence: i, anchor: (sentences[i]?.text || sentences[i] || '').slice(0, 180),
@@ -74,19 +92,21 @@
         function scopedBackupKey(owner, book) {
             return 'lumina_bookmarks_v2:' + owner + ':' + (book.id || book.slug);
         }
-        function write(ctx) {
+        function write(ctx, syncBookmarkBackup = true) {
             if (!ctx.deleted) {
                 storage.setItem(ctx.key, JSON.stringify(ctx.entries));
-                try {
-                    const bms = extractBookmarkMap(ctx.entries);
-                    const bKey = scopedBackupKey(ctx.owner, ctx.book);
-                    if (Object.keys(bms).length > 0) {
-                        storage.setItem(bKey, JSON.stringify(bms));
-                        if (ctx.book && typeof ctx.book === 'object') {
-                            ctx.book.bookmarks = bms;
+                if (syncBookmarkBackup) {
+                    try {
+                        const bms = extractBookmarkMap(ctx.entries);
+                        const bKey = scopedBackupKey(ctx.owner, ctx.book);
+                        if (Object.keys(bms).length > 0) {
+                            storage.setItem(bKey, JSON.stringify(bms));
+                            if (ctx.book && typeof ctx.book === 'object') {
+                                ctx.book.bookmarks = bms;
+                            }
                         }
-                    }
-                } catch (_) {}
+                    } catch (_) {}
+                }
             }
         }
         function context(book) {
@@ -316,8 +336,9 @@
             const ctx = context(book), previous = ctx.entries[slot];
             const now = Math.max(Date.now(), Date.parse(previous?.observed_at || '') + 1 || 0);
             ctx.entries[slot] = { slot, value, observed_at: new Date(now).toISOString(), pending: true };
-            if (String(slot).startsWith('bookmark:')) ctx._bookmarksDirty = true;
-            write(ctx); onStatus('Place saved');
+            const isBookmark = String(slot).startsWith('bookmark:');
+            if (isBookmark) ctx._bookmarksDirty = true;
+            write(ctx, isBookmark || Boolean(ctx._bookmarksDirty)); onStatus('Place saved');
             if (!ctx.timer) ctx.timer = setTimeout(() => { ctx.timer = null; void flushContext(ctx); }, immediate ? 0 : 2500);
             if (immediate) void flushContext(ctx);
             return ctx.entries[slot];

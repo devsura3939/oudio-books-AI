@@ -486,6 +486,7 @@ def test_en_ka_2_suggests_calque_elevation_and_hesse_vonnegut_p2_fixes():
 
 def test_cache_prefix_bumped_to_v11ctx():
     src_code = inspect.getsource(te._translate_text_impl)
-    assert "v12ctx:" in src_code
+    assert "v13ctx:" in src_code
     assert "v10ctx:" not in src_code
     assert "v11ctx:" not in src_code
+    assert "v12ctx:" not in src_code

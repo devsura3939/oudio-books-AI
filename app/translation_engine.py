@@ -22,12 +22,14 @@ from app.english_linguistics import diagnose_english_translation as _base_diagno
 from app.runtime_guard import (
     get_sync_http_client,
     get_genai_client,
+    get_redis_client,
     LOCAL_LLM_BULKHEAD,
     CLOUD_API_BULKHEAD,
     TRANSLATION_CACHE,
     is_testing_env,
 )
 
+_ORIG_GET_REDIS_CLIENT = get_redis_client
 _ORIG_HTTPX_GET = httpx.get
 _ORIG_HTTPX_POST = httpx.post
 
@@ -82,6 +84,8 @@ _DOMAIN_PROMPT_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "medical_science": ("medical", "scientific", "clinical", "precision", "terminology"),
     "legal_courtroom": ("legal", "judicial", "court", "formal", "customary"),
     "financial_nonfiction": ("financial", "analytical", "economic", "nonfiction", "concise"),
+    "technology_ai_business": ("technology", "startup", "monopoly", "business", "analytical", "nonfiction", "concise", "modern", "algorithm"),
+    "history_information_networks": ("history", "information", "network", "bureaucracy", "analytical", "nonfiction", "historical", "propaganda"),
     "satirical_scifi": ("satirical", "scifi", "modern", "idiom", "prose"),
     "domestic_drama": ("intimate", "domestic", "dialogue", "literary", "humanist"),
 }
@@ -306,22 +310,203 @@ def _run_cached_active_pack_qa_rules(
     return findings
 
 
+def _get_btm_redis_client() -> Any:
+    """Resolve optional Redis client cleanly (respects patches on either translation_engine or runtime_guard)."""
+    try:
+        if get_redis_client is not _ORIG_GET_REDIS_CLIENT:
+            return get_redis_client()
+        import app.runtime_guard as _rg
+        return _rg.get_redis_client()
+    except Exception:
+        return None
+
+
 # ── Persistent Thread-Safe Per-Book Bilingual Translation Memory ──────────────
 class BookTranslationMemory:
     """
-    Thread-safe, bounded per-book bilingual translation memory (LRU eviction).
+    Thread-safe, bounded per-book bilingual translation memory (LRU eviction) with
+    optional cross-worker Redis write-through & read-through sync (`engbot:btm:{book_id}`, 24h TTL).
     Automatically stores verified high-QA (qa_score >= 95) bilingual anchors AND deterministic
     entity/compound-term locks (e.g. 'Kaelen Thorne' -> 'კელენ თორნი', 'Glassweaver' -> 'შუშის მქსოველი')
-    for each `book_id` so later chapters stay 100% terminologically locked even on raw MT paths.
+    for each `book_id` so later chapters stay 100% terminologically locked across all Uvicorn workers.
     """
 
-    def __init__(self, max_books: int = 64, max_anchors_per_book: int = 40, max_locks_per_book: int = 48):
+    def __init__(
+        self,
+        max_books: int = 64,
+        max_anchors_per_book: int = 40,
+        max_locks_per_book: int = 48,
+        redis_ttl_sec: int = 86400,
+    ):
         self.max_books = max(1, int(max_books))
         self.max_anchors_per_book = max(1, int(max_anchors_per_book))
         self.max_locks_per_book = max(4, int(max_locks_per_book))
+        self.redis_ttl_sec = max(60, int(redis_ttl_sec))
         self._lock = threading.RLock()
         self._books: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
         self._entity_locks: "OrderedDict[str, Dict[Tuple[str, str], Dict[str, str]]]" = OrderedDict()
+
+    @staticmethod
+    def _redis_key(book_id: str) -> str:
+        return f"engbot:btm:{book_id}"
+
+    @staticmethod
+    def _serialize_anchor(entry: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "source_lang": entry.get("source_lang", "en"),
+            "target_lang": entry.get("target_lang", "ka"),
+            "src": entry.get("src", ""),
+            "tgt": entry.get("tgt", ""),
+            "proper": sorted(entry.get("proper") or ()),
+            "terms": sorted(entry.get("terms") or ()),
+            "qa_score": int(entry.get("qa_score", 100)),
+            "ts": float(entry.get("ts", 0.0)),
+        }
+
+    @staticmethod
+    def _deserialize_anchor(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if not isinstance(raw, dict):
+            return None
+        src = str(raw.get("src") or "").strip()
+        tgt = str(raw.get("tgt") or "").strip()
+        if not src or not tgt:
+            return None
+        return {
+            "source_lang": str(raw.get("source_lang") or "en").lower()[:2],
+            "target_lang": str(raw.get("target_lang") or "ka").lower()[:2],
+            "src": src[:140],
+            "tgt": tgt[:160],
+            "proper": set(raw.get("proper") or ()),
+            "terms": set(raw.get("terms") or ()),
+            "qa_score": int(raw.get("qa_score", 100)),
+            "ts": float(raw.get("ts", 0.0)),
+        }
+
+    def _read_redis_payload(self, bid: str) -> Optional[Dict[str, Any]]:
+        r = _get_btm_redis_client()
+        if r is None:
+            return None
+        try:
+            raw = r.get(self._redis_key(bid))
+            if not raw:
+                return None
+            if isinstance(raw, (bytes, bytearray)):
+                raw = raw.decode("utf-8", errors="replace")
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    def _merge_redis_payload_locked(self, bid: str, payload: Dict[str, Any]) -> None:
+        """Merge a Redis payload into local RAM under self._lock (first-write-wins for remote locks)."""
+        remote_anchors_raw = payload.get("anchors") or []
+        if isinstance(remote_anchors_raw, list) and remote_anchors_raw:
+            local_anchors = self._books.get(bid)
+            if local_anchors is None:
+                local_anchors = []
+                self._books[bid] = local_anchors
+                while len(self._books) > self.max_books:
+                    evicted_bid, _ = self._books.popitem(last=False)
+                    self._entity_locks.pop(evicted_bid, None)
+            else:
+                self._books.move_to_end(bid)
+            existing_srcs = {a["src"] for a in local_anchors}
+            merged: List[Dict[str, Any]] = []
+            for raw_a in remote_anchors_raw:
+                dec = self._deserialize_anchor(raw_a)
+                if dec and dec["src"] not in existing_srcs:
+                    merged.append(dec)
+                    existing_srcs.add(dec["src"])
+            if merged:
+                local_anchors[:] = (merged + local_anchors)[-self.max_anchors_per_book :]
+
+        remote_locks = payload.get("entity_locks") or {}
+        if isinstance(remote_locks, dict) and remote_locks:
+            dir_map = self._entity_locks.get(bid)
+            if dir_map is None:
+                dir_map = {}
+                self._entity_locks[bid] = dir_map
+                while len(self._entity_locks) > self.max_books:
+                    self._entity_locks.popitem(last=False)
+            else:
+                self._entity_locks.move_to_end(bid)
+            for dir_key, term_map in remote_locks.items():
+                if not isinstance(dir_key, str) or "->" not in dir_key or not isinstance(term_map, dict):
+                    continue
+                s_l, t_l = [p.strip().lower()[:2] for p in dir_key.split("->", 1)]
+                pair_locks = dir_map.setdefault((s_l, t_l), {})
+                for src_term, tgt_term in term_map.items():
+                    if (
+                        isinstance(src_term, str)
+                        and isinstance(tgt_term, str)
+                        and src_term not in pair_locks
+                        and len(pair_locks) < self.max_locks_per_book
+                    ):
+                        pair_locks[src_term] = tgt_term
+
+    def _sync_from_redis(self, bid: str) -> None:
+        """Read-through per-book anchors & entity locks from Redis (fail-open on error)."""
+        payload = self._read_redis_payload(bid)
+        if not payload:
+            return
+        with self._lock:
+            self._merge_redis_payload_locked(bid, payload)
+
+    def _save_to_redis(self, bid: str) -> bool:
+        """Write-through per-book anchors & entity locks to Redis with 24h TTL (fail-open on error)."""
+        r = _get_btm_redis_client()
+        if r is None:
+            return False
+        try:
+            remote = self._read_redis_payload(bid)
+            with self._lock:
+                if remote:
+                    # Remote locks written earlier by another worker take first-write-wins precedence
+                    remote_locks = remote.get("entity_locks") or {}
+                    if isinstance(remote_locks, dict) and remote_locks:
+                        dir_map = self._entity_locks.setdefault(bid, {})
+                        for dir_key, term_map in remote_locks.items():
+                            if not isinstance(dir_key, str) or "->" not in dir_key or not isinstance(term_map, dict):
+                                continue
+                            s_l, t_l = [p.strip().lower()[:2] for p in dir_key.split("->", 1)]
+                            local_pair = dir_map.setdefault((s_l, t_l), {})
+                            merged_pair: Dict[str, str] = {}
+                            for k, v in term_map.items():
+                                if isinstance(k, str) and isinstance(v, str) and len(merged_pair) < self.max_locks_per_book:
+                                    merged_pair[k] = v
+                            for k, v in local_pair.items():
+                                if k not in merged_pair and len(merged_pair) < self.max_locks_per_book:
+                                    merged_pair[k] = v
+                            dir_map[(s_l, t_l)] = merged_pair
+                    self._merge_redis_payload_locked(bid, {"anchors": remote.get("anchors") or []})
+                anchors_snap = [self._serialize_anchor(a) for a in (self._books.get(bid) or [])[-self.max_anchors_per_book :]]
+                locks_snap: Dict[str, Dict[str, str]] = {}
+                for (s_l, t_l), pair_locks in (self._entity_locks.get(bid) or {}).items():
+                    if pair_locks:
+                        locks_snap[f"{s_l}->{t_l}"] = dict(pair_locks)
+            payload = {
+                "anchors": anchors_snap,
+                "entity_locks": locks_snap,
+                "updated_at": time.time(),
+            }
+            encoded = json.dumps(payload, ensure_ascii=False)
+            key = self._redis_key(bid)
+            if hasattr(r, "setex"):
+                r.setex(key, self.redis_ttl_sec, encoded)
+            else:
+                r.set(key, encoded, ex=self.redis_ttl_sec)
+            return True
+        except Exception:
+            return False
+
+    def _delete_from_redis(self, bid: str) -> None:
+        r = _get_btm_redis_client()
+        if r is None:
+            return
+        try:
+            r.delete(self._redis_key(bid))
+        except Exception:
+            pass
 
     @staticmethod
     def _extract_terms(text: str) -> Tuple[set, set]:
@@ -407,7 +592,54 @@ class BookTranslationMemory:
                 for src_term, tgt_term in learned_locks.items():
                     if src_term not in pair_locks and len(pair_locks) < self.max_locks_per_book:
                         pair_locks[src_term] = tgt_term
+        self._save_to_redis(bid)
         return True
+
+    def record_chapter_anchor(
+        self,
+        book_id: str,
+        source_text: str,
+        translated_text: str,
+        source_lang: str = "en",
+        target_lang: str = "ka",
+        qa_score: int = 100,
+    ) -> bool:
+        """Record a verified chapter anchor + extracted entity locks (with Redis cross-worker sync)."""
+        return self.record(
+            book_id=book_id,
+            source_text=source_text,
+            translated_text=translated_text,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            qa_score=qa_score,
+        )
+
+    def get_anchors(
+        self,
+        book_id: str,
+        source_lang: Optional[str] = None,
+        target_lang: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Return stored anchors for `book_id` (read-through from Redis when available)."""
+        bid = str(book_id or "").strip()
+        if not bid:
+            return []
+        self._sync_from_redis(bid)
+        s_filter = str(source_lang).lower()[:2] if source_lang else None
+        t_filter = str(target_lang).lower()[:2] if target_lang else None
+        with self._lock:
+            anchors = self._books.get(bid)
+            if not anchors:
+                return []
+            self._books.move_to_end(bid)
+            out = []
+            for a in anchors:
+                if s_filter and a.get("source_lang") != s_filter:
+                    continue
+                if t_filter and a.get("target_lang") != t_filter:
+                    continue
+                out.append(dict(a))
+            return out
 
     def get_entity_locks(
         self,
@@ -419,6 +651,7 @@ class BookTranslationMemory:
         bid = str(book_id or "").strip()
         if not bid:
             return {}
+        self._sync_from_redis(bid)
         s_lang = str(source_lang or "en").lower()[:2]
         t_lang = str(target_lang or "ka").lower()[:2]
         with self._lock:
@@ -439,6 +672,7 @@ class BookTranslationMemory:
         bid = str(book_id or "").strip()
         if not bid or not query_text or max_anchors <= 0:
             return []
+        self._sync_from_redis(bid)
         s_lang = str(source_lang or "en").lower()[:2]
         t_lang = str(target_lang or "ka").lower()[:2]
         q_clean = re.sub(r"\s+", " ", query_text).strip()
@@ -499,6 +733,8 @@ class BookTranslationMemory:
                 key = str(book_id).strip()
                 self._books.pop(key, None)
                 self._entity_locks.pop(key, None)
+        if book_id is not None:
+            self._delete_from_redis(str(book_id).strip())
 
     def stats(self) -> Dict[str, int]:
         with self._lock:
@@ -608,6 +844,22 @@ _KA_IDIOM_AND_CULTURE_CHUNK_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
     (re.compile(r"(?<![\u10A0-\u10FF])თამარ\s+მეფ|მეფე\s+თამარ"), "თამარ მეფე = Queen Tamar"),
     (re.compile(r"(?<![\u10A0-\u10FF])გელათ"), "გელათი = Gelati"),
     (re.compile(r"(?<![\u10A0-\u10FF])ვარძი"), "ვარძია = Vardzia"),
+    # Iteration 3 high-impact KA -> EN literary & conversational idiom chunk locks
+    (re.compile(r"(?<![\u10A0-\u10FF])გული\s+დასწყდ"), "გული დასწყდა = felt disappointed/heartbroken"),
+    (re.compile(r"(?<![\u10A0-\u10FF])თვალი\s+გაუსწორ"), "თვალი გაუსწორა = faced squarely / looked straight in the eye"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ფეხი\s+აითრი"), "ფეხი აითრია = dragged one's feet / hesitated"),
+    (re.compile(r"(?<![\u10A0-\u10FF])კბილი\s+დაადგ"), "კბილი დაადგა = set one's sights on"),
+    (re.compile(r"(?<![\u10A0-\u10FF])თავი\s+შეიკავ"), "თავი შეიკავა = held back / refrained"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ყურადღება\s+არ\s+მიაქცი"), "ყურადღება არ მიაქცია = paid no attention"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ენა\s+ჩაუვარდ"), "ენა ჩაუვარდა = was left speechless"),
+    (re.compile(r"(?<![\u10A0-\u10FF])გულზე\s+მოეშვ"), "გულზე მოეშვა = felt a wave of relief"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ხელცარიელ"), "ხელცარიელი = empty-handed"),
+    (re.compile(r"(?<![\u10A0-\u10FF])უკან\s+არ\s+დაიხი"), "უკან არ დაიხია = did not back down"),
+    (re.compile(r"(?<![\u10A0-\u10FF])თავი\s+მოაბ"), "თავი მოაბა = managed to finish / pulled together"),
+    (re.compile(r"(?<![\u10A0-\u10FF])შუბლი\s+შეიკრ"), "შუბლი შეიკრა = furrowed one's brow / frowned"),
+    (re.compile(r"(?<![\u10A0-\u10FF])მხრები\s+აიჩეჩ"), "მხრები აიჩეჩა = shrugged"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ცაზე\s+ფრინავ"), "ცაზე ფრინავდა = was over the moon"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ქვა\s+ქვაზე\s+არ\s+დატოვ"), "ქვა ქვაზე არ დატოვა = left no stone unturned"),
 )
 
 _EN_TO_KA_CHUNK_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
@@ -617,6 +869,18 @@ _EN_TO_KA_CHUNK_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
     (re.compile(r"\bservant-?leaders?\b", re.I), "servant-leader = მსახური-ლიდერი"),
     (re.compile(r"\bnon-?servants?\b", re.I), "non-servant = არამსახური"),
     (re.compile(r"\bmust\s+disappear\b", re.I), "must disappear = უნდა გავქრე/გაქრეს (optative after უნდა)"),
+    # Iteration 3 modern nonfiction (Zero to One / Nexus) chunk locks
+    (re.compile(r"\bpower\s+law\b", re.I), "power law = ხარისხობრივი კანონი (NOT ძალაუფლების კანონი)"),
+    (re.compile(r"\bfeedback\s+loops?\b", re.I), "feedback loop = უკუკავშირის მარყუჟი"),
+    (re.compile(r"\bventure\s+capital\b", re.I), "venture capital = ვენჩურული კაპიტალი"),
+    (re.compile(r"\bself-?correcting\b", re.I), "self-correcting = თვითკორექტირებადი"),
+    (re.compile(r"\bprinting\s+press\b", re.I), "printing press = საბეჭდი დაზგა"),
+    (re.compile(r"\bwitch\s+hunts?\b", re.I), "witch hunt = კუდიანებზე ნადირობა"),
+    (re.compile(r"\binformation\s+networks?\b", re.I), "information network = საინფორმაციო ქსელი"),
+    (re.compile(r"\bfictional\s+entit(?:y|ies)\b", re.I), "fictional entity = ფიქციური სუბიექტი"),
+    (re.compile(r"\beconomies\s+of\s+scale\b", re.I), "economies of scale = მასშტაბის ეფექტი"),
+    (re.compile(r"\bnetwork\s+effects?\b", re.I), "network effect = ქსელური ეფექტი"),
+    (re.compile(r"\bcreative\s+monopol(?:y|ies)\b", re.I), "creative monopoly = შემოქმედებითი მონოპოლია"),
 )
 
 
@@ -669,10 +933,13 @@ def build_chunk_targeted_hints(
                     if isinstance(desc, dict):
                         forms = desc.get("forms") or (stem_clean,)
                         guard_src = str(desc.get("guard_source") or "").strip()
+                        req_ctx = str(desc.get("chunk_lock_requires") or "").strip()
                         desc_str = str(desc.get("hint") or desc.get("meaning") or "").strip()
                         if not desc_str or _SMALL_MODEL_MONARCH_OR_AUTHOR_RE.search(desc_str):
                             continue
                         if guard_src and re.search(guard_src, source):
+                            continue
+                        if req_ctx and not re.search(req_ctx, source):
                             continue
                         if any(re.search(r"(?<![\u10A0-\u10FF])" + re.escape(str(f)), source) for f in forms if f):
                             _add(stem_clean, desc_str)
@@ -4558,6 +4825,14 @@ def repair_source_aligned_georgian(
         (r'\bbreak\s+a\s+leg\b', r'\b(?:bone|cast|hospital|fall|stairs)\b', r'(?<![\u10A0-\u10FF])ფეხი\s+(?:მოიტეხე|გაიტეხე)(?![ა-ჰ])', 'წარმატებებს გისურვებ'),
         (r'\bfair\s+enough\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:საკმარისად|საკმაოდ)\s+(?:სამართლიანია|სამართლიანი|პატიოსანი)(?![ა-ჰ])', 'კარგი, მართალია'),
         (r'\bbeats\s+me\b', r'\b(?:fight|hit|punch|chess|game|race)\b', r'(?<![\u10A0-\u10FF])(?:მცემს|მცემეს|მირტყამს|მაჯობა)(?![ა-ჰ])', 'აზრზე არა ვარ'),
+        # Iteration 3 modern nonfiction (Zero to One / Nexus) anti-calque repairs
+        (r'\bpower\s+law\b', r'\b(?:law\s+of\s+power|political\s+power)\b', r'(?<![\u10A0-\u10FF])(?:ძალაუფლების|ძალის)\s+კანონ(ი|მა|ს|ის|ით|ში|ზე|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'ხარისხობრივი კანონ\1'),
+        (r'\bfeedback\s+loops?\b', r'^\Z', r'(?<![\u10A0-\u10FF])გამოხმაურების\s+(?:მარყუჟ|წრ(?:ე|ის|ეს))(ი|მა|ს|ის|ით|ში|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'უკუკავშირის მარყუჟ\1'),
+        (r'\bprinting\s+press(?:es)?\b', r'\b(?:news\s+press|freedom\s+of\s+the\s+press)\b', r'(?<![\u10A0-\u10FF])(?:ბეჭდვით|საბეჭდ)(?:ი|მა|ს|ის)\s+პრეს(ა|ამ|ას|ის|ით|აში)?(?![ა-ჰ])', lambda m: f"საბეჭდი დაზგ{m.group(1) or 'ა'}"),
+        (r'\bwitch\s+hunts?\b', r'^\Z', r'(?<![\u10A0-\u10FF])ჯადოქ(?:რებზე|რის)\s+ნადირობ(ა|ამ|ას|ის|ით|აში)?(?![ა-ჰ])', lambda m: f"კუდიანებზე ნადირობ{m.group(1) or 'ა'}"),
+        (r'\beconomies\s+of\s+scale\b', r'^\Z', r'(?<![\u10A0-\u10FF])მასშტაბის\s+ეკონომიკ(ა|ამ|ას|ის|ით)?(?![ა-ჰ])', 'მასშტაბის ეფექტი'),
+        (r'\bself-?correcting\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:თვითგამასწორებელ|თავის\s+გამასწორებელ)(ი|მა|ს|ის)?(?![ა-ჰ])', r'თვითკორექტირებად\1'),
+        (r'\bventure\s+capital\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:სარისკო\s+დედაქალაქ|ავანტიურულ[ა-ჰ]*\s+კაპიტალ)(ი|მა|ს|ის|ით)?(?![ა-ჰ])', r'ვენჩურული კაპიტალ\1'),
     ]
     for s_pat, guard_pat, ka_pat, ka_repl in _idiom_repairs:
         if re.search(s_pat, src_low) and not re.search(guard_pat, src_low):
@@ -5692,7 +5967,7 @@ def _translate_text_impl(
             gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
             brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
             gem_tag = gemini_model_cfg if correction_key else "nokey"
-            tier_tag = f"v12ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
+            tier_tag = f"v13ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 
