@@ -4921,7 +4921,7 @@ function saveGeminiSettings() {
                 try {
                     const apiBase = (window.LUMINA_RUNTIME_CONFIG?.API_URL || '').replace(/\/+$/, '');
                     const headers = { 'Content-Type': 'application/json' };
-                    const tok = await window.LuminaStore?.getClient?.()?.auth?.getSession?.().then(r => r?.data?.session?.access_token).catch(() => null);
+                    const tok = await getSupabaseAccessToken(false);
                     if (tok) headers['Authorization'] = `Bearer ${tok}`;
                     await fetch(`${apiBase}/api/settings/ai-key`, {
                         method: 'POST',
@@ -11120,10 +11120,42 @@ function maskKey(key) {
     return key.length <= 12 ? key.slice(0, 4) + '••••' : key.slice(0, 8) + '••••' + key.slice(-4);
 }
 
+async function getSupabaseAccessToken(forceRefresh = false) {
+    try {
+        if (typeof window !== 'undefined' && typeof window.LuminaStore?.getAccessToken === 'function') {
+            const tok = await window.LuminaStore.getAccessToken(forceRefresh);
+            if (tok) return tok;
+        }
+        const client = (typeof window !== 'undefined' && window.LuminaStore?.getClient)
+            ? window.LuminaStore.getClient()
+            : null;
+        if (client?.auth) {
+            if (forceRefresh && typeof client.auth.refreshSession === 'function') {
+                const ref = await client.auth.refreshSession().catch(() => null);
+                const refTok = ref?.data?.session?.access_token;
+                if (refTok) return refTok;
+            }
+            if (typeof client.auth.getSession === 'function') {
+                const res = await client.auth.getSession().catch(() => null);
+                const sessTok = res?.data?.session?.access_token;
+                if (sessTok) return sessTok;
+            }
+            if (client.auth.currentSession?.access_token) {
+                return client.auth.currentSession.access_token;
+            }
+        }
+        if (typeof LuminaStore !== 'undefined' && LuminaStore?.session?.access_token) {
+            return LuminaStore.session.access_token;
+        }
+    } catch (_) {}
+    return null;
+}
+
 let serverAiStatus = null;
 async function fetchServerAiStatus() {
     try {
-        const res = await fetch('/api/settings/ai-status');
+        const apiBase = (window.LUMINA_RUNTIME_CONFIG?.API_URL || '').replace(/\/+$/, '');
+        const res = await fetch(`${apiBase}/api/settings/ai-status`);
         if (res.ok) {
             serverAiStatus = await res.json();
             if (serverAiStatus?.gemini_configured) {
@@ -11132,9 +11164,8 @@ async function fetchServerAiStatus() {
                 // Auto-sync admin's saved key to server with verified Bearer token
                 (async () => {
                     try {
-                        const apiBase = (window.LUMINA_RUNTIME_CONFIG?.API_URL || '').replace(/\/+$/, '');
                         const headers = { 'Content-Type': 'application/json' };
-                        const tok = await window.LuminaStore?.getClient?.()?.auth?.getSession?.().then(r => r?.data?.session?.access_token).catch(() => null);
+                        const tok = await getSupabaseAccessToken(false);
                         if (!tok) return;
                         headers['Authorization'] = `Bearer ${tok}`;
                         const r = await fetch(`${apiBase}/api/settings/ai-key`, {
@@ -11897,9 +11928,19 @@ async function testServerKonaLive() {
 
 async function resetKonaCircuitBreaker() {
     try {
-        const apiBase = window.LUMINA_RUNTIME_CONFIG?.API_URL || '';
+        const apiBase = (window.LUMINA_RUNTIME_CONFIG?.API_URL || '').replace(/\/+$/, '');
         const endpoint = apiBase ? `${apiBase}/api/admin/kona-reset` : '/api/admin/kona-reset';
-        const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+        const headers = { 'Content-Type': 'application/json' };
+        const tok = await getSupabaseAccessToken(false);
+        if (tok) headers['Authorization'] = `Bearer ${tok}`;
+        let res = await fetch(endpoint, { method: 'POST', headers });
+        if (res.status === 401 || res.status === 403) {
+            const freshTok = await getSupabaseAccessToken(true);
+            if (freshTok && freshTok !== tok) {
+                headers['Authorization'] = `Bearer ${freshTok}`;
+                res = await fetch(endpoint, { method: 'POST', headers });
+            }
+        }
         if (res.ok) {
             if (typeof showToast === 'function') showToast('Kona circuit breaker reset successfully!', 'success');
         } else {
@@ -19606,27 +19647,33 @@ async function loadServerStats(manual = false) {
         const headers = {
             'X-Admin-Email': emailClean || 'ananiadevsurashvili@gmail.com'
         };
-        let token = null;
-        try {
-            if (typeof LuminaStore !== 'undefined' && LuminaStore?.session?.access_token) {
-                token = LuminaStore.session.access_token;
-            } else if (typeof window !== 'undefined' && window.LuminaStore?.getClient) {
-                const client = window.LuminaStore.getClient();
-                token = client?.auth?.currentSession?.access_token;
-            }
-        } catch (_) {}
+        const token = await getSupabaseAccessToken(false);
         if (token) {
             headers['Authorization'] = `Bearer ${token}`;
         }
 
         const apiBase = getOciBackendApiBase();
-        const res = await fetch(`${apiBase}/api/admin/server-stats?t=${Date.now()}`, {
+        let res = await fetch(`${apiBase}/api/admin/server-stats?t=${Date.now()}`, {
             method: 'GET',
             headers
         });
 
+        // If access token expired or was missing on initial mount, refresh session once and retry
+        if (res.status === 401 || res.status === 403) {
+            const refreshedToken = await getSupabaseAccessToken(true);
+            if (refreshedToken && refreshedToken !== token) {
+                headers['Authorization'] = `Bearer ${refreshedToken}`;
+                res = await fetch(`${apiBase}/api/admin/server-stats?t=${Date.now()}`, {
+                    method: 'GET',
+                    headers
+                });
+            }
+        }
+
         if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
+            const err = new Error(`HTTP ${res.status}`);
+            err.status = res.status;
+            throw err;
         }
 
         const data = await res.json();
@@ -19637,7 +19684,13 @@ async function loadServerStats(manual = false) {
         const errText = document.getElementById('ssErrorBannerText');
         if (errBanner) {
             errBanner.classList.remove('hidden');
-            if (errText) errText.textContent = `Server stats unavailable (${err.message || 'Connection error'}). Telemetry backend offline or unreachable.`;
+            if (errText) {
+                if (err?.status === 401 || err?.status === 403) {
+                    errText.textContent = `Server stats authorization required (${err.message}). Refresh your session or sign in again as ${emailClean || 'admin'}.`;
+                } else {
+                    errText.textContent = `Server stats unavailable (${err.message || 'Connection error'}). Telemetry backend offline or unreachable.`;
+                }
+            }
         }
     } finally {
         serverStatsFetching = false;

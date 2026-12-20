@@ -192,6 +192,37 @@
     return ensureClient();
   }
 
+  async function getAccessToken(forceRefresh) {
+    var c = ensureClient();
+    if (!c || !c.auth) return null;
+    try {
+      if (forceRefresh && typeof c.auth.refreshSession === "function") {
+        var refreshed = await c.auth.refreshSession();
+        if (refreshed && refreshed.data && refreshed.data.session && refreshed.data.session.access_token) {
+          return refreshed.data.session.access_token;
+        }
+      }
+      if (typeof c.auth.getSession === "function") {
+        var res = await c.auth.getSession();
+        var sess = res && res.data && res.data.session;
+        if (sess && sess.access_token) {
+          var nowSec = Math.floor(Date.now() / 1000);
+          var exp = Number(sess.expires_at || 0);
+          if (exp && exp - nowSec < 30 && typeof c.auth.refreshSession === "function") {
+            var ref = await c.auth.refreshSession();
+            if (ref && ref.data && ref.data.session && ref.data.session.access_token) {
+              return ref.data.session.access_token;
+            }
+          }
+          return sess.access_token;
+        }
+      }
+    } catch (e) {
+      console.warn("[LuminaStore] getAccessToken failed:", e);
+    }
+    return null;
+  }
+
   function unsubscribeLibraryChanges() {
     channelGeneration++;
     libraryChangeCallback = null;
@@ -1407,6 +1438,7 @@
     init: init,
     isReady: isReady,
     getClient: getClient,
+    getAccessToken: getAccessToken,
     getUserId: function () { return userId; },
     setUserId: function (id) { if (id) { userId = id; if (incrementalLibrary) incrementalLibrary.invalidate(); } },
     signIn: signIn,

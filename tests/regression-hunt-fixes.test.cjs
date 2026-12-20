@@ -473,3 +473,98 @@ test('EngbotCore.assessTranslation rejects Georgian chatbot preambles, unprompte
     assert.equal(core.assessTranslation(src, 'ართური ძველ bastionში შევიდა და sternში დაიმალა.', 'ka').ok, false);
     assert.equal(core.assessTranslation(src, 'ართური ძველ dock-ის ნაპირთან გაჩერდა და წყალს დააკვირდა.', 'ka').ok, false);
 });
+
+test('Server Stats and Admin API callers send Supabase v2 Bearer tokens and retry once on 403 refresh', async () => {
+    const appSrc = fs.readFileSync(path.join(__dirname, '../static/app.js'), 'utf8').replace(/\r\n/g, '\n');
+    const storeSrc = fs.readFileSync(path.join(__dirname, '../static/supabase-store.js'), 'utf8').replace(/\r\n/g, '\n');
+
+    // 1. LuminaStore exposes getAccessToken() using Supabase JS v2 getSession/refreshSession
+    assert.match(storeSrc, /async function getAccessToken\(/);
+    assert.match(storeSrc, /getAccessToken:\s*getAccessToken/);
+
+    // 2. fetchServerAiStatus uses configured API_URL instead of relative '/api/settings/ai-status'
+    const aiStatusStart = appSrc.indexOf('async function fetchServerAiStatus()');
+    const aiStatusEnd = appSrc.indexOf('function renderAiKeyStatusPanel()', aiStatusStart);
+    const aiStatusBlock = appSrc.slice(aiStatusStart, aiStatusEnd);
+    assert.ok(aiStatusBlock.includes('${apiBase}/api/settings/ai-status'), 'fetchServerAiStatus must use configured API_URL');
+
+    // 3. loadServerStats attaches Supabase v2 Bearer JWT and retries once after refreshing on HTTP 403
+    const helperStart = appSrc.indexOf('async function getSupabaseAccessToken(');
+    const helperEnd = appSrc.indexOf('let serverAiStatus = null;', helperStart);
+    const loadStart = appSrc.indexOf('async function loadServerStats(');
+    const loadEnd = appSrc.indexOf('function renderServerStats(', loadStart);
+    const resetStart = appSrc.indexOf('async function resetKonaCircuitBreaker(');
+    const resetEnd = appSrc.indexOf('function updateEngineSelectorUI(', resetStart);
+
+    const fetched = [];
+    let rendered = null;
+    const errBanner = { classList: { hidden: true, remove() { this.hidden = false; }, add() { this.hidden = true; } } };
+    const errText = { textContent: '' };
+
+    const ctx = vm.createContext({
+        currentUser: { email: 'ananiadevsurashvili@gmail.com' },
+        serverStatsFetching: false,
+        getOciBackendApiBase: () => 'https://92.5.71.162.sslip.io',
+        renderServerStats: (d) => { rendered = d; },
+        showToast: () => {},
+        document: {
+            getElementById: (id) => (id === 'ssErrorBanner' ? errBanner : id === 'ssErrorBannerText' ? errText : null),
+        },
+        window: {
+            LUMINA_RUNTIME_CONFIG: { API_URL: 'https://92.5.71.162.sslip.io' },
+            LuminaStore: {
+                getClient: () => ({
+                    auth: {
+                        getSession: async () => ({ data: { session: { access_token: 'es256-stale-token' } } }),
+                        refreshSession: async () => ({ data: { session: { access_token: 'es256-fresh-token' } } }),
+                    },
+                }),
+            },
+        },
+        fetch: async (url, init) => {
+            fetched.push({ url, headers: { ...(init?.headers || {}) }, method: init?.method || 'GET' });
+            if (url.includes('/api/admin/server-stats') && init?.headers?.Authorization === 'Bearer es256-stale-token') {
+                return { ok: false, status: 403 };
+            }
+            if (url.includes('/api/admin/server-stats') && init?.headers?.Authorization === 'Bearer es256-fresh-token') {
+                return { ok: true, status: 200, json: async () => ({ status: 'online' }) };
+            }
+            if (url.includes('/api/admin/kona-reset')) {
+                return { ok: init?.headers?.Authorization === 'Bearer es256-stale-token', status: init?.headers?.Authorization === 'Bearer es256-stale-token' ? 200 : 403 };
+            }
+            return { ok: false, status: 500 };
+        },
+        console,
+        Date,
+    });
+
+    vm.runInContext(appSrc.slice(helperStart, helperEnd), ctx);
+    vm.runInContext(appSrc.slice(loadStart, loadEnd), ctx);
+    vm.runInContext(appSrc.slice(resetStart, resetEnd), ctx);
+
+    await ctx.loadServerStats(true);
+    assert.equal(fetched.length, 2, 'loadServerStats must send Bearer token and retry once with refreshed token on 403');
+    assert.equal(fetched[0].headers.Authorization, 'Bearer es256-stale-token');
+    assert.equal(fetched[1].headers.Authorization, 'Bearer es256-fresh-token');
+    assert.deepEqual(rendered, { status: 'online' });
+
+    await ctx.resetKonaCircuitBreaker();
+    assert.equal(fetched[2].url, 'https://92.5.71.162.sslip.io/api/admin/kona-reset');
+    assert.equal(fetched[2].headers.Authorization, 'Bearer es256-stale-token');
+
+    // 4. EngbotTraining.createKey forwards Authorization Bearer header on /api/public/train/key/generate fallback
+    const training = require('../static/training-client.js');
+    const seenHeaders = [];
+    const rec = await training.createKey({
+        apiUrl: 'https://92.5.71.162.sslip.io',
+        getAccessToken: async () => 'es256-admin-jwt',
+        fetchImpl: async (url, init) => {
+            seenHeaders.push({ url, auth: init?.headers?.Authorization });
+            if (url.endsWith('/api/admin/training')) return { ok: false, status: 404 };
+            return { ok: true, status: 200, json: async () => ({ key: 'engbot_tk_ka_verified_1234567890' }) };
+        },
+    });
+    assert.equal(rec.key, 'engbot_tk_ka_verified_1234567890');
+    assert.equal(seenHeaders[1].url, 'https://92.5.71.162.sslip.io/api/public/train/key/generate');
+    assert.equal(seenHeaders[1].auth, 'Bearer es256-admin-jwt');
+});

@@ -44,19 +44,39 @@ def _b64url_decode(segment: str) -> bytes:
 def verify_supabase_jwt(token: str) -> Optional[Dict[str, Any]]:
     """
     Cryptographically verify a Supabase Bearer JWT.
-    1. If SUPABASE_JWT_SECRET is configured, validates HS256 HMAC signature and `exp` locally (< 0.1ms).
-    2. Otherwise verifies the token live against Supabase GoTrue `/auth/v1/user` (60s TTL cache).
+    1. Rejects malformed tokens, `alg: "none"`, and already-expired JWTs immediately.
+    2. For HS256 tokens when SUPABASE_JWT_SECRET is configured, validates HMAC-SHA256 locally (< 0.1ms).
+    3. For asymmetric Supabase JWTs (ES256 / RS256 / EdDSA — used by modern Supabase GoTrue)
+       or when SUPABASE_JWT_SECRET is unset, verifies live against GoTrue `/auth/v1/user`
+       (60s positive TTL cache, 10s bounded negative cache on 401/403).
     Never trusts unsigned or spoofed JWT claims.
     """
     if not token or token.count(".") != 2:
         return None
+    header_b64, payload_b64, sig_b64 = token.split(".")
     jwt_secret = (os.getenv("SUPABASE_JWT_SECRET") or os.getenv("JWT_SECRET") or SUPABASE_JWT_SECRET).strip()
-    if jwt_secret:
-        try:
-            header_b64, payload_b64, sig_b64 = token.split(".")
-            header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
-            if header.get("alg") != "HS256":
+    alg = ""
+    try:
+        header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
+        if not isinstance(header, dict):
+            return None
+        alg = str(header.get("alg") or "").strip()
+        if not alg or alg.lower() == "none":
+            return None
+        payload_preview = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        if isinstance(payload_preview, dict):
+            exp_preview = payload_preview.get("exp")
+            if exp_preview is not None and float(exp_preview) < time.time():
                 return None
+    except Exception:
+        # When SUPABASE_JWT_SECRET is set, reject unparseable tokens strictly.
+        # When unset, allow mocked 3-part test tokens to hit the mocked GoTrue verifier.
+        if jwt_secret:
+            return None
+        alg = ""
+
+    if jwt_secret and alg == "HS256":
+        try:
             signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
             expected_sig = hmac.new(jwt_secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
             actual_sig = _b64url_decode(sig_b64)
@@ -70,7 +90,8 @@ def verify_supabase_jwt(token: str) -> Optional[Dict[str, Any]]:
         except Exception:
             return None
 
-    # Fallback: live verification against GoTrue /auth/v1/user (cached 60s)
+    # Fallback / Asymmetric JWT path (ES256 / RS256 / EdDSA):
+    # live verification against GoTrue /auth/v1/user (cached 60s)
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:24]
     now = time.monotonic()
     with _TOKEN_VERIFY_LOCK:

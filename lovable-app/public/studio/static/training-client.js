@@ -23,8 +23,10 @@
             });
         }
         if (!response || [404, 405].includes(response.status)) {
+            const fallbackHeaders = { 'Content-Type': 'application/json' };
+            if (token) fallbackHeaders.Authorization = `Bearer ${token}`;
             response = await fetchImpl(`${base}/api/public/train/key/generate`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                method: 'POST', headers: fallbackHeaders,
                 body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
             });
         }

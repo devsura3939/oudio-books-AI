@@ -569,3 +569,99 @@ def test_text_integrity_rejects_chatbot_preambles_meta_lists_and_inflected_latin
     assert translation_is_valid(src, "ართურმა დაკეცილი pamphlets-ის შეკვრა წაიღო ნავსადგომისკენ.", "ka") is False
     assert translation_is_valid(src, "ართური ძველ bastionში შევიდა და გემის sternში დაიმალა.", "ka") is False
     assert translation_is_valid(src, "ართური ძველ dock-ის ნაპირთან გაჩერდა და წყალს დააკვირდა.", "ka") is False
+
+
+def test_supabase_jwt_verifies_es256_via_gotrue_even_when_hs256_secret_configured(monkeypatch):
+    """Regression: Live Supabase issues ES256 JWTs while .env sets SUPABASE_JWT_SECRET.
+    verify_supabase_jwt must NOT reject ES256 early; it must verify ES256 live via GoTrue /auth/v1/user
+    while still rejecting alg:none, expired JWTs, forged HS256 JWTs, and spoofed X-Admin-Email in production."""
+    import base64
+    import hashlib
+    import hmac
+    import app.supabase_bridge as sb
+    import app.runtime_guard as rg
+    from fastapi.testclient import TestClient
+    import app.main as m
+
+    def _b64u(obj):
+        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8") if isinstance(obj, dict) else obj
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", "super-secret-hs256-key-for-test-only")
+    monkeypatch.setattr(sb, "SUPABASE_JWT_SECRET", "super-secret-hs256-key-for-test-only")
+    sb._TOKEN_VERIFY_CACHE.clear()
+
+    future_exp = int(time.time()) + 3600
+    past_exp = int(time.time()) - 120
+
+    es256_valid_tok = f"{_b64u({'alg': 'ES256', 'typ': 'JWT', 'kid': 'k1'})}.{_b64u({'sub': sb.ADMIN_USER_ID, 'email': sb.ADMIN_EMAIL, 'exp': future_exp})}.sig_es256"
+    es256_nonadmin_tok = f"{_b64u({'alg': 'ES256', 'typ': 'JWT', 'kid': 'k1'})}.{_b64u({'sub': 'user-999', 'email': 'reader@example.com', 'exp': future_exp})}.sig_reader"
+    es256_expired_tok = f"{_b64u({'alg': 'ES256', 'typ': 'JWT', 'kid': 'k1'})}.{_b64u({'sub': sb.ADMIN_USER_ID, 'email': sb.ADMIN_EMAIL, 'exp': past_exp})}.sig_exp"
+    alg_none_tok = f"{_b64u({'alg': 'none', 'typ': 'JWT'})}.{_b64u({'sub': sb.ADMIN_USER_ID, 'email': sb.ADMIN_EMAIL, 'exp': future_exp})}.nosig"
+    hs256_forged_tok = f"{_b64u({'alg': 'HS256', 'typ': 'JWT'})}.{_b64u({'sub': sb.ADMIN_USER_ID, 'email': sb.ADMIN_EMAIL, 'exp': future_exp})}.{_b64u(b'wrongsig')}"
+
+    # Valid HS256 token signed with configured secret must still verify locally without hitting GoTrue
+    hs_hdr = _b64u({"alg": "HS256", "typ": "JWT"})
+    hs_pld = _b64u({"sub": sb.ADMIN_USER_ID, "email": sb.ADMIN_EMAIL, "exp": future_exp})
+    hs_sig = _b64u(hmac.new(b"super-secret-hs256-key-for-test-only", f"{hs_hdr}.{hs_pld}".encode("ascii"), hashlib.sha256).digest())
+    hs256_valid_tok = f"{hs_hdr}.{hs_pld}.{hs_sig}"
+
+    gotrue_calls = []
+
+    class FakeResp:
+        def __init__(self, payload):
+            self.status = 200
+            self._payload = payload
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return json.dumps(self._payload).encode("utf-8")
+
+    def fake_urlopen(req, timeout=5):
+        gotrue_calls.append(req.headers.get("Authorization", ""))
+        auth = req.headers.get("Authorization", "")
+        if auth == f"Bearer {es256_valid_tok}":
+            return FakeResp({"id": sb.ADMIN_USER_ID, "email": sb.ADMIN_EMAIL, "role": "authenticated"})
+        if auth == f"Bearer {es256_nonadmin_tok}":
+            return FakeResp({"id": "user-999", "email": "reader@example.com", "role": "authenticated"})
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+
+    monkeypatch.setattr(sb.urllib.request, "urlopen", fake_urlopen)
+
+    # 1. alg:none, expired ES256, and forged HS256 must fail immediately WITHOUT calling GoTrue
+    assert sb.verify_supabase_jwt(alg_none_tok) is None
+    assert sb.verify_supabase_jwt(es256_expired_tok) is None
+    assert sb.verify_supabase_jwt(hs256_forged_tok) is None
+    assert len(gotrue_calls) == 0
+
+    # 2. Valid HS256 verifies locally without calling GoTrue
+    hs_claims = sb.verify_supabase_jwt(hs256_valid_tok)
+    assert hs_claims is not None and hs_claims["email"] == sb.ADMIN_EMAIL
+    assert len(gotrue_calls) == 0
+
+    # 3. Valid ES256 verifies via GoTrue /auth/v1/user and is cached
+    es_claims = sb.verify_supabase_jwt(es256_valid_tok)
+    assert es_claims is not None and es_claims["email"] == sb.ADMIN_EMAIL
+    assert len(gotrue_calls) == 1
+    assert sb.verify_supabase_jwt(es256_valid_tok) is not None
+    assert len(gotrue_calls) == 1  # served from 60s TTL cache
+
+    # 4. End-to-end production-mode admin auth check on /api/admin/server-stats and /api/admin/kona-reset
+    monkeypatch.setattr(rg, "is_testing_env", lambda: False)
+    client = TestClient(m.app)
+
+    # Spoofed X-Admin-Email without Bearer token MUST be 403 in production
+    r_spoof = client.get("/api/admin/server-stats", headers={"X-Admin-Email": sb.ADMIN_EMAIL})
+    assert r_spoof.status_code == 403
+
+    # Verified non-admin ES256 JWT MUST be 403
+    r_reader = client.get("/api/admin/server-stats", headers={"Authorization": f"Bearer {es256_nonadmin_tok}"})
+    assert r_reader.status_code == 403
+
+    # Verified admin ES256 JWT MUST return 200 OK with live telemetry
+    r_admin = client.get("/api/admin/server-stats", headers={"Authorization": f"Bearer {es256_valid_tok}"})
+    assert r_admin.status_code == 200, f"Expected 200 for verified admin ES256 JWT, got {r_admin.status_code}: {r_admin.text}"
+    assert r_admin.json().get("status") == "online"
+
+    # Verified admin ES256 JWT also unlocks /api/admin/kona-reset
+    r_kona = client.post("/api/admin/kona-reset", headers={"Authorization": f"Bearer {es256_valid_tok}"})
+    assert r_kona.status_code == 200
