@@ -107,6 +107,16 @@
                             try { text = synth(text); } catch (_) {}
                         }
                     }
+                } else if (targetLang === 'en' && sourceLang === 'ka' && typeof text === 'string' && text.trim()) {
+                    const enCleaner = (typeof root !== 'undefined' && (root.cleanKaToEnTranslation || root.EngbotEnglishLinguistics?.cleanKaToEnTranslation)) ||
+                                      (typeof globalThis !== 'undefined' && (globalThis.cleanKaToEnTranslation || globalThis.EngbotEnglishLinguistics?.cleanKaToEnTranslation)) ||
+                                      (typeof window !== 'undefined' && (window.cleanKaToEnTranslation || window.EngbotEnglishLinguistics?.cleanKaToEnTranslation));
+                    if (typeof enCleaner === 'function') {
+                        try {
+                            const cleaned = enCleaner(source, text);
+                            if (typeof cleaned === 'string' && cleaned.trim()) text = cleaned;
+                        } catch (_) {}
+                    }
                 }
                 if (!valid(source, text, targetLang)) {failure(engine,`quality check: ${assess(source,text,targetLang).reason || 'invalid output'}`);return null;}
                 signal?.throwIfAborted();
@@ -134,11 +144,27 @@
                 if (options?.context_after) payload.context_after = options.context_after;
                 if (options?.glossary) payload.glossary = options.glossary;
                 if (options?.book_id) payload.book_id = options.book_id;
+                if (options?.book_title) payload.book_title = options.book_title;
+                if (options?.chapter_context) payload.chapter_context = options.chapter_context;
+                if (options?.full_chapter_sample) payload.full_chapter_sample = options.full_chapter_sample;
+                if (options?.prev_en) payload.prev_en = options.prev_en;
+                if (options?.prev_ka) payload.prev_ka = options.prev_ka;
+                let gemModel = options?.gemini_model;
+                if (!gemModel) {
+                    try {
+                        if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+                            gemModel = localStorage.getItem('geminiModel') || '';
+                        }
+                    } catch (_) {}
+                }
+                if (gemModel && String(gemModel).trim()) {
+                    payload.gemini_model = String(gemModel).trim();
+                }
                 const headers = { 'Content-Type': 'application/json' };
                 const forceServer = adminRoute.kind === 'server';
                 if (forceServer) {
                     payload.force_server = true;
-                    payload.prefer_engine = adminRoute.provider === 'google' ? 'server_google' : 'server_kona';
+                    payload.prefer_engine = options?.prefer_engine || (adminRoute.provider === 'google' ? 'server_google' : (['nllb', 'hybrid_nllb_kona', 'translategemma_hybrid'].includes(adminRoute.provider) ? adminRoute.provider : 'server_kona'));
                     if (adminRoute.model) {
                         payload.force_model = adminRoute.model;
                         headers['X-Force-Model'] = String(adminRoute.model);
@@ -146,6 +172,7 @@
                 }
                 if (payload.prefer_engine) headers['X-Prefer-Engine'] = String(payload.prefer_engine);
                 if (payload.task_tier) headers['X-Task-Tier'] = String(payload.task_tier);
+                if (payload.gemini_model) headers['X-Gemini-Model'] = String(payload.gemini_model);
                 if (!forceServer) try {
                     const rawSessionKey = options?.api_key || (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' ? (localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key') || '') : '') || (typeof globalThis !== 'undefined' && globalThis.geminiApiKey) || (typeof window !== 'undefined' && window.geminiApiKey) || '';
                     const cleanKey = String(rawSessionKey || '').trim();

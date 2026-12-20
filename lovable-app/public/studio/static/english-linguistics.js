@@ -590,7 +590,94 @@
         [/თავი\s+შეიკავ/, /(?!)^/, /\bheld\s+(?:his|her|their|my)\s+(?:own\s+)?head\b/gi, 'held back', "Literal calque for Georgian idiom 'თავი შეიკავა'.", "Translate 'თავი შეიკავა' as 'held back' or 'refrained'."],
         [/სულით\s+ხორცამდ/, /(?!)^/, /\bfrom\s+soul\s+to\s+flesh\b/gi, 'to the very core', "Literal calque for Georgian idiom 'სულით ხორცამდე'.", "Translate 'სულით ხორცამდე' as 'to the very core' or 'body and soul'."],
         [/ერთი\s+ამოსუნთქვით/, /(?!)^/, /\bwith\s+one\s+exhalation\b/gi, 'in a single breath', "Literal calque for Georgian idiom 'ერთი ამოსუნთქვით'.", "Translate 'ერთი ამოსუნთქვით' as 'in a single breath' or 'at one sitting'."],
+        [/სული\s+მო[იეუვ]?თქვ|სულის\s+მოთქმ/, /დამშვიდ|დაწყნარ/, /\b(?:to\s+calm\s+down|calmed\s+down|calms\s+down|calming\s+down|calm\s+down)\b/gi, 'caught her breath', "Mistranslation 'calm down' for Georgian idiom 'სული მოითქვა' (catch one's breath).", "Translate 'სული მოითქვა' as 'caught her/his breath' or 'to catch her/his breath'."],
+        [/ნეტავ[\s\S]{0,80}გვეთქვ/, /(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])/, /\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+(?:told\s+us|said\s+to\s+us)\b/gi, 'If only we had told them', "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვეთქვა'.", "Translate 'ნეტავ ... გვეთქვა' as 'If only we had told them' or 'If only we had said'."],
+        [/ნეტავ[\s\S]{0,80}გვცოდნოდ/, /(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])/, /\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+known(?:\s+us)?\b/gi, 'If only we had known', "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვცოდნოდა'.", "Translate 'ნეტავ ... გვცოდნოდა' as 'If only we had known'."],
+        [/ნეტავ[\s\S]{0,80}გვექნ/, /(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])/, /\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+done(?:\s+(?:it\s+)?(?:for|to)\s+us)?\b/gi, 'If only we had done', "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვექნა'.", "Translate 'ნეტავ ... გვექნა' as 'If only we had done'."],
     ];
+
+    const KA_PARONYM_LOCKS = {
+        'კედარი': {
+            forms: ['კედარ', 'კედრის', 'კედრებ'],
+            meaning: 'cedar tree',
+            confused_with: 'კედელი (wall / fortress)',
+            forbidden_en: ['wall', 'walls', 'fortress wall', 'fortress walls'],
+            guard_source: 'კედელ|კედლ',
+            hint: "კედარი/კედრის = cedar tree (NEVER wall or fortress, which is კედელი).",
+        },
+        'მეფე': {
+            forms: ['მეფე', 'მეფემ', 'მეფეს', 'მეფის'],
+            meaning: 'king / monarch',
+            confused_with: 'თამარ მეფე (Queen Tamar)',
+            forbidden_en: ['Queen Tamar'],
+            guard_source: 'თამარ',
+            hint: "მეფე/მეფეს = king/monarch (NEVER invent 'Queen Tamar' unless თამარ is in source).",
+        },
+        'ტყვე': {
+            forms: ['ტყვე', 'ტყვემ', 'ტყვეს', 'ტყვის', 'ტყვეებ'],
+            meaning: 'captive / prisoner',
+            confused_with: 'ტყე (forest / woods)',
+            forbidden_en: ['forest', 'woods'],
+            guard_source: 'ტყე',
+            hint: "ტყვე = captive/prisoner (NEVER forest, which is ტყე).",
+        },
+        'მთავარი': {
+            forms: ['მთავარ', 'მთავრის', 'მთავარმა', 'მთავარს'],
+            meaning: 'main / chief / prince',
+            confused_with: 'მთვარე (moon)',
+            forbidden_en: ['moon', 'lunar'],
+            guard_source: 'მთვარ',
+            hint: "მთავარი = main/prince/chief (NEVER moon, which is მთვარე).",
+        },
+        'ბრალი': {
+            forms: ['ბრალ', 'ბრალი', 'ბრალის', 'ბრალს'],
+            meaning: 'guilt / blame / fault',
+            confused_with: 'ბრმა (blind)',
+            forbidden_en: ['blind'],
+            guard_source: 'ბრმა',
+            hint: "ბრალი = guilt/blame (NEVER blind, which is ბრმა).",
+        },
+        'მსახური': {
+            forms: ['მსახურ', 'მსახური', 'მსახურმა', 'მსახურს'],
+            meaning: 'servant / attendant',
+            confused_with: 'სამსახური (job / employment)',
+            forbidden_en: ['job', 'employment'],
+            guard_source: 'სამსახურ',
+            hint: "მსახური = servant/attendant (NEVER job/employment, which is სამსახური).",
+        },
+        'წყალი': {
+            forms: ['წყალ', 'წყალი', 'წყლის', 'წყალს'],
+            meaning: 'water',
+            confused_with: 'წელი (year)',
+            forbidden_en: ['year', 'years'],
+            guard_source: 'წელ',
+            hint: "წყალი = water (NEVER year, which is წელი).",
+        },
+    };
+
+    const KA_EN_FEMALE_PAIRS = [
+        ['ნინო', /\bNino\b/i],
+        ['თამარ', /\bTamar(?:a)?\b/i],
+        ['მარიამ', /\bMariam\b/i],
+        ['ეკა', /\bEka\b/i],
+        ['ანა', /\b(?:Ana|Anna)\b/i],
+        ['ქეთევან', /\bKetevan\b/i],
+        ['მაია', /\b(?:Maia|Maya)\b/i],
+        ['ნათია', /\bNatia\b/i],
+        ['ელენე', /\bElene\b/i],
+        ['სოფო', /\b(?:Sopho|Sofo)\b/i],
+        ['სოფიო', /\b(?:Sophio|Sofio)\b/i],
+        ['სალომე', /\bSalome\b/i],
+        ['დედა', /\b(?:mother|mom|mama)\b/i],
+        ['ბებია', /\b(?:grandmother|grandma|granny)\b/i],
+        ['გოგონა', /\b(?:girl|young\s+woman|maiden)\b/i],
+        ['ქალბატონ', /\b(?:lady|woman|madam)\b/i],
+        ['დედოფალ', /\bqueen\b/i],
+    ];
+    const EN_MALE_ACTOR_RE = /\b(?:Giorgi|George|Davit|David|Irakli|Levan|Nika|Nikoloz|Aleksandre|Alexander|Zurab|Tornike|Vakhtang|Beka|Shota|Ilia|Akaki|Vazha|Erekle|king|monarch|prince|father|dad|papa|grandfather|grandpa|boy|son|brother|uncle|husband|man|gentleman|knight|monk|priest|soldier|captain)\b/i;
+    const EN_FEMALE_ACTOR_RE = /\b(?:Nino|Tamara?|Mariam|Eka|Ana|Anna|Ketevan|Maia|Maya|Natia|Elene|Sopho|Sophio|Sofo|Salome|mother|mom|mama|grandmother|grandma|granny|girl|woman|lady|madam|queen|sister|aunt|wife|daughter)\b/i;
+    const EN_MALE_PRON_RE = /\b(?:he|him|his|himself)\b/gi;
+    const EN_FEMALE_PRON_RE = /\b(?:she|her|hers|herself)\b/gi;
 
     const KA_FEMALE_CUES = [
         'ნინო', 'თამარ', 'მარიამ', 'ეკა', 'ანა', 'ქეთევან', 'მაია', 'ელენე',
@@ -637,6 +724,16 @@
             else if (['historical_diplomatic', 'literary_narrative', 'cultural'].includes(domain)) parts.push(EN_LITERARY_KNOWLEDGE_BLOCKS.cultural_proper_nouns);
         } else {
             parts.push(EN_LITERARY_KNOWLEDGE_BLOCKS.cultural_proper_nouns);
+        }
+        if (src) {
+            const matchedParonyms = [];
+            for (const info of Object.values(KA_PARONYM_LOCKS)) {
+                const guardRe = info.guard_source ? new RegExp(info.guard_source) : null;
+                if (info.forms.some(f => src.includes(f)) && (!guardRe || !guardRe.test(src))) {
+                    matchedParonyms.push(info.hint);
+                }
+            }
+            if (matchedParonyms.length) parts.push(`PARONYM LOCKS: ${matchedParonyms.slice(0, 5).join(' ')}`);
         }
         parts.push(EN_LITERARY_KNOWLEDGE_BLOCKS.gender_and_prodrop);
 
@@ -740,18 +837,58 @@
                     if (vals.some(v => v.includes('he') && !v.includes('she'))) hasMale = true;
                 }
             }
-            if (hasFemale && !hasMale) {
-                const maleProns = cand.match(/\b(?:he|him|his|himself)\b/gi) || [];
-                if (maleProns.length) {
-                    gender_mismatch_count = maleProns.length;
-                    suggestions.push('Georgian source features female character(s) without male referents; replace mismatched he/him/his with she/her.');
+            const chunkFemaleOnly = hasFemale && !hasMale;
+            const chunkMaleOnly = hasMale && !hasFemale;
+
+            const srcSents = src.split(/[.!?…]+/).map(s => s.trim()).filter(Boolean);
+            const candSents = cand.split(/[.!?…]+/).map(s => s.trim()).filter(Boolean);
+            const aligned = srcSents.length === candSents.length && candSents.length > 0;
+
+            let femaleMismatchHits = 0;
+            let maleMismatchHits = 0;
+            for (let idx = 0; idx < candSents.length; idx++) {
+                const enS = candSents[idx];
+                const enHasMaleActor = EN_MALE_ACTOR_RE.test(enS);
+                const enHasFemaleActor = EN_FEMALE_ACTOR_RE.test(enS);
+                if (enHasMaleActor && enHasFemaleActor) continue;
+
+                const kaS = aligned ? srcSents[idx] : '';
+                const kaSFemale = kaS ? KA_FEMALE_CUES.some(c => kaS.includes(c)) : false;
+                const kaSMale = kaS ? KA_MALE_CUES.some(c => kaS.includes(c)) : false;
+                if (kaSFemale && kaSMale) continue;
+
+                let firstFPos = -1;
+                for (const [kaCue, enRe] of KA_EN_FEMALE_PAIRS) {
+                    if (src.includes(kaCue)) {
+                        const mF = enS.match(enRe);
+                        if (mF && (firstFPos < 0 || mF.index < firstFPos)) firstFPos = mF.index;
+                    }
                 }
-            } else if (hasMale && !hasFemale) {
-                const femaleProns = cand.match(/\b(?:she|her|hers|herself)\b/gi) || [];
-                if (femaleProns.length) {
-                    gender_mismatch_count = femaleProns.length;
-                    suggestions.push('Georgian source features male character(s) without female referents; replace mismatched she/her with he/him/his.');
+                const mFirstMalePron = enS.match(/\b(?:he|him|his|himself)\b/i);
+
+                const isFemaleSent = !enHasMaleActor && !kaSMale && (
+                    chunkFemaleOnly ||
+                    (kaSFemale && !kaSMale) ||
+                    (firstFPos >= 0 && (!mFirstMalePron || firstFPos < mFirstMalePron.index))
+                );
+                const isMaleSent = !enHasFemaleActor && !kaSFemale && (
+                    chunkMaleOnly || (kaSMale && !kaSFemale)
+                );
+
+                if (isFemaleSent) {
+                    const maleProns = enS.match(EN_MALE_PRON_RE) || [];
+                    femaleMismatchHits += maleProns.length;
+                } else if (isMaleSent) {
+                    const femaleProns = enS.match(EN_FEMALE_PRON_RE) || [];
+                    maleMismatchHits += femaleProns.length;
                 }
+            }
+            gender_mismatch_count = femaleMismatchHits + maleMismatchHits;
+            if (femaleMismatchHits) {
+                suggestions.push('Georgian source sentence centers on a female character without male referents; replace mismatched he/him/his with she/her.');
+            }
+            if (maleMismatchHits) {
+                suggestions.push('Georgian source sentence centers on a male character without female referents; replace mismatched she/her with he/him/his.');
             }
         }
 
@@ -896,6 +1033,15 @@
                     }
                 }
             }
+            if (src.includes('მეფე') && !src.includes('თამარ') && /\bQueen\s+Tamar\b/i.test(cand)) {
+                add('major', 'ka_paronym_drift', 'Georgian "მეფე" hallucinated as "Queen Tamar" without "თამარ" in source.', 'Translate "მეფე" as "the king" or "monarch".', 'Queen Tamar');
+            }
+            if (/(?:კედარ|კედრის|კედრებ)/.test(src) && !/(?:კედელ|კედლ)/.test(src)) {
+                const mCed = cand.match(/\b(?:fortress\s+walls?|(?:ancient|old|oldest)\s+walls?)\b/i);
+                if (mCed) {
+                    add('major', 'ka_paronym_drift', `Georgian "კედარი/კედრის" (cedar tree) confused with "კედელი" (wall): "${mCed[0]}".`, 'Translate "კედარი/კედრის" as "cedar" / "cedar tree".', mCed[0]);
+                }
+            }
         }
 
         if (src && src.length >= 120) {
@@ -951,6 +1097,68 @@
         };
     }
 
+    function _repairSentenceLevelGenderEn(src, text) {
+        if (!src || !text || !/[\u10A0-\u10FF]/.test(src)) return text;
+        const chunkHasFemale = KA_FEMALE_CUES.some(c => src.includes(c));
+        const chunkHasMale = KA_MALE_CUES.some(c => src.includes(c));
+        const chunkFemaleOnly = chunkHasFemale && !chunkHasMale;
+
+        const parts = String(text).split(/([.!?…]+(?:\s+|$))/);
+        const srcSents = src.split(/[.!?…]+/).map(s => s.trim()).filter(Boolean);
+        const nonEmptyIndices = [];
+        for (let i = 0; i < parts.length; i += 2) {
+            if (parts[i].trim()) nonEmptyIndices.push(i);
+        }
+        const aligned = srcSents.length === nonEmptyIndices.length && nonEmptyIndices.length > 0;
+
+        for (let ord = 0; ord < nonEmptyIndices.length; ord++) {
+            const pIdx = nonEmptyIndices[ord];
+            const enS = parts[pIdx];
+            const enHasMaleActor = EN_MALE_ACTOR_RE.test(enS);
+            const enHasFemaleActor = EN_FEMALE_ACTOR_RE.test(enS);
+            if (enHasMaleActor && enHasFemaleActor) continue;
+
+            const kaS = aligned ? srcSents[ord] : '';
+            const kaSFemale = kaS ? KA_FEMALE_CUES.some(c => kaS.includes(c)) : false;
+            const kaSMale = kaS ? KA_MALE_CUES.some(c => kaS.includes(c)) : false;
+            if (kaSFemale && kaSMale) continue;
+
+            let firstFPos = -1;
+            for (const [kaCue, enRe] of KA_EN_FEMALE_PAIRS) {
+                if (src.includes(kaCue)) {
+                    const mF = enS.match(enRe);
+                    if (mF && (firstFPos < 0 || mF.index < firstFPos)) firstFPos = mF.index;
+                }
+            }
+            const mFirstMalePron = enS.match(/\b(?:he|him|his|himself)\b/i);
+            const isFemaleSent = !enHasMaleActor && !kaSMale && (
+                chunkFemaleOnly ||
+                (kaSFemale && !kaSMale) ||
+                (firstFPos >= 0 && (!mFirstMalePron || firstFPos < mFirstMalePron.index))
+            );
+            if (isFemaleSent && mFirstMalePron) {
+                let fixed = _preserveCaseReplaceEn(/\bhimself\b/gi, 'herself', enS);
+                fixed = _preserveCaseReplaceEn(/\bhim\b/gi, 'her', fixed);
+                fixed = _preserveCaseReplaceEn(/\bhis\b(?=[.,;:!?)\]"”’]*(?:\s*$))/gi, 'hers', fixed);
+                fixed = _preserveCaseReplaceEn(/\bhis\b/gi, 'her', fixed);
+                fixed = _preserveCaseReplaceEn(/\bhe\b/gi, 'she', fixed);
+                parts[pIdx] = fixed;
+            }
+        }
+        return parts.join('');
+    }
+
+    function _selectBreathPossessiveEn(src, sentence) {
+        if (/\b(?:she|her|hers|herself)\b/i.test(sentence)) return 'her';
+        if (EN_FEMALE_ACTOR_RE.test(sentence) && !EN_MALE_ACTOR_RE.test(sentence)) return 'her';
+        if (/\b(?:I|my|me|myself)\b/.test(sentence) || src.includes('მოვითქვი')) return 'my';
+        if (/\b(?:we|our|us|ourselves)\b/i.test(sentence) || src.includes('მოვითქვით')) return 'our';
+        if (/\b(?:they|their|them|themselves)\b/i.test(sentence) || src.includes('მოითქვეს')) return 'their';
+        if (/\b(?:you|your|yourself)\b/i.test(sentence)) return 'your';
+        if (KA_FEMALE_CUES.some(c => src.includes(c)) && !KA_MALE_CUES.some(c => src.includes(c))) return 'her';
+        return 'his';
+    }
+
     function cleanKaToEnTranslation(source, candidate) {
         if (!candidate || typeof candidate !== 'string') return '';
         const src = String(source || '');
@@ -973,10 +1181,40 @@
         }
 
         if (src) {
+            out = _repairSentenceLevelGenderEn(src, out);
+        }
+
+        if (src) {
+            if (/(?:სული\s+მო[იეუვ]?თქვ|სულის\s+მოთქმ)/.test(src) && !/(?:დამშვიდ|დაწყნარ)/.test(src)) {
+                const parts = out.split(/([.!?…]+(?:\s+|$))/);
+                for (let idx = 0; idx < parts.length; idx += 2) {
+                    let seg = parts[idx];
+                    if (/\bcalm(?:ed|s|ing)?\s+down\b/i.test(seg)) {
+                        const poss = _selectBreathPossessiveEn(src, seg);
+                        seg = _preserveCaseReplaceEn(/\bto\s+calm\s+down\b/gi, `to catch ${poss} breath`, seg);
+                        seg = _preserveCaseReplaceEn(/\bcalmed\s+down\b/gi, `caught ${poss} breath`, seg);
+                        seg = _preserveCaseReplaceEn(/\bcalms\s+down\b/gi, `catches ${poss} breath`, seg);
+                        seg = _preserveCaseReplaceEn(/\bcalming\s+down\b/gi, `catching ${poss} breath`, seg);
+                        seg = _preserveCaseReplaceEn(/\bcalm\s+down\b/gi, `catch ${poss} breath`, seg);
+                        parts[idx] = seg;
+                    }
+                }
+                out = parts.join('');
+            }
             for (const [kaRe, kaGuard, enBad, enRepl] of KA_TO_EN_IDIOM_CALQUES) {
+                if (kaRe.source === 'სული\\s+მო[იეუვ]?თქვ|სულის\\s+მოთქმ') continue;
                 if (kaRe.test(src) && !kaGuard.test(src)) {
                     out = _preserveCaseReplaceEn(enBad, enRepl, out);
                 }
+            }
+            if (src.includes('მეფე') && !src.includes('თამარ')) {
+                out = _preserveCaseReplaceEn(/\bQueen\s+Tamar\b/gi, 'the king', out);
+                out = out.replace(/\b(the)\s+the\s+king\b/gi, '$1 king');
+            }
+            if (/(?:კედარ|კედრის|კედრებ)/.test(src) && !/(?:კედელ|კედლ)/.test(src)) {
+                out = _preserveCaseReplaceEn(/\bfortress\s+walls\b/gi, 'cedar trees', out);
+                out = _preserveCaseReplaceEn(/\bfortress\s+wall\b/gi, 'cedar tree', out);
+                out = _preserveCaseReplaceEn(/\b(ancient|old|oldest|tall|great)\s+walls?\b/gi, '$1 cedar', out);
             }
         }
 
@@ -1013,6 +1251,7 @@
         EN_LITERARY_KNOWLEDGE_BLOCKS,
         KA_TO_EN_IDIOMS,
         KA_CANONICAL_PROPER_NOUNS,
+        KA_PARONYM_LOCKS,
         COMMON_ENGLISH_WORDS,
         SPACED_HEADINGS,
         ENGLISH_OCR_CONFUSIONS

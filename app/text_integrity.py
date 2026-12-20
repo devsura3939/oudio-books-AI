@@ -1561,3 +1561,157 @@ def polish_georgian_literary_syntax(text: str) -> str:
 
     return t.strip()
 
+
+# ── Zero-Hallucination Deterministic Native Georgian Style Elevator Rules ────
+_KA_ANALYTICAL_PASSIVE_RULES = (
+    (r'(?<![\u10A0-\u10FF])შეიძლება\s+იქნას\s+მიჩნეული(?![ა-ჰ])', 'შეიძლება მივიჩნიოთ'),
+    (r'(?<![\u10A0-\u10FF])უნდა\s+იქნას\s+მიღებული(?![ა-ჰ])', 'უნდა მიიღონ'),
+    (r'(?<![\u10A0-\u10FF])უნდა\s+იქნას\s+გათვალისწინებული(?![ა-ჰ])', 'უნდა გაითვალისწინონ'),
+    (r'(?<![\u10A0-\u10FF])უნდა\s+იქნას\s+გამოყენებული(?![ა-ჰ])', 'უნდა გამოიყენონ'),
+    (r'(?<![\u10A0-\u10FF])გაკეთებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'გაკეთდა'),
+    (r'(?<![\u10A0-\u10FF])მიღებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'მიიღეს'),
+    (r'(?<![\u10A0-\u10FF])შექმნილ(?:ი)?\s+იქნა(?![ა-ჰ])', 'შეიქმნა'),
+    (r'(?<![\u10A0-\u10FF])დაწერილ(?:ი)?\s+იქნა(?![ა-ჰ])', 'დაიწერა'),
+    (r'(?<![\u10A0-\u10FF])ნათქვამ(?:ი)?\s+იქნა(?![ა-ჰ])', 'ითქვა'),
+    (r'(?<![\u10A0-\u10FF])შესრულებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'შესრულდა'),
+    (r'(?<![\u10A0-\u10FF])აღიარებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'აღიარეს'),
+    (r'(?<![\u10A0-\u10FF])გამოქვეყნებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'გამოქვეყნდა'),
+    (r'(?<![\u10A0-\u10FF])დაფუძნებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'დაფუძნდა'),
+    (r'(?<![\u10A0-\u10FF])გადაწყვეტილ(?:ი)?\s+იქნა(?![ა-ჰ])', 'გადაწყდა'),
+    (r'(?<![\u10A0-\u10FF])განხორციელებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'განხორციელდა'),
+    (r'(?<![\u10A0-\u10FF])დადგენილ(?:ი)?\s+იქნა(?![ა-ჰ])', 'დადგინდა'),
+    (r'(?<![\u10A0-\u10FF])დამტკიცებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'დამტკიცდა'),
+    (r'(?<![\u10A0-\u10FF])დასრულებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'დასრულდა'),
+    (r'(?<![\u10A0-\u10FF])გადაცემულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'გადაეცა'),
+    (r'(?<![\u10A0-\u10FF])გაგზავნილ(?:ი)?\s+იქნა(?![ა-ჰ])', 'გაიგზავნა'),
+    (r'(?<![\u10A0-\u10FF])გამოყენებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'გამოიყენეს'),
+    (r'(?<![\u10A0-\u10FF])გადატანილ(?:ი)?\s+იქნას(?![ა-ჰ])', 'გადაიტანონ'),
+    (r'(?<![\u10A0-\u10FF])გადატანილ(?:ი)?\s+იქნა(?![ა-ჰ])', 'გადაიტანეს'),
+    (r'(?<![\u10A0-\u10FF])შენარჩუნებულ(?:ი)?\s+იყოს(?![ა-ჰ])', 'შენარჩუნდეს'),
+    (r'(?<![\u10A0-\u10FF])შენარჩუნებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'შენარჩუნდა'),
+    (r'(?<![\u10A0-\u10FF])იქნას\s+მიჩნეული(?![ა-ჰ])', 'მიიჩნიონ'),
+    (r'(?<![\u10A0-\u10FF])მიჩნეულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'მიიჩნიეს'),
+    (r'(?<![\u10A0-\u10FF])მიღებულ(?:ი)?\s+იქნას(?![ა-ჰ])', 'მიიღონ'),
+    (r'(?<![\u10A0-\u10FF])გამოყენებულ(?:ი)?\s+იქნას(?![ა-ჰ])', 'გამოიყენონ'),
+    (r'(?<![\u10A0-\u10FF])გახსნილ(?:ი)?\s+იქნა(?![ა-ჰ])', 'გაიხსნა'),
+    (r'(?<![\u10A0-\u10FF])დახურულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'დაიხურა'),
+    (r'(?<![\u10A0-\u10FF])აშენებულ(?:ი)?\s+იქნა(?![ა-ჰ])', 'აშენდა'),
+)
+
+_KA_SINGULAR_HUMAN_NOM_RE = re.compile(
+    r'(?<![\u10A0-\u10FF])('
+    r'ადამიანი|კაცი|ქალი|ბავშვი|მსახური|მსახურად|ლიდერი|ლიდერად|'
+    r'მეგობარი|მწერალი|ავტორი|მასწავლებელი|მეფე|მთხრობელი|პიროვნება|ხელმძღვანელი|მოსწავლე'
+    r')\s*,\s*რომელიც(?=\s+[ა-ჰ])'
+)
+
+_KA_ANIMATE_NOUNS_STRICT = (
+    r'შვილი|შვილები|ძმა|მამა|დედა|მეგობარი|მეგობრები|მეუღლე|ცოლი|ქმარი|'
+    r'მასწავლებელი|მოსწავლე|ექიმი|ძაღლი|კატა|ცხენი|ვაჟი|ქალიშვილი'
+)
+_KA_ANIMATE_AQVS_STYLE_RE = re.compile(
+    rf'(?<![\u10A0-\u10FF])({_KA_ANIMATE_NOUNS_STRICT})\s+(არ\s+)?(აქვს|ჰქონდა)(?![ა-ჰ])'
+)
+_KA_SISTER_DA_AQVS_STYLE_RE = re.compile(
+    r'(?<![\u10A0-\u10FF])('
+    r'ერთი|ორი|სამი|ოთხი|ხუთი|უმცროსი|უფროსი|ჩემი|შენი|მისი|თავისი|ბევრი|რამდენიმე|პატარა|ძმა\s+და'
+    r')\s+და\s+(არ\s+)?(აქვს|ჰქონდა)(?![ა-ჰ])'
+)
+
+_KA_GAKHDA_ADVERBIAL_MAP = {
+    "სასულიერო პირად": "სასულიერო პირი",
+    "ლიდერად": "ლიდერი",
+    "ექიმად": "ექიმი",
+    "მეფედ": "მეფე",
+    "მწერლად": "მწერალი",
+    "მასწავლებლად": "მასწავლებელი",
+    "მსახურად": "მსახური",
+    "ავტორად": "ავტორი",
+    "მეგობრად": "მეგობარი",
+}
+_KA_GAKHDA_ADVERBIAL_RE = re.compile(
+    r'(?<![\u10A0-\u10FF])('
+    + "|".join(re.escape(k) for k in _KA_GAKHDA_ADVERBIAL_MAP)
+    + r')(\s+(?:გახდა|გამხდარიყო|გახდეს|გახდება|გახდებოდა|გახდი|გახდნენ))(?![ა-ჰ])'
+)
+
+_KA_MENIAL_CHORES_CASE_MAP = {
+    "ს": "შავ სამუშაოს",
+    "ი": "შავი სამუშაო",
+    "ის": "შავი სამუშაოს",
+    "ით": "შავი სამუშაოთი",
+    "მა": "შავმა სამუშაომ",
+    "": "შავ სამუშაოს",
+}
+
+
+def elevate_georgian_style_rules(text: str, source: str = "") -> str:
+    """
+    Zero-hallucination deterministic native Georgian style elevation helper:
+      a. Bureaucratic analytical passives -> native synthetic Georgian (30+ patterns).
+      b. Pleonastic conjunction & superlative clashes (თუმცა...მაგრამ, რადგან...ამიტომ, ყველაზე უფრო).
+      c. Singular human nominative ', რომელიც <clause>' -> ', ვინც ' (never touching oblique/non-human).
+      d. Animate possession 'აქვს/ჰქონდა' -> 'ჰყავს/ჰყავდა' (with 'და' sister vs conjunction guard).
+      e. Real-book Hesse / Vonnegut / Greenleaf grammar & idiom polish.
+    Never mutates digits or quotation marks.
+    """
+    if not text or not isinstance(text, str):
+        return text or ""
+    t = text
+
+    # a. Bureaucratic analytical passives -> native synthetic Georgian
+    for pat, repl in _KA_ANALYTICAL_PASSIVE_RULES:
+        t = re.sub(pat, repl, t)
+
+    # b. Pleonastic conjunction & superlative clashes
+    t = re.sub(
+        r'(?<![\u10A0-\u10FF])(თუმცა\s+[^.!?;\n]{3,160}),\s*მაგრამ(?![ა-ჰ])\s*',
+        r'\1, ',
+        t,
+    )
+    t = re.sub(
+        r'(?<![\u10A0-\u10FF])(მიუხედავად\s+იმისა,\s*რომ\s+[^.!?;\n]{3,160}),\s*მაგრამ(?![ა-ჰ])\s*',
+        r'\1, ',
+        t,
+    )
+    t = re.sub(
+        r'(?<![\u10A0-\u10FF])(რადგან(?:აც)?\s+[^.!?;\n]{3,160}),\s*ამიტომ(?![ა-ჰ])\s*',
+        r'\1, ',
+        t,
+    )
+    t = re.sub(r',\s*,', ',', t)
+    t = re.sub(r'(?<![\u10A0-\u10FF])ყველაზე\s+უფრო(?![ა-ჰ])', 'ყველაზე', t)
+
+    # c. Singular human nominative ', რომელიც <clause>' -> ', ვინც '
+    t = _KA_SINGULAR_HUMAN_NOM_RE.sub(r'\1, ვინც', t)
+
+    # d. Animate possession აქვს -> ჰყავს / ჰქონდა -> ჰყავდა
+    t = _KA_ANIMATE_AQVS_STYLE_RE.sub(
+        lambda m: f"{m.group(1)} {m.group(2) or ''}{'ჰყავს' if m.group(3) == 'აქვს' else 'ჰყავდა'}",
+        t,
+    )
+    t = _KA_SISTER_DA_AQVS_STYLE_RE.sub(
+        lambda m: f"{m.group(1)} და {m.group(2) or ''}{'ჰყავს' if m.group(3) == 'აქვს' else 'ჰყავდა'}",
+        t,
+    )
+
+    # e. Real-book Hesse / Vonnegut / Greenleaf grammar polish
+    t = _KA_GAKHDA_ADVERBIAL_RE.sub(
+        lambda m: f"{_KA_GAKHDA_ADVERBIAL_MAP[m.group(1)]}{m.group(2)}",
+        t,
+    )
+    t = re.sub(r'(?<![\u10A0-\u10FF])გადასცით(?![ა-ჰ])', 'გადაეცით', t)
+    t = re.sub(r'(?<![\u10A0-\u10FF])გადასცი(?![ა-ჰ])', 'გადაეცი', t)
+    t = re.sub(r'(?<![\u10A0-\u10FF])(?:არის\s+მცდელობა|წარმოადგენს\s+მცდელობას)(?:,?\s*რომ)?\s+ახსნას(?![ა-ჰ])', 'ცდილობს ახსნას', t)
+
+    # Source-guarded 'menial chores' -> idiomatic 'შავ სამუშაოს'
+    if source:
+        src_low = source.lower()
+        if re.search(r'\bmenial\s+chores?\b', src_low) and not re.search(r'\b(?:evil|bad\s+deeds|wicked)\b', src_low):
+            t = re.sub(
+                r'(?<![\u10A0-\u10FF])(?:შავ|ცუდ)(?:ი)?\s+საქმეებ(ს|ი|ის|ით|მა)?(?![ა-ჰ])',
+                lambda m: _KA_MENIAL_CHORES_CASE_MAP.get(m.group(1) or "", "შავ სამუშაოს"),
+                t,
+            )
+
+    return t

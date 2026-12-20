@@ -751,7 +751,103 @@ _KA_TO_EN_IDIOM_CALQUES = [
     (r'თავი\s+შეიკავ', r'^\Z', r'\bheld\s+(?:his|her|their|my)\s+(?:own\s+)?head\b', "held back", "Literal calque for Georgian idiom 'თავი შეიკავა'.", "Translate 'თავი შეიკავა' as 'held back' or 'refrained'."),
     (r'სულით\s+ხორცამდ', r'^\Z', r'\bfrom\s+soul\s+to\s+flesh\b', "to the very core", "Literal calque for Georgian idiom 'სულით ხორცამდე'.", "Translate 'სულით ხორცამდე' as 'to the very core' or 'body and soul'."),
     (r'ერთი\s+ამოსუნთქვით', r'^\Z', r'\bwith\s+one\s+exhalation\b', "in a single breath", "Literal calque for Georgian idiom 'ერთი ამოსუნთქვით'.", "Translate 'ერთი ამოსუნთქვით' as 'in a single breath' or 'at one sitting'."),
+    (r'სული\s+მო[იეუვ]?თქვ|სულის\s+მოთქმ', r'დამშვიდ|დაწყნარ', r'\b(?:to\s+calm\s+down|calmed\s+down|calms\s+down|calming\s+down|calm\s+down)\b', "caught her breath", "Mistranslation 'calm down' for Georgian idiom 'სული მოითქვა' (catch one's breath).", "Translate 'სული მოითქვა' as 'caught her/his breath' or 'to catch her/his breath'."),
+    (r'ნეტავ[\s\S]{0,80}გვეთქვ', r'(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])', r'\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+(?:told\s+us|said\s+to\s+us)\b', "If only we had told them", "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვეთქვა'.", "Translate 'ნეტავ ... გვეთქვა' as 'If only we had told them' or 'If only we had said'."),
+    (r'ნეტავ[\s\S]{0,80}გვცოდნოდ', r'(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])', r'\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+known(?:\s+us)?\b', "If only we had known", "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვცოდნოდა'.", "Translate 'ნეტავ ... გვცოდნოდა' as 'If only we had known'."),
+    (r'ნეტავ[\s\S]{0,80}გვექნ', r'(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])', r'\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+done(?:\s+(?:it\s+)?(?:for|to)\s+us)?\b', "If only we had done", "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვექნა'.", "Translate 'ნეტავ ... გვექნა' as 'If only we had done'."),
 ]
+
+# Georgian Paronym Locks: high-frequency lookalike traps in KA -> EN translation
+# Exported cleanly so app/translation_engine.py can also consume it for chunk-level prompt locks.
+KA_PARONYM_LOCKS: Dict[str, Dict[str, Any]] = {
+    "კედარი": {
+        "forms": ("კედარ", "კედრის", "კედრებ"),
+        "meaning": "cedar tree",
+        "confused_with": "კედელი (wall / fortress)",
+        "forbidden_en": ("wall", "walls", "fortress wall", "fortress walls"),
+        "guard_source": "კედელ|კედლ",
+        "hint": "კედარი/კედრის = cedar tree (NEVER wall or fortress, which is კედელი).",
+    },
+    "მეფე": {
+        "forms": ("მეფე", "მეფემ", "მეფეს", "მეფის"),
+        "meaning": "king / monarch",
+        "confused_with": "თამარ მეფე (Queen Tamar)",
+        "forbidden_en": ("Queen Tamar",),
+        "guard_source": "თამარ",
+        "hint": "მეფე/მეფეს = king/monarch (NEVER invent 'Queen Tamar' unless თამარ is in source).",
+    },
+    "ტყვე": {
+        "forms": ("ტყვე", "ტყვემ", "ტყვეს", "ტყვის", "ტყვეებ"),
+        "meaning": "captive / prisoner",
+        "confused_with": "ტყე (forest / woods)",
+        "forbidden_en": ("forest", "woods"),
+        "guard_source": "ტყე",
+        "hint": "ტყვე = captive/prisoner (NEVER forest, which is ტყე).",
+    },
+    "მთავარი": {
+        "forms": ("მთავარ", "მთავრის", "მთავარმა", "მთავარს"),
+        "meaning": "main / chief / prince",
+        "confused_with": "მთვარე (moon)",
+        "forbidden_en": ("moon", "lunar"),
+        "guard_source": "მთვარ",
+        "hint": "მთავარი = main/prince/chief (NEVER moon, which is მთვარე).",
+    },
+    "ბრალი": {
+        "forms": ("ბრალ", "ბრალი", "ბრალის", "ბრალს"),
+        "meaning": "guilt / blame / fault",
+        "confused_with": "ბრმა (blind)",
+        "forbidden_en": ("blind",),
+        "guard_source": "ბრმა",
+        "hint": "ბრალი = guilt/blame (NEVER blind, which is ბრმა).",
+    },
+    "მსახური": {
+        "forms": ("მსახურ", "მსახური", "მსახურმა", "მსახურს"),
+        "meaning": "servant / attendant",
+        "confused_with": "სამსახური (job / employment)",
+        "forbidden_en": ("job", "employment"),
+        "guard_source": "სამსახურ",
+        "hint": "მსახური = servant/attendant (NEVER job/employment, which is სამსახური).",
+    },
+    "წყალი": {
+        "forms": ("წყალ", "წყალი", "წყლის", "წყალს"),
+        "meaning": "water",
+        "confused_with": "წელი (year)",
+        "forbidden_en": ("year", "years"),
+        "guard_source": "წელ",
+        "hint": "წყალი = water (NEVER year, which is წელი).",
+    },
+}
+
+# Sentence-level female/male actor alignment cues for Georgian pro-drop gender repair
+_KA_EN_FEMALE_PAIRS: Tuple[Tuple[str, str], ...] = (
+    ("ნინო", r"\bNino\b"),
+    ("თამარ", r"\bTamar(?:a)?\b"),
+    ("მარიამ", r"\bMariam\b"),
+    ("ეკა", r"\bEka\b"),
+    ("ანა", r"\b(?:Ana|Anna)\b"),
+    ("ქეთევან", r"\bKetevan\b"),
+    ("მაია", r"\b(?:Maia|Maya)\b"),
+    ("ნათია", r"\bNatia\b"),
+    ("ელენე", r"\bElene\b"),
+    ("სოფო", r"\b(?:Sopho|Sofo)\b"),
+    ("სოფიო", r"\b(?:Sophio|Sofio)\b"),
+    ("სალომე", r"\bSalome\b"),
+    ("დედა", r"\b(?:mother|mom|mama)\b"),
+    ("ბებია", r"\b(?:grandmother|grandma|granny)\b"),
+    ("გოგონა", r"\b(?:girl|young\s+woman|maiden)\b"),
+    ("ქალბატონ", r"\b(?:lady|woman|madam)\b"),
+    ("დედოფალ", r"\bqueen\b"),
+)
+_EN_MALE_ACTOR_RE = re.compile(
+    r'\b(?:Giorgi|George|Davit|David|Irakli|Levan|Nika|Nikoloz|Aleksandre|Alexander|Zurab|Tornike|Vakhtang|Beka|Shota|Ilia|Akaki|Vazha|Erekle|king|monarch|prince|father|dad|papa|grandfather|grandpa|boy|son|brother|uncle|husband|man|gentleman|knight|monk|priest|soldier|captain)\b',
+    re.IGNORECASE,
+)
+_EN_FEMALE_ACTOR_RE = re.compile(
+    r'\b(?:Nino|Tamara?|Mariam|Eka|Ana|Anna|Ketevan|Maia|Maya|Natia|Elene|Sopho|Sophio|Sofo|Salome|mother|mom|mama|grandmother|grandma|granny|girl|woman|lady|madam|queen|sister|aunt|wife|daughter)\b',
+    re.IGNORECASE,
+)
+_EN_MALE_PRON_RE = re.compile(r'\b(?:he|him|his|himself)\b', re.IGNORECASE)
+_EN_FEMALE_PRON_RE = re.compile(r'\b(?:she|her|hers|herself)\b', re.IGNORECASE)
 
 # Georgian female/male name & kinship lexicons for KA -> EN gender consistency scoring
 _KA_FEMALE_CUES = (
@@ -855,6 +951,16 @@ def get_en_prompt_rules(source: str = "", domain: str = "", max_chars: int = 240
     else:
         parts.append(EN_LITERARY_KNOWLEDGE_BLOCKS["cultural_proper_nouns"])
 
+    # Paronym locks for terms literally present in source
+    if src:
+        matched_paronyms = []
+        for _lemma, info in KA_PARONYM_LOCKS.items():
+            guard = info.get("guard_source")
+            if any(f in src for f in info["forms"]) and (not guard or not re.search(guard, src)):
+                matched_paronyms.append(info["hint"])
+        if matched_paronyms:
+            parts.append("PARONYM LOCKS: " + " ".join(matched_paronyms[:5]))
+
     # Gender & pro-drop block
     parts.append(EN_LITERARY_KNOWLEDGE_BLOCKS["gender_and_prodrop"])
 
@@ -940,7 +1046,7 @@ def score_english_fluency(
                 transliteration_error_count += 1
                 suggestions.append(f'Use canonical English spelling "{canonical}".')
 
-    # 5. Gender mismatch check for Georgian pro-drop pronouns
+    # 5. Sentence-level & chunk-level gender mismatch check for Georgian pro-drop pronouns
     gender_mismatch_count = 0
     if src and _KA_SCRIPT_IN_EN_RE.search(src):
         has_female = any(cue in src for cue in _KA_FEMALE_CUES)
@@ -953,16 +1059,66 @@ def score_english_fluency(
                     has_female = True
                 if any("he" in v and "she" not in v for v in vals):
                     has_male = True
-        if has_female and not has_male:
-            male_prons = re.findall(r'\b(?:he|him|his|himself)\b', cand, re.IGNORECASE)
-            if male_prons:
-                gender_mismatch_count = len(male_prons)
-                suggestions.append("Georgian source features female character(s) without male referents; replace mismatched he/him/his with she/her.")
-        elif has_male and not has_female:
-            female_prons = re.findall(r'\b(?:she|her|hers|herself)\b', cand, re.IGNORECASE)
-            if female_prons:
-                gender_mismatch_count = len(female_prons)
-                suggestions.append("Georgian source features male character(s) without female referents; replace mismatched she/her with he/him/his.")
+        chunk_female_only = has_female and not has_male
+        chunk_male_only = has_male and not has_female
+
+        src_sents = [s.strip() for s in re.split(r'[.!?…]+', src) if s.strip()]
+        cand_sents = [s.strip() for s in re.split(r'[.!?…]+', cand) if s.strip()]
+        aligned = len(src_sents) == len(cand_sents) and len(cand_sents) > 0
+
+        female_mismatch_hits = 0
+        male_mismatch_hits = 0
+        for idx, en_s in enumerate(cand_sents):
+            en_has_male_actor = bool(_EN_MALE_ACTOR_RE.search(en_s))
+            en_has_female_actor = bool(_EN_FEMALE_ACTOR_RE.search(en_s))
+            # Guard: skip any single sentence mentioning BOTH a female and a male actor
+            if en_has_male_actor and en_has_female_actor:
+                continue
+
+            ka_s = src_sents[idx] if aligned else ""
+            ka_s_female = any(c in ka_s for c in _KA_FEMALE_CUES) if ka_s else False
+            ka_s_male = any(c in ka_s for c in _KA_MALE_CUES) if ka_s else False
+            if ka_s_female and ka_s_male:
+                continue
+
+            matched_f_positions = []
+            for ka_cue, en_pat in _KA_EN_FEMALE_PAIRS:
+                if ka_cue in src:
+                    m_f = re.search(en_pat, en_s, re.IGNORECASE)
+                    if m_f:
+                        matched_f_positions.append(m_f.start())
+            first_f_pos = min(matched_f_positions) if matched_f_positions else -1
+            m_first_male_pron = _EN_MALE_PRON_RE.search(en_s)
+
+            is_female_sent = (
+                not en_has_male_actor
+                and not ka_s_male
+                and (
+                    chunk_female_only
+                    or (ka_s_female and not ka_s_male)
+                    or (first_f_pos >= 0 and (m_first_male_pron is None or first_f_pos < m_first_male_pron.start()))
+                )
+            )
+            is_male_sent = (
+                not en_has_female_actor
+                and not ka_s_female
+                and (chunk_male_only or (ka_s_male and not ka_s_female))
+            )
+
+            if is_female_sent:
+                male_prons = _EN_MALE_PRON_RE.findall(en_s)
+                if male_prons:
+                    female_mismatch_hits += len(male_prons)
+            elif is_male_sent:
+                female_prons = _EN_FEMALE_PRON_RE.findall(en_s)
+                if female_prons:
+                    male_mismatch_hits += len(female_prons)
+
+        gender_mismatch_count = female_mismatch_hits + male_mismatch_hits
+        if female_mismatch_hits:
+            suggestions.append("Georgian source sentence centers on a female character without male referents; replace mismatched he/him/his with she/her.")
+        if male_mismatch_hits:
+            suggestions.append("Georgian source sentence centers on a male character without female referents; replace mismatched she/her with he/him/his.")
 
     # 6. Repetitive sentence starters (3+ sentences beginning with same word)
     sents = [s.strip() for s in re.split(r'[.!?]+', cand) if len(s.strip().split()) >= 3]
@@ -1097,13 +1253,21 @@ def diagnose_english_translation(
         if m_cal:
             add("major", "soviet_english_calque", f'{msg} Found: "{m_cal.group(0)}"', fix, m_cal.group(0))
 
-    # 6b. Source-verified Georgian-to-English idiom & kinship calques
+    # 6b. Source-verified Georgian-to-English idiom, kinship & paronym checks
     if src:
         for ka_pat, ka_guard, en_bad, _en_repl, msg, fix in _KA_TO_EN_IDIOM_CALQUES:
             if re.search(ka_pat, src) and not re.search(ka_guard, src):
                 m_id = re.search(en_bad, cand, re.IGNORECASE)
                 if m_id:
                     add("major", "ka_to_en_idiom_calque", f'{msg} Found: "{m_id.group(0)}"', fix, m_id.group(0))
+
+        # Paronym hallucination guards (e.g. მეფე -> Queen Tamar without თამარ, კედარი -> fortress wall)
+        if "მეფე" in src and "თამარ" not in src and re.search(r'\bQueen\s+Tamar\b', cand, re.IGNORECASE):
+            add("major", "ka_paronym_drift", 'Georgian "მეფე" hallucinated as "Queen Tamar" without "თამარ" in source.', 'Translate "მეფე" as "the king" or "monarch".', "Queen Tamar")
+        if re.search(r'კედარ|კედრის|კედრებ', src) and not re.search(r'კედელ|კედლ', src):
+            m_ced = re.search(r'\b(?:fortress\s+walls?|(?:ancient|old|oldest)\s+walls?)\b', cand, re.IGNORECASE)
+            if m_ced:
+                add("major", "ka_paronym_drift", f'Georgian "კედარი/კედრის" (cedar tree) confused with "კედელი" (wall): "{m_ced.group(0)}".', 'Translate "კედარი/კედრის" as "cedar" / "cedar tree".', m_ced.group(0))
 
     # 6c. Completeness: dropped sentences or severe truncation compared to Georgian source
     if src and len(src) >= 120:
@@ -1147,12 +1311,96 @@ def diagnose_english_translation(
     }
 
 
+def _repair_sentence_level_gender_en(src: str, text: str) -> str:
+    """
+    Sentence-level Georgian pro-drop gender repair for KA -> EN output.
+    Repairs he/his/him -> she/her/her inside any sentence centered on an unmistakably female
+    Georgian subject (even when a male actor such as 'king' appears in a DIFFERENT sentence).
+    Strictly skips any single sentence that mentions BOTH a female and a male actor.
+    """
+    if not src or not text or not _KA_SCRIPT_IN_EN_RE.search(src):
+        return text
+
+    chunk_has_female = any(cue in src for cue in _KA_FEMALE_CUES)
+    chunk_has_male = any(cue in src for cue in _KA_MALE_CUES)
+    chunk_female_only = chunk_has_female and not chunk_has_male
+
+    parts = re.split(r'([.!?…]+(?:\s+|$))', text)
+    # Build sentence list (even indices are sentence bodies, odd indices are delimiters)
+    src_sents = [s.strip() for s in re.split(r'[.!?…]+', src) if s.strip()]
+    non_empty_indices = [i for i in range(0, len(parts), 2) if parts[i].strip()]
+    aligned = len(src_sents) == len(non_empty_indices) and len(non_empty_indices) > 0
+
+    for sent_ord, part_idx in enumerate(non_empty_indices):
+        en_s = parts[part_idx]
+        en_has_male_actor = bool(_EN_MALE_ACTOR_RE.search(en_s))
+        en_has_female_actor = bool(_EN_FEMALE_ACTOR_RE.search(en_s))
+        # Strict mixed-actor guard within the same sentence
+        if en_has_male_actor and en_has_female_actor:
+            continue
+
+        ka_s = src_sents[sent_ord] if aligned else ""
+        ka_s_female = any(c in ka_s for c in _KA_FEMALE_CUES) if ka_s else False
+        ka_s_male = any(c in ka_s for c in _KA_MALE_CUES) if ka_s else False
+        if ka_s_female and ka_s_male:
+            continue
+
+        matched_f_positions = []
+        for ka_cue, en_pat in _KA_EN_FEMALE_PAIRS:
+            if ka_cue in src:
+                m_f = re.search(en_pat, en_s, re.IGNORECASE)
+                if m_f:
+                    matched_f_positions.append(m_f.start())
+        first_f_pos = min(matched_f_positions) if matched_f_positions else -1
+        m_first_male_pron = _EN_MALE_PRON_RE.search(en_s)
+
+        is_female_sent = (
+            not en_has_male_actor
+            and not ka_s_male
+            and (
+                chunk_female_only
+                or (ka_s_female and not ka_s_male)
+                or (first_f_pos >= 0 and (m_first_male_pron is None or first_f_pos < m_first_male_pron.start()))
+            )
+        )
+        if is_female_sent and m_first_male_pron is not None:
+            fixed_s = _preserve_case_replace(r'\bhimself\b', 'herself', en_s)
+            fixed_s = _preserve_case_replace(r'\bhim\b', 'her', fixed_s)
+            fixed_s = _preserve_case_replace(r'\bhis\b(?=[.,;:!?\)\]"”’]*(?:\s*$))', 'hers', fixed_s)
+            fixed_s = _preserve_case_replace(r'\bhis\b', 'her', fixed_s)
+            fixed_s = _preserve_case_replace(r'\bhe\b', 'she', fixed_s)
+            parts[part_idx] = fixed_s
+
+    return "".join(parts)
+
+
+def _select_breath_possessive(src: str, sentence: str) -> str:
+    """Choose the natural English possessive pronoun for 'სული მოითქვა' -> 'catch <poss> breath'."""
+    if re.search(r'\b(?:she|her|hers|herself)\b', sentence, re.IGNORECASE):
+        return "her"
+    if _EN_FEMALE_ACTOR_RE.search(sentence) and not _EN_MALE_ACTOR_RE.search(sentence):
+        return "her"
+    if re.search(r'\b(?:I|my|me|myself)\b', sentence) or "მოვითქვი" in src:
+        return "my"
+    if re.search(r'\b(?:we|our|us|ourselves)\b', sentence, re.IGNORECASE) or "მოვითქვით" in src:
+        return "our"
+    if re.search(r'\b(?:they|their|them|themselves)\b', sentence, re.IGNORECASE) or "მოითქვეს" in src:
+        return "their"
+    if re.search(r'\b(?:you|your|yourself)\b', sentence, re.IGNORECASE):
+        return "your"
+    if any(c in src for c in _KA_FEMALE_CUES) and not any(c in src for c in _KA_MALE_CUES):
+        return "her"
+    return "his"
+
+
 def clean_ka_to_en_translation(source: str, candidate: str) -> str:
     """
     Deterministic KA -> EN post-processor:
     1. Strips model preambles, thinking tags, and markdown fences.
     2. Fixes broken transliterations of famous Georgian places/names (Tbilisi, Mtskheta, Svaneti, Svetitskhoveli, Vazha-Pshavela, ...).
     3. Replaces awkward Soviet-era English calques with natural idiomatic English.
+    3b. Repairs sentence-level Georgian pro-drop gender mismatches (guarded against mixed-actor sentences).
+    3c. Repairs source-verified Georgian idioms ('სული მოითქვა', 'ნეტავ' 1pl optatives, kinship, paronyms).
     4. Repairs leaked untranslated Georgian discourse particles (თურმე/turme -> apparently, stray ხომ/khom).
     5. Normalizes punctuation, quotes, and contractions.
     """
@@ -1177,11 +1425,41 @@ def clean_ka_to_en_translation(source: str, candidate: str) -> str:
     for pat, repl, _msg, _fix in _SOVIET_EN_CALQUES:
         out = _preserve_case_replace(pat, repl, out)
 
-    # 3b. Source-verified Georgian-to-English idiom & kinship repairs
+    # 3b. Sentence-level pro-drop gender repair (before breath idiom so possessive matches repaired subject)
     if src:
+        out = _repair_sentence_level_gender_en(src, out)
+
+    # 3c. Source-verified Georgian-to-English idiom, kinship, optative & paronym repairs
+    if src:
+        # Special context-aware repair for სული მოითქვა -> calm down / calmed down / to calm down
+        if re.search(r'სული\s+მო[იეუვ]?თქვ|სულის\s+მოთქმ', src) and not re.search(r'დამშვიდ|დაწყნარ', src):
+            parts = re.split(r'([.!?…]+(?:\s+|$))', out)
+            for idx in range(0, len(parts), 2):
+                seg = parts[idx]
+                if re.search(r'\bcalm(?:ed|s|ing)?\s+down\b', seg, re.IGNORECASE):
+                    poss = _select_breath_possessive(src, seg)
+                    seg = _preserve_case_replace(r'\bto\s+calm\s+down\b', f'to catch {poss} breath', seg)
+                    seg = _preserve_case_replace(r'\bcalmed\s+down\b', f'caught {poss} breath', seg)
+                    seg = _preserve_case_replace(r'\bcalms\s+down\b', f'catches {poss} breath', seg)
+                    seg = _preserve_case_replace(r'\bcalming\s+down\b', f'catching {poss} breath', seg)
+                    seg = _preserve_case_replace(r'\bcalm\s+down\b', f'catch {poss} breath', seg)
+                    parts[idx] = seg
+            out = "".join(parts)
+
         for ka_pat, ka_guard, en_bad, en_repl, _msg, _fix in _KA_TO_EN_IDIOM_CALQUES:
+            if ka_pat == r'სული\s+მო[იეუვ]?თქვ|სულის\s+მოთქმ':
+                continue
             if re.search(ka_pat, src) and not re.search(ka_guard, src):
                 out = _preserve_case_replace(en_bad, en_repl, out)
+
+        # Paronym repairs: მეფე ≠ Queen Tamar unless თამარ in source; კედარი/კედრის ≠ fortress wall
+        if "მეფე" in src and "თამარ" not in src:
+            out = _preserve_case_replace(r'\bQueen\s+Tamar\b', 'the king', out)
+            out = re.sub(r'\b(the)\s+the\s+king\b', r'\1 king', out, flags=re.IGNORECASE)
+        if re.search(r'კედარ|კედრის|კედრებ', src) and not re.search(r'კედელ|კედლ', src):
+            out = _preserve_case_replace(r'\bfortress\s+walls\b', 'cedar trees', out)
+            out = _preserve_case_replace(r'\bfortress\s+wall\b', 'cedar tree', out)
+            out = _preserve_case_replace(r'\b(ancient|old|oldest|tall|great)\s+walls?\b', r'\1 cedar', out)
 
     # 4. Untranslated Georgian particle cleanup
     for ka_part, pat, repl, _msg, _fix in _KA_PARTICLE_LEAKS:

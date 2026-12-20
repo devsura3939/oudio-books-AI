@@ -1078,5 +1078,725 @@
     "weight": 2.0,
     "origin": "native_trainer_2026",
     "note": "Capital I / lowercase l OCR swap"
+  },
+  {
+    "id": "case-en-iter2-gender-nino-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Nino, at dawn, arrived in Mtskheta and he remembered his grandmother.",
+    "expected": "Nino, at dawn, arrived in Mtskheta and she remembered her grandmother.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (nino-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-nino-2",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Nino arrived at the river and he paused to look at his reflection.",
+    "expected": "Nino arrived at the river and she paused to look at her reflection.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (nino-2)"
+  },
+  {
+    "id": "case-en-iter2-gender-nino-mixed-sent",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Nino arrived in Mtskheta and he remembered his grandmother. The king had built the cathedral.",
+    "expected": "Nino arrived in Mtskheta and she remembered her grandmother. The king had built the cathedral.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (nino-mixed-sent)"
+  },
+  {
+    "id": "case-en-iter2-gender-tamar-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Tamar opened the heavy gate and he greeted his guests warmly.",
+    "expected": "Tamar opened the heavy gate and she greeted her guests warmly.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (tamar-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-mariam-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Mariam walked along the courtyard and he carried his lantern.",
+    "expected": "Mariam walked along the courtyard and she carried her lantern.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (mariam-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-eka-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Eka sat beside the hearth and he finished his letter.",
+    "expected": "Eka sat beside the hearth and she finished her letter.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (eka-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-ketevan-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Ketevan looked toward the ridge and he gathered his cloak.",
+    "expected": "Ketevan looked toward the ridge and she gathered her cloak.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (ketevan-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-natia-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Natia smiled quietly and he placed his book on the table.",
+    "expected": "Natia smiled quietly and she placed her book on the table.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (natia-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-elene-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Elene reached the stone bridge and he steadied his breath.",
+    "expected": "Elene reached the stone bridge and she steadied her breath.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (elene-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-maia-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Maia entered the silent hall and he listened to his own footsteps.",
+    "expected": "Maia entered the silent hall and she listened to her own footsteps.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (maia-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-salome-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Salome whispered the old verse and he wiped his eyes.",
+    "expected": "Salome whispered the old verse and she wiped her eyes.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (salome-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-grandmother-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Grandmother told the tale and he folded his hands.",
+    "expected": "Grandmother told the tale and she folded her hands.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (grandmother-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-mother-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Mother waited by the window and he watched his garden.",
+    "expected": "Mother waited by the window and she watched her garden.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (mother-1)"
+  },
+  {
+    "id": "case-en-iter2-gender-nino-him",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Nino remembered the story his grandmother had told him.",
+    "expected": "Nino remembered the story her grandmother had told her.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Sentence-local female pro-drop gender consistency (nino-him)"
+  },
+  {
+    "id": "case-en-iter2-breath-nino-calmed",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Nino arrived in Mtskheta, calmed down from the climb, and smiled.",
+    "expected": "Nino arrived in Mtskheta, caught her breath from the climb, and smiled.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "სული მოითქვა breath idiom (nino-calmed)"
+  },
+  {
+    "id": "case-en-iter2-breath-stop-to-calm",
+    "language": "en",
+    "kind": "autofix",
+    "source": "She paused by the stone wall to calm down after climbing the hill.",
+    "expected": "She paused by the stone wall to catch her breath after climbing the hill.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "სული მოითქვა breath idiom (stop-to-calm)"
+  },
+  {
+    "id": "case-en-iter2-breath-breathed-soul-her",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Exhausted by the journey, she breathed out her soul beneath the cedar.",
+    "expected": "Exhausted by the journey, she caught her breath beneath the cedar.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "სული მოითქვა breath idiom (breathed-soul-her)"
+  },
+  {
+    "id": "case-en-iter2-breath-breathed-soul-his",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He sat on the porch and breathed out his soul in relief.",
+    "expected": "He sat on the porch and caught his breath in relief.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "სული მოითქვა breath idiom (breathed-soul-his)"
+  },
+  {
+    "id": "case-en-iter2-breath-said-soul",
+    "language": "en",
+    "kind": "autofix",
+    "source": "After the long ascent, Nino said her soul and looked around.",
+    "expected": "After the long ascent, Nino caught her breath and looked around.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "სული მოითქვა breath idiom (said-soul)"
+  },
+  {
+    "id": "case-en-iter2-breath-spoke-soul-my",
+    "language": "en",
+    "kind": "autofix",
+    "source": "At the summit I spoke my soul and gazed across the valley.",
+    "expected": "At the summit I caught my breath and gazed across the valley.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "სული მოითქვა breath idiom (spoke-soul-my)"
+  },
+  {
+    "id": "case-en-iter2-breath-barely-calm-breath",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Running up the stairs, he paused to calm down after running so fast.",
+    "expected": "Running up the stairs, he paused to catch his breath after running so fast.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "სული მოითქვა breath idiom (barely-calm-breath)"
+  },
+  {
+    "id": "case-en-iter2-breath-caught-breath-after-climb",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Giorgi reached the terrace and calmed down after the steep ascent.",
+    "expected": "Giorgi reached the terrace and caught his breath after the steep ascent.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "სული მოითქვა breath idiom (caught-breath-after-climb)"
+  },
+  {
+    "id": "case-en-iter2-optative-gvetqva-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Netav you would have told us from the beginning.",
+    "expected": "If only we had told them from the beginning.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "ნეტავ 1pl optative (gvetqva-1)"
+  },
+  {
+    "id": "case-en-iter2-optative-gvetqva-2",
+    "language": "en",
+    "kind": "translate",
+    "source": "ნეტავ თავიდანვე გვეთქვა ყველაფერი.",
+    "expected": "If only we had told everything from the beginning.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "ნეტავ 1pl optative (gvetqva-2)"
+  },
+  {
+    "id": "case-en-iter2-optative-gvetqva-3",
+    "language": "en",
+    "kind": "autofix",
+    "source": "I wish you would have told us before the gates closed.",
+    "expected": "If only we had told them before the gates closed.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "ნეტავ 1pl optative (gvetqva-3)"
+  },
+  {
+    "id": "case-en-iter2-optative-gvcodnoda-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Netav you would have known about the storm earlier.",
+    "expected": "If only we had known about the storm earlier.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "ნეტავ 1pl optative (gvcodnoda-1)"
+  },
+  {
+    "id": "case-en-iter2-optative-gvcodnoda-2",
+    "language": "en",
+    "kind": "translate",
+    "source": "ნეტავ ადრევე გვცოდნოდა ეს ამბავი.",
+    "expected": "If only we had known this story earlier.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "ნეტავ 1pl optative (gvcodnoda-2)"
+  },
+  {
+    "id": "case-en-iter2-optative-gveqna-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Netav you would have done it for us before dusk.",
+    "expected": "If only we had done it before dusk.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "ნეტავ 1pl optative (gveqna-1)"
+  },
+  {
+    "id": "case-en-iter2-optative-gveqna-2",
+    "language": "en",
+    "kind": "translate",
+    "source": "ნეტავ სხვანაირად გვექნა.",
+    "expected": "If only we had done otherwise.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "ნეტავ 1pl optative (gveqna-2)"
+  },
+  {
+    "id": "case-en-iter2-optative-gvetqva-said",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Netav you would have said to us earlier.",
+    "expected": "If only we had said earlier.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "ნეტავ 1pl optative (gvetqva-said)"
+  },
+  {
+    "id": "case-en-iter2-paronym-kedari-1",
+    "language": "en",
+    "kind": "autofix",
+    "source": "She rested in the shade of the oldest fortress walls near the cedar grove.",
+    "expected": "She rested in the shade of the oldest cedar near the cedar grove.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (kedari-1)"
+  },
+  {
+    "id": "case-en-iter2-paronym-kedari-2",
+    "language": "en",
+    "kind": "translate",
+    "source": "უძველესი კედრის ჩრდილში მგზავრმა დაისვენა.",
+    "expected": "In the shade of an ancient cedar, the traveler rested.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (kedari-2)"
+  },
+  {
+    "id": "case-en-iter2-paronym-mefe-1",
+    "language": "en",
+    "kind": "translate",
+    "source": "თურმე ძველი ციხესიმაგრე მეფეს აუშენებია.",
+    "expected": "Evidently, the king had built the old fortress.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (mefe-1)"
+  },
+  {
+    "id": "case-en-iter2-paronym-mefe-2",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Evidently, the monarch King Tamar had built this sanctuary.",
+    "expected": "Evidently, the monarch had built this sanctuary.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (mefe-2)"
+  },
+  {
+    "id": "case-en-iter2-paronym-tyve-1",
+    "language": "en",
+    "kind": "translate",
+    "source": "ტყვემ თავისუფლება მოიპოვა.",
+    "expected": "The captive won his freedom.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (tyve-1)"
+  },
+  {
+    "id": "case-en-iter2-paronym-tyve-2",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The forest prisoner broke free from the iron chains.",
+    "expected": "The captive broke free from the iron chains.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (tyve-2)"
+  },
+  {
+    "id": "case-en-iter2-paronym-mtavari-1",
+    "language": "en",
+    "kind": "translate",
+    "source": "მთავარმა ბრძანება გასცა.",
+    "expected": "The prince issued an order.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (mtavari-1)"
+  },
+  {
+    "id": "case-en-iter2-paronym-mtavari-2",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The moon prince addressed the assembly at dawn.",
+    "expected": "The prince addressed the assembly at dawn.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (mtavari-2)"
+  },
+  {
+    "id": "case-en-iter2-paronym-brali-1",
+    "language": "en",
+    "kind": "translate",
+    "source": "მას არანაირი ბრალი არ მიუძღოდა.",
+    "expected": "He bore no guilt whatsoever.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (brali-1)"
+  },
+  {
+    "id": "case-en-iter2-paronym-brali-2",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He carried no blind guilt in the dispute.",
+    "expected": "He carried no guilt in the dispute.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (brali-2)"
+  },
+  {
+    "id": "case-en-iter2-paronym-msaxuri-1",
+    "language": "en",
+    "kind": "translate",
+    "source": "ერთგული მსახური ჯგუფს წინ მიუძღოდა.",
+    "expected": "The faithful servant led the traveling group forward.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (msaxuri-1)"
+  },
+  {
+    "id": "case-en-iter2-paronym-msaxuri-2",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The faithful job servant carried their provisions.",
+    "expected": "The faithful servant carried their provisions.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (msaxuri-2)"
+  },
+  {
+    "id": "case-en-iter2-paronym-wyali-1",
+    "language": "en",
+    "kind": "translate",
+    "source": "ცივი წყალი მთის წყაროდან მოედინებოდა.",
+    "expected": "Cold water flowed from the mountain spring.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (wyali-1)"
+  },
+  {
+    "id": "case-en-iter2-paronym-wyali-2",
+    "language": "en",
+    "kind": "autofix",
+    "source": "They drank clear year water from the clay pitcher.",
+    "expected": "They drank clear water from the clay pitcher.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Georgian paronym lock (wyali-2)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-big-attention",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Scholars must pay big attention to the manuscript.",
+    "expected": "Scholars must pay close attention to the manuscript.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-big-attention)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-make-big-att",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Leaders should make big attention to listening.",
+    "expected": "Leaders should pay close attention to listening.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-make-big-att)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-side-of",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Support arrived from the side of the council.",
+    "expected": "Support arrived from the council.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-side-of)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-question-stands",
+    "language": "en",
+    "kind": "autofix",
+    "source": "A grave question stands before the assembly.",
+    "expected": "A grave issue faces the assembly.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-question-stands)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-make-control",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The committee will make control over the archive.",
+    "expected": "The committee will oversee the archive.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-make-control)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-way-example",
+    "language": "en",
+    "kind": "autofix",
+    "source": "By the way of example, consider this passage.",
+    "expected": "For example, consider this passage.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-way-example)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-decided-decision",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The elders decided to make a decision at noon.",
+    "expected": "The elders made a decision at noon.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-decided-decision)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-put-question",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The speaker chose to put the question plainly.",
+    "expected": "The speaker chose to raise the question plainly.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-put-question)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-stands-task",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The academy stands the task of preserving history.",
+    "expected": "The academy faces the task of preserving history.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-stands-task)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-big-meaning",
+    "language": "en",
+    "kind": "autofix",
+    "source": "This treaty has a big meaning for the region.",
+    "expected": "This treaty is of great significance for the region.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-big-meaning)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-big-role",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Music plays a big role in Georgian hospitality.",
+    "expected": "Music plays a major role in Georgian hospitality.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-big-role)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-take-part",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Every citizen may take a participation in the festival.",
+    "expected": "Every citizen may participate in the festival.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-take-part)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-with-aim",
+    "language": "en",
+    "kind": "autofix",
+    "source": "They gathered with the aim of restoring the tower.",
+    "expected": "They gathered in order to restore the tower.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-with-aim)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-gave-order",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The commander gave an order about that they retreat.",
+    "expected": "The commander ordered that they retreat.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-gave-order)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-nearest-future",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The museum will reopen in the nearest future.",
+    "expected": "The museum will reopen in the near future.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-nearest-future)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-carried-meeting",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The faculty carried out a meeting in Tbilisi.",
+    "expected": "The faculty held a meeting in Tbilisi.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-carried-meeting)"
+  },
+  {
+    "id": "case-en-iter2-lit-soviet-according-words",
+    "language": "en",
+    "kind": "autofix",
+    "source": "According to the words of the chronicler, snow fell in May.",
+    "expected": "According to the chronicler, snow fell in May.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (soviet-according-words)"
+  },
+  {
+    "id": "case-en-iter2-lit-idiom-cold-water",
+    "language": "en",
+    "kind": "autofix",
+    "source": "His remark poured kerosene on the fire of their quarrel.",
+    "expected": "His remark added fuel to the fire of their quarrel.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (idiom-cold-water)"
+  },
+  {
+    "id": "case-en-iter2-lit-idiom-hair-breadth",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The mountaineer survived on a hair during the avalanche.",
+    "expected": "The mountaineer escaped by a hair's breadth during the avalanche.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (idiom-hair-breadth)"
+  },
+  {
+    "id": "case-en-iter2-lit-idiom-soul-flesh",
+    "language": "en",
+    "kind": "autofix",
+    "source": "She was devoted from soul to flesh to her craft.",
+    "expected": "She was devoted to the very core to her craft.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (idiom-soul-flesh)"
+  },
+  {
+    "id": "case-en-iter2-lit-idiom-one-exhalation",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He read the novel with one exhalation before sunrise.",
+    "expected": "He read the novel in a single breath before sunrise.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (idiom-one-exhalation)"
+  },
+  {
+    "id": "case-en-iter2-lit-idiom-held-head",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Hearing the taunt, she held her own head and stayed calm.",
+    "expected": "Hearing the taunt, she held back and stayed calm.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (idiom-held-head)"
+  },
+  {
+    "id": "case-en-iter2-lit-idiom-into-ear",
+    "language": "en",
+    "kind": "autofix",
+    "source": "The king did not take it into his ear and rode onward.",
+    "expected": "The king paid no heed to it and rode onward.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (idiom-into-ear)"
+  },
+  {
+    "id": "case-en-iter2-lit-readability-quotes",
+    "language": "en",
+    "kind": "translate",
+    "source": "„სიმართლე გაიმარჯვებს“, — თქვა მოხუცმა.",
+    "expected": "\"Truth will prevail,\" said the old man.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (readability-quotes)"
+  },
+  {
+    "id": "case-en-iter2-lit-readability-contraction-were",
+    "language": "en",
+    "kind": "autofix",
+    "source": "There we're many pilgrims along the road to Mtskheta.",
+    "expected": "There were many pilgrims along the road to Mtskheta.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (readability-contraction-were)"
+  },
+  {
+    "id": "case-en-iter2-lit-readability-as-well-as",
+    "language": "en",
+    "kind": "autofix",
+    "source": "She studied history as we'll as classical philosophy.",
+    "expected": "She studied history as well as classical philosophy.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (readability-as-well-as)"
+  },
+  {
+    "id": "case-en-iter2-lit-readability-well-known",
+    "language": "en",
+    "kind": "autofix",
+    "source": "He became a we'll-known scholar of Kartvelian texts.",
+    "expected": "He became a well-known scholar of Kartvelian texts.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (readability-well-known)"
+  },
+  {
+    "id": "case-en-iter2-lit-readability-its-own",
+    "language": "en",
+    "kind": "autofix",
+    "source": "Every valley preserves it's own polyphonic songs.",
+    "expected": "Every valley preserves its own polyphonic songs.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "English literary register & readability (readability-its-own)"
   }
 ]

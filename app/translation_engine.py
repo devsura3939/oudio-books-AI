@@ -9,7 +9,15 @@ from collections import Counter, OrderedDict
 from contextvars import ContextVar
 from typing import Any, Dict, List, Optional, Tuple
 import httpx
-from app.text_integrity import normalize_language, detect_language, split_bounded, translation_is_valid, polish_georgian_literary_syntax, reflow_narrative_paragraphs
+from app.text_integrity import (
+    normalize_language,
+    detect_language,
+    split_bounded,
+    translation_is_valid,
+    polish_georgian_literary_syntax,
+    reflow_narrative_paragraphs,
+    elevate_georgian_style_rules,
+)
 from app.english_linguistics import diagnose_english_translation as _base_diagnose_english_translation, clean_ka_to_en_translation
 from app.runtime_guard import (
     get_sync_http_client,
@@ -85,17 +93,76 @@ _CORE_GRAMMAR_PROMPT_TERMS = (
 )
 
 
+_SMALL_MODEL_MONARCH_OR_AUTHOR_RE = re.compile(
+    r"\b(?:Queen\s+Tamar|King\s+Tamar|David\s+the\s+Builder|Shota\s+Rustaveli|Rustaveli|"
+    r"Vazha-Pshavela|Ilia\s+Chavchavadze|Akaki\s+Tsereteli|Galaktion\s+Tabidze|Erekle\s+II)\b",
+    re.IGNORECASE,
+)
+_SMALL_MODEL_LANDMARK_RE = re.compile(
+    r"\b(?:Tbilisi|Mtskheta|Svaneti|Svetitskhoveli|Batumi|Kutaisi|Kakheti|Kazbegi|Mtkvari|Alazani|Gelati|Vardzia)\b",
+    re.IGNORECASE,
+)
+_EN_NAME_TO_KA_SOURCE_STEM: Tuple[Tuple[str, str], ...] = (
+    ("tamar", "თამარ"),
+    ("david the builder", "აღმაშენებ"),
+    ("rustaveli", "რუსთაველ"),
+    ("vazha-pshavela", "ვაჟა"),
+    ("chavchavadze", "ჭავჭავაძ"),
+    ("tsereteli", "წერეთ"),
+    ("tabidze", "ტაბიძ"),
+    ("erekle", "ერეკლ"),
+    ("svetitskhoveli", "სვეტიცხოვ"),
+    ("mtskheta", "მცხეთ"),
+    ("svaneti", "სვანეთ"),
+    ("gelati", "გელათ"),
+    ("vardzia", "ვარძი"),
+)
+
+
+def _block_leaks_unrelated_proper_nouns(block_text: str, source_text: str = "") -> bool:
+    """
+    Guard 4B local models against proper-noun hallucination (e.g. injecting 'Queen Tamar' or
+    'Rustaveli' from generic active_pack_en examples when the source chunk only mentions 'მეფეს').
+    Returns True if `block_text` carries unrelated historical/geographical proper nouns not in `source_text`.
+    """
+    if not block_text:
+        return False
+    src = source_text or ""
+    low_block = block_text.lower()
+    # Any historical monarch/author example not explicitly backed by the source text is unsafe for 4B models
+    if _SMALL_MODEL_MONARCH_OR_AUTHOR_RE.search(block_text):
+        matched_any_in_src = False
+        has_unmatched = False
+        for en_key, ka_stem in _EN_NAME_TO_KA_SOURCE_STEM:
+            if en_key in low_block:
+                if src and (ka_stem in src or en_key in src.lower()):
+                    matched_any_in_src = True
+                else:
+                    has_unmatched = True
+        if has_unmatched or not matched_any_in_src:
+            return True
+    # Lists of 3+ unrelated Georgian landmarks also prime small 4B models to hallucinate place names
+    landmark_hits = _SMALL_MODEL_LANDMARK_RE.findall(block_text)
+    if len(landmark_hits) >= 3:
+        return True
+    return False
+
+
 def select_active_pack_prompt_blocks(
     lang: str,
     domain: str = "",
     register: str = "",
     max_blocks: int = 4,
     max_chars: int = 900,
+    for_small_model: bool = False,
+    source_text: str = "",
 ) -> str:
     """
     Select up to `max_blocks` compact, domain/register-matched `prompt_block` instructions
     from the cached active training pack (`load_active_pack(lang)`), staying strictly within
     `max_chars` so Ollama & Gemini KV-cache prefixes stay tight and high-signal.
+    When `for_small_model=True`, filters out proper-noun-heavy generic example blocks
+    (e.g. listing Queen Tamar / Rustaveli) unless those entities appear in `source_text`.
     """
     if not load_active_pack or max_blocks <= 0 or max_chars <= 40:
         return ""
@@ -126,6 +193,8 @@ def select_active_pack_prompt_blocks(
             continue
         text_val = str(item.get("text") or item.get("replacement") or "").strip()
         if not text_val or len(text_val) < 12:
+            continue
+        if for_small_model and _block_leaks_unrelated_proper_nouns(text_val, source_text=source_text):
             continue
         norm_key = re.sub(r"\s+", " ", text_val).lower()
         if norm_key in seen_texts:
@@ -241,15 +310,18 @@ def _run_cached_active_pack_qa_rules(
 class BookTranslationMemory:
     """
     Thread-safe, bounded per-book bilingual translation memory (LRU eviction).
-    Automatically stores verified high-QA (qa_score >= 95) bilingual anchors & entity/term
-    hints for each `book_id` so later chapters stay terminologically locked to earlier chapters.
+    Automatically stores verified high-QA (qa_score >= 95) bilingual anchors AND deterministic
+    entity/compound-term locks (e.g. 'Kaelen Thorne' -> 'კელენ თორნი', 'Glassweaver' -> 'შუშის მქსოველი')
+    for each `book_id` so later chapters stay 100% terminologically locked even on raw MT paths.
     """
 
-    def __init__(self, max_books: int = 64, max_anchors_per_book: int = 40):
+    def __init__(self, max_books: int = 64, max_anchors_per_book: int = 40, max_locks_per_book: int = 48):
         self.max_books = max(1, int(max_books))
         self.max_anchors_per_book = max(1, int(max_anchors_per_book))
+        self.max_locks_per_book = max(4, int(max_locks_per_book))
         self._lock = threading.RLock()
         self._books: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
+        self._entity_locks: "OrderedDict[str, Dict[Tuple[str, str], Dict[str, str]]]" = OrderedDict()
 
     @staticmethod
     def _extract_terms(text: str) -> Tuple[set, set]:
@@ -259,6 +331,20 @@ class BookTranslationMemory:
         ka_tokens = set(re.findall(r"[\u10A0-\u10FF]{4,}", clean))
         en_tokens = {w.lower() for w in re.findall(r"[A-Za-z]{4,}", clean)}
         return proper, (ka_tokens | en_tokens)
+
+    @staticmethod
+    def extract_entity_term_locks(
+        source: str,
+        translated: str,
+        src: str = "en",
+        tgt: str = "ka",
+    ) -> Dict[str, str]:
+        """Extract canonical proper-name and compound-term locks from a verified bilingual pair."""
+        try:
+            from app.chapter_context import extract_bilingual_entity_locks
+            return extract_bilingual_entity_locks(source, translated, src=src, tgt=tgt)
+        except Exception:
+            return {}
 
     def record(
         self,
@@ -277,10 +363,13 @@ class BookTranslationMemory:
         if len(src_clean) < 12 or len(tgt_clean) < 8:
             return False
 
+        s_lang = str(source_lang or "en").lower()[:2]
+        t_lang = str(target_lang or "ka").lower()[:2]
         proper_terms, content_terms = self._extract_terms(src_clean)
+        learned_locks = self.extract_entity_term_locks(src_clean, tgt_clean, src=s_lang, tgt=t_lang)
         entry = {
-            "source_lang": str(source_lang or "en").lower()[:2],
-            "target_lang": str(target_lang or "ka").lower()[:2],
+            "source_lang": s_lang,
+            "target_lang": t_lang,
             "src": src_clean[:140],
             "tgt": tgt_clean[:160],
             "proper": proper_terms,
@@ -296,13 +385,48 @@ class BookTranslationMemory:
                 anchors = []
                 self._books[bid] = anchors
                 while len(self._books) > self.max_books:
-                    self._books.popitem(last=False)
+                    evicted_bid, _ = self._books.popitem(last=False)
+                    self._entity_locks.pop(evicted_bid, None)
             # Deduplicate identical source excerpt
             anchors[:] = [a for a in anchors if a["src"] != entry["src"]]
             anchors.append(entry)
             if len(anchors) > self.max_anchors_per_book:
                 del anchors[: len(anchors) - self.max_anchors_per_book]
+
+            if learned_locks:
+                if bid in self._entity_locks:
+                    self._entity_locks.move_to_end(bid)
+                    dir_map = self._entity_locks[bid]
+                else:
+                    dir_map = {}
+                    self._entity_locks[bid] = dir_map
+                    while len(self._entity_locks) > self.max_books:
+                        self._entity_locks.popitem(last=False)
+                pair_locks = dir_map.setdefault((s_lang, t_lang), {})
+                # First-write-wins: Chapter 1 canonical spelling stays locked for Chapters 2..N
+                for src_term, tgt_term in learned_locks.items():
+                    if src_term not in pair_locks and len(pair_locks) < self.max_locks_per_book:
+                        pair_locks[src_term] = tgt_term
         return True
+
+    def get_entity_locks(
+        self,
+        book_id: str,
+        source_lang: str = "en",
+        target_lang: str = "ka",
+    ) -> Dict[str, str]:
+        """Return learned per-book `{source_term: canonical_target_lemma}` locks for `book_id`."""
+        bid = str(book_id or "").strip()
+        if not bid:
+            return {}
+        s_lang = str(source_lang or "en").lower()[:2]
+        t_lang = str(target_lang or "ka").lower()[:2]
+        with self._lock:
+            dir_map = self._entity_locks.get(bid)
+            if not dir_map:
+                return {}
+            self._entity_locks.move_to_end(bid)
+            return dict(dir_map.get((s_lang, t_lang)) or {})
 
     def retrieve(
         self,
@@ -370,18 +494,238 @@ class BookTranslationMemory:
         with self._lock:
             if book_id is None:
                 self._books.clear()
+                self._entity_locks.clear()
             else:
-                self._books.pop(str(book_id).strip(), None)
+                key = str(book_id).strip()
+                self._books.pop(key, None)
+                self._entity_locks.pop(key, None)
 
     def stats(self) -> Dict[str, int]:
         with self._lock:
+            total_locks = sum(
+                len(locks)
+                for dir_map in self._entity_locks.values()
+                for locks in dir_map.values()
+            )
             return {
                 "books": len(self._books),
                 "total_anchors": sum(len(v) for v in self._books.values()),
+                "total_entity_locks": total_locks,
             }
 
 
 BOOK_TRANSLATION_MEMORY = BookTranslationMemory(max_books=64, max_anchors_per_book=40)
+
+
+# ── Zero-Hallucination Deterministic Native Georgian Style Elevator ──────────
+_QUOTE_CHARS_TO_PRESERVE = ('„', '“', '"', '«', '»')
+
+
+def elevate_georgian_native_style(text: str, source: str = "") -> str:
+    """
+    Safely apply zero-hallucination deterministic Georgian style elevation rules:
+    - Analytical passives -> synthetic Georgian
+    - Pleonastic conjunction & superlative clashes
+    - Singular human nominative ', რომელიც' -> ', ვინც'
+    - Animate possession 'აქვს/ჰქონდა' -> 'ჰყავს/ჰყავდა'
+    - Real-book Hesse/Vonnegut/Greenleaf grammar & 'menial chores' -> 'შავ სამუშაოს' polish
+    Strictly guarded so it NEVER degrades `translation_is_valid` or mutates digits/quotes.
+    """
+    if not text or not isinstance(text, str) or not text.strip():
+        return text or ""
+    candidate = elevate_georgian_style_rules(text, source=source or "")
+    if candidate == text:
+        return text
+    # Guard 1: Exact digit multiset preservation
+    if Counter(re.findall(r'\d+', text)) != Counter(re.findall(r'\d+', candidate)):
+        return text
+    # Guard 2: Exact quotation-mark preservation
+    for qch in _QUOTE_CHARS_TO_PRESERVE:
+        if text.count(qch) != candidate.count(qch):
+            return text
+    # Guard 3: Never degrade translation_is_valid when source is supplied
+    if source and translation_is_valid(source, text, "ka") and not translation_is_valid(source, candidate, "ka"):
+        return text
+    return candidate
+
+
+# ── Source-Triggered Chunk-Lock Micro-Hints (<0.2ms, Zero Prompt Hallucinations) ─
+_KA_PARONYM_CHUNK_RULES: Tuple[Tuple[re.Pattern, Optional[re.Pattern], str], ...] = (
+    (
+        re.compile(r"(?<![\u10A0-\u10FF])კედ(?:არ|რ(?:ის|ი|მა|ს|ით|ებ[ა-ჰ]*|ში|ზე|თან|იდან)?)(?![ა-ჰ])"),
+        None,
+        "კედარი/კედრის = cedar tree (NOT wall/fortress)",
+    ),
+    (
+        re.compile(r"(?<![\u10A0-\u10FF])მეფ(?:ე|ეს|ემ|ის|ეთ|ებ[ა-ჰ]*)(?![ა-ჰ])"),
+        re.compile(r"(?<![\u10A0-\u10FF])(?:თამარ|დავით|ერეკლ|გიორგ)"),
+        "მეფე/მეფეს = the king (keep generic; do NOT invent a specific monarch name unless named in source)",
+    ),
+    (
+        re.compile(r"(?<![\u10A0-\u10FF])ტყვ(?:ე|ედ|ეს|ემ|ის|ეობ[ა-ჰ]*|ებ[ა-ჰ]*)(?![ა-ჰ])"),
+        None,
+        "ტყვე = captive/prisoner (NOT forest/ტყე)",
+    ),
+    (
+        re.compile(r"(?<![\u10A0-\u10FF])მთავარ(?:ი|მა|ს|ის|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])"),
+        None,
+        "მთავარი = main/chief/prince (NOT moon/მთვარე)",
+    ),
+    (
+        re.compile(r"(?<![\u10A0-\u10FF])ბრალ(?:ი|მა|ს|ის|ით|დებ[ა-ჰ]*)(?![ა-ჰ])"),
+        None,
+        "ბრალი = guilt/blame (NOT blind/ბრმა)",
+    ),
+    (
+        re.compile(r"(?<![\u10A0-\u10FF])მსახურ(?:ი|მა|ს|ის|ად|ებ[ა-ჰ]*)(?![ა-ჰ])"),
+        None,
+        "მსახური = servant/attendant (NOT job/employment)",
+    ),
+    (
+        re.compile(r"(?<![\u10A0-\u10FF])წყ(?:ალ(?:ი|მა|ს|ში|ზე|თან)?|ლ(?:ის|ით|იდან|ებ[ა-ჰ]*))(?![ა-ჰ])"),
+        None,
+        "წყალი/წყლის = water (NOT year/წელი)",
+    ),
+)
+
+_KA_IDIOM_AND_CULTURE_CHUNK_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
+    (re.compile(r"(?<![\u10A0-\u10FF])სულ(?:ი|ს)\s+(?:მოითქვ|ითქვამ)"), "სული მოითქვა = caught his/her breath (NOT calm down)"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ენით\s+დაკოდილ"), "ენით დაკოდილი = wounded by harsh words"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ხელ(?:ი|ს)\s+ჩაიქნი"), "ხელი ჩაიქნია = gave up"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ფეხ(?:ი|ს)\s+(?:აუწყ|უწყობ)"), "ფეხი აუწყო = kept pace with"),
+    (re.compile(r"(?<![\u10A0-\u10FF])გულთან\s+ახლოს\s+მიიტან"), "გულთან ახლოს მიიტანა = took deeply to heart"),
+    (re.compile(r"(?<![\u10A0-\u10FF])დილაუთენია(?![ა-ჰ])"), "დილაუთენია = at dawn (adverb, NOT a person's name)"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ნეტავ(?![ა-ჰ])"), "ნეტავ = if only / I wish (preserve exact verb person/number)"),
+    (re.compile(r"(?<![\u10A0-\u10FF])თურმე(?![ა-ჰ])"), "თურმე = apparently / evidently / it turned out"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ბებია"), "ბებია = grandmother (NOT aunt)"),
+    (re.compile(r"(?<![\u10A0-\u10FF])სვეტიცხოვ"), "სვეტიცხოველი = Svetitskhoveli"),
+    (re.compile(r"(?<![\u10A0-\u10FF])მცხეთ"), "მცხეთა = Mtskheta"),
+    (re.compile(r"(?<![\u10A0-\u10FF])სვანეთ"), "სვანეთი = Svaneti"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ვაჟა-ფშაველ"), "ვაჟა-ფშაველა = Vazha-Pshavela"),
+    (re.compile(r"(?<![\u10A0-\u10FF])რუსთაველ"), "შოთა რუსთაველი = Shota Rustaveli"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ვეფხისტყაოს"), "ვეფხისტყაოსანი = The Knight in the Panther's Skin"),
+    (re.compile(r"(?<![\u10A0-\u10FF])დავით\s+აღმაშენებ"), "დავით აღმაშენებელი = David the Builder"),
+    (re.compile(r"(?<![\u10A0-\u10FF])თამარ\s+მეფ|მეფე\s+თამარ"), "თამარ მეფე = Queen Tamar"),
+    (re.compile(r"(?<![\u10A0-\u10FF])გელათ"), "გელათი = Gelati"),
+    (re.compile(r"(?<![\u10A0-\u10FF])ვარძი"), "ვარძია = Vardzia"),
+)
+
+_EN_TO_KA_CHUNK_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
+    (re.compile(r"\bmenial\s+chores?\b", re.I), "menial chores = შავ სამუშაოს"),
+    (re.compile(r"\buphill\s+(?:fight|battle|struggle)\b", re.I), "uphill fight = მძიმე ბრძოლა"),
+    (re.compile(r"\bby\s+listening\s+first\b", re.I), "by listening first = უპირველესად მოსმენით"),
+    (re.compile(r"\bservant-?leaders?\b", re.I), "servant-leader = მსახური-ლიდერი"),
+    (re.compile(r"\bnon-?servants?\b", re.I), "non-servant = არამსახური"),
+    (re.compile(r"\bmust\s+disappear\b", re.I), "must disappear = უნდა გავქრე/გაქრეს (optative after უნდა)"),
+)
+
+
+def build_chunk_targeted_hints(
+    source: str,
+    src: str,
+    tgt: str,
+    chapter_context: Optional[Dict[str, Any]] = None,
+    book_id: Optional[str] = None,
+) -> str:
+    """
+    Scan ONLY the current chunk `source` (<0.2ms) and emit compact `[Chunk Locks]` strictly
+    for terms literally present in `source`:
+      - Georgian paronyms (კედრის -> cedar NOT wall, მეფეს -> generic king, ტყვე -> captive, მთავარი -> chief)
+      - Idioms & cultural proper nouns literally in `source`
+      - Active `BookTranslationMemory` entity locks literally in `source`
+      - Active `chapter_context` locked polysemes literally in `source`
+    Returns `""` when nothing in `source` triggers a lock (zero prompt overhead).
+    """
+    if not source or not source.strip():
+        return ""
+    s_lang = str(src or "en").lower()[:2]
+    t_lang = str(tgt or "ka").lower()[:2]
+    locks: List[str] = []
+    seen_keys = set()
+
+    def _add(key: str, text_hint: str) -> None:
+        k_norm = key.lower().strip()
+        if not text_hint or k_norm in seen_keys or len(locks) >= 8:
+            return
+        seen_keys.add(k_norm)
+        locks.append(text_hint)
+
+    if s_lang == "ka" and t_lang == "en":
+        for pat, excl_pat, hint in _KA_PARONYM_CHUNK_RULES:
+            if pat.search(source) and (excl_pat is None or not excl_pat.search(source)):
+                head_key = hint.split("=")[0].split("/")[0].strip()
+                _add(head_key, hint)
+        # Optionally consume KA_PARONYM_LOCKS from app.english_linguistics if exported
+        try:
+            from app import english_linguistics as _el_mod
+            ext_paronyms = getattr(_el_mod, "KA_PARONYM_LOCKS", None)
+            if isinstance(ext_paronyms, dict):
+                for stem_key, desc in ext_paronyms.items():
+                    if not isinstance(stem_key, str) or not stem_key.strip():
+                        continue
+                    stem_clean = stem_key.strip()
+                    if stem_clean.lower() in seen_keys:
+                        continue
+                    if isinstance(desc, dict):
+                        forms = desc.get("forms") or (stem_clean,)
+                        guard_src = str(desc.get("guard_source") or "").strip()
+                        desc_str = str(desc.get("hint") or desc.get("meaning") or "").strip()
+                        if not desc_str or _SMALL_MODEL_MONARCH_OR_AUTHOR_RE.search(desc_str):
+                            continue
+                        if guard_src and re.search(guard_src, source):
+                            continue
+                        if any(re.search(r"(?<![\u10A0-\u10FF])" + re.escape(str(f)), source) for f in forms if f):
+                            _add(stem_clean, desc_str)
+                    else:
+                        desc_str = str(desc or "").strip()
+                        if not desc_str or _SMALL_MODEL_MONARCH_OR_AUTHOR_RE.search(desc_str):
+                            continue
+                        if re.search(r"(?<![\u10A0-\u10FF])" + re.escape(stem_clean), source):
+                            _add(stem_clean, f"{stem_clean} = {desc_str}")
+        except Exception:
+            pass
+        for pat, hint in _KA_IDIOM_AND_CULTURE_CHUNK_RULES:
+            if pat.search(source):
+                _add(hint.split("=")[0], hint)
+    elif s_lang == "en" and t_lang == "ka":
+        for pat, hint in _EN_TO_KA_CHUNK_RULES:
+            if pat.search(source):
+                _add(hint.split("=")[0], hint)
+
+    # Active BookTranslationMemory entity locks literally present in `source`
+    if book_id:
+        mem_locks = BOOK_TRANSLATION_MEMORY.get_entity_locks(str(book_id), source_lang=s_lang, target_lang=t_lang)
+        for src_term, tgt_term in sorted(mem_locks.items(), key=lambda kv: (-len(kv[0]), kv[0])):
+            if s_lang == "en":
+                if re.search(r"\b" + re.escape(src_term) + r"(?:s|'s|’s)?\b", source, re.I):
+                    _add(src_term, f"{src_term} => {tgt_term}")
+            else:
+                stem = src_term[:-1] if len(src_term) >= 5 and src_term[-1] in "იაეოუ" else src_term
+                if stem and re.search(r"(?<![\u10A0-\u10FF])" + re.escape(stem), source):
+                    _add(src_term, f"{src_term} => {tgt_term}")
+
+    # Active chapter_context polysemes literally present in `source`
+    if s_lang == "en" and t_lang == "ka" and isinstance(chapter_context, dict):
+        for poly in (chapter_context.get("polysemes") or [])[:6]:
+            if not isinstance(poly, dict):
+                continue
+            lemma = str(poly.get("lemma") or "").strip()
+            ka_val = str(poly.get("ka") or "").strip()
+            if lemma and ka_val and re.search(r"\b" + re.escape(lemma) + r"(?:s|es)?\b", source, re.I):
+                _add(lemma, f"{lemma} => {ka_val}")
+
+    if not locks:
+        return ""
+    header = "[Chunk Locks — apply ONLY to matching terms in this chunk]: "
+    out_parts: List[str] = []
+    total = len(header)
+    for item in locks:
+        add_len = len(item) + (2 if out_parts else 0)
+        if total + add_len > 480:
+            break
+        out_parts.append(item)
+        total += add_len
+    return (header + "; ".join(out_parts)) if out_parts else ""
 
 
 def clean_georgian_morphology(text: str) -> str:
@@ -1433,7 +1777,8 @@ _COMPACT_EN_SYSTEM_PROMPT = (
     "You are an expert Georgian-to-English literary translator. Translate into natural, fluent literary English prose. "
     "Translate Georgian idioms idiomatically (e.g. სული მოითქვა -> caught her/his breath; ენით დაკოდილი -> wounded by harsh words; გულთან ახლოს მიიტანა -> took to heart; ბებია -> grandmother; თურმე -> apparently/it turned out) "
     "and use canonical spellings for Georgian names (Tbilisi, Mtskheta, Svaneti, Svetitskhoveli, Vazha-Pshavela). "
-    "Resolve genderless Georgian pronouns (ის/მან/მისი) accurately from the Chapter Context Brief character genders.\n"
+    "Resolve genderless Georgian pronouns (ის/მან/მისი) accurately from the Chapter Context Brief character genders. "
+    "Never invent specific historical names, monarchs, or titles not explicitly written in the Georgian source.\n"
     "Contrastive Examples:\n"
     "- KA: \"ნინომ სული მოითქვა და თურმე ყველაფერი იცოდა.\" -> BAD: \"Nino caught the soul and turme knew everything.\" -> GOOD: \"Nino caught her breath; she had evidently known everything all along.\"\n"
     "- KA: \"მან მნიშვნელოვანი გადაწყვეტილება მიიღო და ეს გულთან ახლოს მიიტანა.\" -> BAD: \"He took an important decision and brought it close to his heart.\" -> GOOD: \"She made a momentous decision and took it deeply to heart.\"\n"
@@ -2565,6 +2910,26 @@ def score_english_fluency(
                 penalty += 15
                 names = ", ".join(list(genders.keys())[:3])
                 suggestions.append(f'Georgian source refers to male character(s) ({names}); use he/him instead of she/her.')
+            elif len(vals) >= 2:
+                # Sentence-level pro-drop gender mismatch check when different sentences introduce different genders
+                ka_sents = [s.strip() for s in re.split(r'[.!?…]+', src) if s.strip()]
+                en_sents = [s.strip() for s in re.split(r'[.!?…]+', cand) if s.strip()]
+                if len(ka_sents) == len(en_sents) and len(ka_sents) >= 2:
+                    for ks, es in zip(ka_sents, en_sents):
+                        sg = detect_georgian_character_genders(ks)
+                        svals = set(sg.values())
+                        if svals == {"she/her"} and re.search(r'\b(?:he|him|his|himself)\b', es, re.I) and not re.search(r'\b(?:she|her|hers|herself)\b', es, re.I):
+                            gender_mismatch_count = 1
+                            penalty += 15
+                            names = ", ".join(list(sg.keys())[:3])
+                            suggestions.append(f'Sentence refers to female character(s) ({names}); use she/her instead of he/him.')
+                            break
+                        elif svals == {"he/him"} and re.search(r'\b(?:she|her|hers|herself)\b', es, re.I) and not re.search(r'\b(?:he|him|his|himself)\b', es, re.I):
+                            gender_mismatch_count = 1
+                            penalty += 15
+                            names = ", ".join(list(sg.keys())[:3])
+                            suggestions.append(f'Sentence refers to male character(s) ({names}); use he/him instead of she/her.')
+                            break
         except Exception:
             pass
 
@@ -2712,6 +3077,7 @@ def translate_with_gemini(
     reference_draft: str = "",
     gemini_model: Optional[str] = None,
     pack_guidance: str = "",
+    chunk_hints: str = "",
 ) -> Optional[str]:
     """
     Direct Frontier AI translation using Google Gemini (allowlisted model, default gemini-2.5-flash).
@@ -2748,6 +3114,9 @@ def translate_with_gemini(
     user_parts = []
     if glossary_hint:
         user_parts.append(glossary_hint)
+    effective_chunk_hints = chunk_hints or build_chunk_targeted_hints(text, source_lang, target_lang)
+    if effective_chunk_hints:
+        user_parts.append(effective_chunk_hints)
     if context_before:
         if "[Previous " in context_before:
             user_parts.append(context_before[-720:])
@@ -2943,6 +3312,7 @@ def translate_with_kona(
     reference_draft: str = "",
     _sub_split: bool = False,
     pack_guidance: str = "",
+    chunk_hints: str = "",
 ) -> Optional[str]:
     """
     Translates text between English and Georgian using native server-side Ollama models:
@@ -2999,7 +3369,14 @@ def translate_with_kona(
         prev_en_cue, prev_ka_anchor = _extract_prev_anchor_parts(context_before)
         resolved_pack_guidance = pack_guidance
         if not resolved_pack_guidance and not use_tg_prompt:
-            resolved_pack_guidance = select_active_pack_prompt_blocks(target_lang, max_blocks=3, max_chars=450)
+            resolved_pack_guidance = select_active_pack_prompt_blocks(
+                target_lang,
+                max_blocks=3,
+                max_chars=450,
+                for_small_model=True,
+                source_text=text,
+            )
+        effective_chunk_hints = chunk_hints or build_chunk_targeted_hints(text, source_lang, target_lang)
 
         if use_tg_prompt:
             tg_prompt = format_translategemma_prompt(
@@ -3042,6 +3419,8 @@ def translate_with_kona(
                 user_parts.append(
                     f"[NLLB-200 Semantic Reference — verify exact meaning/numbers, elevate into natural literary Georgian obeying Chapter Context Brief]:\n{reference_draft}"
                 )
+            if effective_chunk_hints:
+                user_parts.append(effective_chunk_hints)
             user_parts.append(f"Translate to Georgian (preserve blank lines):\n{text}")
             messages = [
                 {"role": "system", "content": sys_msg},
@@ -3064,6 +3443,8 @@ def translate_with_kona(
                 user_parts.append(f"[Next — reference only]: {context_after[:200]}")
             if reference_draft:
                 user_parts.append(f"[Semantic Reference — verify accuracy, write fluent literary English]:\n{reference_draft}")
+            if effective_chunk_hints:
+                user_parts.append(effective_chunk_hints)
             user_parts.append(f"Translate to English (preserve blank lines):\n{text}")
             messages = [
                 {"role": "system", "content": sys_msg},
@@ -3714,6 +4095,7 @@ def repair_source_aligned_georgian(
     source: str,
     candidate: str,
     chapter_context: Optional[Dict[str, Any]] = None,
+    entity_locks: Optional[Dict[str, str]] = None,
 ) -> str:
     """
     Deterministic source-aligned Georgian repair engine:
@@ -4350,6 +4732,32 @@ def repair_source_aligned_georgian(
                 out,
             )
 
+    # 6. Deterministic Cross-Chapter Entity & Compound-Term Lock Enforcement (from BookTranslationMemory / glossary)
+    merged_locks: Dict[str, str] = {}
+    if isinstance(chapter_context, dict):
+        ctx_locks = chapter_context.get("entity_locks")
+        if isinstance(ctx_locks, dict):
+            for k, v in ctx_locks.items():
+                if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                    merged_locks[k.strip()] = v.strip()
+        ctx_gloss = chapter_context.get("glossary")
+        if isinstance(ctx_gloss, dict):
+            src_map = ctx_gloss.get("mappings") if isinstance(ctx_gloss.get("mappings"), dict) else ctx_gloss
+            for k, v in src_map.items():
+                if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip() and k not in ("title", "tone", "engine", "target_lang"):
+                    merged_locks[k.strip()] = v.strip()
+    if isinstance(entity_locks, dict):
+        for k, v in entity_locks.items():
+            if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                merged_locks[k.strip()] = v.strip()
+    if merged_locks:
+        try:
+            from app.chapter_context import unify_georgian_entity_term
+            for en_term, canonical_ka in sorted(merged_locks.items(), key=lambda kv: (-len(kv[0]), kv[0])):
+                out, _did = unify_georgian_entity_term(source, out, en_term, canonical_ka)
+        except Exception:
+            pass
+
     return out
 
 
@@ -4493,13 +4901,52 @@ def _translate_text_impl(
         format_chapter_context_brief,
         split_chapter_brief_and_anchor,
     )
+    # Persistent Per-Book Translation Memory entity locks (merged into glossary & chapter context for Ch2..N)
+    chapter_doc_id = req_ctx.get("book_id") or req_ctx.get("doc_id")
+    chapter_bid_str = str(chapter_doc_id).strip() if chapter_doc_id else ""
+    learned_book_locks: Dict[str, str] = (
+        BOOK_TRANSLATION_MEMORY.get_entity_locks(chapter_bid_str, source_lang=src, target_lang=tgt)
+        if chapter_bid_str
+        else {}
+    )
+
+    def _merge_glossary_with_locks(raw_gloss: Any, locks_map: Dict[str, str]) -> Any:
+        if not locks_map:
+            return raw_gloss
+        if raw_gloss is None:
+            return dict(locks_map)
+        if isinstance(raw_gloss, dict):
+            if isinstance(raw_gloss.get("mappings"), dict):
+                merged_outer = dict(raw_gloss)
+                merged_outer["mappings"] = {**locks_map, **raw_gloss["mappings"]}
+                return merged_outer
+            return {**locks_map, **raw_gloss}
+        if isinstance(raw_gloss, list):
+            existing_keys = {
+                str(it.get("en") or it.get("source") or "").strip().lower()
+                for it in raw_gloss
+                if isinstance(it, dict)
+            }
+            merged_list = list(raw_gloss)
+            for k_l, v_l in locks_map.items():
+                if k_l.lower() not in existing_keys:
+                    merged_list.append({"en": k_l, "ka": v_l})
+            return merged_list
+        return raw_gloss
+
+    effective_glossary = _merge_glossary_with_locks(req_ctx.get("glossary"), learned_book_locks)
+    if learned_book_locks:
+        req_ctx["glossary"] = effective_glossary
+
     embedded_brief, req_before_rest = split_chapter_brief_and_anchor(req_ctx.get("before", ""))
     chapter_brief_obj: Optional[Dict[str, Any]] = None
     chapter_brief_text = ""
     raw_ch_ctx = req_ctx.get("chapter_context")
     if isinstance(raw_ch_ctx, dict):
-        chapter_brief_obj = raw_ch_ctx
-        chapter_brief_text = str(raw_ch_ctx.get("brief_text") or format_chapter_context_brief(raw_ch_ctx)).strip()
+        chapter_brief_obj = dict(raw_ch_ctx)
+        if learned_book_locks:
+            chapter_brief_obj["entity_locks"] = {**learned_book_locks, **(chapter_brief_obj.get("entity_locks") or {})}
+        chapter_brief_text = str(raw_ch_ctx.get("brief_text") or format_chapter_context_brief(chapter_brief_obj)).strip()
     elif isinstance(raw_ch_ctx, str) and raw_ch_ctx.strip():
         chapter_brief_text = raw_ch_ctx.strip()
     elif isinstance(req_ctx.get("full_chapter_sample"), str) and req_ctx["full_chapter_sample"].strip():
@@ -4508,8 +4955,10 @@ def _translate_text_impl(
             source_lang=src,
             target_lang=tgt,
             book_title=str(req_ctx.get("book_title") or ""),
-            book_glossary=req_ctx.get("glossary"),
+            book_glossary=effective_glossary,
         )
+        if learned_book_locks:
+            chapter_brief_obj["entity_locks"] = dict(learned_book_locks)
         chapter_brief_text = chapter_brief_obj.get("brief_text", "")
     elif embedded_brief:
         chapter_brief_text = embedded_brief
@@ -4519,15 +4968,25 @@ def _translate_text_impl(
             source_lang=src,
             target_lang=tgt,
             book_title=str(req_ctx.get("book_title") or ""),
-            book_glossary=req_ctx.get("glossary"),
+            book_glossary=effective_glossary,
         )
+        if learned_book_locks:
+            chapter_brief_obj["entity_locks"] = dict(learned_book_locks)
         chapter_brief_text = chapter_brief_obj.get("brief_text", "")
 
     # Chapter-stable Active Knowledge Pack guidance (computed ONCE per chapter -> 100% KV-cache reuse!)
     _ch_domain = str((chapter_brief_obj or {}).get("domain") or "")
     _ch_register = str((chapter_brief_obj or {}).get("register") or "")
     pack_guidance_llm = select_active_pack_prompt_blocks(tgt, domain=_ch_domain, register=_ch_register, max_blocks=4, max_chars=900)
-    pack_guidance_kona = select_active_pack_prompt_blocks(tgt, domain=_ch_domain, register=_ch_register, max_blocks=3, max_chars=450)
+    pack_guidance_kona = select_active_pack_prompt_blocks(
+        tgt,
+        domain=_ch_domain,
+        register=_ch_register,
+        max_blocks=3,
+        max_chars=450,
+        for_small_model=True,
+        source_text=text,
+    )
     _local_server_default_engine = (
         (os.environ.get("ENGBOT_EN_LLM_MODEL", "").strip() or "qwen3.5:4b")
         if (src == "ka" and tgt == "en")
@@ -4577,7 +5036,15 @@ def _translate_text_impl(
             before_ctx = chunks[chunk_index - 1] if chunk_index > 0 else req_before_rest
         after_ctx = chunks[chunk_index + 1] if chunk_index + 1 < len(chunks) else req_ctx.get("after", "")
 
-        glossary_hint = _format_glossary_prompt_hint(req_ctx.get("glossary"))
+        glossary_hint = _format_glossary_prompt_hint(effective_glossary)
+        chunk_entity_locks: Dict[str, str] = dict(learned_book_locks)
+        if chapter_bid_str:
+            chunk_entity_locks.update(
+                BOOK_TRANSLATION_MEMORY.get_entity_locks(chapter_bid_str, source_lang=src, target_lang=tgt)
+            )
+        chunk_hints = build_chunk_targeted_hints(
+            p, src, tgt, chapter_context=chapter_brief_obj, book_id=chapter_bid_str or None
+        )
 
         complexity_info = classify_translation_complexity(p, src, tgt)
         if requested_tier in ("big", "quality"):
@@ -4672,7 +5139,12 @@ def _translate_text_impl(
                     return None
                 nllb_out = translate_with_nllb(p, source_lang=src, target_lang=tgt)
                 if nllb_out and tgt == "ka":
-                    nllb_out = repair_source_aligned_georgian(p, clean_georgian_morphology(synthesize_georgian_morphology(nllb_out)), chapter_context=chapter_brief_obj)
+                    nllb_out = repair_source_aligned_georgian(
+                        p,
+                        clean_georgian_morphology(synthesize_georgian_morphology(nllb_out)),
+                        chapter_context=chapter_brief_obj,
+                        entity_locks=chunk_entity_locks,
+                    )
                 if nllb_out and translation_is_valid(p, nllb_out, tgt):
                     return nllb_out
             except Exception as e_nllb:
@@ -4706,6 +5178,7 @@ def _translate_text_impl(
                     reference_draft=nllb_stage1_ref,
                     gemini_model=gemini_model_cfg,
                     pack_guidance=pack_guidance_llm,
+                    chunk_hints=chunk_hints,
                 )
                 if p_trans:
                     engine = "hybrid_nllb_gemini" if nllb_stage1_ref else gemini_model_cfg
@@ -4721,6 +5194,7 @@ def _translate_text_impl(
                     chapter_brief=chapter_brief_text,
                     reference_draft=nllb_stage1_ref,
                     pack_guidance=pack_guidance_kona,
+                    chunk_hints=chunk_hints,
                 )
                 if p_trans:
                     engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else _local_server_default_engine)
@@ -4763,6 +5237,7 @@ def _translate_text_impl(
                 chapter_brief=chapter_brief_text,
                 reference_draft=nllb_stage1_ref,
                 pack_guidance=pack_guidance_kona,
+                chunk_hints=chunk_hints,
             )
             if p_trans:
                 engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else _local_server_default_engine)
@@ -4782,6 +5257,7 @@ def _translate_text_impl(
                 glossary_hint=glossary_hint,
                 chapter_brief=chapter_brief_text,
                 pack_guidance=pack_guidance_kona,
+                chunk_hints=chunk_hints,
             )
             if p_trans:
                 engine = _local_server_default_engine
@@ -4799,6 +5275,7 @@ def _translate_text_impl(
                 reference_draft=nllb_stage1_ref,
                 gemini_model=gemini_model_cfg,
                 pack_guidance=pack_guidance_llm if not use_compact_prompt else "",
+                chunk_hints=chunk_hints,
             )
             if p_trans:
                 engine = gemini_model_cfg if not use_compact_prompt else f"{gemini_model_cfg}-fast"
@@ -4831,6 +5308,7 @@ def _translate_text_impl(
                 chapter_brief=chapter_brief_text,
                 reference_draft=nllb_stage1_ref,
                 pack_guidance=pack_guidance_kona,
+                chunk_hints=chunk_hints,
             )
             if p_trans:
                 engine = "hybrid_nllb_kona" if nllb_stage1_ref else (force_model.split(":")[0] if force_model else _local_server_default_engine)
@@ -4932,7 +5410,11 @@ def _translate_text_impl(
             if not _is_frontier_llm:
                 p_trans = synthesize_georgian_morphology(p_trans)
             p_trans = clean_georgian_morphology(p_trans)
-            p_trans = repair_source_aligned_georgian(p, p_trans, chapter_context=chapter_brief_obj)
+            p_trans = repair_source_aligned_georgian(
+                p, p_trans, chapter_context=chapter_brief_obj, entity_locks=chunk_entity_locks
+            )
+            if not _is_frontier_llm:
+                p_trans = elevate_georgian_native_style(p_trans, source=p)
 
         # English post-processing, contraction normalization & KA -> EN deterministic cleanup
         if p_trans and tgt == "en":
@@ -4954,6 +5436,7 @@ def _translate_text_impl(
                     p_trans = apply_pack(p_trans, active_pack.get("items", []), kind="translate")
                     if tgt == "ka":
                         p_trans = clean_georgian_morphology(p_trans)
+                        p_trans = elevate_georgian_native_style(p_trans, source=p)
                     elif tgt == "en":
                         from app.english_linguistics import clean_english_ocr
                         p_trans = clean_english_ocr(p_trans)
@@ -5018,10 +5501,14 @@ def _translate_text_impl(
                     candidate_repaired = clean_georgian_morphology(audited)
                     if not _is_frontier_llm and not correction_key:
                         candidate_repaired = clean_georgian_morphology(synthesize_georgian_morphology(candidate_repaired))
-                    candidate_repaired = repair_source_aligned_georgian(p, candidate_repaired, chapter_context=chapter_brief_obj)
+                    candidate_repaired = repair_source_aligned_georgian(
+                        p, candidate_repaired, chapter_context=chapter_brief_obj, entity_locks=chunk_entity_locks
+                    )
+                    candidate_repaired = elevate_georgian_native_style(candidate_repaired, source=p)
                     if active_pack and apply_pack and active_pack.get("enabled", True) and not _is_frontier_llm:
                         try:
                             candidate_repaired = apply_pack(candidate_repaired, active_pack.get("items", []), kind="translate")
+                            candidate_repaired = elevate_georgian_native_style(candidate_repaired, source=p)
                         except Exception:
                             pass
                     if _repair_improves_georgian(
@@ -5038,6 +5525,12 @@ def _translate_text_impl(
                         chunk_qa["issues_remaining"] = len(new_diag["issues"])
                         chunk_qa["fluency_score"] = new_fluency["score"]
                         engine = f"{engine}+verified"
+            # Final zero-hallucination native style guarantee for frontier LLM outputs after APE gate
+            if _is_frontier_llm and p_trans:
+                elevated_post = elevate_georgian_native_style(p_trans, source=p)
+                if elevated_post != p_trans:
+                    p_trans = elevated_post
+                    chunk_qa["fluency_score"] = score_georgian_fluency(p, p_trans)["score"]
         elif p_trans and tgt == "en":
             en_diag = diagnose_english_translation(p, p_trans, req_ctx.get("glossary")) if src == "ka" else {
                 "score": 100, "issues": [], "critical_count": 0, "major_count": 0, "minor_count": 0, "needs_repair": False
@@ -5132,11 +5625,11 @@ def _translate_text_impl(
     def _translate_single_chunk(chunk_index: int, p: str):
         if use_server_cache and not checker_url_cfg:
             import zlib
-            gloss_raw = _format_glossary_prompt_hint(req_ctx.get("glossary"))
+            gloss_raw = _format_glossary_prompt_hint(effective_glossary)
             gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
             brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
             gem_tag = gemini_model_cfg if correction_key else "nokey"
-            tier_tag = f"v10ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
+            tier_tag = f"v11ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 
@@ -5149,9 +5642,12 @@ def _translate_text_impl(
             p_trans, engine = TRANSLATION_CACHE.get_or_compute(ckey, _compute_cached_pair)
             if p_trans and not computed_qa:
                 if tgt == "ka":
-                    d_pre = diagnose_georgian_translation(p, p_trans, req_ctx.get("glossary"))
-                    if d_pre.get("needs_repair"):
-                        p_trans = repair_source_aligned_georgian(p, p_trans, chapter_context=chapter_brief_obj)
+                    d_pre = diagnose_georgian_translation(p, p_trans, effective_glossary)
+                    if d_pre.get("needs_repair") or learned_book_locks:
+                        p_trans = repair_source_aligned_georgian(
+                            p, p_trans, chapter_context=chapter_brief_obj, entity_locks=learned_book_locks
+                        )
+                    p_trans = elevate_georgian_native_style(p_trans, source=p)
                 elif src == "ka" and tgt == "en":
                     p_trans = clean_ka_to_en_translation(p, p_trans)
             if p_trans:
@@ -5160,7 +5656,7 @@ def _translate_text_impl(
             if computed_qa:
                 chunk_qa = computed_qa
             elif p_trans and tgt == "ka":
-                d_cached = diagnose_georgian_translation(p, p_trans, req_ctx.get("glossary"))
+                d_cached = diagnose_georgian_translation(p, p_trans, effective_glossary)
                 fl_cached = score_georgian_fluency(p, p_trans)
                 chunk_qa = {
                     "checked": True,
@@ -5181,6 +5677,13 @@ def _translate_text_impl(
                 }
             else:
                 chunk_qa = {"checked": False, "repaired": False, "score": 100, "issues_remaining": 0, "fluency_score": 100}
+            if p_trans and not computed_qa and chapter_bid_str and int(chunk_qa.get("score", 100)) >= 95:
+                try:
+                    BOOK_TRANSLATION_MEMORY.record(
+                        chapter_bid_str, p, p_trans, source_lang=src, target_lang=tgt, qa_score=int(chunk_qa.get("score", 100))
+                    )
+                except Exception:
+                    pass
             return chunk_index, p_trans, engine, chunk_qa
         p_trans, engine, chunk_qa = _compute_single_chunk(chunk_index, p)
         return chunk_index, p_trans, engine, chunk_qa
@@ -5293,7 +5796,10 @@ def _translate_text_impl(
             paragraphs,
             translated_paragraphs,
             chapter_brief=chapter_brief_obj,
-            book_glossary=req_ctx.get("glossary"),
+            book_glossary=_merge_glossary_with_locks(
+                req_ctx.get("glossary"),
+                BOOK_TRANSLATION_MEMORY.get_entity_locks(chapter_bid_str, source_lang=src, target_lang=tgt) if chapter_bid_str else {},
+            ),
             target_lang=tgt,
             auto_unify=True,
         )

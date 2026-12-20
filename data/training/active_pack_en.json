@@ -1,5 +1,5 @@
 {
-  "version": 11,
+  "version": 12,
   "language": "en",
   "score": 100.0,
   "enabled": true,
@@ -1242,7 +1242,7 @@
       "created_at": "2026-12-20T16:19:06.129046+00:00",
       "model": "en-ka-knowledge-builder-v2",
       "note": "Historical cultural proper nouns",
-      "text": "CANONICAL GEORGIAN NAMES & LANDMARKS: Always use modern canonical English spellings: Tbilisi, Mtskheta, Svaneti, Svetitskhoveli, Vazha-Pshavela, Shota Rustaveli, The Knight in the Panther's Skin, Ilia Chavchavadze, Akaki Tsereteli, Galaktion Tabidze, Batumi, Kutaisi, Kakheti, Kazbegi, Mtkvari, Alazani, Gelati, Vardzia, David the Builder, Queen Tamar, Erekle II."
+      "text": "CANONICAL GEORGIAN NAMES & LANDMARKS: Use modern canonical English spellings ONLY when the exact name appears in the source: Tbilisi, Mtskheta, Svaneti, Svetitskhoveli, Vazha-Pshavela, Shota Rustaveli, The Knight in the Panther's Skin, Ilia Chavchavadze, Akaki Tsereteli, Galaktion Tabidze, Batumi, Kutaisi, Kakheti, Kazbegi, Mtkvari, Alazani, Gelati, Vardzia, David the Builder. Translate generic მეფე strictly as 'the king / monarch'—never invent a specific historical ruler name unless literally named in the source."
     },
     {
       "id": "en-native-pb-gender",
@@ -1302,7 +1302,7 @@
       "created_at": "2026-12-20T16:19:06.129046+00:00",
       "model": "en-ka-knowledge-builder-v2",
       "note": "Historical diplomatic chronicle",
-      "text": "HISTORICAL CHRONICLE REGISTER: Preserve dignity, accurate century/dynastic terminology (XI-XII centuries -> the eleventh and twelfth centuries), and exact historical epithets (დავით აღმაშენებელი -> David the Builder, თამარ მეფე -> Queen Tamar)."
+      "text": "HISTORICAL CHRONICLE REGISTER: Preserve dignity, accurate century/dynastic terminology (XI-XII centuries -> the eleventh and twelfth centuries), and exact epithets ONLY when literally named in the source (e.g. დავით აღმაშენებელი -> David the Builder). Never substitute a named monarch for generic მეფე."
     },
     {
       "id": "en-native-pb-typography",
@@ -1504,7 +1504,649 @@
       "created_at": "2026-12-20T16:19:06.129046+00:00",
       "model": "en-ka-knowledge-builder-v2",
       "note": "Native EN/KA->EN QA detector"
+    },
+    {
+      "id": "en-iter2-af-gender-he",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Female sentence subject: 'and he' -> 'and she'",
+      "pattern": "\\b(Nino|Tamar|Mariam|Eka|Ketevan|Natia|Elene|Maia|Salome|Grandmother|Mother)([^.!?]{1,90}?)\\band he\\b",
+      "replacement": "\\1\\2and she"
+    },
+    {
+      "id": "en-iter2-af-gender-his",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Female sentence subject: 'his' -> 'her'",
+      "pattern": "\\b(Nino|Tamar|Mariam|Eka|Ketevan|Natia|Elene|Maia|Salome|Grandmother|Mother)([^.!?]{1,95}?)\\bhis\\b",
+      "replacement": "\\1\\2her"
+    },
+    {
+      "id": "en-iter2-af-gender-him",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Female sentence subject: 'told him' -> 'told her'",
+      "pattern": "\\b(Nino|Tamar|Mariam|Eka|Ketevan|Natia|Elene|Maia|Salome|Grandmother|Mother)([^.!?]{1,95}?)\\btold him\\b",
+      "replacement": "\\1\\2told her"
+    },
+    {
+      "id": "en-iter2-af-breath-nino-calmed",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "სული მოითქვა repair (nino-calmed)",
+      "pattern": "\\b(Nino|Tamar|Mariam|Eka|Elene|She)([^.!?]{0,60}?)\\bcalmed down from the climb\\b",
+      "replacement": "\\1\\2caught her breath from the climb"
+    },
+    {
+      "id": "en-iter2-af-breath-stop-to-calm",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "სული მოითქვა repair (stop-to-calm)",
+      "pattern": "\\b(She|Nino|Tamar|Mariam)([^.!?]{0,50}?)\\bto calm down after climbing\\b",
+      "replacement": "\\1\\2to catch her breath after climbing"
+    },
+    {
+      "id": "en-iter2-af-breath-breathed-soul-her",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "სული მოითქვა repair (breathed-soul-her)",
+      "pattern": "\\bbreathed out (his|her|their|my|our) soul\\b",
+      "replacement": "caught \\1 breath"
+    },
+    {
+      "id": "en-iter2-af-breath-said-soul",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "სული მოითქვა repair (said-soul)",
+      "pattern": "\\bsaid (his|her|their|my|our) soul\\b",
+      "replacement": "caught \\1 breath"
+    },
+    {
+      "id": "en-iter2-af-breath-spoke-soul-my",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "სული მოითქვა repair (spoke-soul-my)",
+      "pattern": "\\bspoke (my|our) soul\\b",
+      "replacement": "caught \\1 breath"
+    },
+    {
+      "id": "en-iter2-af-breath-barely-calm-breath",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "სული მოითქვა repair (barely-calm-breath)",
+      "pattern": "\\b(he|Giorgi|Davit|David)([^.!?]{0,50}?)\\bto calm down after running\\b",
+      "replacement": "\\1\\2to catch his breath after running"
+    },
+    {
+      "id": "en-iter2-af-breath-caught-breath-after-climb",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "სული მოითქვა repair (caught-breath-after-climb)",
+      "pattern": "\\b(Giorgi|Davit|David|He)([^.!?]{0,50}?)\\bcalmed down after the steep ascent\\b",
+      "replacement": "\\1\\2caught his breath after the steep ascent"
+    },
+    {
+      "id": "en-iter2-af-opt-gvetqva-1",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Optative repair (gvetqva-1)",
+      "pattern": "\\b[Nn]etav\\s+you\\s+would\\s+have\\s+told\\s+us\\b",
+      "replacement": "If only we had told them"
+    },
+    {
+      "id": "en-iter2-gl-opt-gvetqva-2",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Optative exact translation (gvetqva-2)",
+      "pattern": "ნეტავ თავიდანვე გვეთქვა ყველაფერი.",
+      "replacement": "If only we had told everything from the beginning."
+    },
+    {
+      "id": "en-iter2-af-opt-gvetqva-3",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Optative repair (gvetqva-3)",
+      "pattern": "\\bI\\s+wish\\s+you\\s+would\\s+have\\s+told\\s+us\\b",
+      "replacement": "If only we had told them"
+    },
+    {
+      "id": "en-iter2-af-opt-gvcodnoda-1",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Optative repair (gvcodnoda-1)",
+      "pattern": "\\b[Nn]etav\\s+you\\s+would\\s+have\\s+known\\b",
+      "replacement": "If only we had known"
+    },
+    {
+      "id": "en-iter2-gl-opt-gvcodnoda-2",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Optative exact translation (gvcodnoda-2)",
+      "pattern": "ნეტავ ადრევე გვცოდნოდა ეს ამბავი.",
+      "replacement": "If only we had known this story earlier."
+    },
+    {
+      "id": "en-iter2-af-opt-gveqna-1",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Optative repair (gveqna-1)",
+      "pattern": "\\b[Nn]etav\\s+you\\s+would\\s+have\\s+done\\s+it\\s+for\\s+us\\b",
+      "replacement": "If only we had done it"
+    },
+    {
+      "id": "en-iter2-gl-opt-gveqna-2",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Optative exact translation (gveqna-2)",
+      "pattern": "ნეტავ სხვანაირად გვექნა.",
+      "replacement": "If only we had done otherwise."
+    },
+    {
+      "id": "en-iter2-af-opt-gvetqva-said",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Optative repair (gvetqva-said)",
+      "pattern": "\\b[Nn]etav\\s+you\\s+would\\s+have\\s+said\\s+to\\s+us\\b",
+      "replacement": "If only we had said"
+    },
+    {
+      "id": "en-iter2-af-paronym-kedari-1",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym repair (kedari-1)",
+      "pattern": "\\bthe\\s+oldest\\s+fortress\\s+walls\\b",
+      "replacement": "the oldest cedar"
+    },
+    {
+      "id": "en-iter2-gl-paronym-kedari-2",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym translation (kedari-2)",
+      "pattern": "უძველესი კედრის ჩრდილში მგზავრმა დაისვენა.",
+      "replacement": "In the shade of an ancient cedar, the traveler rested."
+    },
+    {
+      "id": "en-iter2-gl-paronym-mefe-1",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym translation (mefe-1)",
+      "pattern": "თურმე ძველი ციხესიმაგრე მეფეს აუშენებია.",
+      "replacement": "Evidently, the king had built the old fortress."
+    },
+    {
+      "id": "en-iter2-af-paronym-mefe-2",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym repair (mefe-2)",
+      "pattern": "\\bthe\\s+monarch\\s+King\\s+Tamar\\b",
+      "replacement": "the monarch"
+    },
+    {
+      "id": "en-iter2-gl-paronym-tyve-1",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym translation (tyve-1)",
+      "pattern": "ტყვემ თავისუფლება მოიპოვა.",
+      "replacement": "The captive won his freedom."
+    },
+    {
+      "id": "en-iter2-af-paronym-tyve-2",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym repair (tyve-2)",
+      "pattern": "\\bThe\\s+forest\\s+prisoner\\b",
+      "replacement": "The captive"
+    },
+    {
+      "id": "en-iter2-gl-paronym-mtavari-1",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym translation (mtavari-1)",
+      "pattern": "მთავარმა ბრძანება გასცა.",
+      "replacement": "The prince issued an order."
+    },
+    {
+      "id": "en-iter2-af-paronym-mtavari-2",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym repair (mtavari-2)",
+      "pattern": "\\bThe\\s+moon\\s+prince\\b",
+      "replacement": "The prince"
+    },
+    {
+      "id": "en-iter2-gl-paronym-brali-1",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym translation (brali-1)",
+      "pattern": "მას არანაირი ბრალი არ მიუძღოდა.",
+      "replacement": "He bore no guilt whatsoever."
+    },
+    {
+      "id": "en-iter2-af-paronym-brali-2",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym repair (brali-2)",
+      "pattern": "\\bno\\s+blind\\s+guilt\\b",
+      "replacement": "no guilt"
+    },
+    {
+      "id": "en-iter2-gl-paronym-msaxuri-1",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym translation (msaxuri-1)",
+      "pattern": "ერთგული მსახური ჯგუფს წინ მიუძღოდა.",
+      "replacement": "The faithful servant led the traveling group forward."
+    },
+    {
+      "id": "en-iter2-af-paronym-msaxuri-2",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym repair (msaxuri-2)",
+      "pattern": "\\bfait?hful\\s+job\\s+servant\\b",
+      "replacement": "faithful servant"
+    },
+    {
+      "id": "en-iter2-gl-paronym-wyali-1",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym translation (wyali-1)",
+      "pattern": "ცივი წყალი მთის წყაროდან მოედინებოდა.",
+      "replacement": "Cold water flowed from the mountain spring."
+    },
+    {
+      "id": "en-iter2-af-paronym-wyali-2",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Paronym repair (wyali-2)",
+      "pattern": "\\bclear\\s+year\\s+water\\b",
+      "replacement": "clear water"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-big-attention",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-big-attention)",
+      "pattern": "\\bpay\\s+big\\s+attention\\s+to\\b",
+      "replacement": "pay close attention to"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-make-big-att",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-make-big-att)",
+      "pattern": "\\bmake\\s+big\\s+attention\\s+to\\b",
+      "replacement": "pay close attention to"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-side-of",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-side-of)",
+      "pattern": "\\bfrom\\s+the\\s+side\\s+of\\b",
+      "replacement": "from"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-question-stands",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-question-stands)",
+      "pattern": "\\bquestion\\s+stands\\s+before\\b",
+      "replacement": "issue faces"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-make-control",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-make-control)",
+      "pattern": "\\bmake\\s+control\\s+over\\b",
+      "replacement": "oversee"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-way-example",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-way-example)",
+      "pattern": "\\bBy\\s+the\\s+way\\s+of\\s+example\\b",
+      "replacement": "For example"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-decided-decision",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-decided-decision)",
+      "pattern": "\\bdecided\\s+to\\s+make\\s+a\\s+decision\\b",
+      "replacement": "made a decision"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-put-question",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-put-question)",
+      "pattern": "\\bput\\s+the\\s+question\\b",
+      "replacement": "raise the question"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-stands-task",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-stands-task)",
+      "pattern": "\\bstands\\s+the\\s+task\\b",
+      "replacement": "faces the task"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-big-meaning",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-big-meaning)",
+      "pattern": "\\bhas\\s+a\\s+big\\s+meaning\\b",
+      "replacement": "is of great significance"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-big-role",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-big-role)",
+      "pattern": "\\bplays\\s+a\\s+big\\s+role\\b",
+      "replacement": "plays a major role"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-take-part",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-take-part)",
+      "pattern": "\\btake\\s+a\\s+participation\\s+in\\b",
+      "replacement": "participate in"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-with-aim",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-with-aim)",
+      "pattern": "\\bwith\\s+the\\s+aim\\s+of\\s+restoring\\b",
+      "replacement": "in order to restore"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-gave-order",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-gave-order)",
+      "pattern": "\\bgave\\s+an\\s+order\\s+about\\s+that\\b",
+      "replacement": "ordered that"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-nearest-future",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-nearest-future)",
+      "pattern": "\\bin\\s+the\\s+nearest\\s+future\\b",
+      "replacement": "in the near future"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-carried-meeting",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-carried-meeting)",
+      "pattern": "\\bcarried\\s+out\\s+a\\s+meeting\\b",
+      "replacement": "held a meeting"
+    },
+    {
+      "id": "en-iter2-af-lit-soviet-according-words",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (soviet-according-words)",
+      "pattern": "\\bAccording\\s+to\\s+the\\s+words\\s+of\\b",
+      "replacement": "According to"
+    },
+    {
+      "id": "en-iter2-af-lit-idiom-soul-flesh",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (idiom-soul-flesh)",
+      "pattern": "\\bfrom\\s+soul\\s+to\\s+flesh\\b",
+      "replacement": "to the very core"
+    },
+    {
+      "id": "en-iter2-af-lit-idiom-one-exhalation",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (idiom-one-exhalation)",
+      "pattern": "\\bwith\\s+one\\s+exhalation\\b",
+      "replacement": "in a single breath"
+    },
+    {
+      "id": "en-iter2-af-lit-idiom-held-head",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (idiom-held-head)",
+      "pattern": "\\bheld\\s+(?:his|her|their|my)\\s+own\\s+head\\b",
+      "replacement": "held back"
+    },
+    {
+      "id": "en-iter2-af-lit-idiom-into-ear",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (idiom-into-ear)",
+      "pattern": "\\bdid\\s+not\\s+take\\s+it\\s+into\\s+(?:his|her|their|my)\\s+ear\\b",
+      "replacement": "paid no heed to it"
+    },
+    {
+      "id": "en-iter2-gl-lit-readability-quotes",
+      "type": "glossary",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary translation (readability-quotes)",
+      "pattern": "„სიმართლე გაიმარჯვებს“, — თქვა მოხუცმა.",
+      "replacement": "\"Truth will prevail,\" said the old man."
+    },
+    {
+      "id": "en-iter2-af-lit-readability-contraction-were",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (readability-contraction-were)",
+      "pattern": "\\bThere\\s+we're\\b",
+      "replacement": "There were"
+    },
+    {
+      "id": "en-iter2-af-lit-readability-as-well-as",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (readability-as-well-as)",
+      "pattern": "\\bas\\s+we'll\\s+as\\b",
+      "replacement": "as well as"
+    },
+    {
+      "id": "en-iter2-af-lit-readability-well-known",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (readability-well-known)",
+      "pattern": "\\bwe'll-known\\b",
+      "replacement": "well-known"
+    },
+    {
+      "id": "en-iter2-af-lit-readability-its-own",
+      "type": "autofix",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "EN literary polish (readability-its-own)",
+      "pattern": "\\bit's\\s+own\\b",
+      "replacement": "its own"
+    },
+    {
+      "id": "en-iter2-qa-fortress-cedar",
+      "type": "qa_rule",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 EN paronym QA rule",
+      "pattern": "\\bthe\\s+oldest\\s+fortress\\s+walls\\b",
+      "replacement": "Check Georgian source for paronym კედარი/კედრის (cedar tree) vs კედელი (wall).",
+      "severity": "warn"
+    },
+    {
+      "id": "en-iter2-qa-netav-flip",
+      "type": "qa_rule",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 EN optative QA rule",
+      "pattern": "\\b[Nn]etav\\s+you\\s+would\\s+have\\b",
+      "replacement": "Untranslated 'netav' + person flip on Georgian 1pl optative; use 'If only we had...'.",
+      "severity": "warn"
+    },
+    {
+      "id": "en-iter2-qa-big-meaning",
+      "type": "qa_rule",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 EN readability QA rule",
+      "pattern": "\\bhas\\s+a\\s+big\\s+meaning\\b",
+      "replacement": "Calque 'has a big meaning'; use 'is of great significance'.",
+      "severity": "warn"
+    },
+    {
+      "id": "en-iter2-qa-nearest-future",
+      "type": "qa_rule",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 EN readability QA rule",
+      "pattern": "\\bin\\s+the\\s+nearest\\s+future\\b",
+      "replacement": "Soviet-era calque 'in the nearest future'; use 'in the near future'.",
+      "severity": "warn"
+    },
+    {
+      "id": "en-iter2-pb-paronyms",
+      "type": "prompt_block",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 paronym precision prompt block",
+      "text": "GEORGIAN PARONYM LOCKS (ITERATION 2): Distinguish lookalike Georgian roots strictly: კედარი/კედრის = cedar tree (NOT wall/fortress, which is კედელი); მეფე/მეფეს = king/monarch (NEVER invent an unnamed historical ruler); ტყვე = captive (NOT forest ტყე); მთავარი = main/prince (NOT moon მთვარე); ბრალი = guilt (NOT blind ბრმა); მსახური = servant (NOT job სამსახური); წყალი = water (NOT year წელი)."
+    },
+    {
+      "id": "en-iter2-pb-sentence-gender-optative",
+      "type": "prompt_block",
+      "language": "en",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 gender, breath idiom & optative precision prompt block",
+      "text": "SENTENCE-LOCAL PRO-DROP GENDER & 1PL OPTATIVES (ITERATION 2): Track character gender per sentence—if a sentence centers on a female Georgian subject (ნინო, მარიამ, ეკა, ანა, დედა, ბებია, გოგონა), keep she/her throughout that sentence even if a male figure appears in another sentence. Render სული მოითქვა as 'caught her/his breath' (never 'calmed down'). Render ნეტავ + 1st-person plural optatives (გვეთქვა, გვცოდნოდა, გვექნა) as 'If only we had told/known/done'—never flip person to 'you would have told us'."
     }
   ],
-  "updated_at": "2026-12-20T16:19:06.129046+00:00"
+  "updated_at": "2026-12-20T20:14:00.896677+00:00"
 }

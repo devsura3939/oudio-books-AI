@@ -10783,5 +10783,805 @@
     "weight": 2.0,
     "origin": "native_trainer_2026",
     "note": "Corrupt numeral ასასა და ორმოცდაათი"
+  },
+  {
+    "id": "case-ka-iter2-passive-gaketda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მნიშვნელოვანი აღმოჩენა გაკეთებულ იქნა ლაბორატორიაში.",
+    "expected": "მნიშვნელოვანი აღმოჩენა გაკეთდა ლაბორატორიაში.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: გაკეთებულ იქნა -> გაკეთდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-miighes",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალი დადგენილება მიღებულ იქნა კრებაზე.",
+    "expected": "ახალი დადგენილება მიიღეს კრებაზე.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: მიღებულ იქნა -> მიიღეს"
+  },
+  {
+    "id": "case-ka-iter2-passive-sheiqmna",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს ნაწარმოები შექმნილ იქნა გასულ საუკუნეში.",
+    "expected": "ეს ნაწარმოები შეიქმნა გასულ საუკუნეში.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: შექმნილ იქნა -> შეიქმნა"
+  },
+  {
+    "id": "case-ka-iter2-passive-daicera",
+    "language": "ka",
+    "kind": "translate",
+    "source": "წერილი დაწერილ იქნა ღამის სიჩუმეში.",
+    "expected": "წერილი დაიწერა ღამის სიჩუმეში.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: დაწერილ იქნა -> დაიწერა"
+  },
+  {
+    "id": "case-ka-iter2-passive-itqva",
+    "language": "ka",
+    "kind": "translate",
+    "source": "სიმართლე ნათქვამ იქნა პირდაპირ და გაბედულად.",
+    "expected": "სიმართლე ითქვა პირდაპირ და გაბედულად.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: ნათქვამ იქნა -> ითქვა"
+  },
+  {
+    "id": "case-ka-iter2-passive-shesrulda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "დავალება შესრულებულ იქნა დათქმულ ვადაში.",
+    "expected": "დავალება შესრულდა დათქმულ ვადაში.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: შესრულებულ იქნა -> შესრულდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-aghiares",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მისი ღვაწლი აღიარებულ იქნა მთელ ქვეყანაში.",
+    "expected": "მისი ღვაწლი აღიარეს მთელ ქვეყანაში.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: აღიარებულ იქნა -> აღიარეს"
+  },
+  {
+    "id": "case-ka-iter2-passive-gamoqveynda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "წიგნი გამოქვეყნებულ იქნა გაზაფხულზე.",
+    "expected": "წიგნი გამოქვეყნდა გაზაფხულზე.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: გამოქვეყნებულ იქნა -> გამოქვეყნდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-dafudzna",
+    "language": "ka",
+    "kind": "translate",
+    "source": "საზოგადოება დაფუძნებულ იქნა საერთო ნდობაზე.",
+    "expected": "საზოგადოება დაფუძნდა საერთო ნდობაზე.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: დაფუძნებულ იქნა -> დაფუძნდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-gadavcqda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მოგზაურობის დაწყება გადაწყვეტილ იქნა დილით.",
+    "expected": "მოგზაურობის დაწყება გადაწყდა დილით.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: გადაწყვეტილ იქნა -> გადაწყდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-ganxorcielda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "გეგმა განხორციელებულ იქნა უდიდესი სიზუსტით.",
+    "expected": "გეგმა განხორციელდა უდიდესი სიზუსტით.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: განხორციელებულ იქნა -> განხორციელდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-dadginda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მიზეზი დადგენილ იქნა საფუძვლიანი კვლევით.",
+    "expected": "მიზეზი დადგინდა საფუძვლიანი კვლევით.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: დადგენილ იქნა -> დადგინდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-damtkicda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ბრძანება დამტკიცებულ იქნა საბჭოზე.",
+    "expected": "ბრძანება დამტკიცდა საბჭოზე.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: დამტკიცებულ იქნა -> დამტკიცდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-dasrulda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მშენებლობა დასრულებულ იქნა შემოდგომაზე.",
+    "expected": "მშენებლობა დასრულდა შემოდგომაზე.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: დასრულებულ იქნა -> დასრულდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-gadaeca",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ხელნაწერი გადაცემულ იქნა მუზეუმს.",
+    "expected": "ხელნაწერი გადაეცა მუზეუმს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: გადაცემულ იქნა -> გადაეცა"
+  },
+  {
+    "id": "case-ka-iter2-passive-gaigzavna",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მაცნე გაგზავნილ იქნა აღმოსავლეთისკენ.",
+    "expected": "მაცნე გაიგზავნა აღმოსავლეთისკენ.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: გაგზავნილ იქნა -> გაიგზავნა"
+  },
+  {
+    "id": "case-ka-iter2-passive-gamoiyenes",
+    "language": "ka",
+    "kind": "translate",
+    "source": "უძველესი მეთოდი გამოყენებულ იქნა სწავლებისას.",
+    "expected": "უძველესი მეთოდი გამოიყენეს სწავლებისას.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: გამოყენებულ იქნა -> გამოიყენეს"
+  },
+  {
+    "id": "case-ka-iter2-passive-gadaitanes",
+    "language": "ka",
+    "kind": "translate",
+    "source": "სხდომა გადატანილ იქნა მომავალ კვირას.",
+    "expected": "სხდომა გადაიტანეს მომავალ კვირას.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: გადატანილ იქნა -> გადაიტანეს"
+  },
+  {
+    "id": "case-ka-iter2-passive-shenarchundes",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მშვიდობა უნდა შენარჩუნებულ იყოს ნებისმიერ ფასად.",
+    "expected": "მშვიდობა უნდა შენარჩუნდეს ნებისმიერ ფასად.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: შენარჩუნებულ იყოს -> შენარჩუნდეს"
+  },
+  {
+    "id": "case-ka-iter2-passive-miichnion",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს ნაბიჯი არ უნდა იქნას მიჩნეული სისუსტედ.",
+    "expected": "ეს ნაბიჯი არ უნდა მიიჩნიონ სისუსტედ.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: იქნას მიჩნეული -> მიიჩნიონ"
+  },
+  {
+    "id": "case-ka-iter2-passive-ashenda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ტაძარი აშენებულ იქნა მაღალ ბორცვზე.",
+    "expected": "ტაძარი აშენდა მაღალ ბორცვზე.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: აშენებულ იქნა -> აშენდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-ganixiles",
+    "language": "ka",
+    "kind": "translate",
+    "source": "საკითხი განხილულ იქნა დარბაზში.",
+    "expected": "საკითხი განიხილეს დარბაზში.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: განხილულ იქნა -> განიხილეს"
+  },
+  {
+    "id": "case-ka-iter2-passive-gamovlinda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "სუსტი მხარე გამოვლენილ იქნა პირველივე ცდაზე.",
+    "expected": "სუსტი მხარე გამოვლინდა პირველივე ცდაზე.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: გამოვლენილ იქნა -> გამოვლინდა"
+  },
+  {
+    "id": "case-ka-iter2-passive-sheicvala",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მარშრუტი შეცვლილ იქნა უამინდობის გამო.",
+    "expected": "მარშრუტი შეიცვალა უამინდობის გამო.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Synthetic passive: შეცვლილ იქნა -> შეიცვალა"
+  },
+  {
+    "id": "case-ka-iter2-pleonasm-tumca-1",
+    "language": "ka",
+    "kind": "translate",
+    "source": "თუმცა გზა გრძელი იყო, მაგრამ მოგზაურები არ გაჩერდნენ.",
+    "expected": "თუმცა გზა გრძელი იყო, მოგზაურები არ გაჩერდნენ.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Drop redundant მაგრამ after თუმცა"
+  },
+  {
+    "id": "case-ka-iter2-pleonasm-tumca-2",
+    "language": "ka",
+    "kind": "translate",
+    "source": "თუმცა წვიმდა, მაგრამ შეხვედრა მაინც შედგა.",
+    "expected": "თუმცა წვიმდა, შეხვედრა მაინც შედგა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Drop redundant მაგრამ after თუმცა"
+  },
+  {
+    "id": "case-ka-iter2-pleonasm-miuxedavad-1",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მიუხედავად იმისა, რომ დაღლილი იყო, მაგრამ მუშაობა განაგრძო.",
+    "expected": "მიუხედავად იმისა, რომ დაღლილი იყო, მუშაობა განაგრძო.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Drop redundant მაგრამ after მიუხედავად იმისა, რომ"
+  },
+  {
+    "id": "case-ka-iter2-pleonasm-miuxedavad-2",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მიუხედავად იმისა, რომ ღამე ჩამოწვა, მაგრამ ლამპარი ენთო.",
+    "expected": "მიუხედავად იმისა, რომ ღამე ჩამოწვა, ლამპარი ენთო.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Drop redundant მაგრამ after მიუხედავად იმისა, რომ"
+  },
+  {
+    "id": "case-ka-iter2-pleonasm-radgan-1",
+    "language": "ka",
+    "kind": "translate",
+    "source": "რადგან დრო ცოტაა, ამიტომ დაუყოვნებლივ უნდა ვიმოქმედოთ.",
+    "expected": "რადგან დრო ცოტაა, დაუყოვნებლივ უნდა ვიმოქმედოთ.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Drop redundant ამიტომ after რადგან"
+  },
+  {
+    "id": "case-ka-iter2-pleonasm-radganac-2",
+    "language": "ka",
+    "kind": "translate",
+    "source": "რადგანაც მან პირობა დადო, ამიტომ სიტყვას შეასრულებს.",
+    "expected": "რადგანაც მან პირობა დადო, სიტყვას შეასრულებს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Drop redundant ამიტომ after რადგანაც"
+  },
+  {
+    "id": "case-ka-iter2-pleonasm-superlative-1",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს არის ყველაზე უფრო მნიშვნელოვანი არჩევანი.",
+    "expected": "ეს არის ყველაზე მნიშვნელოვანი არჩევანი.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Pleonastic superlative ყველაზე უფრო -> ყველაზე"
+  },
+  {
+    "id": "case-ka-iter2-pleonasm-superlative-2",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ყველაზე უფრო საინტერესო თავი წიგნის ბოლოსაა.",
+    "expected": "ყველაზე საინტერესო თავი წიგნის ბოლოსაა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Pleonastic superlative ყველაზე უფრო -> ყველაზე"
+  },
+  {
+    "id": "case-ka-iter2-vinc-adamiani",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ადამიანი, რომელიც სხვებს ეხმარება, ნდობას იმსახურებს.",
+    "expected": "ადამიანი, ვინც სხვებს ეხმარება, ნდობას იმსახურებს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: adamiani, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-qali",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ქალი, რომელიც სიმართლეს ამბობს, უშიშარია.",
+    "expected": "ქალი, ვინც სიმართლეს ამბობს, უშიშარია.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: qali, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-kaci",
+    "language": "ka",
+    "kind": "translate",
+    "source": "კაცი, რომელიც ბაღს უვლის, ყოველ დილით ადრე დგება.",
+    "expected": "კაცი, ვინც ბაღს უვლის, ყოველ დილით ადრე დგება.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: kaci, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-bavshvi",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ბავშვი, რომელიც წიგნს კითხულობს, მშვიდად ზის.",
+    "expected": "ბავშვი, ვინც წიგნს კითხულობს, მშვიდად ზის.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: bavshvi, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-msaxuri",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მსახური, რომელიც გულწრფელად უსმენს, გზას უკვალავს სხვებს.",
+    "expected": "მსახური, ვინც გულწრფელად უსმენს, გზას უკვალავს სხვებს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: msaxuri, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-lideri",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ლიდერი, რომელიც პასუხისმგებლობას იღებს, გუნდს აძლიერებს.",
+    "expected": "ლიდერი, ვინც პასუხისმგებლობას იღებს, გუნდს აძლიერებს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: lideri, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-megobari",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მეგობარი, რომელიც გასაჭირში გვერდით გიდგას, ძვირფასია.",
+    "expected": "მეგობარი, ვინც გასაჭირში გვერდით გიდგას, ძვირფასია.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: megobari, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-mcerali",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მწერალი, რომელიც სიტყვას უფრთხილდება, მკითხველს პატივს სცემს.",
+    "expected": "მწერალი, ვინც სიტყვას უფრთხილდება, მკითხველს პატივს სცემს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: mcerali, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-avtori",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ავტორი, რომელიც ახალ სამყაროს ქმნის, მკითხველს იზიდავს.",
+    "expected": "ავტორი, ვინც ახალ სამყაროს ქმნის, მკითხველს იზიდავს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: avtori, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-maswavlebeli",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მასწავლებელი, რომელიც მოთმინებით ხსნის, ცოდნას გადასცემს.",
+    "expected": "მასწავლებელი, ვინც მოთმინებით ხსნის, ცოდნას გადასცემს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: maswavlebeli, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-mefe",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მეფე, რომელიც სამართლიანად მართავს, ხალხს უყვარს.",
+    "expected": "მეფე, ვინც სამართლიანად მართავს, ხალხს უყვარს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: mefe, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-vinc-mtxrobeli",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მთხრობელი, რომელიც ორდენის ისტორიას იხსენებს, ლეოს ეძებს.",
+    "expected": "მთხრობელი, ვინც ორდენის ისტორიას იხსენებს, ლეოს ეძებს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Human nominative relative pronoun: mtxrobeli, რომელიც -> ვინც"
+  },
+  {
+    "id": "case-ka-iter2-animate-shvili",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მას ორი შვილი აქვს და დიდი ოჯახი.",
+    "expected": "მას ორი შვილი ჰყავს და დიდი ოჯახი.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (shvili)"
+  },
+  {
+    "id": "case-ka-iter2-animate-dzma",
+    "language": "ka",
+    "kind": "translate",
+    "source": "გიორგის უფროსი ძმა აქვს.",
+    "expected": "გიორგის უფროსი ძმა ჰყავს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (dzma)"
+  },
+  {
+    "id": "case-ka-iter2-animate-da",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ნინოს უმცროსი და აქვს.",
+    "expected": "ნინოს უმცროსი და ჰყავს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (da)"
+  },
+  {
+    "id": "case-ka-iter2-animate-megobari",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მას ერთგული მეგობარი აქვს.",
+    "expected": "მას ერთგული მეგობარი ჰყავს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (megobari)"
+  },
+  {
+    "id": "case-ka-iter2-animate-maswavlebeli",
+    "language": "ka",
+    "kind": "translate",
+    "source": "სტუდენტს გამოცდილი მასწავლებელი აქვს.",
+    "expected": "სტუდენტს გამოცდილი მასწავლებელი ჰყავს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (maswavlebeli)"
+  },
+  {
+    "id": "case-ka-iter2-animate-moswavle",
+    "language": "ka",
+    "kind": "translate",
+    "source": "აკადემიას ბევრი მოსწავლე აქვს.",
+    "expected": "აკადემიას ბევრი მოსწავლე ჰყავს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (moswavle)"
+  },
+  {
+    "id": "case-ka-iter2-animate-deda",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ბავშვს მოსიყვარულე დედა აქვს.",
+    "expected": "ბავშვს მოსიყვარულე დედა ჰყავს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (deda)"
+  },
+  {
+    "id": "case-ka-iter2-animate-mama-past",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მას ბრძენი მამა ჰქონდა.",
+    "expected": "მას ბრძენი მამა ჰყავდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (mama-past)"
+  },
+  {
+    "id": "case-ka-iter2-animate-dzaghli-past",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მწყემსს შავი ძაღლი ჰქონდა.",
+    "expected": "მწყემსს შავი ძაღლი ჰყავდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (dzaghli-past)"
+  },
+  {
+    "id": "case-ka-iter2-animate-cxeni-past",
+    "language": "ka",
+    "kind": "translate",
+    "source": "რაინდს თეთრი ცხენი ჰქონდა.",
+    "expected": "რაინდს თეთრი ცხენი ჰყავდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (cxeni-past)"
+  },
+  {
+    "id": "case-ka-iter2-animate-meughle-past",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ავტორს ერთგული მეუღლე ჰქონდა.",
+    "expected": "ავტორს ერთგული მეუღლე ჰყავდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (meughle-past)"
+  },
+  {
+    "id": "case-ka-iter2-animate-eqimi",
+    "language": "ka",
+    "kind": "translate",
+    "source": "სოფელს ახალი ექიმი აქვს.",
+    "expected": "სოფელს ახალი ექიმი ჰყავს.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Animate possession აქვს/ჰქონდა -> ჰყავს/ჰყავდა (eqimi)"
+  },
+  {
+    "id": "case-ka-iter2-gaxda-sasuliero-1",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მას სურდა, რომ სასულიერო პირად გამხდარიყო.",
+    "expected": "მას სურდა, რომ სასულიერო პირი გამხდარიყო.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Nominative complement with გახდა/გამხდარიყო (sasuliero-1)"
+  },
+  {
+    "id": "case-ka-iter2-gaxda-sasuliero-2",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ახალგაზრდა კაცი სასულიერო პირად გახდა.",
+    "expected": "ახალგაზრდა კაცი სასულიერო პირი გახდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Nominative complement with გახდა/გამხდარიყო (sasuliero-2)"
+  },
+  {
+    "id": "case-ka-iter2-gaxda-lideri-1",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მსახური ბუნებრივად ლიდერად გახდა.",
+    "expected": "მსახური ბუნებრივად ლიდერი გახდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Nominative complement with გახდა/გამხდარიყო (lideri-1)"
+  },
+  {
+    "id": "case-ka-iter2-gaxda-lideri-2",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მას არასოდეს უცდია, ლიდერად გამხდარიყო.",
+    "expected": "მას არასოდეს უცდია, ლიდერი გამხდარიყო.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Nominative complement with გახდა/გამხდარიყო (lideri-2)"
+  },
+  {
+    "id": "case-ka-iter2-gaxda-eqimi",
+    "language": "ka",
+    "kind": "translate",
+    "source": "სწავლის დასრულების შემდეგ იგი ექიმად გახდა.",
+    "expected": "სწავლის დასრულების შემდეგ იგი ექიმი გახდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Nominative complement with გახდა/გამხდარიყო (eqimi)"
+  },
+  {
+    "id": "case-ka-iter2-gaxda-mefe",
+    "language": "ka",
+    "kind": "translate",
+    "source": "უფლისწული მამის შემდეგ მეფედ გახდა.",
+    "expected": "უფლისწული მამის შემდეგ მეფე გახდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Nominative complement with გახდა/გამხდარიყო (mefe)"
+  },
+  {
+    "id": "case-ka-iter2-gaxda-mcerali",
+    "language": "ka",
+    "kind": "translate",
+    "source": "წლების შემდეგ იგი ცნობილი მწერლად გახდა.",
+    "expected": "წლების შემდეგ იგი ცნობილი მწერალი გახდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Nominative complement with გახდა/გამხდარიყო (mcerali)"
+  },
+  {
+    "id": "case-ka-iter2-gaxda-maswavlebeli",
+    "language": "ka",
+    "kind": "translate",
+    "source": "დაბრუნებისთანავე ნინო მასწავლებლად გახდა.",
+    "expected": "დაბრუნებისთანავე ნინო მასწავლებელი გახდა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Nominative complement with გახდა/გამხდარიყო (maswavlebeli)"
+  },
+  {
+    "id": "case-ka-iter2-lit-gadascit",
+    "language": "ka",
+    "kind": "translate",
+    "source": "გადასცით მას ეს წერილი დაუყოვნებლივ.",
+    "expected": "გადაეცით მას ეს წერილი დაუყოვნებლივ.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Hesse real-book imperative *გადასცით -> გადაეცით"
+  },
+  {
+    "id": "case-ka-iter2-lit-mcdeloba-axsnas",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ეს წიგნი არის მცდელობა ახსნას ლიდერობის არსი.",
+    "expected": "ეს წიგნი ცდილობს ახსნას ლიდერობის არსი.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Wooden 'არის მცდელობა ახსნას' -> 'ცდილობს ახსნას'"
+  },
+  {
+    "id": "case-ka-iter2-lit-stxova-maswavlebels",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მოსწავლემ მასწავლებელთან სთხოვა დახმარება.",
+    "expected": "მოსწავლემ მასწავლებელს სთხოვა დახმარება.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Verb case government: სთხოვა takes Dative -ს"
+  },
+  {
+    "id": "case-ka-iter2-lit-stxova-megobars",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მან მეგობრისგან სთხოვა რჩევა.",
+    "expected": "მან მეგობარს სთხოვა რჩევა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Verb case government: სთხოვა takes Dative -ს"
+  },
+  {
+    "id": "case-ka-iter2-lit-miuxedavad-sirtuleebis",
+    "language": "ka",
+    "kind": "translate",
+    "source": "სირთულეებთან მიუხედავად, ჯგუფმა გზა განაგრძო.",
+    "expected": "სირთულეების მიუხედავად, ჯგუფმა გზა განაგრძო.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Postposition მიუხედავად governs Genitive"
+  },
+  {
+    "id": "case-ka-iter2-lit-miuxedavad-winaaghmdegobis",
+    "language": "ka",
+    "kind": "translate",
+    "source": "წინააღმდეგობასთან მიუხედავად, იგი მტკიცედ იდგა.",
+    "expected": "წინააღმდეგობის მიუხედავად, იგი მტკიცედ იდგა.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Postposition მიუხედავად governs Genitive"
+  },
+  {
+    "id": "case-ka-iter2-lit-hesse-leo-menial",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ლეო ასრულებდა მათ ცუდ საქმეებს მოგზაურობისას.",
+    "expected": "ლეო ასრულებდა მათ შავ სამუშაოს მოგზაურობისას.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Greenleaf/Hesse: menial chores -> შავ სამუშაოს"
+  },
+  {
+    "id": "case-ka-iter2-lit-greenleaf-servant-first",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ჭეშმარიტი ლიდერი ჯერ მოსამსახურეა ბუნებით.",
+    "expected": "ჭეშმარიტი ლიდერი ჯერ მსახურია ბუნებით.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Greenleaf servant-first register: მსახურია"
+  },
+  {
+    "id": "case-ka-iter2-lit-greenleaf-listen-first",
+    "language": "ka",
+    "kind": "translate",
+    "source": "იგი ყოველთვის პასუხობს პირველი მოსმენით და გაგებით.",
+    "expected": "იგი ყოველთვის პასუხობს უპირველესად მოსმენით და გაგებით.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Greenleaf: by listening first -> უპირველესად მოსმენით"
+  },
+  {
+    "id": "case-ka-iter2-lit-greenleaf-uphill",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მან წამოიწყო აღმართული ბრძოლა ცვლილებებისთვის.",
+    "expected": "მან წამოიწყო მძიმე ბრძოლა ცვლილებებისთვის.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Greenleaf: uphill fight -> მძიმე ბრძოლა"
+  },
+  {
+    "id": "case-ka-iter2-lit-vonnegut-sirens-chronos",
+    "language": "ka",
+    "kind": "translate",
+    "source": "ქრონო-სინკლასტური ინფუნდიბულუმი არსებობდა მზის სისტემას შორის.",
+    "expected": "ქრონო-სინკლასტური ინფუნდიბულუმი არსებობდა მზის სისტემაში.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Vonnegut spatial case precision"
+  },
+  {
+    "id": "case-ka-iter2-lit-vonnegut-titan-voice",
+    "language": "ka",
+    "kind": "translate",
+    "source": "უინსტონ ნაილს რამფურდი გამოჩნდა თავის ძაღლსთან ერთად.",
+    "expected": "უინსტონ ნაილს რამფურდი გამოჩნდა თავის ძაღლთან ერთად.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Postposition -თან attaches to bare stem ძაღლთან"
+  },
+  {
+    "id": "case-ka-iter2-lit-hesse-order-journey",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მთხრობელი ეკუთვნოდა აღმოსავლეთის ლიგას, რომელმაც გზა დაკარგა ლეოს გაუჩინარებისთანავე.",
+    "expected": "მთხრობელი ეკუთვნოდა აღმოსავლეთის ორდენს, რომელმაც გზა დაკარგა ლეოს გაუჩინარებისთანავე.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Hesse canonical term: League/Order -> ორდენი"
+  },
+  {
+    "id": "case-ka-iter2-lit-case-dative-daexmara",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მან მეგობარზე დაეხმარა რთულ წუთში.",
+    "expected": "იგი მეგობარს დაეხმარა რთულ წუთში.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Intransitive დაეხმარა takes Nominative subject + Dative object"
+  },
+  {
+    "id": "case-ka-iter2-lit-case-ergative-daicera-wigni",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მწერალი დაწერა ახალი რომანი ზამთარში.",
+    "expected": "მწერალმა დაწერა ახალი რომანი ზამთარში.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Series II transitive Aorist requires Ergative subject (-მა)"
+  },
+  {
+    "id": "case-ka-iter2-lit-case-dative-uyvars",
+    "language": "ka",
+    "kind": "translate",
+    "source": "მან უყვარს ძველი ქართული პოეზია.",
+    "expected": "მას უყვარს ძველი ქართული პოეზია.",
+    "weight": 2.0,
+    "origin": "iter2_native_trainer_2026",
+    "note": "Experiencer verb უყვარს requires Dative subject (მას)"
   }
 ]

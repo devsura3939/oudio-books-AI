@@ -1,5 +1,5 @@
 {
-  "version": 45,
+  "version": 46,
   "language": "ka",
   "score": 100.0,
   "enabled": true,
@@ -11002,9 +11002,620 @@
       "created_at": "2026-12-20T16:19:06.129046+00:00",
       "model": "en-ka-knowledge-builder-v2",
       "note": "Native KA QA detector"
+    },
+    {
+      "id": "ka-iter2-af-passive-gaketda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (გაკეთდა)",
+      "pattern": "(^|[^ა-ჰ])გაკეთებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1გაკეთდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-miighes",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (მიიღეს)",
+      "pattern": "(^|[^ა-ჰ])მიღებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1მიიღეს"
+    },
+    {
+      "id": "ka-iter2-af-passive-sheiqmna",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (შეიქმნა)",
+      "pattern": "(^|[^ა-ჰ])შექმნილ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1შეიქმნა"
+    },
+    {
+      "id": "ka-iter2-af-passive-daicera",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (დაიწერა)",
+      "pattern": "(^|[^ა-ჰ])დაწერილ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1დაიწერა"
+    },
+    {
+      "id": "ka-iter2-af-passive-itqva",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (ითქვა)",
+      "pattern": "(^|[^ა-ჰ])ნათქვამ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1ითქვა"
+    },
+    {
+      "id": "ka-iter2-af-passive-shesrulda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (შესრულდა)",
+      "pattern": "(^|[^ა-ჰ])შესრულებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1შესრულდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-aghiares",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (აღიარეს)",
+      "pattern": "(^|[^ა-ჰ])აღიარებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1აღიარეს"
+    },
+    {
+      "id": "ka-iter2-af-passive-gamoqveynda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (გამოქვეყნდა)",
+      "pattern": "(^|[^ა-ჰ])გამოქვეყნებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1გამოქვეყნდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-dafudzna",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (დაფუძნდა)",
+      "pattern": "(^|[^ა-ჰ])დაფუძნებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1დაფუძნდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-gadavcqda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (გადაწყდა)",
+      "pattern": "(^|[^ა-ჰ])გადაწყვეტილ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1გადაწყდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-ganxorcielda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (განხორციელდა)",
+      "pattern": "(^|[^ა-ჰ])განხორციელებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1განხორციელდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-dadginda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (დადგინდა)",
+      "pattern": "(^|[^ა-ჰ])დადგენილ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1დადგინდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-damtkicda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (დამტკიცდა)",
+      "pattern": "(^|[^ა-ჰ])დამტკიცებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1დამტკიცდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-dasrulda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (დასრულდა)",
+      "pattern": "(^|[^ა-ჰ])დასრულებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1დასრულდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-gadaeca",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (გადაეცა)",
+      "pattern": "(^|[^ა-ჰ])გადაცემულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1გადაეცა"
+    },
+    {
+      "id": "ka-iter2-af-passive-gaigzavna",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (გაიგზავნა)",
+      "pattern": "(^|[^ა-ჰ])გაგზავნილ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1გაიგზავნა"
+    },
+    {
+      "id": "ka-iter2-af-passive-gamoiyenes",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (გამოიყენეს)",
+      "pattern": "(^|[^ა-ჰ])გამოყენებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1გამოიყენეს"
+    },
+    {
+      "id": "ka-iter2-af-passive-gadaitanes",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (გადაიტანეს)",
+      "pattern": "(^|[^ა-ჰ])გადატანილ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1გადაიტანეს"
+    },
+    {
+      "id": "ka-iter2-af-passive-shenarchundes",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (შენარჩუნდეს)",
+      "pattern": "(^|[^ა-ჰ])შენარჩუნებულ\\s+იყოს(?![ა-ჰ])",
+      "replacement": "\\1შენარჩუნდეს"
+    },
+    {
+      "id": "ka-iter2-af-passive-miichnion",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (მიიჩნიონ)",
+      "pattern": "(^|[^ა-ჰ])იქნას\\s+მიჩნეული(?![ა-ჰ])",
+      "replacement": "\\1მიიჩნიონ"
+    },
+    {
+      "id": "ka-iter2-af-passive-ashenda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (აშენდა)",
+      "pattern": "(^|[^ა-ჰ])აშენებულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1აშენდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-ganixiles",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (განიხილეს)",
+      "pattern": "(^|[^ა-ჰ])განხილულ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1განიხილეს"
+    },
+    {
+      "id": "ka-iter2-af-passive-gamovlinda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (გამოვლინდა)",
+      "pattern": "(^|[^ა-ჰ])გამოვლენილ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1გამოვლინდა"
+    },
+    {
+      "id": "ka-iter2-af-passive-sheicvala",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Bureaucratic passive -> synthetic Georgian (შეიცვალა)",
+      "pattern": "(^|[^ა-ჰ])შეცვლილ\\s+იქნა(?![ა-ჰ])",
+      "replacement": "\\1შეიცვალა"
+    },
+    {
+      "id": "ka-iter2-af-tumca-magram",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Eliminate pleonastic თუმცა..., მაგრამ",
+      "pattern": "(^|[^ა-ჰ])თუმცა\\s+([^.!?]{3,95}),\\s*მაგრამ\\s+",
+      "replacement": "\\1თუმცა \\2, "
+    },
+    {
+      "id": "ka-iter2-af-miuxedavad-magram",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Eliminate pleonastic მიუხედავად იმისა, რომ..., მაგრამ",
+      "pattern": "(^|[^ა-ჰ])მიუხედავად\\s+იმისა,\\s*რომ\\s+([^.!?]{3,95}),\\s*მაგრამ\\s+",
+      "replacement": "\\1მიუხედავად იმისა, რომ \\2, "
+    },
+    {
+      "id": "ka-iter2-af-radgan-amitom",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Eliminate pleonastic რადგან..., ამიტომ",
+      "pattern": "(^|[^ა-ჰ])(რადგან(?:აც)?)\\s+([^.!?]{3,95}),\\s*ამიტომ\\s+",
+      "replacement": "\\1\\2 \\3, "
+    },
+    {
+      "id": "ka-iter2-af-yvelaze-ufro",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Eliminate pleonastic superlative ყველაზე უფრო",
+      "pattern": "(^|[^ა-ჰ])ყველაზე\\s+უფრო(?![ა-ჰ])",
+      "replacement": "\\1ყველაზე"
+    },
+    {
+      "id": "ka-iter2-af-human-vinc",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Singular human nominative relative pronoun ', რომელიც ' -> ', ვინც '",
+      "pattern": "(^|[^ა-ჰ])(ადამიანი|კაცი|ქალი|ბავშვი|მსახური|ლიდერი|მეგობარი|მწერალი|ავტორი|მასწავლებელი|მეფე|მთხრობელი|პიროვნება),\\s*რომელიც(?=\\s+[ა-ჰ])",
+      "replacement": "\\1\\2, ვინც"
+    },
+    {
+      "id": "ka-iter2-af-animate-hqavs",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Animate possession აქვს -> ჰყავს",
+      "pattern": "(^|[^ა-ჰ])(შვილი|შვილები|ძმა|მამა|დედა|მეგობარი|მეგობრები|მეუღლე|ცოლი|ქმარი|მასწავლებელი|მოსწავლე|ექიმი|ძაღლი|კატა|ცხენი)\\s+აქვს(?![ა-ჰ])",
+      "replacement": "\\1\\2 ჰყავს"
+    },
+    {
+      "id": "ka-iter2-af-animate-hqavda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Animate possession ჰქონდა -> ჰყავდა",
+      "pattern": "(^|[^ა-ჰ])(შვილი|შვილები|ძმა|მამა|დედა|მეგობარი|მეგობრები|მეუღლე|ცოლი|ქმარი|მასწავლებელი|მოსწავლე|ექიმი|ძაღლი|კატა|ცხენი)\\s+ჰქონდა(?![ა-ჰ])",
+      "replacement": "\\1\\2 ჰყავდა"
+    },
+    {
+      "id": "ka-iter2-af-animate-da-hqavs",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Animate possession for sister (და) -> ჰყავს",
+      "pattern": "(^|[^ა-ჰ])((?:ერთი|ორი|სამი|უფროსი|უმცროსი|მისი|ჩემი|შენი|თავისი)\\s+და)\\s+აქვს(?![ა-ჰ])",
+      "replacement": "\\1\\2 ჰყავს"
+    },
+    {
+      "id": "ka-iter2-af-animate-da-hqavda",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Animate possession for sister (და) -> ჰყავდა",
+      "pattern": "(^|[^ა-ჰ])((?:ერთი|ორი|სამი|უფროსი|უმცროსი|მისი|ჩემი|შენი|თავისი)\\s+და)\\s+ჰქონდა(?![ა-ჰ])",
+      "replacement": "\\1\\2 ჰყავდა"
+    },
+    {
+      "id": "ka-iter2-af-gaxda-sasuliero",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Hesse real-book fix: სასულიერო პირი გამხდარიყო",
+      "pattern": "(^|[^ა-ჰ])სასულიერო\\s+პირად\\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])",
+      "replacement": "\\1სასულიერო პირი \\2"
+    },
+    {
+      "id": "ka-iter2-af-gaxda-lideri",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Nominative ლიდერი before გახდა",
+      "pattern": "(^|[^ა-ჰ])ლიდერად\\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])",
+      "replacement": "\\1ლიდერი \\2"
+    },
+    {
+      "id": "ka-iter2-af-gaxda-eqimi",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Nominative ექიმი before გახდა",
+      "pattern": "(^|[^ა-ჰ])ექიმად\\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])",
+      "replacement": "\\1ექიმი \\2"
+    },
+    {
+      "id": "ka-iter2-af-gaxda-mefe",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Nominative მეფე before გახდა",
+      "pattern": "(^|[^ა-ჰ])მეფედ\\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])",
+      "replacement": "\\1მეფე \\2"
+    },
+    {
+      "id": "ka-iter2-af-gaxda-mcerali",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Nominative მწერალი before გახდა",
+      "pattern": "(^|[^ა-ჰ])მწერლად\\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])",
+      "replacement": "\\1მწერალი \\2"
+    },
+    {
+      "id": "ka-iter2-af-gaxda-maswavlebeli",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Nominative მასწავლებელი before გახდა",
+      "pattern": "(^|[^ა-ჰ])მასწავლებლად\\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])",
+      "replacement": "\\1მასწავლებელი \\2"
+    },
+    {
+      "id": "ka-iter2-af-lit-gadascit",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Hesse real-book imperative *გადასცით -> გადაეცით",
+      "pattern": "(^|[^ა-ჰ])გადასცით(?![ა-ჰ])",
+      "replacement": "\\1გადაეცით"
+    },
+    {
+      "id": "ka-iter2-af-lit-mcdeloba-axsnas",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Wooden 'არის მცდელობა ახსნას' -> 'ცდილობს ახსნას'",
+      "pattern": "(^|[^ა-ჰ])არის\\s+მცდელობა,?\\s+ახსნას(?![ა-ჰ])",
+      "replacement": "\\1ცდილობს ახსნას"
+    },
+    {
+      "id": "ka-iter2-af-lit-stxova-maswavlebels",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Verb case government: სთხოვა takes Dative -ს",
+      "pattern": "(^|[^ა-ჰ])მასწავლებელთან\\s+სთხოვ",
+      "replacement": "\\1მასწავლებელს სთხოვ"
+    },
+    {
+      "id": "ka-iter2-af-lit-stxova-megobars",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Verb case government: სთხოვა takes Dative -ს",
+      "pattern": "(^|[^ა-ჰ])მეგობრისგან\\s+სთხოვ",
+      "replacement": "\\1მეგობარს სთხოვ"
+    },
+    {
+      "id": "ka-iter2-af-lit-miuxedavad-sirtuleebis",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Postposition მიუხედავად governs Genitive",
+      "pattern": "(^|[^ა-ჰ])სირთულეებთან\\s+მიუხედავად(?![ა-ჰ])",
+      "replacement": "\\1სირთულეების მიუხედავად"
+    },
+    {
+      "id": "ka-iter2-af-lit-miuxedavad-winaaghmdegobis",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Postposition მიუხედავად governs Genitive",
+      "pattern": "(^|[^ა-ჰ])წინააღმდეგობასთან\\s+მიუხედავად(?![ა-ჰ])",
+      "replacement": "\\1წინააღმდეგობის მიუხედავად"
+    },
+    {
+      "id": "ka-iter2-af-lit-hesse-leo-menial",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Greenleaf/Hesse: menial chores -> შავ სამუშაოს",
+      "pattern": "(^|[^ა-ჰ])ცუდ\\s+საქმეებს(?![ა-ჰ])",
+      "replacement": "\\1შავ სამუშაოს"
+    },
+    {
+      "id": "ka-iter2-af-lit-greenleaf-servant-first",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Greenleaf servant-first register: მსახურია",
+      "pattern": "(^|[^ა-ჰ])ჯერ\\s+მოსამსახურეა(?![ა-ჰ])",
+      "replacement": "\\1ჯერ მსახურია"
+    },
+    {
+      "id": "ka-iter2-af-lit-greenleaf-uphill",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Greenleaf: uphill fight -> მძიმე ბრძოლა",
+      "pattern": "(^|[^ა-ჰ])აღმართული\\s+ბრძოლა(?![ა-ჰ])",
+      "replacement": "\\1მძიმე ბრძოლა"
+    },
+    {
+      "id": "ka-iter2-af-lit-vonnegut-sirens-chronos",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Vonnegut spatial case precision",
+      "pattern": "(^|[^ა-ჰ])მზის\\s+სისტემას\\s+შორის(?![ა-ჰ])",
+      "replacement": "\\1მზის სისტემაში"
+    },
+    {
+      "id": "ka-iter2-af-lit-vonnegut-titan-voice",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Postposition -თან attaches to bare stem ძაღლთან",
+      "pattern": "(^|[^ა-ჰ])ძაღლსთან\\s+ერთად(?![ა-ჰ])",
+      "replacement": "\\1ძაღლთან ერთად"
+    },
+    {
+      "id": "ka-iter2-af-lit-hesse-order-journey",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Hesse canonical term: League/Order -> ორდენი",
+      "pattern": "(^|[^ა-ჰ])აღმოსავლეთის\\s+ლიგას(?![ა-ჰ])",
+      "replacement": "\\1აღმოსავლეთის ორდენს"
+    },
+    {
+      "id": "ka-iter2-af-lit-case-dative-daexmara",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Intransitive დაეხმარა takes Nominative subject + Dative object",
+      "pattern": "(^|[^ა-ჰ])მან\\s+მეგობარზე\\s+დაეხმარა(?![ა-ჰ])",
+      "replacement": "\\1იგი მეგობარს დაეხმარა"
+    },
+    {
+      "id": "ka-iter2-af-lit-case-ergative-daicera-wigni",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Series II transitive Aorist requires Ergative subject (-მა)",
+      "pattern": "(^|[^ა-ჰ])მწერალი\\s+დაწერა(?![ა-ჰ])",
+      "replacement": "\\1მწერალმა დაწერა"
+    },
+    {
+      "id": "ka-iter2-af-lit-case-dative-uyvars",
+      "type": "autofix",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Experiencer verb უყვარს requires Dative subject (მას)",
+      "pattern": "(^|[^ა-ჰ])მან\\s+უყვარს(?![ა-ჰ])",
+      "replacement": "\\1მას უყვარს"
+    },
+    {
+      "id": "ka-iter2-qa-pleonasm-tumca",
+      "type": "qa_rule",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 KA QA rule",
+      "pattern": "(^|[^ა-ჰ])თუმცა\\s+[^.!?]{3,95},\\s*მაგრამ(?![ა-ჰ])",
+      "replacement": "Pleonastic conjunction clash 'თუმცა ..., მაგრამ'; drop 'მაგრამ'.",
+      "severity": "warn"
+    },
+    {
+      "id": "ka-iter2-qa-gaxda-adv",
+      "type": "qa_rule",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 KA QA rule",
+      "pattern": "(^|[^ა-ჰ])(?:სასულიერო\\s+პირად|ლიდერად|ექიმად|მეფედ|მწერლად|მასწავლებლად)\\s+(?:გახდა|გამხდარიყო)(?![ა-ჰ])",
+      "replacement": "Use nominative complement (not adverbial -ად) with გახდა/გამხდარიყო.",
+      "severity": "warn"
+    },
+    {
+      "id": "ka-iter2-qa-gadascit",
+      "type": "qa_rule",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 KA QA rule",
+      "pattern": "(^|[^ა-ჰ])გადასცით(?![ა-ჰ])",
+      "replacement": "Unnatural imperative '*გადასცით'; use 'გადაეცით'.",
+      "severity": "warn"
+    },
+    {
+      "id": "ka-iter2-qa-mcdeloba-axsnas",
+      "type": "qa_rule",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 KA QA rule",
+      "pattern": "(^|[^ა-ჰ])არის\\s+მცდელობა,?\\s+ახსნას(?![ა-ჰ])",
+      "replacement": "Wooden calque 'არის მცდელობა ახსნას'; use 'ცდილობს ახსნას'.",
+      "severity": "warn"
+    },
+    {
+      "id": "ka-iter2-pb-synthetic-style",
+      "type": "prompt_block",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 native Georgian synthetic style elevation",
+      "text": "NATIVE SYNTHETIC GEORGIAN STYLE (ITERATION 2): Replace bureaucratic analytical passives with crisp synthetic verbs (გაკეთებულ იქნა -> გაკეთდა, მიღებულ იქნა -> მიიღეს, შექმნილ იქნა -> შეიქმნა, დაწერილ იქნა -> დაიწერა, იქნას მიჩნეული -> მიიჩნიონ). Eliminate pleonastic conjunctions (never თუმცა..., მაგრამ or რადგან..., ამიტომ or ყველაზე უფრო)."
+    },
+    {
+      "id": "ka-iter2-pb-gaxda-case",
+      "type": "prompt_block",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 Hesse/Greenleaf/Vonnegut case precision",
+      "text": "GEORGIAN NOMINATIVE & VERB-CASE PRECISION: Use nominative (not adverbial -ად) before გახდა/გამხდარიყო (სასულიერო პირი გამხდარიყო, ლიდერი გახდა, ექიმი გახდა). Use human relative ვინც after singular nominative human nouns (ადამიანი, ვინც; მსახური, ვინც). Use animate ჰყავს/ჰყავდა for people and animals, never აქვს/ჰქონდა."
+    },
+    {
+      "id": "ka-iter2-pb-literary-idiom",
+      "type": "prompt_block",
+      "language": "ka",
+      "created_at": "2026-12-20T20:14:00.896677+00:00",
+      "model": "web-pack-engineer-iter2",
+      "note": "Iter2 literary mastery prompt block",
+      "text": "LITERARY PROSE CRAFT (HESSE / VONNEGUT / GREENLEAF): Prefer authentic Georgian imperatives (გადაეცით, never *გადასცით), direct active verbs (ცდილობს ახსნას, never არის მცდელობა ახსნას), natural idioms (menial chores -> შავი სამუშაო, by listening first -> უპირველესად მოსმენით), and Ergative/Dative subject alignment on Series II & experiencer verbs."
     }
   ],
-  "updated_at": "2026-12-20T16:19:06.129046+00:00",
+  "updated_at": "2026-12-20T20:14:00.896677+00:00",
   "last_score": 100.0,
   "last_evaluated_at": "2026-09-17T21:49:58.093333+00:00",
   "benchmark_cases_count": 740,

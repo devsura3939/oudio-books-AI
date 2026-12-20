@@ -10893,7 +10893,7 @@ async function verifyAndRepairChapterBeforeFinish(chunks, outputs, targetLang, t
         }
     }
 
-    // 1.5. Deterministic source-aligned vigesimal, false-friend, polyseme & ALL-CAPS name repair
+    // 1.5. Deterministic source-aligned vigesimal, false-friend, polyseme & ALL-CAPS name repair + native style elevation
     const _safeChapterBriefObj = (typeof activeChapterBriefObj !== 'undefined') ? activeChapterBriefObj : null;
     if (typeof repairSourceAlignedGeorgian === 'function') {
         for (let i = 0; i < verified.length; i++) {
@@ -10903,6 +10903,21 @@ async function verifyAndRepairChapterBeforeFinish(chunks, outputs, targetLang, t
                     verified[i] = fixedVig;
                     issuesFixed++;
                 }
+            }
+        }
+    }
+    const _elevateKaPreFinish = (typeof elevateGeorgianNativeStyle === 'function' && elevateGeorgianNativeStyle)
+        || (typeof window !== 'undefined' && window.elevateGeorgianNativeStyle);
+    if (typeof _elevateKaPreFinish === 'function') {
+        for (let i = 0; i < verified.length; i++) {
+            if (verified[i] && chunks[i]) {
+                try {
+                    const elevated = _elevateKaPreFinish(verified[i], chunks[i]);
+                    if (elevated && elevated !== verified[i] && assessTranslation(chunks[i], elevated, targetLang).ok) {
+                        verified[i] = elevated;
+                        issuesFixed++;
+                    }
+                } catch (_) {}
             }
         }
     }
@@ -12112,10 +12127,32 @@ function getPhaseTranslator() {
             cloudAvailable: () => hasRealCloud,
             assess: assessTranslation,
             diagnose: (src, out, tgt, gloss) => {
+                const effectiveGloss = (activeTranslationBook || currentBook)?.glossary || gloss;
                 if (tgt === 'ka' && typeof diagnoseGeorgianQuality === 'function') {
-                    return diagnoseGeorgianQuality(src, out, (activeTranslationBook || currentBook)?.glossary || gloss);
+                    return diagnoseGeorgianQuality(src, out, effectiveGloss);
+                }
+                if (tgt === 'en') {
+                    const diagEn = (typeof diagnoseEnglishTranslation === 'function' && diagnoseEnglishTranslation)
+                        || (typeof window !== 'undefined' && window.EngbotEnglishLinguistics?.diagnoseEnglishTranslation);
+                    if (typeof diagEn === 'function') {
+                        return diagEn(src, out, effectiveGloss);
+                    }
                 }
                 return { score: 100, issues: [], criticalCount: 0, majorCount: 0, minorCount: 0, needsRepair: false };
+            },
+            scoreFluency: (src, out, tgt) => {
+                const chapterCtx = (typeof activeChapterBriefObj !== 'undefined') ? activeChapterBriefObj : null;
+                if (tgt === 'ka') {
+                    const scoreKa = (typeof scoreGeorgianFluency === 'function' && scoreGeorgianFluency)
+                        || (typeof window !== 'undefined' && window.scoreGeorgianFluency);
+                    if (typeof scoreKa === 'function') return scoreKa(src, out, chapterCtx);
+                }
+                if (tgt === 'en') {
+                    const scoreEn = (typeof scoreEnglishFluency === 'function' && scoreEnglishFluency)
+                        || (typeof window !== 'undefined' && window.EngbotEnglishLinguistics?.scoreEnglishFluency);
+                    if (typeof scoreEn === 'function') return scoreEn(src, out, chapterCtx);
+                }
+                return { score: 100, metrics: {}, suggestions: [] };
             },
             ruleEngine: applyKaRuleEngine,
             onStage: stage => {
@@ -12189,14 +12226,38 @@ function translationMachine() {
 function finishMachineTranslation(source, output, targetLang) {
     if (!output) return null;
     let refined = EngbotCore.readingText(output);
+    const chapterCtxObj = (typeof activeChapterBriefObj !== 'undefined') ? activeChapterBriefObj : null;
     if (targetLang === 'ka') {
         if (typeof synthesizeGeorgianMorphology === 'function') {
             try { refined = synthesizeGeorgianMorphology(refined); } catch (_) {}
+        }
+        if (typeof repairSourceAlignedGeorgian === 'function') {
+            try {
+                const aligned = repairSourceAlignedGeorgian(source, refined, chapterCtxObj);
+                if (aligned && assessTranslation(source, aligned, targetLang).ok) refined = aligned;
+            } catch (_) {}
+        }
+        const elevateKa = (typeof elevateGeorgianNativeStyle === 'function' && elevateGeorgianNativeStyle)
+            || (typeof window !== 'undefined' && window.elevateGeorgianNativeStyle);
+        if (typeof elevateKa === 'function') {
+            try {
+                const elevated = elevateKa(refined, source);
+                if (elevated && assessTranslation(source, elevated, targetLang).ok) refined = elevated;
+            } catch (_) {}
         }
         if (typeof applyKaRuleEngine === 'function') {
             try {
                 const ruled = applyKaRuleEngine(refined);
                 if (ruled && assessTranslation(source, ruled, targetLang).ok) return ruled;
+            } catch (_) {}
+        }
+    } else if (targetLang === 'en') {
+        const cleanEn = (typeof cleanKaToEnTranslation === 'function' && cleanKaToEnTranslation)
+            || (typeof window !== 'undefined' && window.EngbotEnglishLinguistics?.cleanKaToEnTranslation);
+        if (typeof cleanEn === 'function') {
+            try {
+                const cleaned = cleanEn(source, refined);
+                if (cleaned && assessTranslation(source, cleaned, targetLang).ok) refined = cleaned;
             } catch (_) {}
         }
     }
@@ -12210,11 +12271,43 @@ async function translateChunkLocal(clean, targetLang, contextBefore = '', contex
         ? (contextBefore ? `${effectiveBrief}\n\n${contextBefore}` : effectiveBrief)
         : contextBefore;
     const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto', provider: null };
+    let prevEn = '';
+    let prevKa = '';
+    if (contextBefore) {
+        const rawBefore = String(contextBefore);
+        const mEn = rawBefore.match(/(?:^|\n)EN:\s*([^\n]+)/i);
+        const mKa = rawBefore.match(/(?:^|\n)KA:\s*([^\n]+)/i);
+        if (mEn) prevEn = mEn[1].trim();
+        if (mKa) prevKa = mKa[1].trim();
+        if (!prevEn && !prevKa) {
+            const stripped = rawBefore.replace(/\[Chapter Context Brief\][\s\S]*?\[\/Chapter Context Brief\]/gi, '').trim();
+            if (stripped) {
+                if (/[\u10A0-\u10FF]/.test(stripped)) prevKa = stripped.slice(-260);
+                else prevEn = stripped.slice(-220);
+            }
+        }
+    }
+    let activeGemModel = '';
+    try {
+        activeGemModel = (typeof geminiModel !== 'undefined' && geminiModel)
+            ? String(geminiModel).trim()
+            : ((typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function')
+                ? String(localStorage.getItem('geminiModel') || '').trim()
+                : '');
+    } catch (_) {}
+    const chapterCtxObj = (typeof activeChapterBriefObj !== 'undefined' && activeChapterBriefObj && typeof activeChapterBriefObj === 'object')
+        ? activeChapterBriefObj
+        : undefined;
     const extraOpts = {
         context_before: combinedBefore,
         context_after: contextAfter,
         glossary: Array.isArray(bookRef?.glossary) && bookRef.glossary.length ? bookRef.glossary : undefined,
         book_id: bookRef?.id || undefined,
+        book_title: bookRef?.title || undefined,
+        chapter_context: chapterCtxObj,
+        gemini_model: activeGemModel || undefined,
+        prev_en: prevEn || undefined,
+        prev_ka: prevKa || undefined,
     };
     if (adminRoute.kind === 'server' && ['nllb', 'hybrid_nllb_kona', 'translategemma_hybrid'].includes(adminRoute.provider)) {
         extraOpts.prefer_engine = adminRoute.provider;

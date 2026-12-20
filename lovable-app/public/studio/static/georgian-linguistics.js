@@ -12677,9 +12677,121 @@ function scoreGeorgianFluency(source, candidate, chapterContext = null) {
     };
 }
 
+/**
+ * Zero-Hallucination Deterministic Native Georgian Style Elevator (parity with backend elevate_georgian_native_style).
+ * Elevates bureaucratic MT prose into crisp literary Georgian without mutating facts, digits, or quotes:
+ * 1. 20+ analytical passives (გაკეთებულ იქნა -> გაკეთდა, იქნას მიჩნეული -> მიიჩნიონ, etc.)
+ * 2. Pleonastic conjunction & superlative clashes (თუმცა..., მაგრამ; რადგან..., ამიტომ; ყველაზე უფრო)
+ * 3. Singular human nominative ', რომელიც ' -> ', ვინც ' (never touching რომელსაც/რომელმაც/რომლის/non-human)
+ * 4. Animate possession აქვს -> ჰყავს / ჰქონდა -> ჰყავდა (with safe guard on conjunction 'და')
+ * 5. Real-book Hesse / Vonnegut / Greenleaf grammar polish (გახდა/გამხდარიყო nominative, *გადასცით -> გადაეცით,
+ *    არის მცდელობა ახსნას -> ცდილობს ახსნას, menial chores -> შავ სამუშაოს).
+ */
+const KA_ANALYTICAL_PASSIVE_MAP = [
+    [/(?<![ა-ჰ])გაკეთებულ\s+იქნა(?![ა-ჰ])/g, 'გაკეთდა'],
+    [/(?<![ა-ჰ])მიღებულ\s+იქნა(?![ა-ჰ])/g, 'მიიღეს'],
+    [/(?<![ა-ჰ])შექმნილ\s+იქნა(?![ა-ჰ])/g, 'შეიქმნა'],
+    [/(?<![ა-ჰ])დაწერილ\s+იქნა(?![ა-ჰ])/g, 'დაიწერა'],
+    [/(?<![ა-ჰ])ნათქვამ\s+იქნა(?![ა-ჰ])/g, 'ითქვა'],
+    [/(?<![ა-ჰ])შესრულებულ\s+იქნა(?![ა-ჰ])/g, 'შესრულდა'],
+    [/(?<![ა-ჰ])აღიარებულ\s+იქნა(?![ა-ჰ])/g, 'აღიარეს'],
+    [/(?<![ა-ჰ])გამოქვეყნებულ\s+იქნა(?![ა-ჰ])/g, 'გამოქვეყნდა'],
+    [/(?<![ა-ჰ])დაფუძნებულ\s+იქნა(?![ა-ჰ])/g, 'დაფუძნდა'],
+    [/(?<![ა-ჰ])გადაწყვეტილ\s+იქნა(?![ა-ჰ])/g, 'გადაწყდა'],
+    [/(?<![ა-ჰ])განხორციელებულ\s+იქნა(?![ა-ჰ])/g, 'განხორციელდა'],
+    [/(?<![ა-ჰ])დადგენილ\s+იქნა(?![ა-ჰ])/g, 'დადგინდა'],
+    [/(?<![ა-ჰ])დამტკიცებულ\s+იქნა(?![ა-ჰ])/g, 'დამტკიცდა'],
+    [/(?<![ა-ჰ])დასრულებულ\s+იქნა(?![ა-ჰ])/g, 'დასრულდა'],
+    [/(?<![ა-ჰ])გადაცემულ\s+იქნა(?![ა-ჰ])/g, 'გადაეცა'],
+    [/(?<![ა-ჰ])გაგზავნილ\s+იქნა(?![ა-ჰ])/g, 'გაიგზავნა'],
+    [/(?<![ა-ჰ])გამოყენებულ\s+იქნა(?![ა-ჰ])/g, 'გამოიყენეს'],
+    [/(?<![ა-ჰ])გადატანილ\s+იქნას(?![ა-ჰ])/g, 'გადაიტანონ'],
+    [/(?<![ა-ჰ])გადატანილ\s+იქნა(?![ა-ჰ])/g, 'გადაიტანეს'],
+    [/(?<![ა-ჰ])შენარჩუნებულ\s+იყოს(?![ა-ჰ])/g, 'შენარჩუნდეს'],
+    [/(?<![ა-ჰ])შენარჩუნებულ\s+იქნა(?![ა-ჰ])/g, 'შენარჩუნდა'],
+    [/(?<![ა-ჰ])იქნას\s+მიჩნეული(?![ა-ჰ])/g, 'მიიჩნიონ'],
+    [/(?<![ა-ჰ])მიჩნეულ\s+იქნას(?![ა-ჰ])/g, 'მიიჩნიონ'],
+    [/(?<![ა-ჰ])მიჩნეულ\s+იქნა(?![ა-ჰ])/g, 'მიიჩნიეს'],
+    [/(?<![ა-ჰ])აშენებულ\s+იქნა(?![ა-ჰ])/g, 'აშენდა'],
+    [/(?<![ა-ჰ])აღმოჩენილ\s+იქნა(?![ა-ჰ])/g, 'აღმოჩნდა'],
+    [/(?<![ა-ჰ])გამოვლენილ\s+იქნა(?![ა-ჰ])/g, 'გამოვლინდა'],
+    [/(?<![ა-ჰ])დანიშნულ\s+იქნა(?![ა-ჰ])/g, 'დაინიშნა'],
+    [/(?<![ა-ჰ])მოწვეულ\s+იქნა(?![ა-ჰ])/g, 'მოიწვიეს'],
+    [/(?<![ა-ჰ])გაუქმებულ\s+იქნა(?![ა-ჰ])/g, 'გაუქმდა'],
+    [/(?<![ა-ჰ])შეცვლილ\s+იქნა(?![ა-ჰ])/g, 'შეიცვალა'],
+    [/(?<![ა-ჰ])განხილულ\s+იქნა(?![ა-ჰ])/g, 'განიხილეს'],
+];
+
+function elevateGeorgianNativeStyle(text, source = '') {
+    if (!text || typeof text !== 'string') return text || '';
+    const orig = text;
+    const src = String(source || '');
+    const origDigits = (orig.match(/\d+(?:[.,]\d+)*/g) || []).join('|');
+    let out = orig;
+
+    // 1. Bureaucratic analytical passive -> native synthetic Georgian
+    for (const [pat, repl] of KA_ANALYTICAL_PASSIVE_MAP) {
+        out = out.replace(pat, repl);
+    }
+
+    // 2. Pleonastic conjunction & superlative clashes
+    out = out.replace(/(?<![ა-ჰ])თუმცა\s+([^.!?]{3,160}),\s*მაგრამ(?![ა-ჰ])/g, 'თუმცა $1,');
+    out = out.replace(/(?<![ა-ჰ])მიუხედავად\s+იმისა,\s*რომ\s+([^.!?]{3,160}),\s*მაგრამ(?![ა-ჰ])/g, 'მიუხედავად იმისა, რომ $1,');
+    out = out.replace(/(?<![ა-ჰ])(რადგან(?:აც)?)\s+([^.!?]{3,160}),\s*ამიტომ(?![ა-ჰ])/g, '$1 $2,');
+    out = out.replace(/(?<![ა-ჰ])ყველაზე\s+უფრო(?![ა-ჰ])/g, 'ყველაზე');
+
+    // 3. Singular human nominative ', რომელიც ' -> ', ვინც ' (never touching oblique რომელსაც/რომელმაც/რომლის/რომელშიც)
+    out = out.replace(
+        /(?<![ა-ჰ])(ადამიანი|კაცი|ქალი|ბავშვი|მსახური|ლიდერი|მეგობარი|მწერალი|ავტორი|მასწავლებელი|მეფე|მთხრობელი|პიროვნება),\s*რომელიც(?=\s+[ა-ჰ])/g,
+        '$1, ვინც'
+    );
+
+    // 4. Animate possession აქვს -> ჰყავს / ჰქონდა -> ჰყავდა
+    out = out.replace(
+        /(?<![ა-ჰ])(შვილი|შვილები|ძმა|მამა|დედა|მეგობარი|მეგობრები|მეუღლე|ცოლი|ქმარი|მასწავლებელი|მოსწავლე|ექიმი|ძაღლი|კატა|ცხენი)\s+აქვს(?![ა-ჰ])/g,
+        '$1 ჰყავს'
+    );
+    out = out.replace(
+        /(?<![ა-ჰ])(შვილი|შვილები|ძმა|მამა|დედა|მეგობარი|მეგობრები|მეუღლე|ცოლი|ქმარი|მასწავლებელი|მოსწავლე|ექიმი|ძაღლი|კატა|ცხენი)\s+ჰქონდა(?![ა-ჰ])/g,
+        '$1 ჰყავდა'
+    );
+    // Safe guard for 'და' (sister vs conjunction 'and'): require preceding numeral/possessive/kinship modifier
+    out = out.replace(
+        /(?<![ა-ჰ])((?:ერთი|ორი|სამი|ოთხი|ხუთი|უფროსი|უმცროსი|მისი|ჩემი|შენი|თავისი|საკუთარი|რამდენიმე)\s+და)\s+აქვს(?![ა-ჰ])/g,
+        '$1 ჰყავს'
+    );
+    out = out.replace(
+        /(?<![ა-ჰ])((?:ერთი|ორი|სამი|ოთხი|ხუთი|უფროსი|უმცროსი|მისი|ჩემი|შენი|თავისი|საკუთარი|რამდენიმე)\s+და)\s+ჰქონდა(?![ა-ჰ])/g,
+        '$1 ჰყავდა'
+    );
+
+    // 5. Real-book Hesse / Vonnegut / Greenleaf grammar polish
+    out = out.replace(/(?<![ა-ჰ])სასულიერო\s+პირად\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])/g, 'სასულიერო პირი $1');
+    out = out.replace(/(?<![ა-ჰ])ლიდერად\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])/g, 'ლიდერი $1');
+    out = out.replace(/(?<![ა-ჰ])ექიმად\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])/g, 'ექიმი $1');
+    out = out.replace(/(?<![ა-ჰ])მეფედ\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])/g, 'მეფე $1');
+    out = out.replace(/(?<![ა-ჰ])მწერლად\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])/g, 'მწერალი $1');
+    out = out.replace(/(?<![ა-ჰ])მასწავლებლად\s+(გახდა|გამხდარიყო|გახდეს|გახდებოდა|გახდება)(?![ა-ჰ])/g, 'მასწავლებელი $1');
+    out = out.replace(/(?<![ა-ჰ])გადასცით(?![ა-ჰ])/g, 'გადაეცით');
+    out = out.replace(/(?<![ა-ჰ])არის\s+მცდელობა,?\s+ახსნას(?![ა-ჰ])/g, 'ცდილობს ახსნას');
+
+    if (src && /\bmenial\s+chores?\b/i.test(src)) {
+        out = out.replace(/(?<![ა-ჰ])(?:შავ|ცუდ)\s+საქმეებს(?![ა-ჰ])/g, 'შავ სამუშაოს');
+    }
+
+    // Clean any accidental double spaces introduced around commas
+    out = out.replace(/,\s*,/g, ',').replace(/[ \t]{2,}/g, ' ');
+
+    // Safety invariant: never mutate digits or truncate output
+    const newDigits = (out.match(/\d+(?:[.,]\d+)*/g) || []).join('|');
+    if (newDigits !== origDigits || !out.trim()) return orig;
+    return out;
+}
+
 if (typeof window !== 'undefined') {
     window.diagnoseGeorgianQuality = diagnoseGeorgianQuality;
     window.scoreGeorgianFluency = scoreGeorgianFluency;
+    window.elevateGeorgianNativeStyle = elevateGeorgianNativeStyle;
     window.KA_NATIVE_FLUENCY_LITERARY_CRAFT = KA_NATIVE_FLUENCY_LITERARY_CRAFT;
     window.repairSourceAlignedGeorgian = repairSourceAlignedGeorgian;
     window.stripTranslationWrappers = stripTranslationWrappers;
@@ -12808,6 +12920,7 @@ if (typeof module !== 'undefined' && module.exports) {
         validateGeorgianTranslation,
         diagnoseGeorgianQuality,
         scoreGeorgianFluency,
+        elevateGeorgianNativeStyle,
         repairSourceAlignedGeorgian,
         stripTranslationWrappers,
         dedupeAdjacentGeorgianWords,

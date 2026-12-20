@@ -3139,6 +3139,761 @@ def _stem_in_text(stem: str, text: str) -> bool:
     return bool(re.search(r"(?<![ა-ჰ])" + re.escape(stem), text))
 
 
+# ---------------------------------------------------------------------------
+# 4b. Deterministic Cross-Chapter Bilingual Entity & Compound-Term Lock Engine
+# ---------------------------------------------------------------------------
+_ENTITY_EXTRACT_STOPWORDS = frozenset({
+    "the", "this", "that", "these", "those", "there", "their", "they", "them", "then",
+    "when", "where", "what", "which", "while", "with", "without", "within", "would",
+    "could", "should", "about", "above", "after", "again", "against", "almost", "along",
+    "already", "also", "although", "always", "among", "another", "because", "before",
+    "behind", "below", "between", "beyond", "chapter", "section", "part", "book",
+    "prologue", "epilogue", "introduction", "preface", "foreword", "conclusion", "page",
+    "however", "therefore", "moreover", "furthermore", "meanwhile", "instead", "perhaps",
+    "every", "everyone", "everything", "nothing", "something", "someone", "anyone",
+    "first", "second", "third", "many", "most", "much", "more", "some", "such", "only",
+    "other", "others", "even", "still", "never", "ever", "just", "very", "here", "from",
+    "into", "onto", "over", "under", "through", "during", "until", "since", "though",
+    "once", "later", "soon", "suddenly", "finally", "eventually", "yet", "but", "and",
+    "for", "nor", "not", "all", "both", "each", "few", "her", "his", "its", "our",
+    "she", "him", "you", "your", "who", "whom", "whose", "why", "how", "one", "two",
+    "three", "four", "five", "six", "seven", "eight", "nine", "ten", "next", "last",
+    "new", "old", "great", "little", "long", "good", "high", "small", "large", "dark",
+    "light", "cold", "warm", "deep", "true", "full", "free", "open", "early", "late",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "june", "july", "august", "september",
+    "october", "november", "december", "king", "queen", "lord", "lady", "master",
+    "captain", "doctor", "professor", "father", "mother", "brother", "sister",
+    "morning", "evening", "night", "winter", "spring", "summer", "autumn",
+})
+
+_KA_COMMON_NON_ENTITY_WORDS = frozenset({
+    "და", "რომ", "არის", "იყო", "იყვნენ", "მაგრამ", "თუმცა", "რადგან", "ხოლო", "როცა",
+    "როდესაც", "სადაც", "ვინც", "რაც", "რომელიც", "რომელმაც", "რომელსაც", "მისი",
+    "თავისი", "თავის", "მათი", "ჩემი", "შენი", "ჩვენი", "თქვენი", "ყველა", "ყველას",
+    "ერთი", "ორი", "სამი", "მეორე", "პირველი", "შემდეგ", "ბოლოს", "უკვე", "ისევ",
+    "კვლავ", "მხოლოდ", "ძალიან", "უფრო", "სწორედ", "თითქმის", "ალბათ", "თურმე",
+    "უთხრა", "თქვა", "ჰკითხა", "უპასუხა", "გაიგო", "დაინახა", "მიხვდა", "ფიქრობდა",
+    "იცოდა", "შეძლო", "დაიწყო", "გააგრძელა", "წავიდა", "მოვიდა", "დაბრუნდა",
+    "შევიდა", "გავიდა", "დადგა", "დაჯდა", "იდგა", "იჯდა", "ჰქონდა", "აქვს", "ჰყავს",
+    "ჰყავდა", "სურდა", "უნდა", "შეიძლება", "ადამიანი", "ხალხი", "ქალაქი", "სახლი",
+    "დრო", "დღე", "ღამე", "დილით", "საღამოს", "წელი", "გზა", "ხელი", "თვალი",
+    "გული", "სული", "სიტყვა", "საქმე", "წიგნი", "სამყარო", "ქვეყანა", "ცხოვრება",
+})
+
+_EN_COMPOUND_PREFIX_KA_STEMS: Dict[str, Tuple[str, ...]] = {
+    "glass": ("შუშ", "მინ", "ბროლ"),
+    "crystal": ("ბროლ", "კრისტალ", "შუშ"),
+    "star": ("ვარსკვლავ",),
+    "sun": ("მზ",),
+    "moon": ("მთვარ",),
+    "shadow": ("ჩრდილ",),
+    "night": ("ღამ",),
+    "light": ("სინათლ", "ნათელ", "შუქ"),
+    "dark": ("ბნელ", "სიბნელ"),
+    "fire": ("ცეცხლ",),
+    "flame": ("ალ", "ცეცხლ"),
+    "frost": ("ყინულ", "სუსხ", "თრთვილ"),
+    "ice": ("ყინულ",),
+    "storm": ("ქარიშხალ", "ქარიშხლ", "შტორმ", "გრიგალ"),
+    "wind": ("ქარ",),
+    "stone": ("ქვ",),
+    "iron": ("რკინ",),
+    "steel": ("ფოლად",),
+    "silver": ("ვერცხლ",),
+    "gold": ("ოქრო",),
+    "golden": ("ოქრო",),
+    "bronze": ("ბრინჯაო",),
+    "copper": ("სპილენძ",),
+    "brass": ("თითბრ", "სპილენძ"),
+    "blood": ("სისხლ",),
+    "soul": ("სულ",),
+    "spirit": ("სულ",),
+    "dream": ("სიზმარ", "სიზმრ", "ოცნებ"),
+    "mind": ("გონებ", "აზრ"),
+    "ash": ("ფერფლ",),
+    "ashen": ("ფერფლ", "ნაცრ"),
+    "void": ("სიცარიელ",),
+    "time": ("დრო",),
+    "clock": ("საათ",),
+    "clockwork": ("საათ", "მექანიზმ"),
+    "sky": ("ც", "ზეც"),
+    "sea": ("ზღვ",),
+    "river": ("მდინარ",),
+    "mountain": ("მთ",),
+    "forest": ("ტყ",),
+    "amber": ("ქარვ",),
+    "crimson": ("ალისფერ", "მეწამულ"),
+    "obsidian": ("ობსიდიან",),
+    "emerald": ("ზურმუხტ",),
+    "sapphire": ("საფირონ",),
+    "ruby": ("ლალ",),
+    "silk": ("აბრეშუმ",),
+    "velvet": ("ხავერდ",),
+    "truth": ("ჭეშმარიტებ", "სიმართლ"),
+    "lore": ("ცოდნ", "სიბრძნ", "გადმოცემ"),
+    "oath": ("ფიც",),
+    "spell": ("შელოცვ", "ჯადო"),
+    "gate": ("კარიბჭ", "ჭიშკარ"),
+    "book": ("წიგნ",),
+    "chronicle": ("ქრონიკ", "მატიან"),
+}
+
+_EN_COMPOUND_HEAD_KA_STEMS: Dict[str, Tuple[str, ...]] = {
+    "weaver": ("მქსოვ", "ქსოვ", "მეფეიქრ", "ფეიქარ", "ფეიქრ", "მწარმოებ", "ხელოსან", "ხელოსნ", "ოსტატ"),
+    "keeper": ("მცველ", "დამცველ", "შემნახველ", "მფარველ"),
+    "maker": ("მკეთებელ", "მწარმოებელ", "ოსტატ", "შემქმნელ", "ხელოსან", "ხელოსნ"),
+    "smith": ("მჭედელ", "მჭედლ"),
+    "wright": ("ოსტატ", "მშენებელ", "ხელოსან", "ხელოსნ"),
+    "forge": ("სამჭედლო", "ქურ", "სახელოსნო"),
+    "spire": ("შპილ", "კოშკ", "წვეტ"),
+    "tower": ("კოშკ",),
+    "citadel": ("ციტადელ", "ციხესიმაგრ"),
+    "gate": ("კარიბჭ", "ჭიშკარ"),
+    "bridge": ("ხიდ",),
+    "crown": ("გვირგვინ",),
+    "blade": ("მახვილ", "ხმალ", "ხმლ", "პირ"),
+    "sword": ("ხმალ", "ხმლ", "მახვილ"),
+    "guild": ("გილდი", "ამქარ", "ამქრ"),
+    "order": ("ორდენ",),
+    "vale": ("ხეობ", "ველ"),
+    "valley": ("ხეობ", "ველ"),
+    "haven": ("ნავსაყუდელ", "თავშესაფარ", "თავშესაფრ"),
+    "walker": ("მავალ", "მსვლელ", "მგზავრ"),
+    "runner": ("მორბენალ", "მსრბოლ"),
+    "caller": ("მომხმობ", "მხმობელ"),
+    "singer": ("მომღერალ", "მგალობელ"),
+    "speaker": ("მომხსენებელ", "მთქმელ", "მქადაგებელ"),
+    "binder": ("მკვრელ", "შემკვრელ", "ამკინძავ"),
+    "breaker": ("გამტეხ", "დამრღვევ", "მმუსვრელ"),
+    "seeker": ("მაძიებელ",),
+    "hunter": ("მონადირ",),
+    "guard": ("მცველ", "გუშაგ"),
+    "warden": ("მცველ", "ზედამხედველ", "გუშაგ"),
+    "master": ("ოსტატ", "მბრძანებელ", "ბატონ"),
+    "lord": ("მბრძანებელ", "ბატონ", "უფალ"),
+    "heart": ("გულ",),
+    "born": ("შობილ",),
+    "bound": ("შეკრულ", "მიჯაჭვულ"),
+    "shaper": ("მძერწავ", "შემქმნელ", "ოსტატ"),
+    "mender": ("შემკეთებელ", "მკურნალ"),
+    "crafter": ("ოსტატ", "ხელოსან", "ხელოსნ", "შემქმნელ"),
+    "weaver's": ("მქსოვ", "ქსოვ", "მეფეიქრ", "ფეიქარ", "ფეიქრ", "მწარმოებ", "ხელოსან", "ხელოსნ", "ოსტატ"),
+}
+
+_KA_CASE_SUFFIX_TAGS: Tuple[Tuple[str, str], ...] = (
+    ("ებისთვის", "pl_for"),
+    ("ებიდან", "pl_from"),
+    ("ებთან", "pl_with"),
+    ("ებამდე", "pl_to"),
+    ("ებში", "pl_in"),
+    ("ებზე", "pl_on"),
+    ("ებმა", "pl_erg"),
+    ("ების", "pl_gen"),
+    ("ებით", "pl_ins"),
+    ("ებს", "pl_dat"),
+    ("ები", "pl_nom"),
+    ("ისთვის", "for"),
+    ("ისკენ", "toward"),
+    ("იდან", "from"),
+    ("სთვის", "for"),
+    ("სთან", "with"),
+    ("ამდე", "to"),
+    ("დან", "from"),
+    ("თან", "with"),
+    ("ში", "in"),
+    ("ზე", "on"),
+    ("მა", "erg"),
+    ("ის", "gen"),
+    ("ით", "ins"),
+    ("თი", "ins"),
+    ("ად", "adv"),
+    ("ს", "dat"),
+    ("ი", "nom"),
+)
+
+
+def _strip_ka_case_suffix(word: str) -> Tuple[str, str]:
+    """Return `(stem, case_tag)` for a Georgian inflected word."""
+    w = (word or "").strip()
+    if len(w) < 3:
+        return w, "nom"
+    for suf, tag in _KA_CASE_SUFFIX_TAGS:
+        if w.endswith(suf) and len(w) - len(suf) >= 2:
+            return w[: -len(suf)], tag
+    if w.endswith("მ") and len(w) >= 4 and w[-2] in "აეოუ":
+        return w[:-1], "erg"
+    return w, "nom"
+
+
+def _normalize_ka_word_to_nominative(word: str) -> str:
+    """Normalize an inflected Georgian noun/name to clean Nominative citation form."""
+    w = (word or "").strip()
+    if len(w) < 3:
+        return w
+    # Vowel-stem ergative/dative/postpositional (e.g. აურელიამ -> აურელია, ქსოვას -> ქსოვა, ლეომ -> ლეო)
+    for suf in ("სთვის", "სთან", "დან", "ში", "ზე", "თი", "მ", "ს"):
+        if w.endswith(suf) and len(w) - len(suf) >= 3 and w[-len(suf) - 1] in "აეოუ":
+            return w[: -len(suf)]
+    stem, tag = _strip_ka_case_suffix(w)
+    if tag == "nom":
+        return w
+    if stem and stem[-1] in "აეოუ":
+        return stem
+    return stem + "ი" if stem else w
+
+
+def _inflect_georgian_lemma(canonical_lemma: str, case_tag: str) -> str:
+    """Inflect the final word of a canonical Georgian nominative phrase to match `case_tag`."""
+    clean = (canonical_lemma or "").strip()
+    if not clean:
+        return ""
+    parts = clean.split()
+    prefix = " ".join(parts[:-1])
+    last = parts[-1]
+    tag = case_tag or "nom"
+
+    if last.endswith("ი") and len(last) >= 3:
+        stem = last[:-1]
+        table = {
+            "nom": stem + "ი",
+            "erg": stem + "მა",
+            "dat": stem + "ს",
+            "gen": stem + "ის",
+            "ins": stem + "ით",
+            "adv": stem + "ად",
+            "in": stem + "ში",
+            "on": stem + "ზე",
+            "with": stem + "თან",
+            "from": stem + "იდან",
+            "for": stem + "ისთვის",
+            "toward": stem + "ისკენ",
+            "to": stem + "ამდე",
+            "pl_nom": stem + "ები",
+            "pl_erg": stem + "ებმა",
+            "pl_dat": stem + "ებს",
+            "pl_gen": stem + "ების",
+            "pl_ins": stem + "ებით",
+            "pl_in": stem + "ებში",
+            "pl_on": stem + "ებზე",
+            "pl_with": stem + "ებთან",
+            "pl_from": stem + "ებიდან",
+            "pl_for": stem + "ებისთვის",
+            "pl_to": stem + "ებამდე",
+        }
+        inflected = table.get(tag, last)
+    elif last.endswith("ა") and len(last) >= 3:
+        trunc = last[:-1]
+        table = {
+            "nom": last,
+            "erg": last + "მ",
+            "dat": last + "ს",
+            "gen": trunc + "ის",
+            "ins": trunc + "ით",
+            "adv": last + "დ",
+            "in": last + "ში",
+            "on": last + "ზე",
+            "with": last + "სთან",
+            "from": trunc + "იდან",
+            "for": trunc + "ისთვის",
+            "toward": trunc + "ისკენ",
+            "to": last + "მდე",
+            "pl_nom": trunc + "ები",
+            "pl_erg": trunc + "ებმა",
+            "pl_dat": trunc + "ებს",
+            "pl_gen": trunc + "ების",
+            "pl_ins": trunc + "ებით",
+            "pl_in": trunc + "ებში",
+            "pl_on": trunc + "ებზე",
+            "pl_with": trunc + "ებთან",
+            "pl_from": trunc + "ებიდან",
+            "pl_for": trunc + "ებისთვის",
+            "pl_to": trunc + "ებამდე",
+        }
+        inflected = table.get(tag, last)
+    elif last and last[-1] in "ეოუ":
+        table = {
+            "nom": last,
+            "erg": last + "მ",
+            "dat": last + "ს",
+            "gen": last + "ს",
+            "ins": last + "თი",
+            "adv": last + "დ",
+            "in": last + "ში",
+            "on": last + "ზე",
+            "with": last + "სთან",
+            "from": last + "დან",
+            "for": last + "სთვის",
+            "toward": last + "სკენ",
+            "to": last + "მდე",
+            "pl_nom": last + "ები",
+            "pl_erg": last + "ებმა",
+            "pl_dat": last + "ებს",
+            "pl_gen": last + "ების",
+            "pl_ins": last + "ებით",
+            "pl_in": last + "ებში",
+            "pl_on": last + "ებზე",
+            "pl_with": last + "ებთან",
+            "pl_from": last + "ებიდან",
+            "pl_for": last + "ებისთვის",
+            "pl_to": last + "ებამდე",
+        }
+        inflected = table.get(tag, last)
+    else:
+        stem = last
+        table = {
+            "nom": stem,
+            "erg": stem + "მა",
+            "dat": stem + "ს",
+            "gen": stem + "ის",
+            "ins": stem + "ით",
+            "adv": stem + "ად",
+            "in": stem + "ში",
+            "on": stem + "ზე",
+            "with": stem + "თან",
+            "from": stem + "იდან",
+            "for": stem + "ისთვის",
+            "toward": stem + "ისკენ",
+            "to": stem + "ამდე",
+            "pl_nom": stem + "ები",
+            "pl_erg": stem + "ებმა",
+            "pl_dat": stem + "ებს",
+            "pl_gen": stem + "ების",
+        }
+        inflected = table.get(tag, last)
+
+    return f"{prefix} {inflected}".strip() if prefix else inflected
+
+
+_KA_PHONETIC_FOLD = str.maketrans({
+    "ქ": "კ", "ყ": "კ", "ფ": "პ", "თ": "ტ", "ჭ": "ჩ", "წ": "ც",
+    "ძ": "ზ", "ჟ": "ჯ", "ღ": "გ", "ხ": "ჰ", "უ": "ვ",
+})
+_KA_VOWELS = frozenset("აეიოუ")
+
+
+def _ka_phonetic_norm(word: str) -> str:
+    stem, _ = _strip_ka_case_suffix(word)
+    return stem.translate(_KA_PHONETIC_FOLD)
+
+
+def _en_token_to_ka_phonetic(token: str) -> str:
+    low = re.sub(r"[^a-z]", "", (token or "").lower())
+    if not low:
+        return ""
+    if len(low) >= 4 and low.endswith("e") and low[-2] not in "aeiouy":
+        low = low[:-1]
+    digraphs = (
+        ("tch", "ჩ"), ("sch", "შ"), ("sh", "შ"), ("ch", "ჩ"), ("th", "ტ"),
+        ("ph", "პ"), ("wh", "ვ"), ("ck", "კ"), ("qu", "კვ"), ("ae", "ე"),
+        ("ai", "ეი"), ("ay", "ეი"), ("ei", "ეი"), ("ee", "ი"), ("oo", "ვ"),
+        ("ea", "ი"), ("ou", "ავ"), ("ow", "ოვ"), ("gh", ""), ("kn", "ნ"), ("wr", "რ"),
+    )
+    single = {
+        "a": "ა", "b": "ბ", "c": "კ", "d": "დ", "e": "ე", "f": "პ", "g": "გ",
+        "h": "ჰ", "i": "ი", "j": "ჯ", "k": "კ", "l": "ლ", "m": "მ", "n": "ნ",
+        "o": "ო", "p": "პ", "q": "კ", "r": "რ", "s": "ს", "t": "ტ", "u": "ვ",
+        "v": "ვ", "w": "ვ", "x": "კს", "y": "ი", "z": "ზ",
+    }
+    out: List[str] = []
+    i = 0
+    while i < len(low):
+        hit = False
+        for dg, rep in digraphs:
+            if low.startswith(dg, i):
+                if rep:
+                    out.append(rep)
+                i += len(dg)
+                hit = True
+                break
+        if hit:
+            continue
+        ch = low[i]
+        if i + 1 < len(low) and low[i + 1] == ch and ch not in "aeiou":
+            i += 1
+        out.append(single.get(ch, ""))
+        i += 1
+    return "".join(out).translate(_KA_PHONETIC_FOLD)
+
+
+def _levenshtein_sim(a: str, b: str) -> float:
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    la, lb = len(a), len(b)
+    prev = list(range(lb + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i] + [0] * lb
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+        prev = cur
+    return max(0.0, 1.0 - prev[lb] / max(la, lb))
+
+
+def _phonetic_similarity_en_ka(en_token: str, ka_word: str) -> float:
+    """Compare an English proper name token against a Georgian word (case-stripped & phonetically folded)."""
+    if not en_token or not ka_word or ka_word in _KA_COMMON_NON_ENTITY_WORDS:
+        return 0.0
+    a = _en_token_to_ka_phonetic(en_token)
+    b = _ka_phonetic_norm(ka_word)
+    if len(a) < 2 or len(b) < 2:
+        return 0.0
+    full_sim = _levenshtein_sim(a, b)
+    ca = "".join(ch for ch in a if ch not in _KA_VOWELS)
+    cb = "".join(ch for ch in b if ch not in _KA_VOWELS)
+    cons_sim = _levenshtein_sim(ca, cb) if (len(ca) >= 2 and len(cb) >= 2) else full_sim
+    # Allow English 'th' rendered as Georgian 'ს' (e.g. Thorne -> სორნი)
+    if "th" in en_token.lower() and b.startswith("ს") and a.startswith("ტ"):
+        alt_full = _levenshtein_sim("ს" + a[1:], b)
+        alt_cons = _levenshtein_sim("ს" + ca[1:], cb) if (len(ca) >= 2 and len(cb) >= 2) else alt_full
+        full_sim = max(full_sim, alt_full * 0.96)
+        cons_sim = max(cons_sim, alt_cons * 0.96)
+    return 0.55 * full_sim + 0.45 * cons_sim
+
+
+def _decompose_compound_en_term(term: str) -> Optional[Tuple[Tuple[str, ...], Tuple[str, ...]]]:
+    """Decompose a fused or spaced English compound literary term (e.g. 'Glassweaver', 'Silver Spire') into Georgian stem families."""
+    clean = re.sub(r"['’]s$", "", (term or "").strip())
+    if not clean:
+        return None
+    parts = [p.lower() for p in re.split(r"[\s-]+", clean) if p]
+    if len(parts) == 2:
+        p1, p2 = parts[0], parts[1]
+        p2_sing = p2[:-1] if p2.endswith("s") and len(p2) > 4 and p2 not in _EN_COMPOUND_HEAD_KA_STEMS else p2
+        if p1 in _EN_COMPOUND_PREFIX_KA_STEMS and p2_sing in _EN_COMPOUND_HEAD_KA_STEMS:
+            return _EN_COMPOUND_PREFIX_KA_STEMS[p1], _EN_COMPOUND_HEAD_KA_STEMS[p2_sing]
+        return None
+    if len(parts) == 1:
+        w = parts[0]
+        w_sing = w[:-1] if w.endswith("s") and len(w) > 6 else w
+        for pref, pref_stems in _EN_COMPOUND_PREFIX_KA_STEMS.items():
+            if w_sing.startswith(pref) and len(w_sing) > len(pref) + 2:
+                rest = w_sing[len(pref):]
+                if rest in _EN_COMPOUND_HEAD_KA_STEMS:
+                    return pref_stems, _EN_COMPOUND_HEAD_KA_STEMS[rest]
+    return None
+
+
+def _extract_ka_spans_for_compound(
+    georgian_text: str,
+    pref_stems: Tuple[str, ...],
+    head_stems: Tuple[str, ...],
+) -> List[Tuple[int, int, str, str]]:
+    """
+    Find all Georgian spans (2-word or fused 1-word) matching a compound term's `(pref_stems, head_stems)`.
+    Returns list of `(start, end, matched_text, last_word)`.
+    """
+    matches: List[Tuple[int, int, str, str]] = []
+    tokens = [(m.start(), m.end(), m.group(0)) for m in re.finditer(r"[\u10A0-\u10FF]+", georgian_text)]
+    used_indices = set()
+    # 1. Adjacent 2-word spans: <pref_stem...> <head_stem...>
+    for i in range(len(tokens) - 1):
+        s1, e1, w1 = tokens[i]
+        s2, e2, w2 = tokens[i + 1]
+        gap = georgian_text[e1:s2]
+        if not re.fullmatch(r"\s+", gap):
+            continue
+        if any(w1.startswith(ps) for ps in pref_stems) and any(w2.startswith(hs) for hs in head_stems):
+            matches.append((s1, e2, georgian_text[s1:e2], w2))
+            used_indices.add(i)
+            used_indices.add(i + 1)
+    # 2. Fused 1-word compound (e.g. შუშამქსოველი / მინამქსოველი)
+    for i, (s1, e1, w1) in enumerate(tokens):
+        if i in used_indices or len(w1) < 7:
+            continue
+        if any(w1.startswith(ps) for ps in pref_stems) and any(hs in w1[2:] for hs in head_stems):
+            matches.append((s1, e1, w1, w1))
+    return matches
+
+
+def extract_bilingual_entity_locks(
+    source: str,
+    translated: str,
+    src: str = "en",
+    tgt: str = "ka",
+) -> Dict[str, str]:
+    """
+    Deterministically extract high-confidence per-book entity & compound-term locks
+    `{source_term: canonical_target_lemma}` from a verified (qa_score >= 95) bilingual pair.
+    Works for EN -> KA (proper names like 'Kaelen Thorne' -> 'კელენ თორნი' AND compound
+    book terms like 'Glassweaver' -> 'შუშის მქსოველი') and KA -> EN proper nouns.
+    """
+    if not source or not translated:
+        return {}
+    s_lang = str(src or "en").lower()[:2]
+    t_lang = str(tgt or "ka").lower()[:2]
+    locks: Dict[str, str] = {}
+
+    if s_lang == "en" and t_lang == "ka":
+        ka_tokens = [(m.start(), m.end(), m.group(0)) for m in re.finditer(r"[\u10A0-\u10FF]+", translated)]
+        if not ka_tokens:
+            return {}
+
+        # A. Multi-word Proper Names (e.g. "Kaelen Thorne", "Silver Spire")
+        seen_multi: List[str] = []
+        for m in re.finditer(r"(?<![A-Za-z])([A-Z][a-z]{2,18}(?:\s+[A-Z][a-z]{2,18}){1,2})(?![A-Za-z])", source):
+            phrase = re.sub(r"\s+", " ", m.group(1)).strip()
+            parts = phrase.split()
+            if parts[0].lower() in _ENTITY_EXTRACT_STOPWORDS or parts[-1].lower() in _ENTITY_EXTRACT_STOPWORDS:
+                continue
+            if phrase not in seen_multi:
+                seen_multi.append(phrase)
+
+        locked_parts = set()
+        for phrase in seen_multi[:12]:
+            # First check if it's a semantic compound (e.g. "Silver Spire", "Glass Weaver")
+            comp = _decompose_compound_en_term(phrase)
+            if comp:
+                c_hits = _extract_ka_spans_for_compound(translated, comp[0], comp[1])
+                if c_hits:
+                    _s, _e, raw_span, last_w = c_hits[0]
+                    span_parts = raw_span.split()
+                    norm_last = _normalize_ka_word_to_nominative(last_w)
+                    canon = f"{' '.join(span_parts[:-1])} {norm_last}".strip() if len(span_parts) > 1 else norm_last
+                    locks[phrase] = canon
+                    continue
+
+            # Phonetic multi-word proper name alignment
+            en_parts = phrase.split()
+            k = len(en_parts)
+            best_score = 0.0
+            best_span: Optional[List[str]] = None
+            for i in range(len(ka_tokens) - k + 1):
+                ok_gap = True
+                for j in range(k - 1):
+                    if not re.fullmatch(r"\s+", translated[ka_tokens[i + j][1] : ka_tokens[i + j + 1][0]]):
+                        ok_gap = False
+                        break
+                if not ok_gap:
+                    continue
+                cand_words = [ka_tokens[i + j][2] for j in range(k)]
+                sims = [_phonetic_similarity_en_ka(en_parts[j], cand_words[j]) for j in range(k)]
+                if all(sc >= 0.56 for sc in sims):
+                    avg_sc = sum(sims) / k
+                    if avg_sc >= 0.66 and avg_sc > best_score:
+                        best_score = avg_sc
+                        best_span = cand_words
+            if best_span:
+                norm_last = _normalize_ka_word_to_nominative(best_span[-1])
+                # Given names keep their stem (uninflected) inside multi-word Georgian names (e.g. კელენ თორნი)
+                canon = " ".join(best_span[:-1] + [norm_last])
+                locks[phrase] = canon
+                # Also record individual name parts (>=4 chars) for later single-name references
+                for ep, kw in zip(en_parts, best_span):
+                    if len(ep) >= 4 and ep.lower() not in _ENTITY_EXTRACT_STOPWORDS and ep not in locks:
+                        locks[ep] = _normalize_ka_word_to_nominative(kw)
+                        locked_parts.add(ep)
+
+        # B. Compound & Unique Capitalized Single-Word Book Terms (e.g. "Glassweaver", "Starforge")
+        single_candidates: List[str] = []
+        # 1. Compound words anywhere in source (including sentence-initial)
+        for m in re.finditer(r"(?<![A-Za-z])([A-Z][a-z]{5,24})(?![A-Za-z])", source):
+            tok = m.group(1)
+            tok_base = tok[:-1] if tok.endswith("s") and _decompose_compound_en_term(tok[:-1]) else tok
+            if tok_base.lower() in _ENTITY_EXTRACT_STOPWORDS or tok_base in locks:
+                continue
+            if _decompose_compound_en_term(tok_base) and tok_base not in single_candidates:
+                single_candidates.append(tok_base)
+        # 2. Mid-sentence capitalized unique proper names (len >= 4)
+        for m in re.finditer(r"(?<=[a-z,;:]\s)([A-Z][a-z]{3,20})(?![A-Za-z])", source):
+            tok = m.group(1)
+            if tok.lower() in _ENTITY_EXTRACT_STOPWORDS or tok in locks or tok in locked_parts:
+                continue
+            if tok not in single_candidates:
+                single_candidates.append(tok)
+
+        for tok in single_candidates[:16]:
+            comp = _decompose_compound_en_term(tok)
+            if comp:
+                c_hits = _extract_ka_spans_for_compound(translated, comp[0], comp[1])
+                if c_hits:
+                    _s, _e, raw_span, last_w = c_hits[0]
+                    span_parts = raw_span.split()
+                    norm_last = _normalize_ka_word_to_nominative(last_w)
+                    canon = f"{' '.join(span_parts[:-1])} {norm_last}".strip() if len(span_parts) > 1 else norm_last
+                    locks[tok] = canon
+                    continue
+            # Phonetic single-word match (handles transliterated fantasy names/terms like "გლასვივერი", "აურელია")
+            best_sc = 0.0
+            best_w = ""
+            for _s, _e, kw in ka_tokens:
+                if len(kw) < 4:
+                    continue
+                sc = _phonetic_similarity_en_ka(tok, kw)
+                if sc >= 0.72 and sc > best_sc:
+                    best_sc = sc
+                    best_w = kw
+            if best_w:
+                locks[tok] = _normalize_ka_word_to_nominative(best_w)
+
+    elif s_lang == "ka" and t_lang == "en":
+        # Lock recurring proper names in KA -> EN (mid-sentence capitalized English names aligned phonetically to KA)
+        ka_words = [w for w in re.findall(r"[\u10A0-\u10FF]{4,}", source) if w not in _KA_COMMON_NON_ENTITY_WORDS]
+        en_names: List[str] = []
+        for m in re.finditer(r"(?<=[a-z,;:]\s)([A-Z][a-z]{3,20})(?![A-Za-z])", translated):
+            en_tok = m.group(1)
+            if en_tok.lower() not in _ENTITY_EXTRACT_STOPWORDS and en_tok not in en_names:
+                en_names.append(en_tok)
+        for en_tok in en_names[:10]:
+            best_sc = 0.0
+            best_ka = ""
+            for kw in ka_words:
+                sc = _phonetic_similarity_en_ka(en_tok, kw)
+                if sc >= 0.74 and sc > best_sc:
+                    best_sc = sc
+                    best_ka = kw
+            if best_ka:
+                locks[_normalize_ka_word_to_nominative(best_ka)] = en_tok
+
+    return locks
+
+
+def unify_georgian_entity_term(
+    source_text: str,
+    georgian_text: str,
+    en_term: str,
+    canonical_ka: str,
+) -> Tuple[str, bool]:
+    """
+    Deterministically unify a locked English entity or compound book term (`en_term` => `canonical_ka`)
+    inside `georgian_text`, strictly guarded by presence of `en_term` in `source_text` and preserving
+    the exact Georgian grammatical case & plural suffix of any drifting rendering.
+    """
+    if not source_text or not georgian_text or not en_term or not canonical_ka:
+        return georgian_text, False
+    en_clean = en_term.strip()
+    ka_clean = canonical_ka.strip()
+    if len(en_clean) < 3 or len(ka_clean) < 3:
+        return georgian_text, False
+    # Strictly source-triggered: term (or plural) must literally appear in source_text
+    if not re.search(r"\b" + re.escape(en_clean) + r"(?:s|'s|’s)?\b", source_text, re.I):
+        return georgian_text, False
+
+    out = georgian_text
+    changed = False
+
+    ka_canon_words = re.findall(r"[\u10A0-\u10FF]+", ka_clean)
+    if not ka_canon_words:
+        return georgian_text, False
+    canon_stems = [_extract_ka_stem(w) for w in ka_canon_words]
+
+    # Pass 1: Untransliterated raw Latin leak of `en_term` (optionally with hyphenated Georgian case suffix)
+    latin_re = re.compile(
+        r"(?<![A-Za-z])"
+        + re.escape(en_clean)
+        + r"(s)?(?:-(ებისთვის|ებიდან|ებთან|ებში|ებზე|ებმა|ების|ებით|ებს|ები|ისთვის|ისკენ|იდან|ამდე|თან|ში|ზე|მა|ის|ით|ად|ს))?(?![A-Za-zა-ჰ])",
+        re.I,
+    )
+
+    def _repl_latin(m: re.Match) -> str:
+        is_pl = bool(m.group(1))
+        hsuf = m.group(2) or ""
+        if hsuf:
+            _, ctag = _strip_ka_case_suffix("ქქქ" + hsuf)
+        else:
+            ctag = "pl_nom" if is_pl else "nom"
+        return _inflect_georgian_lemma(ka_clean, ctag)
+
+    new_out = latin_re.sub(_repl_latin, out)
+    if new_out != out:
+        out = new_out
+        changed = True
+
+    # Pass 2: Compound literary book term drift (e.g. Glassweaver: მინის მქსოველს -> შუშის მქსოველს)
+    comp = _decompose_compound_en_term(en_clean)
+    if comp:
+        c_hits = _extract_ka_spans_for_compound(out, comp[0], comp[1])
+        # Apply from right to left so indices stay valid
+        for start, end, raw_span, last_w in reversed(c_hits):
+            span_words = raw_span.split()
+            # Skip if already matches canonical_ka stems
+            if (
+                len(span_words) == len(ka_canon_words)
+                and all(sw.startswith(cs) for sw, cs in zip(span_words, canon_stems))
+            ):
+                continue
+            _, ctag = _strip_ka_case_suffix(last_w)
+            replacement = _inflect_georgian_lemma(ka_clean, ctag)
+            if replacement and replacement != raw_span:
+                out = out[:start] + replacement + out[end:]
+                changed = True
+        # Also catch phonetic transliteration drift of compound term (e.g. გლასვივერს -> შუშის მქსოველს)
+        if not any(_stem_in_text(cs, out) for cs in canon_stems):
+            tok_matches = list(re.finditer(r"[\u10A0-\u10FF]{5,}", out))
+            for m_tok in reversed(tok_matches):
+                w = m_tok.group(0)
+                if _phonetic_similarity_en_ka(en_clean, w) >= 0.72:
+                    _, ctag = _strip_ka_case_suffix(w)
+                    replacement = _inflect_georgian_lemma(ka_clean, ctag)
+                    if replacement and replacement != w:
+                        out = out[: m_tok.start()] + replacement + out[m_tok.end() :]
+                        changed = True
+        return out, changed
+
+    # Pass 3: Multi-word proper name phonetic drift (e.g. Kaelen Thorne: კაელენ სორნმა -> კელენ თორნმა)
+    en_parts = en_clean.split()
+    if len(en_parts) >= 2 and all(p[0].isupper() for p in en_parts if p):
+        k = len(en_parts)
+        ka_toks = [(m.start(), m.end(), m.group(0)) for m in re.finditer(r"[\u10A0-\u10FF]+", out)]
+        replacements: List[Tuple[int, int, str]] = []
+        i = 0
+        while i <= len(ka_toks) - k:
+            ok_gap = True
+            for j in range(k - 1):
+                if not re.fullmatch(r"\s+", out[ka_toks[i + j][1] : ka_toks[i + j + 1][0]]):
+                    ok_gap = False
+                    break
+            if not ok_gap:
+                i += 1
+                continue
+            cand_words = [ka_toks[i + j][2] for j in range(k)]
+            # Skip if already canonical
+            if (
+                len(cand_words) == len(ka_canon_words)
+                and all(cw.startswith(cs) for cw, cs in zip(cand_words, canon_stems))
+            ):
+                i += k
+                continue
+            sims = [_phonetic_similarity_en_ka(en_parts[j], cand_words[j]) for j in range(k)]
+            if all(sc >= 0.54 for sc in sims) and (sum(sims) / k) >= 0.65:
+                _, ctag = _strip_ka_case_suffix(cand_words[-1])
+                repl = _inflect_georgian_lemma(ka_clean, ctag)
+                if repl and repl != out[ka_toks[i][0] : ka_toks[i + k - 1][1]]:
+                    replacements.append((ka_toks[i][0], ka_toks[i + k - 1][1], repl))
+                i += k
+                continue
+            i += 1
+        for start, end, repl in reversed(replacements):
+            out = out[:start] + repl + out[end:]
+            changed = True
+        return out, changed
+
+    # Pass 4: Single-word proper name phonetic drift (e.g. Kaelen: კაელენმა -> კელენმა)
+    if (
+        len(en_parts) == 1
+        and len(en_clean) >= 4
+        and en_clean[0].isupper()
+        and en_clean.lower() not in _ENTITY_EXTRACT_STOPWORDS
+        and len(ka_canon_words) == 1
+    ):
+        canon_stem = canon_stems[0]
+        tok_matches = list(re.finditer(r"[\u10A0-\u10FF]{4,}", out))
+        for m_tok in reversed(tok_matches):
+            w = m_tok.group(0)
+            if w.startswith(canon_stem) or w in _KA_COMMON_NON_ENTITY_WORDS:
+                continue
+            if _phonetic_similarity_en_ka(en_clean, w) >= 0.72:
+                _, ctag = _strip_ka_case_suffix(w)
+                repl = _inflect_georgian_lemma(ka_clean, ctag)
+                if repl and repl != w:
+                    out = out[: m_tok.start()] + repl + out[m_tok.end() :]
+                    changed = True
+
+    return out, changed
+
+
 # Safe suffix-preserving stem swap tables for unambiguous cross-paragraph drift repair
 _SAFE_ORDER_SWAPS = [
     # ლიგა -> ორდენი (when English source has "Order" and NOT "League")
@@ -3357,25 +4112,42 @@ def audit_chapter_cohesion(
     auto_unified_count = 0
     entity_usage: Dict[str, Dict[str, int]] = {}
 
-    # 1. Book glossary consistency across all paragraphs
-    glossary_pairs = _normalize_glossary_pairs(book_glossary)
-    for en_term, ka_term in glossary_pairs[:20]:
+    # 1. Book glossary & learned BookTranslationMemory entity consistency across all paragraphs
+    glossary_pairs = sorted(_normalize_glossary_pairs(book_glossary), key=lambda kv: (-len(kv[0]), kv[0]))
+    for en_term, ka_term in glossary_pairs[:24]:
         ka_tokens = re.findall(r"[ა-ჰ]{3,}", ka_term)
         if not ka_tokens:
             continue
         ka_stems = [_extract_ka_stem(tok) for tok in ka_tokens]
-        en_re = re.compile(r"\b" + re.escape(en_term) + r"\b", re.I)
+        en_re = re.compile(r"\b" + re.escape(en_term) + r"(?:s|'s|’s)?\b", re.I)
+        is_multi_ka_entity = (
+            len(ka_stems) == 2
+            and (
+                _decompose_compound_en_term(en_term) is not None
+                or (len(en_term.split()) == 2 and all(p[:1].isupper() for p in en_term.split()))
+            )
+        )
         usage: Dict[str, int] = {}
         for idx in range(n):
             if not en_re.search(src_paras[idx]):
                 continue
             cand = unified[idx]
-            matched = any(_stem_in_text(stem, cand) for stem in ka_stems)
+            matched = (
+                all(_stem_in_text(stem, cand) for stem in ka_stems)
+                if is_multi_ka_entity
+                else any(_stem_in_text(stem, cand) for stem in ka_stems)
+            )
             if matched:
+                if auto_unify and (is_multi_ka_entity or _decompose_compound_en_term(en_term) is not None):
+                    # Catch mixed paragraphs where one mention matched and another mention drifted
+                    new_cand, did = unify_georgian_entity_term(src_paras[idx], cand, en_term, ka_term)
+                    if did:
+                        unified[idx] = new_cand
+                        auto_unified_count += 1
                 usage[ka_term] = usage.get(ka_term, 0) + 1
             else:
                 auto_fixed = False
-                # Safe unambiguous auto-unification for known entity drifts
+                # Safe unambiguous auto-unification for known entity drifts & learned BTM entities/compounds
                 if auto_unify and en_term.lower() in ("the order", "order") and "ორდენ" in ka_term and not re.search(r"\bleague\b", src_paras[idx], re.I):
                     new_cand, did = _apply_swap_table(cand, _SAFE_ORDER_SWAPS)
                     if did:
@@ -3384,6 +4156,12 @@ def audit_chapter_cohesion(
                         auto_unified_count += 1
                 elif auto_unify and en_term.lower() in ("the speaker", "speaker") and "მომხსენებ" in ka_term and not re.search(r"\b(?:radio|audio|loudspeaker)\b", src_paras[idx], re.I):
                     new_cand, did = _apply_swap_table(cand, _SAFE_SPEAKER_SWAPS)
+                    if did:
+                        unified[idx] = new_cand
+                        auto_fixed = True
+                        auto_unified_count += 1
+                elif auto_unify:
+                    new_cand, did = unify_georgian_entity_term(src_paras[idx], cand, en_term, ka_term)
                     if did:
                         unified[idx] = new_cand
                         auto_fixed = True
