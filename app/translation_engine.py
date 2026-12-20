@@ -2900,35 +2900,72 @@ def score_english_fluency(
             from app.chapter_context import detect_georgian_character_genders
             genders = detect_georgian_character_genders(src)
             vals = set(genders.values())
-            if vals == {"she/her"} and re.search(r'\b(?:he|him|his|himself)\b', cand, re.I) and not re.search(r'\b(?:she|her|hers|herself)\b', cand, re.I):
+            if vals == {"she/her"} and re.search(r'\b(?:he|him|his|himself)\b', cand, re.I):
                 gender_mismatch_count = 1
                 penalty += 15
                 names = ", ".join(list(genders.keys())[:3])
                 suggestions.append(f'Georgian source refers to female character(s) ({names}); use she/her instead of he/him.')
-            elif vals == {"he/him"} and re.search(r'\b(?:she|her|hers|herself)\b', cand, re.I) and not re.search(r'\b(?:he|him|his|himself)\b', cand, re.I):
+            elif vals == {"he/him"} and re.search(r'\b(?:she|her|hers|herself)\b', cand, re.I):
                 gender_mismatch_count = 1
                 penalty += 15
                 names = ", ".join(list(genders.keys())[:3])
                 suggestions.append(f'Georgian source refers to male character(s) ({names}); use he/him instead of she/her.')
-            elif len(vals) >= 2:
-                # Sentence-level pro-drop gender mismatch check when different sentences introduce different genders
+            elif vals:
+                # Cross-sentence + matrix-clause pro-drop gender carryover check:
+                # catches e.g. Nino (S1) -> "he took a moment to catch her breath... his grandmother" (S2)
+                # and "His grandmother often told him that the king..." (S3 matrix clause before 'that')
+                # while strictly protecting genuine single-clause mixed-actor sentences.
                 ka_sents = [s.strip() for s in re.split(r'[.!?…]+', src) if s.strip()]
                 en_sents = [s.strip() for s in re.split(r'[.!?…]+', cand) if s.strip()]
                 if len(ka_sents) == len(en_sents) and len(ka_sents) >= 2:
+                    active_gender: Optional[str] = None
                     for ks, es in zip(ka_sents, en_sents):
-                        sg = detect_georgian_character_genders(ks)
-                        svals = set(sg.values())
-                        if svals == {"she/her"} and re.search(r'\b(?:he|him|his|himself)\b', es, re.I) and not re.search(r'\b(?:she|her|hers|herself)\b', es, re.I):
+                        sg_full = detect_georgian_character_genders(ks)
+                        svals_full = set(sg_full.values())
+                        has_sub_clause = bool("რომ" in ks and re.search(r'\bthat\b', es, re.I))
+                        if has_sub_clause:
+                            ks_mat = ks.split("რომ", 1)[0]
+                            es_mat = re.split(r'\bthat\b', es, maxsplit=1, flags=re.I)[0]
+                            sg_mat = detect_georgian_character_genders(ks_mat)
+                            svals_mat = set(sg_mat.values())
+                        else:
+                            ks_mat = ks
+                            es_mat = es
+                            sg_mat = sg_full
+                            svals_mat = svals_full
+
+                        if len(svals_full) == 1:
+                            sent_gender = next(iter(svals_full))
+                            active_gender = sent_gender
+                            check_span = es
+                            label_names = ", ".join(list(sg_full.keys())[:3])
+                        elif len(svals_full) == 0 and active_gender:
+                            sent_gender = active_gender
+                            check_span = es
+                            label_names = "protagonist"
+                        elif has_sub_clause and len(svals_mat) == 1:
+                            sent_gender = next(iter(svals_mat))
+                            active_gender = sent_gender
+                            check_span = es_mat
+                            label_names = ", ".join(list(sg_mat.keys())[:3])
+                        elif has_sub_clause and len(svals_mat) == 0 and active_gender:
+                            sent_gender = active_gender
+                            check_span = es_mat
+                            label_names = "protagonist"
+                        else:
+                            if len(svals_mat) >= 2:
+                                active_gender = None
+                            continue
+
+                        if sent_gender == "she/her" and re.search(r'\b(?:he|him|his|himself)\b', check_span, re.I):
                             gender_mismatch_count = 1
                             penalty += 15
-                            names = ", ".join(list(sg.keys())[:3])
-                            suggestions.append(f'Sentence refers to female character(s) ({names}); use she/her instead of he/him.')
+                            suggestions.append(f'Sentence refers to female character(s) ({label_names}); use she/her instead of he/him.')
                             break
-                        elif svals == {"he/him"} and re.search(r'\b(?:she|her|hers|herself)\b', es, re.I) and not re.search(r'\b(?:he|him|his|himself)\b', es, re.I):
+                        if sent_gender == "he/him" and re.search(r'\b(?:she|her|hers|herself)\b', check_span, re.I):
                             gender_mismatch_count = 1
                             penalty += 15
-                            names = ", ".join(list(sg.keys())[:3])
-                            suggestions.append(f'Sentence refers to male character(s) ({names}); use he/him instead of she/her.')
+                            suggestions.append(f'Sentence refers to male character(s) ({label_names}); use he/him instead of she/her.')
                             break
         except Exception:
             pass
@@ -4309,6 +4346,8 @@ def repair_source_aligned_georgian(
         (r'\banti-?war\b', r'^\Z', r'(?<![\u10A0-\u10FF])ომისწინა(?![ა-ჰ])', 'ანტისაომარი'),
         (r'\bglancing\b', r'^\Z', r'(?<![\u10A0-\u10FF])თვალწარმტაცად(?![ა-ჰ])', 'გაკვრით'),
         (r'\bglancing\b', r'^\Z', r'(?<![\u10A0-\u10FF])თვალწარმტაც(?:ი|მა|ს)?(?![ა-ჰ])', 'ზერელე'),
+        (r'\bglancing\b', r'\b(?:dazzling|blinding|brilliant)\b', r'(?<![\u10A0-\u10FF])თვალისმომჭრელად(?![ა-ჰ])', 'გაკვრით'),
+        (r'\bglancing\b', r'\b(?:dazzling|blinding|brilliant)\b', r'(?<![\u10A0-\u10FF])თვალისმომჭრელ(?:ი|მა|ს|ის)?(?![ა-ჰ])', 'ზერელე'),
         (r'\bcoy(?:ly)?\b', r'^\Z', r'(?<![\u10A0-\u10FF])თავხედ(?:ურად|ად)(?![ა-ჰ])', 'მორცხვად'),
         (r'\bcoy(?:ly)?\b', r'^\Z', r'(?<![\u10A0-\u10FF])თავხედ(ი|მა|ს)?(?![ა-ჰ])', r'მორცხვ\1'),
         (r'\bpreservatives?\b', r'^\Z', r'(?<![\u10A0-\u10FF])პრეზერვატივ([ა-ჰ]*)', r'კონსერვანტ\1'),
@@ -4461,7 +4500,15 @@ def repair_source_aligned_georgian(
     )
     _party_group_cue = bool(
         re.search(
-            r'\b(?:accompan(?:y|ies|ied|ying)\s+the\s+party|one\s+of\s+the\s+party|members?\s+of\s+the\s+party|search\s+party|expedition\s+party|travel(?:l)?ing\s+party|the\s+party\s+(?:disbanded|marched|set\s+out|traveled|travelled|journeyed|lost|camped))\b',
+            r'\b(?:'
+            r'accompan(?:y|ies|ied|ying)\s+the\s+party|'
+            r'one\s+of\s+the\s+party|'
+            r'members?\s+of\s+the\s+party|'
+            r'(?:search|expedition|travel(?:l)?ing|hunting|scouting|wandering)\s+part(?:y|ies)|'
+            r'other\s+parties(?:\s+of\b)?|'
+            r'parties\s+of\s+the\s+(?:league|order|expedition|journey|pilgrims?|hosts?)|'
+            r'(?:the\s+)?part(?:y|ies)\s+(?:disbanded|marched|set\s+out|traveled|travelled|journeyed|lost|camped|wandered|crossed)'
+            r')\b',
             src_low,
         )
     )
@@ -4479,8 +4526,8 @@ def repair_source_aligned_georgian(
             "ისთვის": "ჯგუფისთვის", "ამდე": "ჯგუფამდე",
         }
         out = re.sub(
-            r'(?<![\u10A0-\u10FF])(?:წვეულებ|პარტი)(ისთვის|იდან|ამდე|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])',
-            lambda m: _party_ka_map.get(m.group(1), "ჯგუფი"),
+            r'(?<![\u10A0-\u10FF])(?:წვეულებ|პარტი)(ებ[ა-ჰ]*|ისთვის|იდან|ამდე|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])',
+            lambda m: ("ჯგუფ" + m.group(1)) if m.group(1).startswith("ებ") else _party_ka_map.get(m.group(1), "ჯგუფი"),
             out,
         )
 
@@ -4795,6 +4842,21 @@ def _coalesce_short_paragraphs(paragraphs: List[str], max_chars: int = 1050, max
     return batches
 
 
+def rescue_spaced_allcaps_names(text: str) -> str:
+    """
+    Rescue mid-sentence or line-start spaced drop-cap ALL-CAPS proper names from PDF OCR
+    (e.g. 'Black Forest, H ERMANN HESSE was' -> 'Black Forest, HERMANN HESSE was') while
+    strictly preserving English 1-letter words ('A GREAT', 'I SAW') and middle initials ('JOHN F KENNEDY', 'RANSOM K. FERN').
+    """
+    if not text or not isinstance(text, str):
+        return text or ""
+    return re.sub(
+        r'(?:(?<=^)|(?<=\n)|(?<=[\n,;:—–(\["\'“]\s)|(?<=[a-z]\s))([B-HJ-Z])\s+([A-Z]{3,})(?=\s+[A-Z]{2,}\b)',
+        r'\1\2',
+        text,
+    )
+
+
 def _translate_text_impl(
     text: str,
     source_lang: str = "auto",
@@ -4830,6 +4892,7 @@ def _translate_text_impl(
             text = rescue_corrupted_english_ocr(text)
         except Exception:
             pass
+        text = rescue_spaced_allcaps_names(text)
 
     # Split paragraphs while intelligently stitching genuine mid-sentence PDF page breaks
     # (e.g. "more or less\n\nclosed columns.", "reed-pipe\n\nto the girls.") and preserving
@@ -5629,7 +5692,7 @@ def _translate_text_impl(
             gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
             brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
             gem_tag = gemini_model_cfg if correction_key else "nokey"
-            tier_tag = f"v11ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
+            tier_tag = f"v12ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
 

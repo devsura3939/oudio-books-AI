@@ -3750,6 +3750,53 @@ def extract_bilingual_entity_locks(
     return locks
 
 
+_KA_LITERAL_NOUN_SOURCE_GUARDS: Dict[str, str] = {
+    "მტვერ": r"\b(?:dust|powder|ash|ashes|soot)\b",
+    "ფანჯარ": r"\bwindows?\b",
+    "ფანჯრ": r"\bwindows?\b",
+    "ბოთლ": r"\bbottles?\b",
+    "ჭიქ": r"\b(?:cups?|mugs?|goblets?|tumblers?)\b",
+    "კარ": r"\b(?:doors?|gates?)\b",
+    "კედელ": r"\bwalls?\b",
+    "კედლ": r"\bwalls?\b",
+    "იატაკ": r"\bfloors?\b",
+    "სახურავ": r"\broofs?\b",
+    "ნამსხვრევ": r"\b(?:shards?|splinters?|fragments?|pieces?)\b",
+    "პრიზმ": r"\bprisms?\b",
+    "ლინზ": r"\blens(?:es)?\b",
+    "სარკ": r"\bmirrors?\b",
+    "თას": r"\b(?:chalices?|bowls?|cups?)\b",
+    "თაღ": r"\barch(?:es)?\b",
+    "ხიდ": r"\bbridges?\b",
+    "კოშკ": r"\btowers?\b",
+    "დარბაზ": r"\bhalls?\b",
+    "სასახლ": r"\bpalaces?\b",
+    "თვალ": r"\beyes?\b",
+    "ქალაქ": r"\bcit(?:y|ies)\b",
+    "სახლ": r"\bhouses?\b",
+}
+_KA_POSTPOSITION_OR_VERB_STOP = frozenset({
+    "ქვეშ", "ზემოთ", "ქვემოთ", "შემდეგ", "გარეშე", "მიუხედავად", "შორის", "გარშემო",
+    "მიღმა", "წინ", "უკან", "გასწვრივ", "მსგავსად", "ნაცვლად", "გამო", "მიერ", "მიმართ",
+    "იყო", "არის", "იქნება", "გახდა", "ჩანდა", "ეკიდა", "იდგა", "დევს", "აქვს", "ჰქონდა",
+})
+
+
+def _extract_en_compound_prefix_word(term: str) -> str:
+    """Return the English prefix root word of a compound term (e.g. 'Glassweaver' -> 'glass')."""
+    clean = re.sub(r"['’]s$", "", (term or "").strip()).lower()
+    parts = [p for p in re.split(r"[\s-]+", clean) if p]
+    if len(parts) == 2 and parts[0] in _EN_COMPOUND_PREFIX_KA_STEMS:
+        return parts[0]
+    if len(parts) == 1:
+        w = parts[0]
+        w_sing = w[:-1] if w.endswith("s") and len(w) > 6 else w
+        for pref in _EN_COMPOUND_PREFIX_KA_STEMS:
+            if w_sing.startswith(pref) and len(w_sing) > len(pref) + 2 and w_sing[len(pref):] in _EN_COMPOUND_HEAD_KA_STEMS:
+                return pref
+    return ""
+
+
 def unify_georgian_entity_term(
     source_text: str,
     georgian_text: str,
@@ -3819,6 +3866,45 @@ def unify_georgian_entity_term(
             if replacement and replacement != raw_span:
                 out = out[:start] + replacement + out[end:]
                 changed = True
+
+        # Pass 2b: Modifier-anchored compound hallucination recovery (e.g. Ch1 locked Glassweaver => შუშის ქსოვა,
+        # Ch2 Google MT hallucinated "შუშის მტვერი" [glass dust] when source has "Glassweaver" and NO standalone "glass" or "dust"!)
+        if not all(_stem_in_text(cs, out) for cs in canon_stems):
+            en_pref_word = _extract_en_compound_prefix_word(en_clean)
+            standalone_pref_in_src = bool(
+                en_pref_word and re.search(r"\b" + re.escape(en_pref_word) + r"s?\b", source_text, re.I)
+            )
+            if not standalone_pref_in_src:
+                tokens = [(m.start(), m.end(), m.group(0)) for m in re.finditer(r"[\u10A0-\u10FF]+", out)]
+                mod_replacements: List[Tuple[int, int, str]] = []
+                for idx_t in range(len(tokens) - 1):
+                    s1, e1, w1 = tokens[idx_t]
+                    s2, e2, w2 = tokens[idx_t + 1]
+                    if not re.fullmatch(r"\s+", out[e1:s2]):
+                        continue
+                    if not any(w1.startswith(ps) for ps in comp[0]):
+                        continue
+                    if len(w2) < 4 or w2 in _KA_COMMON_NON_ENTITY_WORDS or w2 in _KA_POSTPOSITION_OR_VERB_STOP:
+                        continue
+                    # Skip finite verbs (e.g. შუშის + გატყდა / ბრწყინავდა / იცავს)
+                    if re.search(r"(?:ობდა|ავდა|ებდა|ოდა|ავს|ებს|დეს|ნენ|ოდნენ)$", w2):
+                        continue
+                    # Strict semantic guard: never overwrite if w2's literal meaning actually appears in source_text
+                    literal_guarded = False
+                    for g_stem, g_en_pat in _KA_LITERAL_NOUN_SOURCE_GUARDS.items():
+                        if w2.startswith(g_stem) and re.search(g_en_pat, source_text, re.I):
+                            literal_guarded = True
+                            break
+                    if literal_guarded:
+                        continue
+                    _, ctag = _strip_ka_case_suffix(w2)
+                    repl = _inflect_georgian_lemma(ka_clean, ctag)
+                    if repl and repl != out[s1:e2]:
+                        mod_replacements.append((s1, e2, repl))
+                for start, end, repl in reversed(mod_replacements):
+                    out = out[:start] + repl + out[end:]
+                    changed = True
+
         # Also catch phonetic transliteration drift of compound term (e.g. გლასვივერს -> შუშის მქსოველს)
         if not any(_stem_in_text(cs, out) for cs in canon_stems):
             tok_matches = list(re.finditer(r"[\u10A0-\u10FF]{5,}", out))

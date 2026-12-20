@@ -376,7 +376,116 @@ def test_score_english_fluency_catches_sentence_local_female_pro_drop_mismatch()
     assert good_res["metrics"]["gender_mismatch_count"] == 0
 
 
+def test_score_english_fluency_cross_sentence_and_matrix_clause_pro_drop_carryover():
+    # Exact live KA_EN_1 4-sentence passage where S2 had mixed he/her/his and S3 matrix clause had His/him before "that the king"
+    ka_4 = (
+        "ნინო დილაუთენია ჩავიდა მცხეთაში და სვეტიცხოვლის ეზოში შედგა. "
+        "გრძელი გზით დაღლილმა წამით სული მოითქვა, ძველ ქვის კედლებს შეხედა და ბებიის ნაამბობი გაახსენდა. "
+        "ბებია ხშირად ეუბნებოდა, რომ თურმე მეფეს ეს წმინდა ტაძარი უძველესი კედრის ადგილას აუშენებია. "
+        "ნინომ ბებიის სიტყვები გულთან ახლოს მიიტანა და ჩუმად იდგა."
+    )
+    en_s2_mixed = (
+        "Nino arrived in Mtskheta at dawn and stood in the courtyard of Svetitskhoveli. "
+        "Tired of the long journey, he took a moment to catch her breath, looked at the old stone walls and remembered his grandmother's story. "
+        "Her grandmother often told her that the king had built this holy temple on the site of an ancient cedar. "
+        "Nino took her grandmother's words to heart and stood silently."
+    )
+    en_s3_matrix_bad = (
+        "Nino arrived in Mtskheta at dawn and stood in the courtyard of Svetitskhoveli. "
+        "Tired of the long journey, she took a moment to catch her breath, looked at the old stone walls and remembered her grandmother's story. "
+        "His grandmother often told him that the king had built this holy temple on the site of an ancient cedar. "
+        "Nino took her grandmother's words to heart and stood silently."
+    )
+    en_all_clean = (
+        "Nino arrived in Mtskheta at dawn and stood in the courtyard of Svetitskhoveli. "
+        "Tired of the long journey, she took a moment to catch her breath, looked at the old stone walls and remembered her grandmother's story. "
+        "Her grandmother often told her that the king had built this holy temple on the site of an ancient cedar. "
+        "Nino took her grandmother's words to heart and stood silently."
+    )
+    assert te.score_english_fluency(ka_4, en_s2_mixed)["metrics"]["gender_mismatch_count"] == 1
+    assert te.score_english_fluency(ka_4, en_s3_matrix_bad)["metrics"]["gender_mismatch_count"] == 1
+    assert te.score_english_fluency(ka_4, en_all_clean)["metrics"]["gender_mismatch_count"] == 0
+
+    # Strict guard: genuine mixed-actor single clause must NOT be flagged
+    ka_mixed = "ნინომ მეფეს შეხედა და მის სიტყვებს ყურადღებით მოუსმინა."
+    en_mixed = "Nino looked at the king and listened carefully to his words."
+    assert te.score_english_fluency(ka_mixed, en_mixed)["metrics"]["gender_mismatch_count"] == 0
+
+
+def test_en_ka_4_modifier_anchored_compound_hallucination_unification():
+    # Live EN_KA_4 Ch2 case: Ch1 locked Glassweaver => შუშის ქსოვა, Ch2 Google hallucinated შუშის მტვერი ("glass dust")
+    ch2_src = "Kaelen Thorne declared that a true Glassweaver answers only to the Third Covenant."
+    ch2_ka = "კელენ თორნმა განაცხადა, რომ ნამდვილი შუშის მტვერი მხოლოდ მესამე აღთქმას ემორჩილება."
+    fixed, did = unify_georgian_entity_term(ch2_src, ch2_ka, "Glassweaver", "შუშის ქსოვა")
+    assert did is True
+    assert "შუშის ქსოვა" in fixed and "შუშის მტვერი" not in fixed
+
+    # Multi-paragraph audit_chapter_cohesion auto-unifies it cleanly to cohesive=True
+    coh = audit_chapter_cohesion(
+        [
+            "Kaelen Thorne watched the Glassweaver in the courtyard.",
+            ch2_src,
+        ],
+        [
+            "კელენ თორნი ეზოში შუშის ქსოვა იხილა.",
+            ch2_ka,
+        ],
+        book_glossary={"Kaelen Thorne": "კელენ თორნი", "Glassweaver": "შუშის ქსოვა"},
+        target_lang="ka",
+        auto_unify=True,
+    )
+    assert coh["cohesive"] is True
+    assert coh["auto_unified_count"] >= 1
+    assert "შუშის ქსოვა" in coh["unified_paragraphs"][1]
+
+    # Guard: genuine "glass dust" in English source must NEVER be overwritten
+    src_literal_dust = "The Glassweaver swept away the glass dust from the floor."
+    ka_literal_dust = "შუშის ქსოვა იატაკიდან შუშის მტვერს ხვეტდა."
+    out_guard, did_guard = unify_georgian_entity_term(src_literal_dust, ka_literal_dust, "Glassweaver", "შუშის ქსოვა")
+    assert did_guard is False and "შუშის მტვერს" in out_guard
+
+
+def test_en_ka_2_suggests_calque_elevation_and_hesse_vonnegut_p2_fixes():
+    # EN_KA_2: 'suggests' -> 'რაც ვარაუდობს' -> 'რაც იმაზე მიუთითებს' (raises fluency +8)
+    src_sugg = "The story suggests that a true leader listens first."
+    ka_stiff = "ისტორია აჩვენებს, რაც ვარაუდობს, რომ ნამდვილი ლიდერი უპირველესად უსმენს."
+    before_fl = score_georgian_fluency(src_sugg, ka_stiff)["score"]
+    elevated = elevate_georgian_native_style(ka_stiff, source=src_sugg)
+    after_fl = score_georgian_fluency(src_sugg, elevated)["score"]
+    assert "რაც იმაზე მიუთითებს" in elevated and "რაც ვარაუდობს" not in elevated
+    assert after_fl > before_fl
+
+    # Guard: when source actually says "assumes", keep ვარაუდობს
+    assert "რაც ვარაუდობს" in elevate_georgian_native_style(ka_stiff, source="This assumes the leader listens.")
+
+    # Hesse OCR: mid-sentence spaced drop-cap ALL-CAPS name rescue
+    assert te.rescue_spaced_allcaps_names("Born in the Black Forest, H ERMANN HESSE was a master.") == (
+        "Born in the Black Forest, HERMANN HESSE was a master."
+    )
+    assert te.rescue_spaced_allcaps_names("A GREAT JOURNEY AND I SAW JOHN F KENNEDY WITH RANSOM K. FERN") == (
+        "A GREAT JOURNEY AND I SAW JOHN F KENNEDY WITH RANSOM K. FERN"
+    )
+
+    # Hesse plural 'parties': other parties of the League's hosts -> სხვა ჯგუფებს
+    src_parties = "We encountered other parties of the League's hosts along the valley."
+    ka_parties = "ხეობაში ჩვენ ლიგის ლაშქრის სხვა პარტიებს შევხვდით."
+    fixed_parties = repair_source_aligned_georgian(src_parties, ka_parties)
+    assert "სხვა ჯგუფებს" in fixed_parties and "პარტიებს" not in fixed_parties
+
+    # Guard: political parties must NOT be touched
+    src_pol = "Several opposition parties debated before the parliamentary election."
+    ka_pol = "საპარლამენტო არჩევნების წინ რამდენიმე ოპოზიციური პარტია დებატობდა."
+    assert "პარტია" in repair_source_aligned_georgian(src_pol, ka_pol)
+
+    # Vonnegut 'glancing question' -> 'ზერელე' (fixing Google synonym 'თვალისმომჭრელი')
+    src_glance = "He asked a glancing question about the war."
+    ka_glance = "მან ომის შესახებ თვალისმომჭრელი კითხვა დასვა."
+    fixed_glance = repair_source_aligned_georgian(src_glance, ka_glance)
+    assert "ზერელე კითხვა" in fixed_glance and "თვალისმომჭრელი" not in fixed_glance
+
+
 def test_cache_prefix_bumped_to_v11ctx():
     src_code = inspect.getsource(te._translate_text_impl)
-    assert "v11ctx:" in src_code
+    assert "v12ctx:" in src_code
     assert "v10ctx:" not in src_code
+    assert "v11ctx:" not in src_code

@@ -1704,7 +1704,7 @@ def elevate_georgian_style_rules(text: str, source: str = "") -> str:
     t = re.sub(r'(?<![\u10A0-\u10FF])გადასცი(?![ა-ჰ])', 'გადაეცი', t)
     t = re.sub(r'(?<![\u10A0-\u10FF])(?:არის\s+მცდელობა|წარმოადგენს\s+მცდელობას)(?:,?\s*რომ)?\s+ახსნას(?![ა-ჰ])', 'ცდილობს ახსნას', t)
 
-    # Source-guarded 'menial chores' -> idiomatic 'შავ სამუშაოს'
+    # Source-guarded 'menial chores' -> idiomatic 'შავ სამუშაოს' & 'suggests' -> 'რაც იმაზე მიუთითებს'
     if source:
         src_low = source.lower()
         if re.search(r'\bmenial\s+chores?\b', src_low) and not re.search(r'\b(?:evil|bad\s+deeds|wicked)\b', src_low):
@@ -1713,5 +1713,8 @@ def elevate_georgian_style_rules(text: str, source: str = "") -> str:
                 lambda m: _KA_MENIAL_CHORES_CASE_MAP.get(m.group(1) or "", "შავ სამუშაოს"),
                 t,
             )
+        if re.search(r'\bsuggest(?:s|ed|ing)?\b', src_low) and not re.search(r'\b(?:assum(?:e|es|ed|ing)|guess(?:es|ed|ing)?|suppos(?:e|es|ed|ing))\b', src_low):
+            t = re.sub(r'(?<![\u10A0-\u10FF])რაც\s+ვარაუდობს(?![ა-ჰ])', 'რაც იმაზე მიუთითებს', t)
+            t = re.sub(r'(?<![\u10A0-\u10FF])ვარაუდობს,\s*რომ(?![ა-ჰ])', 'იმაზე მიუთითებს, რომ', t)
 
     return t

@@ -319,3 +319,39 @@ test('JS KA->EN parity: KA_PARONYM_LOCKS, sentence-level gender repair, სუ�
             .startsWith('If only we had done')
     );
 });
+
+test('JS KA_EN_1 4-sentence cross-sentence + matrix-clause pro-drop gender carryover & semicolon normalization parity', () => {
+    const src =
+        'ნინო დილაუთენია მიადგა მცხეთას და სვეტიცხოვლის ეზოში შედგა. ' +
+        'გრძელი გზით დაღლილმა წამით სული მოითქვა, ძველ ქვის კედლებს თვალი შეავლო და ბებიის მოყოლილი ამბავი გაახსენდა. ' +
+        'ბებია ხშირად ეუბნებოდა, რომ თურმე ეს წმინდა ტაძარი მეფეს აუშენებია უძველესი კედრის ადგილას. ' +
+        'ნინომ ბებიის სიტყვები გულთან ახლოს მიიტანა; იგი ჩუმად იდგა და ხეობას გადაჰყურებდა.';
+    const rawGoogle =
+        'Nino, at dawn, arrived in Mtskheta and stood in the courtyard of Svetitskhoveli. ' +
+        "Tired of the long journey, he took a moment to catch her breath, looked at the old stone walls and remembered his grandmother's story. " +
+        'His grandmother often told him that the king had built this holy temple on the site of an ancient cedar. ' +
+        "Nino took her grandmother's words to heart; She stood silently looking out over the valley.";
+
+    const flBefore = enLing.scoreEnglishFluency(src, rawGoogle);
+    assert.equal(flBefore.metrics.gender_mismatch_count, 4);
+    assert.ok(flBefore.score < 80);
+
+    const cleaned = enLing.cleanKaToEnTranslation(src, rawGoogle);
+    assert.ok(cleaned.includes('she took a moment to catch her breath'), cleaned);
+    assert.ok(cleaned.includes("remembered her grandmother's story"), cleaned);
+    assert.ok(cleaned.includes('Her grandmother often told her that the king had built this holy temple'), cleaned);
+    assert.ok(cleaned.includes('; she stood silently'), cleaned);
+    assert.ok(!cleaned.includes('; She '), cleaned);
+    assert.ok(!cleaned.includes('His grandmother'), cleaned);
+    assert.ok(!cleaned.includes('told him'), cleaned);
+
+    const flAfter = enLing.scoreEnglishFluency(src, cleaned);
+    assert.equal(flAfter.metrics.gender_mismatch_count, 0);
+    assert.equal(flAfter.score, 100);
+
+    // Mixed single-clause guard must remain untouched
+    const mixedSrc = 'ნინომ მეფეს შეხედა და მის სიტყვებს ყური დაუგდო.';
+    const mixedEn = 'Nino looked at the king and listened to his words.';
+    assert.equal(enLing.scoreEnglishFluency(mixedSrc, mixedEn).metrics.gender_mismatch_count, 0);
+    assert.equal(enLing.cleanKaToEnTranslation(mixedSrc, mixedEn), mixedEn);
+});

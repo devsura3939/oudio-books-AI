@@ -221,8 +221,8 @@ def rescue_corrupted_english_ocr(text: str) -> str:
     for pat, repl in _glued_compounds:
         t = re.sub(pat, repl, t)
 
-    # 6. Line-initial drop-cap split in ALL-CAPS names/headings (e.g. "H ERMANN HESSE" -> "HERMANN HESSE")
-    t = re.sub(r"(^|\n)([BCDEFGHJKLMNOPQRSTUVWXYZ])\s+([A-Z]{4,})\b", r"\1\2\3", t)
+    # 6. Line-initial or post-punctuation drop-cap split in ALL-CAPS names/headings (e.g. "H ERMANN HESSE" -> "HERMANN HESSE")
+    t = re.sub(r"(^|[\n,;:(\[—–]\s*)([BCDEFGHJKLMNPQRSTUVWXYZ])\s+([A-Z]{4,})\b", r"\1\2\3", t)
 
     return t
 
@@ -833,11 +833,130 @@ _KA_EN_FEMALE_PAIRS: Tuple[Tuple[str, str], ...] = (
     ("სოფიო", r"\b(?:Sophio|Sofio)\b"),
     ("სალომე", r"\bSalome\b"),
     ("დედა", r"\b(?:mother|mom|mama)\b"),
-    ("ბებია", r"\b(?:grandmother|grandma|granny)\b"),
-    ("გოგონა", r"\b(?:girl|young\s+woman|maiden)\b"),
+    ("დედის", r"\b(?:mother|mom|mama)\b"),
+    ("ბები", r"\b(?:grandmother|grandma|granny)\b"),
+    ("გოგონ", r"\b(?:girl|young\s+woman|maiden)\b"),
     ("ქალბატონ", r"\b(?:lady|woman|madam)\b"),
     ("დედოფალ", r"\bqueen\b"),
 )
+_KA_EN_MALE_PAIRS: Tuple[Tuple[str, str], ...] = (
+    ("გიორგი", r"\b(?:Giorgi|George)\b"),
+    ("დავით", r"\b(?:Davit|David)\b"),
+    ("ირაკლი", r"\bIrakli\b"),
+    ("ლევან", r"\bLevan\b"),
+    ("ნიკა", r"\bNika\b"),
+    ("ნიკოლოზ", r"\bNikoloz\b"),
+    ("ალექსანდრე", r"\b(?:Aleksandre|Alexander)\b"),
+    ("ზურაბ", r"\bZurab\b"),
+    ("თორნიკე", r"\bTornike\b"),
+    ("ვახტანგ", r"\bVakhtang\b"),
+    ("ბექა", r"\bBeka\b"),
+    ("შოთა", r"\bShota\b"),
+    ("ილია", r"\bIlia\b"),
+    ("აკაკი", r"\bAkaki\b"),
+    ("ვაჟა", r"\bVazha\b"),
+    ("ერეკლე", r"\bErekle\b"),
+    ("მამა", r"\b(?:father|dad|papa)\b"),
+    ("მამის", r"\b(?:father|dad|papa)\b"),
+    ("ბაბუ", r"\b(?:grandfather|grandpa)\b"),
+    ("პაპა", r"\b(?:grandfather|grandpa)\b"),
+    ("პაპის", r"\b(?:grandfather|grandpa)\b"),
+    ("მეფე", r"\b(?:king|monarch)\b"),
+    ("ბიჭი", r"\bboy\b"),
+    ("ვაჟი", r"\b(?:boy|son)\b"),
+    ("ბიძა", r"\buncle\b"),
+    ("ძმა", r"\bbrother\b"),
+    ("ძმის", r"\bbrother\b"),
+)
+_EN_THAT_SPLIT_RE = re.compile(r'(\s+that\s+)', re.IGNORECASE)
+_KA_ROM_SPLIT_RE = re.compile(r'(?:,\s*|\s+)რომ(?:\s+|$)')
+_HER_POSSESSIVE_RE = re.compile(
+    r'\bher\b(?=\s+(?!to\b|from\b|with\b|for\b|at\b|in\b|on\b|by\b|of\b|and\b|or\b|but\b|that\b|who\b|which\b|when\b|while\b|as\b|into\b|onto\b|about\b|after\b|before\b|because\b|if\b|then\b|so\b|out\b|up\b|down\b|away\b|back\b|over\b|through\b)[A-Za-z])',
+    re.IGNORECASE,
+)
+
+
+def _analyze_sentence_prodrop_gender(
+    src: str,
+    en_s: str,
+    ka_s: str,
+    active_gender: Optional[str],
+    chunk_female_only: bool,
+    chunk_male_only: bool,
+) -> Tuple[Optional[str], str, Optional[str]]:
+    """
+    Determine whether `en_s` (or its matrix clause before ' that ') has an unambiguous target gender
+    for Georgian pro-drop pronoun checking/repair, and return `(target_gender, scope, next_active_gender)`
+    where `scope` is `'full'`, `'matrix'`, or `'none'`.
+    Strictly guards against mixed-actor clauses (e.g. 'Nino looked at the king and listened to his words').
+    """
+    en_has_male_actor = bool(_EN_MALE_ACTOR_RE.search(en_s))
+    en_has_female_actor = bool(_EN_FEMALE_ACTOR_RE.search(en_s))
+    ka_s_female = any(c in ka_s for c in _KA_FEMALE_CUES) if ka_s else False
+    ka_s_male = any(c in ka_s for c in _KA_MALE_CUES) if ka_s else False
+
+    matched_f_positions = [
+        m_f.start()
+        for ka_cue, en_pat in _KA_EN_FEMALE_PAIRS
+        if ka_cue in src
+        for m_f in [re.search(en_pat, en_s, re.IGNORECASE)]
+        if m_f
+    ]
+    matched_m_positions = [
+        m_m.start()
+        for ka_cue, en_pat in _KA_EN_MALE_PAIRS
+        if ka_cue in src
+        for m_m in [re.search(en_pat, en_s, re.IGNORECASE)]
+        if m_m
+    ]
+
+    # Case A: Mixed actors in the sentence -> check if opposite-gender actor lives ONLY in subordinate 'that'/'რომ' clause
+    if (en_has_male_actor and en_has_female_actor) or (ka_s_female and ka_s_male):
+        en_split = _EN_THAT_SPLIT_RE.split(en_s, maxsplit=1)
+        if len(en_split) == 3:
+            en_mat, _sep, en_sub = en_split
+            ka_split = _KA_ROM_SPLIT_RE.split(ka_s, maxsplit=1) if ka_s else []
+            ka_mat = ka_split[0] if len(ka_split) == 2 else ""
+            ka_mat_female = any(c in ka_mat for c in _KA_FEMALE_CUES) if ka_mat else False
+            ka_mat_male = any(c in ka_mat for c in _KA_MALE_CUES) if ka_mat else False
+
+            en_mat_female = bool(_EN_FEMALE_ACTOR_RE.search(en_mat))
+            en_mat_male = bool(_EN_MALE_ACTOR_RE.search(en_mat))
+            en_sub_male = bool(_EN_MALE_ACTOR_RE.search(en_sub))
+            en_sub_female = bool(_EN_FEMALE_ACTOR_RE.search(en_sub))
+
+            if (
+                not en_mat_male
+                and not ka_mat_male
+                and en_sub_male
+                and (ka_mat_female or en_mat_female or active_gender == "she/her")
+            ):
+                return ("she/her", "matrix", "she/her")
+            if (
+                not en_mat_female
+                and not ka_mat_female
+                and en_sub_female
+                and (ka_mat_male or en_mat_male or active_gender == "he/him")
+            ):
+                return ("he/him", "matrix", "he/him")
+        # Mixed actors inside the SAME matrix clause -> skip safely and clear active_gender
+        return (None, "none", None)
+
+    # Case B: Single-gender or pro-drop sentence (zero opposite-gender actors)
+    sent_gender: Optional[str] = None
+    if (ka_s_female and not ka_s_male) or (matched_f_positions and not en_has_male_actor and not ka_s_male):
+        sent_gender = "she/her"
+    elif (ka_s_male and not ka_s_female) or (matched_m_positions and not en_has_female_actor and not ka_s_female):
+        sent_gender = "he/him"
+
+    next_active = sent_gender if sent_gender is not None else active_gender
+
+    if not en_has_male_actor and not ka_s_male and (chunk_female_only or sent_gender == "she/her" or active_gender == "she/her"):
+        return ("she/her", "full", next_active or "she/her")
+    if not en_has_female_actor and not ka_s_female and (chunk_male_only or sent_gender == "he/him" or active_gender == "he/him"):
+        return ("he/him", "full", next_active or "he/him")
+
+    return (None, "none", next_active)
 _EN_MALE_ACTOR_RE = re.compile(
     r'\b(?:Giorgi|George|Davit|David|Irakli|Levan|Nika|Nikoloz|Aleksandre|Alexander|Zurab|Tornike|Vakhtang|Beka|Shota|Ilia|Akaki|Vazha|Erekle|king|monarch|prince|father|dad|papa|grandfather|grandpa|boy|son|brother|uncle|husband|man|gentleman|knight|monk|priest|soldier|captain)\b',
     re.IGNORECASE,
@@ -853,12 +972,12 @@ _EN_FEMALE_PRON_RE = re.compile(r'\b(?:she|her|hers|herself)\b', re.IGNORECASE)
 _KA_FEMALE_CUES = (
     "ნინო", "თამარ", "მარიამ", "ეკა", "ანა", "ქეთევან", "მაია", "ელენე",
     "სოფო", "სოფიო", "ნათია", "მზია", "მანანა", "ლალი", "ლია", "ნაირა",
-    "სალომე", "თეა", "ხათუნა", "დედა", "ბებია", "გოგონა", "ქალბატონ", "დედოფალ",
+    "სალომე", "თეა", "ხათუნა", "დედა", "დედის", "ბები", "გოგონ", "ქალბატონ", "დედოფალ",
 )
 _KA_MALE_CUES = (
     "გიორგი", "დავით", "ირაკლი", "ლევან", "ნიკა", "ნიკოლოზ", "ალექსანდრე",
     "ზურაბ", "თორნიკე", "ვახტანგ", "ბექა", "შოთა", "ილია", "აკაკი", "ვაჟა",
-    "ერეკლე", "მამა", "პაპა", "ბაბუა", "მეფე", "ბიჭი", "ვაჟი", "ბიძა", "ძმა",
+    "ერეკლე", "მამა", "მამის", "პაპა", "პაპის", "პაპამ", "ბაბუ", "მეფე", "ბიჭი", "ბიჭის", "ვაჟი", "ვაჟის", "ბიძა", "ძმა", "ძმის",
 )
 
 # Structured Native English & KA -> EN Literary Knowledge Blocks
@@ -1046,11 +1165,12 @@ def score_english_fluency(
                 transliteration_error_count += 1
                 suggestions.append(f'Use canonical English spelling "{canonical}".')
 
-    # 5. Sentence-level & chunk-level gender mismatch check for Georgian pro-drop pronouns
+    # 5. Cross-sentence & matrix-clause gender mismatch check for Georgian pro-drop pronouns
     gender_mismatch_count = 0
     if src and _KA_SCRIPT_IN_EN_RE.search(src):
         has_female = any(cue in src for cue in _KA_FEMALE_CUES)
         has_male = any(cue in src for cue in _KA_MALE_CUES)
+        active_gender: Optional[str] = None
         if isinstance(chapter_context, dict):
             cg = chapter_context.get("character_genders") or chapter_context.get("characterGenders") or {}
             if isinstance(cg, dict) and cg:
@@ -1061,6 +1181,10 @@ def score_english_fluency(
                     has_male = True
         chunk_female_only = has_female and not has_male
         chunk_male_only = has_male and not has_female
+        if chunk_female_only:
+            active_gender = "she/her"
+        elif chunk_male_only:
+            active_gender = "he/him"
 
         src_sents = [s.strip() for s in re.split(r'[.!?…]+', src) if s.strip()]
         cand_sents = [s.strip() for s in re.split(r'[.!?…]+', cand) if s.strip()]
@@ -1069,48 +1193,19 @@ def score_english_fluency(
         female_mismatch_hits = 0
         male_mismatch_hits = 0
         for idx, en_s in enumerate(cand_sents):
-            en_has_male_actor = bool(_EN_MALE_ACTOR_RE.search(en_s))
-            en_has_female_actor = bool(_EN_FEMALE_ACTOR_RE.search(en_s))
-            # Guard: skip any single sentence mentioning BOTH a female and a male actor
-            if en_has_male_actor and en_has_female_actor:
-                continue
-
             ka_s = src_sents[idx] if aligned else ""
-            ka_s_female = any(c in ka_s for c in _KA_FEMALE_CUES) if ka_s else False
-            ka_s_male = any(c in ka_s for c in _KA_MALE_CUES) if ka_s else False
-            if ka_s_female and ka_s_male:
+            target_gender, scope, active_gender = _analyze_sentence_prodrop_gender(
+                src, en_s, ka_s, active_gender, chunk_female_only, chunk_male_only
+            )
+            if scope == "none" or not target_gender:
                 continue
-
-            matched_f_positions = []
-            for ka_cue, en_pat in _KA_EN_FEMALE_PAIRS:
-                if ka_cue in src:
-                    m_f = re.search(en_pat, en_s, re.IGNORECASE)
-                    if m_f:
-                        matched_f_positions.append(m_f.start())
-            first_f_pos = min(matched_f_positions) if matched_f_positions else -1
-            m_first_male_pron = _EN_MALE_PRON_RE.search(en_s)
-
-            is_female_sent = (
-                not en_has_male_actor
-                and not ka_s_male
-                and (
-                    chunk_female_only
-                    or (ka_s_female and not ka_s_male)
-                    or (first_f_pos >= 0 and (m_first_male_pron is None or first_f_pos < m_first_male_pron.start()))
-                )
-            )
-            is_male_sent = (
-                not en_has_female_actor
-                and not ka_s_female
-                and (chunk_male_only or (ka_s_male and not ka_s_female))
-            )
-
-            if is_female_sent:
-                male_prons = _EN_MALE_PRON_RE.findall(en_s)
+            check_span = _EN_THAT_SPLIT_RE.split(en_s, maxsplit=1)[0] if scope == "matrix" else en_s
+            if target_gender == "she/her":
+                male_prons = _EN_MALE_PRON_RE.findall(check_span)
                 if male_prons:
                     female_mismatch_hits += len(male_prons)
-            elif is_male_sent:
-                female_prons = _EN_FEMALE_PRON_RE.findall(en_s)
+            elif target_gender == "he/him":
+                female_prons = _EN_FEMALE_PRON_RE.findall(check_span)
                 if female_prons:
                     male_mismatch_hits += len(female_prons)
 
@@ -1311,12 +1406,34 @@ def diagnose_english_translation(
     }
 
 
+def _flip_pronouns_to_female(text: str) -> str:
+    fixed = _preserve_case_replace(r'\bhimself\b', 'herself', text)
+    fixed = _preserve_case_replace(r'\bhim\b', 'her', fixed)
+    fixed = _preserve_case_replace(r'\bhis\b(?=[.,;:!?\)\]"”’]*(?:\s*$))', 'hers', fixed)
+    fixed = _preserve_case_replace(r'\bhis\b', 'her', fixed)
+    fixed = _preserve_case_replace(r'\bhe\b', 'she', fixed)
+    return fixed
+
+
+def _flip_pronouns_to_male(text: str) -> str:
+    fixed = _preserve_case_replace(r'\bherself\b', 'himself', text)
+    fixed = _preserve_case_replace(r'\bhers\b', 'his', fixed)
+    fixed = _preserve_case_replace(_HER_POSSESSIVE_RE.pattern, 'his', fixed)
+    fixed = _preserve_case_replace(r'\bher\b', 'him', fixed)
+    fixed = _preserve_case_replace(r'\bshe\b', 'he', fixed)
+    return fixed
+
+
 def _repair_sentence_level_gender_en(src: str, text: str) -> str:
     """
-    Sentence-level Georgian pro-drop gender repair for KA -> EN output.
-    Repairs he/his/him -> she/her/her inside any sentence centered on an unmistakably female
-    Georgian subject (even when a male actor such as 'king' appears in a DIFFERENT sentence).
-    Strictly skips any single sentence that mentions BOTH a female and a male actor.
+    Cross-sentence & matrix-clause Georgian pro-drop gender repair for KA -> EN output.
+    - Tracks `active_gender` across sentences (updating on unambiguous single-gender sentences,
+      clearing only on mixed-gender matrix clauses).
+    - Repairs ALL opposite-gender pronouns in a sentence (even if a matching pronoun already appears
+      elsewhere in that sentence, e.g. 'he took a moment to catch her breath... his grandmother').
+    - For matrix + subordinate ('რომ' <-> ' that ') sentences where the opposite-gender actor appears
+      ONLY inside the subordinate clause, repairs pronouns ONLY in the matrix clause before ' that '.
+    - Strictly skips any single matrix clause that mentions BOTH a female and a male actor.
     """
     if not src or not text or not _KA_SCRIPT_IN_EN_RE.search(src):
         return text
@@ -1324,52 +1441,36 @@ def _repair_sentence_level_gender_en(src: str, text: str) -> str:
     chunk_has_female = any(cue in src for cue in _KA_FEMALE_CUES)
     chunk_has_male = any(cue in src for cue in _KA_MALE_CUES)
     chunk_female_only = chunk_has_female and not chunk_has_male
+    chunk_male_only = chunk_has_male and not chunk_has_female
+    active_gender: Optional[str] = "she/her" if chunk_female_only else ("he/him" if chunk_male_only else None)
 
     parts = re.split(r'([.!?…]+(?:\s+|$))', text)
-    # Build sentence list (even indices are sentence bodies, odd indices are delimiters)
     src_sents = [s.strip() for s in re.split(r'[.!?…]+', src) if s.strip()]
     non_empty_indices = [i for i in range(0, len(parts), 2) if parts[i].strip()]
     aligned = len(src_sents) == len(non_empty_indices) and len(non_empty_indices) > 0
 
     for sent_ord, part_idx in enumerate(non_empty_indices):
         en_s = parts[part_idx]
-        en_has_male_actor = bool(_EN_MALE_ACTOR_RE.search(en_s))
-        en_has_female_actor = bool(_EN_FEMALE_ACTOR_RE.search(en_s))
-        # Strict mixed-actor guard within the same sentence
-        if en_has_male_actor and en_has_female_actor:
-            continue
-
         ka_s = src_sents[sent_ord] if aligned else ""
-        ka_s_female = any(c in ka_s for c in _KA_FEMALE_CUES) if ka_s else False
-        ka_s_male = any(c in ka_s for c in _KA_MALE_CUES) if ka_s else False
-        if ka_s_female and ka_s_male:
+        target_gender, scope, active_gender = _analyze_sentence_prodrop_gender(
+            src, en_s, ka_s, active_gender, chunk_female_only, chunk_male_only
+        )
+        if scope == "none" or not target_gender:
             continue
 
-        matched_f_positions = []
-        for ka_cue, en_pat in _KA_EN_FEMALE_PAIRS:
-            if ka_cue in src:
-                m_f = re.search(en_pat, en_s, re.IGNORECASE)
-                if m_f:
-                    matched_f_positions.append(m_f.start())
-        first_f_pos = min(matched_f_positions) if matched_f_positions else -1
-        m_first_male_pron = _EN_MALE_PRON_RE.search(en_s)
-
-        is_female_sent = (
-            not en_has_male_actor
-            and not ka_s_male
-            and (
-                chunk_female_only
-                or (ka_s_female and not ka_s_male)
-                or (first_f_pos >= 0 and (m_first_male_pron is None or first_f_pos < m_first_male_pron.start()))
-            )
-        )
-        if is_female_sent and m_first_male_pron is not None:
-            fixed_s = _preserve_case_replace(r'\bhimself\b', 'herself', en_s)
-            fixed_s = _preserve_case_replace(r'\bhim\b', 'her', fixed_s)
-            fixed_s = _preserve_case_replace(r'\bhis\b(?=[.,;:!?\)\]"”’]*(?:\s*$))', 'hers', fixed_s)
-            fixed_s = _preserve_case_replace(r'\bhis\b', 'her', fixed_s)
-            fixed_s = _preserve_case_replace(r'\bhe\b', 'she', fixed_s)
-            parts[part_idx] = fixed_s
+        if scope == "matrix":
+            en_split = _EN_THAT_SPLIT_RE.split(en_s, maxsplit=1)
+            if len(en_split) == 3:
+                en_mat, sep, en_sub = en_split
+                if target_gender == "she/her" and _EN_MALE_PRON_RE.search(en_mat):
+                    parts[part_idx] = _flip_pronouns_to_female(en_mat) + sep + en_sub
+                elif target_gender == "he/him" and _EN_FEMALE_PRON_RE.search(en_mat):
+                    parts[part_idx] = _flip_pronouns_to_male(en_mat) + sep + en_sub
+        else:
+            if target_gender == "she/her" and _EN_MALE_PRON_RE.search(en_s):
+                parts[part_idx] = _flip_pronouns_to_female(en_s)
+            elif target_gender == "he/him" and _EN_FEMALE_PRON_RE.search(en_s):
+                parts[part_idx] = _flip_pronouns_to_male(en_s)
 
     return "".join(parts)
 
@@ -1469,7 +1570,8 @@ def clean_ka_to_en_translation(source: str, candidate: str) -> str:
             else:
                 out = re.sub(r'(?:,\s*)?(?:' + pat + r')(?:\s*,)?', ' ', out, flags=re.IGNORECASE)
 
-    # 5. Collapse accidental whitespace & polish English punctuation
+    # 5. Collapse accidental whitespace, normalize post-semicolon pronouns & polish English punctuation
+    out = re.sub(r';\s+(She|He|They|Her|His|Their|It|We)\b', lambda m: '; ' + m.group(1).lower(), out)
     out = re.sub(r'[ \t]{2,}', ' ', out)
     out = re.sub(r'\s+([.,;:!?])', r'\1', out)
     out = clean_english_ocr(out)

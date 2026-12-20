@@ -156,7 +156,7 @@
         t = t.replace(/\b([Ss])eparate-fromcommunity\b/g, '$1eparate-from-community');
         t = t.replace(/\b([Pp])eoplebuilding\b/g, '$1eople-building');
         t = t.replace(/\b([Pp])eopleuser\b/g, '$1eople-user');
-        t = t.replace(/(^|\n)([BCDEFGHJKLMNOPQRSTUVWXYZ])\s+([A-Z]{4,})\b/g, '$1$2$3');
+        t = t.replace(/(^|[\n,;:(\[—–]\s*)([BCDEFGHJKLMNPQRSTUVWXYZ])\s+([A-Z]{4,})\b/g, '$1$2$3');
         return t;
     }
 
@@ -669,11 +669,106 @@
         ['სოფიო', /\b(?:Sophio|Sofio)\b/i],
         ['სალომე', /\bSalome\b/i],
         ['დედა', /\b(?:mother|mom|mama)\b/i],
-        ['ბებია', /\b(?:grandmother|grandma|granny)\b/i],
-        ['გოგონა', /\b(?:girl|young\s+woman|maiden)\b/i],
+        ['დედის', /\b(?:mother|mom|mama)\b/i],
+        ['ბები', /\b(?:grandmother|grandma|granny)\b/i],
+        ['გოგონ', /\b(?:girl|young\s+woman|maiden)\b/i],
         ['ქალბატონ', /\b(?:lady|woman|madam)\b/i],
         ['დედოფალ', /\bqueen\b/i],
     ];
+    const KA_EN_MALE_PAIRS = [
+        ['გიორგი', /\b(?:Giorgi|George)\b/i],
+        ['დავით', /\b(?:Davit|David)\b/i],
+        ['ირაკლი', /\bIrakli\b/i],
+        ['ლევან', /\bLevan\b/i],
+        ['ნიკა', /\bNika\b/i],
+        ['ნიკოლოზ', /\bNikoloz\b/i],
+        ['ალექსანდრე', /\b(?:Aleksandre|Alexander)\b/i],
+        ['ზურაბ', /\bZurab\b/i],
+        ['თორნიკე', /\bTornike\b/i],
+        ['ვახტანგ', /\bVakhtang\b/i],
+        ['ბექა', /\bBeka\b/i],
+        ['შოთა', /\bShota\b/i],
+        ['ილია', /\bIlia\b/i],
+        ['აკაკი', /\bAkaki\b/i],
+        ['ვაჟა', /\bVazha\b/i],
+        ['ერეკლე', /\bErekle\b/i],
+        ['მამა', /\b(?:father|dad|papa)\b/i],
+        ['მამის', /\b(?:father|dad|papa)\b/i],
+        ['ბაბუ', /\b(?:grandfather|grandpa)\b/i],
+        ['პაპა', /\b(?:grandfather|grandpa)\b/i],
+        ['პაპის', /\b(?:grandfather|grandpa)\b/i],
+        ['მეფე', /\b(?:king|monarch)\b/i],
+        ['ბიჭი', /\bboy\b/i],
+        ['ვაჟი', /\b(?:boy|son)\b/i],
+        ['ბიძა', /\buncle\b/i],
+        ['ძმა', /\bbrother\b/i],
+        ['ძმის', /\bbrother\b/i],
+    ];
+    const EN_THAT_SPLIT_RE = /(\s+that\s+)/i;
+    const KA_ROM_SPLIT_RE = /(?:,\s*|\s+)რომ(?:\s+|$)/;
+    const HER_POSSESSIVE_RE = /\bher\b(?=\s+(?!to\b|from\b|with\b|for\b|at\b|in\b|on\b|by\b|of\b|and\b|or\b|but\b|that\b|who\b|which\b|when\b|while\b|as\b|into\b|onto\b|about\b|after\b|before\b|because\b|if\b|then\b|so\b|out\b|up\b|down\b|away\b|back\b|over\b|through\b)[A-Za-z])/gi;
+
+    function _splitOnce(str, re) {
+        const m = str.match(re);
+        if (!m || m.index === undefined) return [str];
+        return [str.slice(0, m.index), m[0], str.slice(m.index + m[0].length)];
+    }
+
+    function _analyzeSentenceProdropGender(src, enS, kaS, activeGender, chunkFemaleOnly, chunkMaleOnly) {
+        const enHasMaleActor = EN_MALE_ACTOR_RE.test(enS);
+        const enHasFemaleActor = EN_FEMALE_ACTOR_RE.test(enS);
+        const kaSFemale = kaS ? KA_FEMALE_CUES.some(c => kaS.includes(c)) : false;
+        const kaSMale = kaS ? KA_MALE_CUES.some(c => kaS.includes(c)) : false;
+
+        let hasMatchedF = false;
+        for (const [kaCue, enRe] of KA_EN_FEMALE_PAIRS) {
+            if (src.includes(kaCue) && enRe.test(enS)) { hasMatchedF = true; break; }
+        }
+        let hasMatchedM = false;
+        for (const [kaCue, enRe] of KA_EN_MALE_PAIRS) {
+            if (src.includes(kaCue) && enRe.test(enS)) { hasMatchedM = true; break; }
+        }
+
+        if ((enHasMaleActor && enHasFemaleActor) || (kaSFemale && kaSMale)) {
+            const enSplit = _splitOnce(enS, EN_THAT_SPLIT_RE);
+            if (enSplit.length === 3) {
+                const [enMat, , enSub] = enSplit;
+                const kaSplit = kaS ? _splitOnce(kaS, KA_ROM_SPLIT_RE) : [kaS];
+                const kaMat = kaSplit.length === 3 ? kaSplit[0] : '';
+                const kaMatFemale = kaMat ? KA_FEMALE_CUES.some(c => kaMat.includes(c)) : false;
+                const kaMatMale = kaMat ? KA_MALE_CUES.some(c => kaMat.includes(c)) : false;
+
+                const enMatFemale = EN_FEMALE_ACTOR_RE.test(enMat);
+                const enMatMale = EN_MALE_ACTOR_RE.test(enMat);
+                const enSubMale = EN_MALE_ACTOR_RE.test(enSub);
+                const enSubFemale = EN_FEMALE_ACTOR_RE.test(enSub);
+
+                if (!enMatMale && !kaMatMale && enSubMale && (kaMatFemale || enMatFemale || activeGender === 'she/her')) {
+                    return { targetGender: 'she/her', scope: 'matrix', nextActive: 'she/her' };
+                }
+                if (!enMatFemale && !kaMatFemale && enSubFemale && (kaMatMale || enMatMale || activeGender === 'he/him')) {
+                    return { targetGender: 'he/him', scope: 'matrix', nextActive: 'he/him' };
+                }
+            }
+            return { targetGender: null, scope: 'none', nextActive: null };
+        }
+
+        let sentGender = null;
+        if ((kaSFemale && !kaSMale) || (hasMatchedF && !enHasMaleActor && !kaSMale)) {
+            sentGender = 'she/her';
+        } else if ((kaSMale && !kaSFemale) || (hasMatchedM && !enHasFemaleActor && !kaSFemale)) {
+            sentGender = 'he/him';
+        }
+        const nextActive = sentGender !== null ? sentGender : activeGender;
+
+        if (!enHasMaleActor && !kaSMale && (chunkFemaleOnly || sentGender === 'she/her' || activeGender === 'she/her')) {
+            return { targetGender: 'she/her', scope: 'full', nextActive: nextActive || 'she/her' };
+        }
+        if (!enHasFemaleActor && !kaSFemale && (chunkMaleOnly || sentGender === 'he/him' || activeGender === 'he/him')) {
+            return { targetGender: 'he/him', scope: 'full', nextActive: nextActive || 'he/him' };
+        }
+        return { targetGender: null, scope: 'none', nextActive };
+    }
     const EN_MALE_ACTOR_RE = /\b(?:Giorgi|George|Davit|David|Irakli|Levan|Nika|Nikoloz|Aleksandre|Alexander|Zurab|Tornike|Vakhtang|Beka|Shota|Ilia|Akaki|Vazha|Erekle|king|monarch|prince|father|dad|papa|grandfather|grandpa|boy|son|brother|uncle|husband|man|gentleman|knight|monk|priest|soldier|captain)\b/i;
     const EN_FEMALE_ACTOR_RE = /\b(?:Nino|Tamara?|Mariam|Eka|Ana|Anna|Ketevan|Maia|Maya|Natia|Elene|Sopho|Sophio|Sofo|Salome|mother|mom|mama|grandmother|grandma|granny|girl|woman|lady|madam|queen|sister|aunt|wife|daughter)\b/i;
     const EN_MALE_PRON_RE = /\b(?:he|him|his|himself)\b/gi;
@@ -682,12 +777,12 @@
     const KA_FEMALE_CUES = [
         'ნინო', 'თამარ', 'მარიამ', 'ეკა', 'ანა', 'ქეთევან', 'მაია', 'ელენე',
         'სოფო', 'სოფიო', 'ნათია', 'მზია', 'მანანა', 'ლალი', 'ლია', 'ნაირა',
-        'სალომე', 'თეა', 'ხათუნა', 'დედა', 'ბებია', 'გოგონა', 'ქალბატონ', 'დედოფალ',
+        'სალომე', 'თეა', 'ხათუნა', 'დედა', 'დედის', 'ბები', 'გოგონ', 'ქალბატონ', 'დედოფალ',
     ];
     const KA_MALE_CUES = [
         'გიორგი', 'დავით', 'ირაკლი', 'ლევან', 'ნიკა', 'ნიკოლოზ', 'ალექსანდრე',
         'ზურაბ', 'თორნიკე', 'ვახტანგ', 'ბექა', 'შოთა', 'ილია', 'აკაკი', 'ვაჟა',
-        'ერეკლე', 'მამა', 'პაპა', 'ბაბუა', 'მეფე', 'ბიჭი', 'ვაჟი', 'ბიძა', 'ძმა',
+        'ერეკლე', 'მამა', 'მამის', 'პაპა', 'პაპის', 'პაპამ', 'ბაბუ', 'მეფე', 'ბიჭი', 'ბიჭის', 'ვაჟი', 'ვაჟის', 'ბიძა', 'ძმა', 'ძმის',
     ];
 
     const EN_LITERARY_KNOWLEDGE_BLOCKS = {
@@ -839,6 +934,7 @@
             }
             const chunkFemaleOnly = hasFemale && !hasMale;
             const chunkMaleOnly = hasMale && !hasFemale;
+            let activeGender = chunkFemaleOnly ? 'she/her' : (chunkMaleOnly ? 'he/him' : null);
 
             const srcSents = src.split(/[.!?…]+/).map(s => s.trim()).filter(Boolean);
             const candSents = cand.split(/[.!?…]+/).map(s => s.trim()).filter(Boolean);
@@ -848,38 +944,16 @@
             let maleMismatchHits = 0;
             for (let idx = 0; idx < candSents.length; idx++) {
                 const enS = candSents[idx];
-                const enHasMaleActor = EN_MALE_ACTOR_RE.test(enS);
-                const enHasFemaleActor = EN_FEMALE_ACTOR_RE.test(enS);
-                if (enHasMaleActor && enHasFemaleActor) continue;
-
                 const kaS = aligned ? srcSents[idx] : '';
-                const kaSFemale = kaS ? KA_FEMALE_CUES.some(c => kaS.includes(c)) : false;
-                const kaSMale = kaS ? KA_MALE_CUES.some(c => kaS.includes(c)) : false;
-                if (kaSFemale && kaSMale) continue;
-
-                let firstFPos = -1;
-                for (const [kaCue, enRe] of KA_EN_FEMALE_PAIRS) {
-                    if (src.includes(kaCue)) {
-                        const mF = enS.match(enRe);
-                        if (mF && (firstFPos < 0 || mF.index < firstFPos)) firstFPos = mF.index;
-                    }
-                }
-                const mFirstMalePron = enS.match(/\b(?:he|him|his|himself)\b/i);
-
-                const isFemaleSent = !enHasMaleActor && !kaSMale && (
-                    chunkFemaleOnly ||
-                    (kaSFemale && !kaSMale) ||
-                    (firstFPos >= 0 && (!mFirstMalePron || firstFPos < mFirstMalePron.index))
-                );
-                const isMaleSent = !enHasFemaleActor && !kaSFemale && (
-                    chunkMaleOnly || (kaSMale && !kaSFemale)
-                );
-
-                if (isFemaleSent) {
-                    const maleProns = enS.match(EN_MALE_PRON_RE) || [];
+                const analysis = _analyzeSentenceProdropGender(src, enS, kaS, activeGender, chunkFemaleOnly, chunkMaleOnly);
+                activeGender = analysis.nextActive;
+                if (analysis.scope === 'none' || !analysis.targetGender) continue;
+                const checkSpan = analysis.scope === 'matrix' ? _splitOnce(enS, EN_THAT_SPLIT_RE)[0] : enS;
+                if (analysis.targetGender === 'she/her') {
+                    const maleProns = checkSpan.match(EN_MALE_PRON_RE) || [];
                     femaleMismatchHits += maleProns.length;
-                } else if (isMaleSent) {
-                    const femaleProns = enS.match(EN_FEMALE_PRON_RE) || [];
+                } else if (analysis.targetGender === 'he/him') {
+                    const femaleProns = checkSpan.match(EN_FEMALE_PRON_RE) || [];
                     maleMismatchHits += femaleProns.length;
                 }
             }
@@ -1097,11 +1171,31 @@
         };
     }
 
+    function _flipPronounsToFemaleEn(text) {
+        let fixed = _preserveCaseReplaceEn(/\bhimself\b/gi, 'herself', text);
+        fixed = _preserveCaseReplaceEn(/\bhim\b/gi, 'her', fixed);
+        fixed = _preserveCaseReplaceEn(/\bhis\b(?=[.,;:!?)\]"”’]*(?:\s*$))/gi, 'hers', fixed);
+        fixed = _preserveCaseReplaceEn(/\bhis\b/gi, 'her', fixed);
+        fixed = _preserveCaseReplaceEn(/\bhe\b/gi, 'she', fixed);
+        return fixed;
+    }
+
+    function _flipPronounsToMaleEn(text) {
+        let fixed = _preserveCaseReplaceEn(/\bherself\b/gi, 'himself', text);
+        fixed = _preserveCaseReplaceEn(/\bhers\b/gi, 'his', fixed);
+        fixed = _preserveCaseReplaceEn(HER_POSSESSIVE_RE, 'his', fixed);
+        fixed = _preserveCaseReplaceEn(/\bher\b/gi, 'him', fixed);
+        fixed = _preserveCaseReplaceEn(/\bshe\b/gi, 'he', fixed);
+        return fixed;
+    }
+
     function _repairSentenceLevelGenderEn(src, text) {
         if (!src || !text || !/[\u10A0-\u10FF]/.test(src)) return text;
         const chunkHasFemale = KA_FEMALE_CUES.some(c => src.includes(c));
         const chunkHasMale = KA_MALE_CUES.some(c => src.includes(c));
         const chunkFemaleOnly = chunkHasFemale && !chunkHasMale;
+        const chunkMaleOnly = chunkHasMale && !chunkHasFemale;
+        let activeGender = chunkFemaleOnly ? 'she/her' : (chunkMaleOnly ? 'he/him' : null);
 
         const parts = String(text).split(/([.!?…]+(?:\s+|$))/);
         const srcSents = src.split(/[.!?…]+/).map(s => s.trim()).filter(Boolean);
@@ -1114,35 +1208,27 @@
         for (let ord = 0; ord < nonEmptyIndices.length; ord++) {
             const pIdx = nonEmptyIndices[ord];
             const enS = parts[pIdx];
-            const enHasMaleActor = EN_MALE_ACTOR_RE.test(enS);
-            const enHasFemaleActor = EN_FEMALE_ACTOR_RE.test(enS);
-            if (enHasMaleActor && enHasFemaleActor) continue;
-
             const kaS = aligned ? srcSents[ord] : '';
-            const kaSFemale = kaS ? KA_FEMALE_CUES.some(c => kaS.includes(c)) : false;
-            const kaSMale = kaS ? KA_MALE_CUES.some(c => kaS.includes(c)) : false;
-            if (kaSFemale && kaSMale) continue;
+            const analysis = _analyzeSentenceProdropGender(src, enS, kaS, activeGender, chunkFemaleOnly, chunkMaleOnly);
+            activeGender = analysis.nextActive;
+            if (analysis.scope === 'none' || !analysis.targetGender) continue;
 
-            let firstFPos = -1;
-            for (const [kaCue, enRe] of KA_EN_FEMALE_PAIRS) {
-                if (src.includes(kaCue)) {
-                    const mF = enS.match(enRe);
-                    if (mF && (firstFPos < 0 || mF.index < firstFPos)) firstFPos = mF.index;
+            if (analysis.scope === 'matrix') {
+                const enSplit = _splitOnce(enS, EN_THAT_SPLIT_RE);
+                if (enSplit.length === 3) {
+                    const [enMat, sep, enSub] = enSplit;
+                    if (analysis.targetGender === 'she/her' && /\b(?:he|him|his|himself)\b/i.test(enMat)) {
+                        parts[pIdx] = _flipPronounsToFemaleEn(enMat) + sep + enSub;
+                    } else if (analysis.targetGender === 'he/him' && /\b(?:she|her|hers|herself)\b/i.test(enMat)) {
+                        parts[pIdx] = _flipPronounsToMaleEn(enMat) + sep + enSub;
+                    }
                 }
-            }
-            const mFirstMalePron = enS.match(/\b(?:he|him|his|himself)\b/i);
-            const isFemaleSent = !enHasMaleActor && !kaSMale && (
-                chunkFemaleOnly ||
-                (kaSFemale && !kaSMale) ||
-                (firstFPos >= 0 && (!mFirstMalePron || firstFPos < mFirstMalePron.index))
-            );
-            if (isFemaleSent && mFirstMalePron) {
-                let fixed = _preserveCaseReplaceEn(/\bhimself\b/gi, 'herself', enS);
-                fixed = _preserveCaseReplaceEn(/\bhim\b/gi, 'her', fixed);
-                fixed = _preserveCaseReplaceEn(/\bhis\b(?=[.,;:!?)\]"”’]*(?:\s*$))/gi, 'hers', fixed);
-                fixed = _preserveCaseReplaceEn(/\bhis\b/gi, 'her', fixed);
-                fixed = _preserveCaseReplaceEn(/\bhe\b/gi, 'she', fixed);
-                parts[pIdx] = fixed;
+            } else {
+                if (analysis.targetGender === 'she/her' && /\b(?:he|him|his|himself)\b/i.test(enS)) {
+                    parts[pIdx] = _flipPronounsToFemaleEn(enS);
+                } else if (analysis.targetGender === 'he/him' && /\b(?:she|her|hers|herself)\b/i.test(enS)) {
+                    parts[pIdx] = _flipPronounsToMaleEn(enS);
+                }
             }
         }
         return parts.join('');
@@ -1229,6 +1315,7 @@
             }
         }
 
+        out = out.replace(/;\s+(She|He|They|Her|His|Their|It|We)\b/g, (_, p) => '; ' + p.toLowerCase());
         out = out.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,;:!?])/g, '$1');
         out = cleanEnglishOcr(out);
         return out.trim();

@@ -557,6 +557,7 @@ def test_exhibit_a_to_e_and_unda_aorist_deterministic_repairs():
 def test_cache_prefix_bumped_to_v10ctx():
     import inspect
     src_code = inspect.getsource(te._translate_text_impl)
-    assert "v11ctx:" in src_code
+    assert "v12ctx:" in src_code
     assert "v9ctx:" not in src_code
     assert "v10ctx:" not in src_code
+    assert "v11ctx:" not in src_code

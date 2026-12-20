@@ -190,6 +190,64 @@ def test_active_pack_en_v12_100_percent_and_no_queen_tamar_prompt_leak():
     assert res["qa_false_positives"] == 0
 
 
+def test_ka_en_1_four_sentence_cross_sentence_and_matrix_clause_prodrop_carryover():
+    """Exact live KA_EN_1 4-sentence raw Google MT regression test."""
+    src = (
+        "ნინო დილაუთენია მიადგა მცხეთას და სვეტიცხოვლის ეზოში შედგა. "
+        "გრძელი გზით დაღლილმა წამით სული მოითქვა, ძველ ქვის კედლებს თვალი შეავლო და ბებიის მოყოლილი ამბავი გაახსენდა. "
+        "ბებია ხშირად ეუბნებოდა, რომ თურმე ეს წმინდა ტაძარი მეფეს აუშენებია უძველესი კედრის ადგილას. "
+        "ნინომ ბებიის სიტყვები გულთან ახლოს მიიტანა; იგი ჩუმად იდგა და ხეობას გადაჰყურებდა."
+    )
+    raw_google_mixed_her = (
+        "Nino, at dawn, arrived in Mtskheta and stood in the courtyard of Svetitskhoveli. "
+        "Tired of the long journey, he took a moment to catch her breath, looked at the old stone walls and remembered his grandmother's story. "
+        "His grandmother often told him that the king had built this holy temple on the site of an ancient cedar. "
+        "Nino took her grandmother's words to heart; She stood silently looking out over the valley."
+    )
+
+    # 1. Fluency scorer must detect ALL 4 mismatched pronouns across S2 (he, his) and S3 matrix (His, him)
+    fl_before = score_english_fluency(src, raw_google_mixed_her)
+    assert fl_before["metrics"]["gender_mismatch_count"] == 4
+    assert fl_before["score"] < 80
+
+    # 2. Cleaner must fix S2 (even with 'her' already in 'catch her breath'), S3 matrix before ' that ', and '; She ' -> '; she '
+    cleaned = clean_ka_to_en_translation(src, raw_google_mixed_her)
+    assert "she took a moment to catch her breath" in cleaned
+    assert "remembered her grandmother's story" in cleaned
+    assert "Her grandmother often told her that the king had built this holy temple" in cleaned
+    assert "; she stood silently" in cleaned
+    assert "; She " not in cleaned
+    assert "His grandmother" not in cleaned
+    assert "told him" not in cleaned
+
+    fl_after = score_english_fluency(src, cleaned)
+    assert fl_after["metrics"]["gender_mismatch_count"] == 0
+    assert fl_after["score"] == 100
+
+    # 3. Also verify symmetric male carryover & matrix-clause repair
+    src_male = (
+        "გიორგი დილაუთენია მიადგა თბილისს. "
+        "გრძელი გზით დაღლილმა წამით შეისვენა და პაპის წერილი წაიკითხა. "
+        "პაპა ხშირად ეუბნებოდა, რომ დედოფალმა ეს ციხე დაიცვა."
+    )
+    bad_male = (
+        "Giorgi, at dawn, arrived in Tbilisi. "
+        "Tired from the long road, she rested a moment and read her grandfather's letter. "
+        "Her grandfather often told her that the queen had defended this fortress."
+    )
+    assert score_english_fluency(src_male, bad_male)["metrics"]["gender_mismatch_count"] == 4
+    fixed_male = clean_ka_to_en_translation(src_male, bad_male)
+    assert "he rested a moment and read his grandfather's letter" in fixed_male
+    assert "His grandfather often told him that the queen had defended this fortress" in fixed_male
+    assert score_english_fluency(src_male, fixed_male)["metrics"]["gender_mismatch_count"] == 0
+
+    # 4. Strict single-clause mixed-actor guard: must NEVER touch 'his' in 'Nino looked at the king and listened to his words.'
+    src_mixed_same = "ნინომ მეფეს შეხედა და მის სიტყვებს ყური დაუგდო."
+    good_mixed_same = "Nino looked at the king and listened to his words."
+    assert score_english_fluency(src_mixed_same, good_mixed_same)["metrics"]["gender_mismatch_count"] == 0
+    assert clean_ka_to_en_translation(src_mixed_same, good_mixed_same) == good_mixed_same
+
+
 def test_all_four_owned_js_studio_mirrors_byte_identical():
     for fname in ("app.js", "translation-machine.js", "georgian-linguistics.js", "english-linguistics.js"):
         src = (REPO_DIR / "static" / fname).read_bytes()
