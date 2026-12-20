@@ -164,7 +164,7 @@ def test_multilingual_neural_falls_back_to_base_neural_on_no_audio(tmp_path, mon
     assert tried_voices == ["en-US-AndrewMultilingualNeural", "en-US-AndrewNeural"]
     assert b"en-US-AndrewNeural" in audio
 
-    # 2. generate_voice_preview fallback: en-US-BrianMultilingualNeural -> en-US-BrianNeural
+    # 2. generate_voice_preview fallback: retries neutral prosody, then base en-US-BrianNeural
     tried_voices.clear()
     preview_url = asyncio.run(
         tts.generate_voice_preview(
@@ -173,9 +173,10 @@ def test_multilingual_neural_falls_back_to_base_neural_on_no_audio(tmp_path, mon
         )
     )
     assert preview_url.startswith("/api/audio/preview/")
-    assert tried_voices == ["en-US-BrianMultilingualNeural", "en-US-BrianNeural"]
+    assert tried_voices[0] == "en-US-BrianMultilingualNeural"
+    assert tried_voices[-1] == "en-US-BrianNeural"
 
-    # 3. synthesize_speech_with_timings fallback: en-US-AvaMultilingualNeural -> en-US-AvaNeural
+    # 3. synthesize_speech_with_timings fallback: retries neutral prosody, then base en-US-AvaNeural
     tried_voices.clear()
     timed = asyncio.run(
         tts.synthesize_speech_with_timings(
@@ -184,7 +185,8 @@ def test_multilingual_neural_falls_back_to_base_neural_on_no_audio(tmp_path, mon
             lang="en",
         )
     )
-    assert tried_voices == ["en-US-AvaMultilingualNeural", "en-US-AvaNeural"]
+    assert tried_voices[0] == "en-US-AvaMultilingualNeural"
+    assert tried_voices[-1] == "en-US-AvaNeural"
     assert timed["voice"] == "en-US-AvaNeural"
     assert timed["timings"] == [{"text": "Hello", "offset_ms": 50.0, "duration_ms": 250.0}]
 

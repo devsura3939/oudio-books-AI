@@ -270,15 +270,19 @@ async def _stream_edge_tts_audio(
     Stream audio bytes from Edge-TTS with automatic transparent fallback from
     '*MultilingualNeural' to base '*Neural' when Microsoft returns NoAudioReceived or empty audio.
     """
-    candidates = [voice]
+    attempts: List[tuple[str, str, str]] = [(voice, rate, pitch)]
+    if rate != "+0%" or pitch != "+0Hz":
+        attempts.append((voice, "+0%", "+0Hz"))
     fallback = _multilingual_fallback_voice(voice)
     if fallback and fallback != voice:
-        candidates.append(fallback)
+        attempts.append((fallback, rate, pitch))
+        if rate != "+0%" or pitch != "+0Hz":
+            attempts.append((fallback, "+0%", "+0Hz"))
 
     last_exc: Optional[BaseException] = None
-    for idx, candidate in enumerate(candidates):
+    for idx, (candidate, eff_rate, eff_pitch) in enumerate(attempts):
         try:
-            kwargs = {"text": text, "voice": candidate, "rate": rate, "pitch": pitch}
+            kwargs = {"text": text, "voice": candidate, "rate": eff_rate, "pitch": eff_pitch}
             if volume is not None:
                 kwargs["volume"] = volume
             communicate = edge_tts.Communicate(**kwargs)
@@ -293,8 +297,9 @@ async def _stream_edge_tts_audio(
             raise
         except Exception as exc:
             last_exc = exc
-        if idx + 1 < len(candidates):
-            print(f"[tts_engine] '{candidate}' produced no audio ({last_exc}); falling back to '{candidates[idx + 1]}'")
+        if idx + 1 < len(attempts):
+            nxt = attempts[idx + 1]
+            print(f"[tts_engine] '{candidate}' ({eff_rate},{eff_pitch}) produced no audio ({last_exc}); retrying '{nxt[0]}' ({nxt[1]},{nxt[2]})")
 
     if last_exc is not None:
         raise last_exc
@@ -311,28 +316,32 @@ async def _stream_edge_tts_timed(
     Stream timed audio + WordBoundary/SentenceBoundary timestamps from Edge-TTS with
     automatic transparent fallback from '*MultilingualNeural' to base '*Neural'.
     """
-    candidates = [voice]
+    attempts: List[tuple[str, str, str]] = [(voice, rate, pitch)]
+    if rate != "+0%" or pitch != "+0Hz":
+        attempts.append((voice, "+0%", "+0Hz"))
     fallback = _multilingual_fallback_voice(voice)
     if fallback and fallback != voice:
-        candidates.append(fallback)
+        attempts.append((fallback, rate, pitch))
+        if rate != "+0%" or pitch != "+0Hz":
+            attempts.append((fallback, "+0%", "+0Hz"))
 
     last_exc: Optional[BaseException] = None
-    for idx, candidate in enumerate(candidates):
+    for idx, (candidate, eff_rate, eff_pitch) in enumerate(attempts):
         try:
             try:
                 communicate = edge_tts.Communicate(
                     text=text,
                     voice=candidate,
-                    rate=rate,
-                    pitch=pitch,
+                    rate=eff_rate,
+                    pitch=eff_pitch,
                     boundary="WordBoundary",
                 )
             except TypeError:
                 communicate = edge_tts.Communicate(
                     text=text,
                     voice=candidate,
-                    rate=rate,
-                    pitch=pitch,
+                    rate=eff_rate,
+                    pitch=eff_pitch,
                 )
 
             audio_data = bytearray()
@@ -356,8 +365,9 @@ async def _stream_edge_tts_timed(
             raise
         except Exception as exc:
             last_exc = exc
-        if idx + 1 < len(candidates):
-            print(f"[tts_engine] timed '{candidate}' produced no audio ({last_exc}); falling back to '{candidates[idx + 1]}'")
+        if idx + 1 < len(attempts):
+            nxt = attempts[idx + 1]
+            print(f"[tts_engine] timed '{candidate}' ({eff_rate},{eff_pitch}) produced no audio ({last_exc}); retrying '{nxt[0]}' ({nxt[1]},{nxt[2]})")
 
     if last_exc is not None:
         raise last_exc
@@ -808,7 +818,7 @@ PRESET_DEFAULT_PROSODY: Dict[str, tuple[str, str]] = {
     "en-gb-libby": ("-3%", "-1Hz"),
     "en-gb-thomas": ("-3%", "-2Hz"),
     # 🇺🇸/🇦🇺 English HD Multilingual & Classic American
-    "en-us-andrew": ("-2%", "-1Hz"),
+    "en-us-andrew": ("+0%", "+0Hz"),
     "en-us-brian": ("-3%", "-2Hz"),
     "en-us-emma": ("-2%", "+0Hz"),
     "en-us-ava": ("-2%", "+0Hz"),
@@ -821,7 +831,7 @@ PRESET_DEFAULT_PROSODY: Dict[str, tuple[str, str]] = {
     "en-us-eric": ("-3%", "-3Hz"),
     "en-neutral": ("+0%", "+0Hz"),
     # 🌍 Multilingual HD
-    "multi-puck": ("-2%", "+0Hz"),
+    "multi-puck": ("+0%", "+0Hz"),
     "multi-fenrir": ("-3%", "-2Hz"),
 }
 
