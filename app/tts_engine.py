@@ -278,6 +278,14 @@ async def _stream_edge_tts_audio(
         attempts.append((fallback, rate, pitch))
         if rate != "+0%" or pitch != "+0Hz":
             attempts.append((fallback, "+0%", "+0Hz"))
+    # Ultimate safety net when Microsoft intermittently returns NoAudioReceived for a voice (e.g. AndrewNeural)
+    safe_net = (
+        ("ka-GE-EkaNeural" if _is_female_voice(voice) else "ka-GE-GiorgiNeural")
+        if str(voice or "").lower().startswith("ka-")
+        else ("en-US-AvaMultilingualNeural" if _is_female_voice(voice) else "en-US-BrianMultilingualNeural")
+    )
+    if safe_net != voice and safe_net != fallback and str(voice or "").lower().startswith(("en-", "ka-")):
+        attempts.append((safe_net, "+0%", "+0Hz"))
 
     last_exc: Optional[BaseException] = None
     for idx, (candidate, eff_rate, eff_pitch) in enumerate(attempts):
@@ -324,6 +332,14 @@ async def _stream_edge_tts_timed(
         attempts.append((fallback, rate, pitch))
         if rate != "+0%" or pitch != "+0Hz":
             attempts.append((fallback, "+0%", "+0Hz"))
+    # Ultimate safety net when Microsoft intermittently returns NoAudioReceived for a voice (e.g. AndrewNeural)
+    safe_net = (
+        ("ka-GE-EkaNeural" if _is_female_voice(voice) else "ka-GE-GiorgiNeural")
+        if str(voice or "").lower().startswith("ka-")
+        else ("en-US-AvaMultilingualNeural" if _is_female_voice(voice) else "en-US-BrianMultilingualNeural")
+    )
+    if safe_net != voice and safe_net != fallback and str(voice or "").lower().startswith(("en-", "ka-")):
+        attempts.append((safe_net, "+0%", "+0Hz"))
 
     last_exc: Optional[BaseException] = None
     for idx, (candidate, eff_rate, eff_pitch) in enumerate(attempts):
