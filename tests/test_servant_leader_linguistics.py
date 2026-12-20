@@ -350,3 +350,95 @@ def test_pdf_clean_page_text_preserves_compounds_and_english_ocr_rescues_scars()
     # Valid English prose mentioning a page number must NOT be stripped!
     valid_en = "See Page 7 for the full quote from Hermann Hesse."
     assert "See Page 7" in clean_english_ocr(valid_en)
+
+
+# ---------------------------------------------------------------------------
+# 7. Phase 2 Live-Verification Hotfixes (Modal უნდა, Title-Case EN Leak, Glossary Filter, withdrawal->განრიდება)
+# ---------------------------------------------------------------------------
+def test_modal_unda_optative_never_flagged_or_corrupted_to_dative():
+    """EX10 regression: 'ის უნდა გაიზარდოს' (modal must + optative) requires Nominative 'ის', NEVER Dative 'მას'."""
+    valid_modal_sentences = [
+        ("He must grow, I must disappear.", "ის უნდა გაიზარდოს, მე უნდა გავქრე."),
+        ("He must certainly grow.", "ის აუცილებლად უნდა გაიზარდოს."),
+        ("He must be a servant first.", "ის უნდა იყოს ჯერ მსახური."),
+        ("He must remain vigilant.", "ის უნდა დარჩეს ფხიზელი."),
+        ("He must work honestly.", "ის უნდა მუშაობდეს პატიოსნად."),
+        ("He must become stronger.", "ის უნდა უფრო ძლიერი გახდეს."),
+        ("He must not surrender.", "ის უნდა არ დანებდეს."),
+        ("He must grow.", "იგი უნდა გაიზარდოს."),
+    ]
+    for src, ka in valid_modal_sentences:
+        diag = diagnose_georgian_translation(src, ka)
+        rules = {iss["rule"] for iss in diag["issues"]}
+        assert "nominative_experiencer" not in rules, f"False positive on modal უნდა: {ka} -> {diag}"
+        assert "nominative_igi_aorist_or_exp" not in rules, f"False positive on modal იგი უნდა: {ka} -> {diag}"
+        polished = polish_georgian_literary_syntax(ka)
+        assert not polished.startswith("მას "), f"Polish corrupted modal 'ის უნდა' to 'მას უნდა': {ka} -> {polished}"
+
+    # Genuine desire experiencer ('ის უნდა წიგნი' / 'ის უნდოდა წასვლა') MUST still be flagged!
+    bad_desire = diagnose_georgian_translation("He wants a book.", "ის უნდა წიგნი.")
+    assert "nominative_experiencer" in {iss["rule"] for iss in bad_desire["issues"]}
+    bad_past_desire = diagnose_georgian_translation("He wanted peace.", "ის უნდოდა სიმშვიდე.")
+    assert "nominative_experiencer" in {iss["rule"] for iss in bad_past_desire["issues"]}
+
+
+def test_title_case_english_heading_leak_flagged_inside_georgian_prose():
+    """EX09 regression: Title-Case untranslated English heading like '\"In Here, Not Out There\"' MUST be flagged."""
+    leaked_ka = '„In Here, Not Out There“ — ეს სათაური მიუთითებს, რომ ნამდვილი ცვლილება ადამიანის შიგნით იწყება.'
+    diag = diagnose_georgian_translation(
+        '"In Here, Not Out There" — this heading points out that real change starts inside a person.',
+        leaked_ka,
+    )
+    rules = {iss["rule"] for iss in diag["issues"]}
+    assert "english_phrase_leak" in rules, f"Expected english_phrase_leak for Title-Case heading leak: {diag}"
+    assert diag["needs_repair"] is True
+
+    # Genuine glossary-approved Latin terms or 2-word proper names without stopwords must NOT false-positive
+    clean_ka = "რობერტ გრინლიფი და ჟურნალი New York Times აღნიშნავენ, რომ ლიდერობა პასუხისმგებლობაა."
+    diag_clean = diagnose_georgian_translation(
+        "Robert Greenleaf and the New York Times note that leadership is responsibility.",
+        clean_ka,
+    )
+    assert "english_phrase_leak" not in {iss["rule"] for iss in diag_clean["issues"]}
+
+
+def test_glossary_placeholder_filter_and_withdrawal_gayvana_repair():
+    from app.translation_engine import _sanitize_glossary_mappings
+
+    raw_llm_glossary = {
+        "EnglishTerm": "GeorgianSpelling",
+        "source_term": "georgian_translation",
+        "Robert Greenleaf": "რობერტ გრინლიფი",
+        "George Wythe": "ჯორჯ უაითი",
+    }
+    cleaned = _sanitize_glossary_mappings(raw_llm_glossary)
+    assert "EnglishTerm" not in cleaned
+    assert "source_term" not in cleaned
+    assert cleaned == {
+        "Robert Greenleaf": "რობერტ გრინლიფი",
+        "George Wythe": "ჯორჯ უაითი",
+    }
+
+    # Chapter-context withdrawal => განრიდება/განმარტოება repairs გაყვანა/გამოყვანა -> განრიდება
+    essay_ctx = {
+        "domain": "leadership_ethics_essay",
+        "polysemes": [{"lemma": "withdrawal", "ka": "განრიდება/განმარტოება"}],
+    }
+    repaired = repair_source_aligned_georgian(
+        "The ability to withdraw and reorient oneself is vital; periodic withdrawal renews clarity.",
+        "გაყვანისა და საკუთარი თავის ხელახალი ორიენტაციის უნარი სასიცოცხლოა; პერიოდული გამოყვანა აზროვნებას წმენდს.",
+        chapter_context=essay_ctx,
+    )
+    assert "განრიდების" in repaired, f"Expected გაყვანის -> განრიდების in: {repaired}"
+    assert "განრიდება" in repaired, f"Expected გამოყვანა -> განრიდება in: {repaired}"
+
+    # Negative guard: banking / military withdrawal must NOT be rewritten to განრიდება
+    bank_ka = "ბანკიდან თანხის გაყვანა დასრულდა."
+    assert (
+        repair_source_aligned_georgian(
+            "The bank cash withdrawal was completed.",
+            bank_ka,
+            chapter_context=essay_ctx,
+        )
+        == bank_ka
+    )

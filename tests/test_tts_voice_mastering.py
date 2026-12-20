@@ -105,7 +105,7 @@ def test_build_studio_audio_filter_upgrades_english_and_international_mastering(
 
 def test_english_multilingual_hd_neural_voices_registered_and_legacy_preserved():
     hd_voices = [
-        "en-US-AndrewMultilingualNeural",
+        "en-US-AndrewNeural",
         "en-US-AvaMultilingualNeural",
         "en-US-BrianMultilingualNeural",
         "en-US-EmmaMultilingualNeural",
@@ -115,7 +115,8 @@ def test_english_multilingual_hd_neural_voices_registered_and_legacy_preserved()
         assert v in tts.PRIORITY_ORDER, f"HD voice missing from PRIORITY_ORDER: {v}"
         assert v in tts.FEATURED_VOICE_TAGS, f"HD voice missing from FEATURED_VOICE_TAGS: {v}"
 
-    assert tts.resolve_tts_voice(preset="en-us-andrew", lang="en") == "en-US-AndrewMultilingualNeural"
+    assert tts.resolve_tts_voice(preset="en-us-andrew", lang="en") == "en-US-AndrewNeural"
+    assert tts.resolve_tts_voice(preset="multi-puck", lang="en") == "en-US-AndrewNeural"
     assert tts.resolve_tts_voice(preset="en-us-ava", lang="en") == "en-US-AvaMultilingualNeural"
     assert tts.resolve_tts_voice(preset="en-us-brian", lang="en") == "en-US-BrianMultilingualNeural"
     assert tts.resolve_tts_voice(preset="en-us-emma", lang="en") == "en-US-EmmaMultilingualNeural"
@@ -125,6 +126,67 @@ def test_english_multilingual_hd_neural_voices_registered_and_legacy_preserved()
     assert tts.resolve_tts_voice(preset="en-gb-male", lang="en") == "en-GB-RyanNeural"
     assert tts.resolve_tts_voice(preset="", lang="en") == "en-GB-RyanNeural"
     assert tts.resolve_tts_voice(preset="ka-soft", voice="en-US-ChristopherNeural", lang="ka") == "ka-GE-EkaNeural"
+
+
+def test_multilingual_neural_falls_back_to_base_neural_on_no_audio(tmp_path, monkeypatch):
+    """If Microsoft returns NoAudioReceived/empty audio for *MultilingualNeural, transparently retry base *Neural."""
+    monkeypatch.setattr(tts, "TTS_CACHE_DIR", tmp_path / "tts_cache")
+    monkeypatch.setattr(tts, "PREVIEW_DIR", tmp_path / "previews")
+    tts.TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    tts.PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    tts._IN_FLIGHT_TTS.clear()
+
+    tried_voices = []
+
+    class FlakyMultilingualCommunicate:
+        def __init__(self, text, voice, rate, pitch, boundary=None, volume=None):
+            self.voice = voice
+            tried_voices.append(voice)
+
+        async def stream(self):
+            if self.voice.endswith("MultilingualNeural"):
+                raise tts.edge_tts.exceptions.NoAudioReceived("No audio was received.")
+            yield {"type": "audio", "data": f"ID3:{self.voice}:".encode("utf-8") + b"\x00" * 500}
+            yield {"type": "WordBoundary", "text": "Hello", "offset": 500000, "duration": 2500000}
+
+    monkeypatch.setattr(tts.edge_tts, "Communicate", FlakyMultilingualCommunicate)
+    monkeypatch.setattr(tts, "trim_speech_silence", lambda b, *a, **kw: b)
+
+    # 1. synthesize_single_speech fallback: en-US-AndrewMultilingualNeural -> en-US-AndrewNeural
+    tried_voices.clear()
+    audio = asyncio.run(
+        tts.synthesize_single_speech(
+            "Testing multilingual fallback.",
+            voice="en-US-AndrewMultilingualNeural",
+            lang="en",
+        )
+    )
+    assert tried_voices == ["en-US-AndrewMultilingualNeural", "en-US-AndrewNeural"]
+    assert b"en-US-AndrewNeural" in audio
+
+    # 2. generate_voice_preview fallback: en-US-BrianMultilingualNeural -> en-US-BrianNeural
+    tried_voices.clear()
+    preview_url = asyncio.run(
+        tts.generate_voice_preview(
+            voice="en-US-BrianMultilingualNeural",
+            preset="en-us-brian",
+        )
+    )
+    assert preview_url.startswith("/api/audio/preview/")
+    assert tried_voices == ["en-US-BrianMultilingualNeural", "en-US-BrianNeural"]
+
+    # 3. synthesize_speech_with_timings fallback: en-US-AvaMultilingualNeural -> en-US-AvaNeural
+    tried_voices.clear()
+    timed = asyncio.run(
+        tts.synthesize_speech_with_timings(
+            "Hello world.",
+            preset="en-us-ava",
+            lang="en",
+        )
+    )
+    assert tried_voices == ["en-US-AvaMultilingualNeural", "en-US-AvaNeural"]
+    assert timed["voice"] == "en-US-AvaNeural"
+    assert timed["timings"] == [{"text": "Hello", "offset_ms": 50.0, "duration_ms": 250.0}]
 
 
 def test_synthesize_single_speech_isolates_cache_by_preset_and_passes_preset_to_trim(tmp_path, monkeypatch):

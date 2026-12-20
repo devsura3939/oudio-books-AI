@@ -142,3 +142,56 @@ test('JS BUG-P1-1: cleanEnglishOcr & rescueCorruptedEnglishOcr fix running foote
     assert.ok(cleaned.includes('here-and-now'));
     assert.ok(englishLing.cleanEnglishOcr('See Page 7 for details.').includes('See Page 7'));
 });
+
+test('JS Phase 2 Hotfix: modal ის უნდა optative guard, Title-Case English heading leak & withdrawal გაყვანა -> განრიდება', () => {
+    // 1. Modal 'ის უნდა + optative' must NOT trigger nominative_experiencer or be turned into 'მას უნდა'
+    const validModals = [
+        ['He must grow, I must disappear.', 'ის უნდა გაიზარდოს, მე უნდა გავქრე.'],
+        ['He must certainly grow.', 'ის აუცილებლად უნდა გაიზარდოს.'],
+        ['He must be a servant.', 'ის უნდა იყოს მსახური.'],
+        ['He must work honestly.', 'ის უნდა მუშაობდეს პატიოსნად.'],
+        ['He must become stronger.', 'ის უნდა უფრო ძლიერი გახდეს.'],
+        ['He must grow.', 'იგი უნდა გაიზარდოს.'],
+    ];
+    for (const [src, ka] of validModals) {
+        const d = georgianLing.diagnoseGeorgianQuality(src, ka);
+        const rules = new Set(d.issues.map(i => i.rule));
+        assert.ok(!rules.has('nominative_experiencer'), `Unexpected nominative_experiencer on: ${ka}`);
+        assert.ok(!rules.has('nominative_igi_aorist_or_exp'), `Unexpected nominative_igi_aorist_or_exp on: ${ka}`);
+        const polished = georgianLing.synthesizeGeorgianMorphology(ka);
+        assert.ok(!polished.startsWith('მას '), `Synthesizer corrupted modal to მას: ${polished}`);
+    }
+    const badDesire = georgianLing.diagnoseGeorgianQuality('He wants a book.', 'ის უნდა წიგნი.');
+    assert.ok(badDesire.issues.some(i => i.rule === 'nominative_experiencer'));
+
+    // 2. Title-Case English heading leak inside Georgian prose ('In Here, Not Out There')
+    const leaked = '„In Here, Not Out There“ — ეს სათაური მიუთითებს, რომ ნამდვილი ცვლილება შიგნით იწყება.';
+    const dLeak = georgianLing.diagnoseGeorgianQuality('"In Here, Not Out There" — this heading notes change starts within.', leaked);
+    assert.ok(dLeak.issues.some(i => i.rule === 'english_phrase_leak'), `Expected english_phrase_leak: ${JSON.stringify(dLeak.issues)}`);
+    assert.equal(dLeak.needsRepair, true);
+
+    const okProper = georgianLing.diagnoseGeorgianQuality(
+        'Robert Greenleaf and New York Times discuss leadership.',
+        'რობერტ გრინლიფი და New York Times ლიდერობაზე მსჯელობენ.'
+    );
+    assert.ok(!okProper.issues.some(i => i.rule === 'english_phrase_leak'));
+
+    // 3. Chapter-context locked withdrawal => განრიდება/განმარტოება repairs გაყვანა/გამოყვანა
+    const essayCtx = {
+        domain: 'leadership_ethics_essay',
+        polysemes: [{ lemma: 'withdrawal', ka: 'განრიდება/განმარტოება' }],
+    };
+    const repaired = georgianLing.repairSourceAlignedGeorgian(
+        'Periodic withdrawal renews clarity and perspective.',
+        'პერიოდული გაყვანა და გამოყვანის უნარი აზროვნებას წმენდს.',
+        essayCtx
+    );
+    assert.ok(repaired.includes('განრიდება'), `Expected განრიდება in: ${repaired}`);
+    assert.ok(repaired.includes('განრიდების'), `Expected განრიდების in: ${repaired}`);
+
+    const bankKa = 'ბანკიდან თანხის გაყვანა დასრულდა.';
+    assert.equal(
+        georgianLing.repairSourceAlignedGeorgian('The bank cash withdrawal was completed.', bankKa, essayCtx),
+        bankKa
+    );
+});

@@ -1496,12 +1496,30 @@ def diagnose_georgian_translation(
             uniq_hh = list(dict.fromkeys(hybrid_hyph))[:4]
             add("major", "latin_georgian_hybrid", f'Untranslated Latin word with hyphenated Georgian case suffix ({", ".join(uniq_hh)}).', "Translate or phonetically transliterate the Latin word into Georgian before declining.", ", ".join(uniq_hh))
 
-        # 3b. Flag consecutive lowercase English words (2+) or ANY leaked lowercase English word outside units/glossary
+        # 3b. Flag consecutive lowercase English words (2+), Title-Case English phrases (3+ words w/ stopword), or leaked lowercase English words
         consec_en = re.findall(r'\b[a-z]{2,}(?:\s+[a-z]{2,}){1,5}\b', cand)
-        for phrase in consec_en[:3]:
+        _en_phrase_stopwords = {
+            "in", "not", "out", "there", "here", "the", "of", "and", "as", "for", "with", "from",
+            "to", "a", "an", "is", "are", "was", "were", "be", "on", "at", "by", "or", "but",
+            "no", "it", "this", "that", "how", "why", "who", "what", "when", "where", "your",
+            "our", "my", "his", "her", "their",
+        }
+        title_en = []
+        for phrase in re.findall(r'\b[A-Za-z]{2,}(?:(?:[,:]?\s+|-)[A-Za-z]{1,}){2,7}\b', cand):
+            words = re.findall(r'[A-Za-z]+', phrase)
+            if len(words) < 3:
+                continue
+            low_words = [w.lower() for w in words]
+            if all(w in allowed_latin or w in _ALLOWED_LATIN_UNITS_AND_TECH for w in low_words):
+                continue
+            if any(w in _en_phrase_stopwords for w in low_words):
+                if phrase not in consec_en and phrase not in title_en:
+                    title_en.append(phrase)
+        all_en_phrases = list(dict.fromkeys(consec_en + title_en))
+        for phrase in all_en_phrases[:3]:
             add("critical", "english_phrase_leak", f'Untranslated English phrase "{phrase}" left inside Georgian text.', f'Translate "{phrase}" naturally into Georgian.', phrase)
 
-        if not consec_en:
+        if not all_en_phrases:
             en_tokens = re.findall(r'(?<![A-Za-z0-9_@/.])[a-z]{3,}(?![A-Za-z0-9_@/.])', cand)
             leaked_words = [
                 w for w in en_tokens
@@ -1549,9 +1567,9 @@ def diagnose_georgian_translation(
         ("major", "truncated_adamian_or_pred", r'(?<![\u10A0-\u10FF])(?:ადამიან\s+(?:ფხიზლობს|ხედავს|განაგრძობს|ფიქრობს|მუშაობს|ცხოვრობს|გრძნობს|ამბობს|იწყებს|ცდილობს)|(?:მნიშვნელოვან|ნაკლოვან|დიდ|უკეთეს|კორუმპირებულ)\s+(?:იყოს|ჩანს))(?![ა-ჰ])', "Nominative '-ი' wrongly truncated from 'ადამიანი' or predicate adjective.", "Restore nominative '-ი' (ადამიანი ფხიზლობს, მნიშვნელოვანი იყოს)."),
         ("major", "nominative_transitive_aorist", r'(?<![\u10A0-\u10FF])ის\s+(?:გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა)(?![\u10A0-\u10FF])', "Nominative 'ის' used as subject of a Series II transitive aorist verb.", "Transitive aorist verbs require Ergative 'მან' (or natural pro-drop)."),
         ("major", "ergative_series_iii", r'(?<![\u10A0-\u10FF])(?:მან|[ა-ჰ]{3,}მა)\s+(?:დაუწერია|აუშენებია|უბრძანებია|შეუმჩნევია|გაუგია|უსწავლია|უნახავს|გაუკეთებია|უპოვია|შეუქმნია|მოუსმენია|დაუვიწყებია|უთქვამს)(?![\u10A0-\u10FF])', "Ergative subject used with Series III perfect/evidential verb.", "Series III inverts the subject to Dative (-ს / მას)."),
-        ("major", "nominative_experiencer", r'(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])', "Nominative 'ის' used with an experiencer verb.", "Experiencer verbs require Dative 'მას' (e.g. მას უყვარს/უნდა/ეშინია)."),
+        ("major", "nominative_experiencer", r'(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა(?!\s+(?:(?:არ|ვერ)\s+)?[ა-ჰ]{2,}(?:ოს|ეს|ას|დეს|ნეს|ოდეს|ონ|ენ|ან|დნენ|ნენ|ულიყო|ილიყო)(?![ა-ჰ])|(?:\s+[ა-ჰ]{2,}){1,2}\s+(?:იყოს|გახდეს|დარჩეს|მოხდეს|გაიზარდოს|წავიდეს|მოვიდეს|შეძლოს|იქცეს|გაკეთდეს|შეიქმნას|იყვნენ|გაიზარდონ)(?![ა-ჰ]))|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])', "Nominative 'ის' used with an experiencer verb.", "Experiencer verbs require Dative 'მას' (e.g. მას უყვარს/უნდა/ეშინია)."),
         ("major", "numeral_plural", r'(?<![\u10A0-\u10FF])(?:ორი|სამი|ოთხი|ხუთი|ექვსი|შვიდი|რვა|ცხრა|ათი|ოცი|ასი|ათასი|ბევრი|მრავალი|რამდენიმე|უამრავი|არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+[ა-ჰ]{2,}ები(?![\u10A0-\u10FF])', "Plural noun used after cardinal numeral or negative/universal quantifier.", "Nouns after numerals/quantifiers (including არცერთი/ყოველი) must be SINGULAR in Georgian (e.g. სამი წიგნი, არცერთი სახელი)."),
-        ("major", "nominative_igi_aorist_or_exp", r'(?:^|[.!?;—\n]\s*)იგი\s+(?:არ\s+)?(?:მოინანია|გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა|აინტერესებს|აინტერესებდა|უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა)(?![\u10A0-\u10FF])', "Nominative 'იგი' used with Series II transitive aorist or experiencer verb.", "Use Ergative 'მან' for transitive aorist or Dative 'მას' for experiencer verbs."),
+        ("major", "nominative_igi_aorist_or_exp", r'(?:^|[.!?;—\n]\s*)იგი\s+(?:არ\s+)?(?:მოინანია|გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა|აინტერესებს|აინტერესებდა|უყვარს|უყვარდა|უნდა(?!\s+(?:(?:არ|ვერ)\s+)?[ა-ჰ]{2,}(?:ოს|ეს|ას|დეს|ნეს|ოდეს|ონ|ენ|ან|დნენ|ნენ|ულიყო|ილიყო)(?![ა-ჰ])|(?:\s+[ა-ჰ]{2,}){1,2}\s+(?:იყოს|გახდეს|დარჩეს|მოხდეს|გაიზარდოს|წავიდეს|მოვიდეს|შეძლოს|იქცეს|გაკეთდეს|შეიქმნას|იყვნენ|გაიზარდონ)(?![ა-ჰ]))|უნდოდა|ეშინია|ეშინოდა)(?![\u10A0-\u10FF])', "Nominative 'იგი' used with Series II transitive aorist or experiencer verb.", "Use Ergative 'მან' for transitive aorist or Dative 'მას' for experiencer verbs."),
         ("major", "oblique_genitive_missing_i", r'(?<![\u10A0-\u10FF])(?:შორეულ|ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|მაღალ|ბნელ|უცნობ|უძველეს)\s+[ა-ჰ]+(?:ებისკენ|ებისთვის|ებიდან|ისკენ|ისთვის|იდან)(?![\u10A0-\u10FF])', "Consonant-stem adjective dropped required -ი before genitive/directional noun.", "Keep -ი before genitives (e.g. შორეული სამყაროებისკენ, ძველი სადგურისკენ)."),
         ("major", "broken_double_punctuation", r'(?:,\.|;\.|:\.)', "Broken double punctuation (',.' / ';.' / ':.') found in Georgian text.", "Keep only the single proper punctuation mark."),
         ("major", "prohibitive_ar", r'(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])', "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი, ნუ დაივიწყებ)."),
@@ -2561,6 +2579,32 @@ def extract_book_glossary_hint(text: str, max_terms: int = 24) -> Dict[str, Any]
     }
 
 
+_GLOSSARY_PLACEHOLDER_KEYS = frozenset({
+    "englishterm", "english_term", "english term", "sourceterm", "source_term", "source term", "term", "example",
+})
+_GLOSSARY_PLACEHOLDER_VALS = frozenset({
+    "georgianspelling", "georgian_spelling", "georgian spelling", "georgiantranslation", "georgian_translation",
+    "georgian translation", "translation", "targetterm", "target_term",
+})
+
+
+def _sanitize_glossary_mappings(parsed: Any) -> Dict[str, str]:
+    """Filter literal schema-echo placeholder entries (e.g. {'EnglishTerm': 'GeorgianSpelling'}) from LLM glossary JSON."""
+    cleaned: Dict[str, str] = {}
+    if not isinstance(parsed, dict):
+        return cleaned
+    for k, v in parsed.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            continue
+        ks, vs = k.strip(), v.strip()
+        if not ks or not vs:
+            continue
+        if ks.lower() in _GLOSSARY_PLACEHOLDER_KEYS or vs.lower() in _GLOSSARY_PLACEHOLDER_VALS:
+            continue
+        cleaned[ks] = vs
+    return cleaned
+
+
 def build_book_glossary(
     title: str,
     sample_text: str,
@@ -2600,9 +2644,7 @@ def build_book_glossary(
                     raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw, flags=re.IGNORECASE | re.DOTALL).strip()
                     parsed = json.loads(raw)
                     if isinstance(parsed, dict):
-                        for k, v in parsed.items():
-                            if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
-                                mappings[k.strip()] = v.strip()
+                        mappings.update(_sanitize_glossary_mappings(parsed))
                         if mappings:
                             engine = "gemini-2.5-flash"
         except Exception as e:
@@ -2638,9 +2680,7 @@ def build_book_glossary(
                     if m_obj:
                         parsed_ol = json.loads(m_obj.group(0))
                         if isinstance(parsed_ol, dict):
-                            for k, v in parsed_ol.items():
-                                if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
-                                    mappings[k.strip()] = v.strip()
+                            mappings.update(_sanitize_glossary_mappings(parsed_ol))
                             if mappings:
                                 engine = short_eng or "ollama"
         except Exception as e_ol:
@@ -3331,6 +3371,17 @@ def repair_source_aligned_georgian(
             out = re.sub(
                 r'(?<![\u10A0-\u10FF])სასამართლო(სთან|დან|ში|ს|მ)?(?![ა-ჰ])',
                 lambda m: _royal_court_map.get(m.group(1) or "", "სამეფო კარი"),
+                out,
+            )
+
+        if (
+            (locked.get("withdrawal") or "").startswith("განრიდებ")
+            and re.search(r'\bwithdraw(?:al|als|ing|n|s)?\b', src_low)
+            and not re.search(r'\b(?:bank|cash|money|atm|account|deposit|fund|troops|army|military|soldiers|forces|drug|alcohol|nicotine|caffeine|opioid|evacuat|pipeline|wiring|take\s+out|bring\s+out|lead\s+out)\b', src_low)
+        ):
+            out = re.sub(
+                r'(?<![\u10A0-\u10FF])(?:გაყვან|გამოყვან)(ისთვის|ისკენ|იდან|ამდე|ისა|აში|აზე|ის|ას|ით|ამ|აც|ა)(?![ა-ჰ])',
+                r'განრიდებ\1',
                 out,
             )
 

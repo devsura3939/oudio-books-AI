@@ -58,8 +58,9 @@ test('ENGBOT_VOICES exposes all 6 distinct Georgian personas and 5 English Multi
     assert.equal(ctx.engbotVoice('ka-modern').rate, 4);
     assert.equal(ctx.engbotVoice('ka-modern').pitch, 4);
 
-    // Verify Microsoft Multilingual HD Neural English lineup
-    assert.ok(ctx.engbotVoice('en-us-andrew').edgeVoice.includes('en-US-AndrewMultilingualNeural'));
+    // Verify verified HD English lineup (en-US-AndrewNeural + 4 live-verified Multilingual HD Neural voices)
+    assert.ok(ctx.engbotVoice('en-us-andrew').edgeVoice.includes('en-US-AndrewNeural'));
+    assert.ok(ctx.engbotVoice('multi-puck').edgeVoice.includes('en-US-AndrewNeural'));
     assert.ok(ctx.engbotVoice('en-us-ava').edgeVoice.includes('en-US-AvaMultilingualNeural'));
     assert.ok(ctx.engbotVoice('en-us-brian').edgeVoice.includes('en-US-BrianMultilingualNeural'));
     assert.ok(ctx.engbotVoice('en-us-emma').edgeVoice.includes('en-US-EmmaMultilingualNeural'));
@@ -288,7 +289,7 @@ test('speakFreeGeorgianNeural preserves exact preset (never collapses ka-actor/k
 
     // 3. Explicit rateDelta=0, pitchDelta=0 must NOT be overwritten by preset non-zero defaults
     fetchCalls.length = 0;
-    await ctx.speakFreeNeural('Zero delta check.', 'en', 'en-US-AndrewMultilingualNeural - en-US (Male)', 0, 0, 'en-us-andrew');
+    await ctx.speakFreeNeural('Zero delta check.', 'en', 'en-US-AndrewNeural - en-US (Male)', 0, 0, 'en-us-andrew');
     assert.equal(fetchCalls[0].ratePct, 0);
     assert.equal(fetchCalls[0].pitchHz, 0);
 });

@@ -9523,8 +9523,9 @@ function synthesizeGeorgianMorphology(text) {
     out = out.replace(/(?<![\u10A0-\u10FF])ის\s+არის\s+მწყურვალი(?![ა-ჰ])/g, 'მას სწყურია');
     out = out.replace(/(?<![\u10A0-\u10FF])ის\s+გრძნობს\s+ტკივილს(?![ა-ჰ])/g, 'მას სტკივა');
     out = out.replace(/(?<![\u10A0-\u10FF])ის\s+საჭიროებს(?![ა-ჰ])/g, 'მას სჭირდება');
-    out = out.replace(/(?<![\u10A0-\u10FF])ის\s+(უყვარს|ეშინია|ახსოვს|სცივა|უნდა|სჭირდება)(?![ა-ჰ])/g, 'მას $1');
-    const kaExperiencerVerbs = '(?:სურს|სურდა|მოსწონს|მოსწონდა|ეჩვენება|ეჩვენებოდა|ეხერხება|ეზარება|სწყურია|აინტერესებს|აღელვებს|უყვარს|უყვარდა|ახსოვს|ახსოვდა|ეშინია|ეშინოდა|სტკივა|სტკიოდა|შია|სცივა|უნდა|უნდოდა|სჭირდება|სჭირდებოდა)';
+    const modalUndaGuard = '(?!\\s+(?:(?:არ|ვერ)\\s+)?[ა-ჰ]{2,}(?:ოს|ეს|ას|დეს|ნეს|ოდეს|ონ|ენ|ან|დნენ|ნენ|ულიყო|ილიყო)(?![ა-ჰ])|(?:\\s+[ა-ჰ]{2,}){1,2}\\s+(?:იყოს|გახდეს|დარჩეს|მოხდეს|გაიზარდოს|წავიდეს|მოვიდეს|შეძლოს|იქცეს|გაკეთდეს|შეიქმნას|იყვნენ|გაიზარდონ)(?![ა-ჰ]))';
+    out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])ის\\s+(უყვარს|ეშინია|ახსოვს|სცივა|უნდა${modalUndaGuard}|სჭირდება)(?![ა-ჰ])`, 'g'), 'მას $1');
+    const kaExperiencerVerbs = `(?:სურს|სურდა|მოსწონს|მოსწონდა|ეჩვენება|ეჩვენებოდა|ეხერხება|ეზარება|სწყურია|აინტერესებს|აღელვებს|უყვარს|უყვარდა|ახსოვს|ახსოვდა|ეშინია|ეშინოდა|სტკივა|სტკიოდა|შია|სცივა|უნდა${modalUndaGuard}|უნდოდა|სჭირდება|სჭირდებოდა)`;
     out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])ის(\\s+(?:[ა-ჰ]+\\s+)?${kaExperiencerVerbs})(?![ა-ჰ])`, 'g'), 'მას$1');
 
     // 4. Negative Imperatives (არ -> ნუ)
@@ -11587,10 +11588,27 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
             add('major', 'latin_georgian_hybrid', `Untranslated Latin word with hyphenated Georgian suffix (${uniqHH.join(', ')}).`, 'Translate or phonetically transliterate the Latin word into Georgian before declining.', uniqHH.join(', '));
         }
 
-        // 3b. Consecutive lowercase English words (2+) or ANY standalone leaked lowercase English word
-        const consecEn = cand.match(/\b[a-z]{2,}(?:\s+[a-z]{2,}){1,5}\b/g);
-        if (consecEn) {
-            consecEn.slice(0, 3).forEach(phrase => {
+        // 3b. Consecutive lowercase English words (2+), Title-Case English phrases (3+ words w/ stopword), or standalone leaked lowercase English words
+        const consecEn = cand.match(/\b[a-z]{2,}(?:\s+[a-z]{2,}){1,5}\b/g) || [];
+        const enPhraseStopwords = new Set([
+            'in', 'not', 'out', 'there', 'here', 'the', 'of', 'and', 'as', 'for', 'with', 'from',
+            'to', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'on', 'at', 'by', 'or', 'but',
+            'no', 'it', 'this', 'that', 'how', 'why', 'who', 'what', 'when', 'where', 'your',
+            'our', 'my', 'his', 'her', 'their',
+        ]);
+        const titleEn = [];
+        for (const phrase of (cand.match(/\b[A-Za-z]{2,}(?:(?:[,:]?\s+|-)[A-Za-z]{1,}){2,7}\b/g) || [])) {
+            const words = phrase.match(/[A-Za-z]+/g) || [];
+            if (words.length < 3) continue;
+            const lowWords = words.map(w => w.toLowerCase());
+            if (lowWords.every(w => allowedLatin.has(w) || ALLOWED_UNITS.has(w))) continue;
+            if (lowWords.some(w => enPhraseStopwords.has(w))) {
+                if (!consecEn.includes(phrase) && !titleEn.includes(phrase)) titleEn.push(phrase);
+            }
+        }
+        const allEnPhrases = [...new Set([...consecEn, ...titleEn])];
+        if (allEnPhrases.length) {
+            allEnPhrases.slice(0, 3).forEach(phrase => {
                 add('critical', 'english_phrase_leak', `Untranslated English phrase "${phrase}" left inside Georgian text.`, `Translate "${phrase}" naturally into Georgian.`, phrase);
             });
         } else {
@@ -11642,9 +11660,9 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         ['major', 'truncated_adamian_or_pred', /(?<![\u10A0-\u10FF])(?:ადამიან\s+(?:ფხიზლობს|ხედავს|განაგრძობს|ფიქრობს|მუშაობს|ცხოვრობს|გრძნობს|ამბობს|იწყებს|ცდილობს)|(?:მნიშვნელოვან|ნაკლოვან|დიდ|უკეთეს|კორუმპირებულ)\s+(?:იყოს|ჩანს))(?![ა-ჰ])/, "Nominative '-ი' wrongly truncated from 'ადამიანი' or predicate adjective.", "Restore nominative '-ი' (ადამიანი ფხიზლობს, მნიშვნელოვანი იყოს)."],
         ['major', 'nominative_transitive_aorist', /(?<![\u10A0-\u10FF])ის\s+(?:გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა)(?![\u10A0-\u10FF])/, "Nominative 'ის' used as subject of a Series II transitive aorist verb.", "Transitive aorist verbs require Ergative 'მან' (or pro-drop)."],
         ['major', 'ergative_series_iii', /(?<![\u10A0-\u10FF])(?:მან|[ა-ჰ]{3,}მა)\s+(?:დაუწერია|აუშენებია|უბრძანებია|შეუმჩნევია|გაუგია|უსწავლია|უნახავს|გაუკეთებია|უპოვია|შეუქმნია|მოუსმენია|დაუვიწყებია|უთქვამს)(?![\u10A0-\u10FF])/, 'Ergative subject used with Series III perfect/evidential verb.', 'Series III requires Dative subject (-ს / მას).'],
-        ['major', 'nominative_experiencer', /(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])/, "Nominative 'ის' used with experiencer verb.", "Experiencer verbs require Dative 'მას'."],
+        ['major', 'nominative_experiencer', /(?<![\u10A0-\u10FF])ის\s+(?:უყვარს|უყვარდა|უნდა(?!\s+(?:(?:არ|ვერ)\s+)?[ა-ჰ]{2,}(?:ოს|ეს|ას|დეს|ნეს|ოდეს|ონ|ენ|ან|დნენ|ნენ|ულიყო|ილიყო)(?![ა-ჰ])|(?:\s+[ა-ჰ]{2,}){1,2}\s+(?:იყოს|გახდეს|დარჩეს|მოხდეს|გაიზარდოს|წავიდეს|მოვიდეს|შეძლოს|იქცეს|გაკეთდეს|შეიქმნას|იყვნენ|გაიზარდონ)(?![ა-ჰ]))|უნდოდა|ეშინია|ეშინოდა|ახსოვს|ახსოვდა|სჭირდება|სჭირდებოდა|მოსწონს|მოსწონდა|სურს|სურდა|სტკივა|შია|სცივა)(?![\u10A0-\u10FF])/, "Nominative 'ის' used with experiencer verb.", "Experiencer verbs require Dative 'მას'."],
         ['major', 'numeral_plural', /(?<![\u10A0-\u10FF])(?:ორი|სამი|ოთხი|ხუთი|ექვსი|შვიდი|რვა|ცხრა|ათი|ოცი|ასი|ათასი|ბევრი|მრავალი|რამდენიმე|უამრავი|არცერთი|არც\s+ერთი|არავითარი|ყოველი|ნებისმიერი)\s+[ა-ჰ]{2,}ები(?![\u10A0-\u10FF])/, 'Plural noun used after cardinal numeral or negative/universal quantifier.', 'Keep nouns singular after numerals/quantifiers (e.g. სამი წიგნი, არცერთი სახელი).'],
-        ['major', 'nominative_igi_aorist_or_exp', /(?:^|[.!?;—\n]\s*)იგი\s+(?:არ\s+)?(?:მოინანია|გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა|აინტერესებს|აინტერესებდა|უყვარს|უყვარდა|უნდა|უნდოდა|ეშინია|ეშინოდა)(?![\u10A0-\u10FF])/, "Nominative 'იგი' used with Series II transitive aorist or experiencer verb.", "Use Ergative 'მან' for transitive aorist or Dative 'მას' for experiencer verbs."],
+        ['major', 'nominative_igi_aorist_or_exp', /(?:^|[.!?;—\n]\s*)იგი\s+(?:არ\s+)?(?:მოინანია|გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა|აინტერესებს|აინტერესებდა|უყვარს|უყვარდა|უნდა(?!\s+(?:(?:არ|ვერ)\s+)?[ა-ჰ]{2,}(?:ოს|ეს|ას|დეს|ნეს|ოდეს|ონ|ენ|ან|დნენ|ნენ|ულიყო|ილიყო)(?![ა-ჰ])|(?:\s+[ა-ჰ]{2,}){1,2}\s+(?:იყოს|გახდეს|დარჩეს|მოხდეს|გაიზარდოს|წავიდეს|მოვიდეს|შეძლოს|იქცეს|გაკეთდეს|შეიქმნას|იყვნენ|გაიზარდონ)(?![ა-ჰ]))|უნდოდა|ეშინია|ეშინოდა)(?![\u10A0-\u10FF])/, "Nominative 'იგი' used with Series II transitive aorist or experiencer verb.", "Use Ergative 'მან' for transitive aorist or Dative 'მას' for experiencer verbs."],
         ['major', 'oblique_genitive_missing_i', /(?<![\u10A0-\u10FF])(?:შორეულ|ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|მაღალ|ბნელ|უცნობ|უძველეს)\s+[ა-ჰ]+(?:ებისკენ|ებისთვის|ებიდან|ისკენ|ისთვის|იდან)(?![\u10A0-\u10FF])/, 'Consonant-stem adjective dropped required -ი before genitive/directional noun.', 'Keep -ი before genitives (შორეული სამყაროებისკენ, ძველი სადგურისკენ).'],
         ['major', 'broken_double_punctuation', /(?:,\.|;\.|:\.)/, "Broken double punctuation (',.' / ';.' / ':.') found in Georgian text.", 'Keep only the single proper punctuation mark.'],
         ['major', 'prohibitive_ar', /(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])/, "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი)."],
@@ -12407,6 +12425,13 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
         if (locked.court === 'სამეფო კარი' && /\bcourts?\b/.test(srcLow) && !/\b(?:judge|magistrate|jury|verdict|prosecutor|defendant|indictment|lawsuit|lawyer|courtyard)\b/.test(srcLow)) {
             const royalCourtMap = { ში: 'სამეფო კარზე', დან: 'სამეფო კარიდან', სთან: 'სამეფო კართან', ს: 'სამეფო კარის', მ: 'სამეფო კარმა', '': 'სამეფო კარი' };
             out = out.replace(/(?<![\u10A0-\u10FF])სასამართლო(სთან|დან|ში|ს|მ)?(?![ა-ჰ])/g, (_, suf = '') => royalCourtMap[suf] || 'სამეფო კარი');
+        }
+        if (
+            String(locked.withdrawal || '').startsWith('განრიდებ')
+            && /\bwithdraw(?:al|als|ing|n|s)?\b/.test(srcLow)
+            && !/\b(?:bank|cash|money|atm|account|deposit|fund|troops|army|military|soldiers|forces|drug|alcohol|nicotine|caffeine|opioid|evacuat|pipeline|wiring|take\s+out|bring\s+out|lead\s+out)\b/.test(srcLow)
+        ) {
+            out = out.replace(/(?<![\u10A0-\u10FF])(?:გაყვან|გამოყვან)(ისთვის|ისკენ|იდან|ამდე|ისა|აში|აზე|ის|ას|ით|ამ|აც|ა)(?![ა-ჰ])/g, 'განრიდებ$1');
         }
     }
 

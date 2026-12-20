@@ -7481,7 +7481,7 @@ const ENGBOT_VOICES = [
     { id: 'en-gb-thomas',      label: 'Arthur — British classical theater reader',            group: '🇬🇧 English · British',    lang: 'en', edgeVoice: 'en-GB-ThomasNeural - en-GB (Male)', rate: -3, pitch: -2, gender: 'male', locale: 'en-GB' },
 
     // 🇺🇸 English · American & Ultra-Human HD Neural Narrators
-    { id: 'en-us-andrew',      label: 'Andrew HD — Ultra-human warm storyteller (male)',      group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-AndrewMultilingualNeural - en-US (Male)', rate: -2, pitch: -1, gender: 'male', locale: 'en-US' },
+    { id: 'en-us-andrew',      label: 'Andrew HD — Ultra-human warm storyteller (male)',      group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-AndrewNeural - en-US (Male)', rate: -2, pitch: -1, gender: 'male', locale: 'en-US' },
     { id: 'en-us-ava',         label: 'Ava HD — Ultra-human expressive novel reader',         group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-AvaMultilingualNeural - en-US (Female)', rate: -2, pitch: 0, gender: 'female', locale: 'en-US' },
     { id: 'en-us-brian',       label: 'Brian HD — Ultra-human deep & smooth narrator',        group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-BrianMultilingualNeural - en-US (Male)', rate: -3, pitch: -2, gender: 'male', locale: 'en-US' },
     { id: 'en-us-emma',        label: 'Emma HD — Ultra-human bright & articulate reader',     group: '🇺🇸 English · American',   lang: 'en', edgeVoice: 'en-US-EmmaMultilingualNeural - en-US (Female)', rate: -2, pitch: 0, gender: 'female', locale: 'en-US' },
@@ -7504,7 +7504,7 @@ const ENGBOT_VOICES = [
     { id: 'ka-modern',         label: 'თამარი — დინამიკური და თანამედროვე კითხვა (ნათელი)',  group: '🇬🇪 ქართული (Georgian)', lang: 'ka', edgeVoice: 'ka-GE-EkaNeural - ka-GE (Female)', rate: 4, pitch: 4, gender: 'female', locale: 'ka-GE' },
 
     // 🌍 Multilingual HD
-    { id: 'multi-puck',        label: 'Puck HD — multilingual lively',                        group: '🌍 Multilingual',        lang: 'multi', edgeVoice: 'en-US-AndrewMultilingualNeural - en-US (Male)', rate: -2, pitch: 0, gender: 'male', locale: 'en-US' },
+    { id: 'multi-puck',        label: 'Puck HD — multilingual lively',                        group: '🌍 Multilingual',        lang: 'multi', edgeVoice: 'en-US-AndrewNeural - en-US (Male)', rate: -2, pitch: 0, gender: 'male', locale: 'en-US' },
     { id: 'multi-fenrir',      label: 'Fenrir HD — multilingual deep narrator',               group: '🌍 Multilingual',        lang: 'multi', edgeVoice: 'en-US-BrianMultilingualNeural - en-US (Male)', rate: -3, pitch: -2, gender: 'male', locale: 'en-US' },
 ];
 

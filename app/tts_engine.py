@@ -50,7 +50,7 @@ PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
 PRIORITY_ORDER = [
     "ka-GE-GiorgiNeural",
     "ka-GE-EkaNeural",
-    "en-US-AndrewMultilingualNeural",
+    "en-US-AndrewNeural",
     "en-US-AvaMultilingualNeural",
     "en-US-BrianMultilingualNeural",
     "en-US-EmmaMultilingualNeural",
@@ -97,7 +97,7 @@ PRIORITY_ORDER = [
 FEATURED_VOICE_TAGS = {
     "ka-GE-GiorgiNeural": "🌟 Best Georgian Narrator (Natural & Expressive Male)",
     "ka-GE-EkaNeural": "🌟 Best Georgian Narrator (Warm & Lyrical Female)",
-    "en-US-AndrewMultilingualNeural": "🌟 Ultra-Human HD Multilingual (Warm & Expressive Male)",
+    "en-US-AndrewNeural": "🌟 Ultra-Human HD Narrator (Warm & Expressive Male)",
     "en-US-AvaMultilingualNeural": "🌟 Ultra-Human HD Multilingual (Warm & Natural Female)",
     "en-US-BrianMultilingualNeural": "🌟 Ultra-Human HD Multilingual (Deep & Smooth Male)",
     "en-US-EmmaMultilingualNeural": "🌟 Ultra-Human HD Multilingual (Bright & Articulate Female)",
@@ -250,6 +250,118 @@ _FEMALE_VOICE_HINTS = (
 def _is_female_voice(voice: Optional[str] = None, preset: Optional[str] = None) -> bool:
     combined = f"{voice or ''} {preset or ''}".lower()
     return any(tok in combined for tok in _FEMALE_VOICE_HINTS)
+
+
+def _multilingual_fallback_voice(voice: str) -> Optional[str]:
+    """Map '*MultilingualNeural' voices to their base '*Neural' fallback (e.g. AndrewMultilingualNeural -> AndrewNeural)."""
+    if isinstance(voice, str) and voice.endswith("MultilingualNeural"):
+        return voice[:-len("MultilingualNeural")] + "Neural"
+    return None
+
+
+async def _stream_edge_tts_audio(
+    text: str,
+    voice: str,
+    rate: str,
+    pitch: str,
+    volume: Optional[str] = None,
+) -> tuple[bytes, str]:
+    """
+    Stream audio bytes from Edge-TTS with automatic transparent fallback from
+    '*MultilingualNeural' to base '*Neural' when Microsoft returns NoAudioReceived or empty audio.
+    """
+    candidates = [voice]
+    fallback = _multilingual_fallback_voice(voice)
+    if fallback and fallback != voice:
+        candidates.append(fallback)
+
+    last_exc: Optional[BaseException] = None
+    for idx, candidate in enumerate(candidates):
+        try:
+            kwargs = {"text": text, "voice": candidate, "rate": rate, "pitch": pitch}
+            if volume is not None:
+                kwargs["volume"] = volume
+            communicate = edge_tts.Communicate(**kwargs)
+            buf = bytearray()
+            async for chunk_data in communicate.stream():
+                if chunk_data.get("type") == "audio":
+                    buf.extend(chunk_data["data"])
+            if buf:
+                return bytes(buf), candidate
+            last_exc = RuntimeError(f"Edge-TTS returned no audio for voice '{candidate}'")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            last_exc = exc
+        if idx + 1 < len(candidates):
+            print(f"[tts_engine] '{candidate}' produced no audio ({last_exc}); falling back to '{candidates[idx + 1]}'")
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(f"Edge-TTS returned no audio for voice '{voice}'")
+
+
+async def _stream_edge_tts_timed(
+    text: str,
+    voice: str,
+    rate: str,
+    pitch: str,
+) -> tuple[bytes, List[Dict[str, object]], str, str]:
+    """
+    Stream timed audio + WordBoundary/SentenceBoundary timestamps from Edge-TTS with
+    automatic transparent fallback from '*MultilingualNeural' to base '*Neural'.
+    """
+    candidates = [voice]
+    fallback = _multilingual_fallback_voice(voice)
+    if fallback and fallback != voice:
+        candidates.append(fallback)
+
+    last_exc: Optional[BaseException] = None
+    for idx, candidate in enumerate(candidates):
+        try:
+            try:
+                communicate = edge_tts.Communicate(
+                    text=text,
+                    voice=candidate,
+                    rate=rate,
+                    pitch=pitch,
+                    boundary="WordBoundary",
+                )
+            except TypeError:
+                communicate = edge_tts.Communicate(
+                    text=text,
+                    voice=candidate,
+                    rate=rate,
+                    pitch=pitch,
+                )
+
+            audio_data = bytearray()
+            timings: List[Dict[str, object]] = []
+            boundary_type = "none"
+            async for chunk_data in communicate.stream():
+                ctype = chunk_data.get("type")
+                if ctype == "audio":
+                    audio_data.extend(chunk_data["data"])
+                elif ctype in ("WordBoundary", "SentenceBoundary"):
+                    boundary_type = ctype
+                    timings.append({
+                        "text": chunk_data.get("text", ""),
+                        "offset_ms": round(float(chunk_data.get("offset", 0)) / 10000.0, 1),
+                        "duration_ms": round(float(chunk_data.get("duration", 0)) / 10000.0, 1),
+                    })
+            if audio_data:
+                return bytes(audio_data), timings, boundary_type, candidate
+            last_exc = RuntimeError(f"Edge-TTS returned no timed audio for voice '{candidate}'")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            last_exc = exc
+        if idx + 1 < len(candidates):
+            print(f"[tts_engine] timed '{candidate}' produced no audio ({last_exc}); falling back to '{candidates[idx + 1]}'")
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(f"Edge-TTS returned no timed audio for voice '{voice}'")
 
 _VOICE_CACHE: List[TTSVoice] = []
 
@@ -529,22 +641,14 @@ async def synthesize_text_to_file(
 
                 eff_rate = "-5%" if (is_ka and rate == "+0%") else rate
                 eff_pitch = "-2Hz" if (is_ka and pitch == "+0Hz") else pitch
-                communicate = edge_tts.Communicate(
+                chunk_bytes, _ = await _stream_edge_tts_audio(
                     text=spoken_text,
                     voice=voice,
                     rate=eff_rate,
                     pitch=eff_pitch,
-                    volume=volume
+                    volume=volume,
                 )
-                
-                chunk_bytes = bytearray()
-                async for chunk_data in communicate.stream():
-                    if chunk_data["type"] == "audio":
-                        chunk_bytes.extend(chunk_data["data"])
-                if not chunk_bytes:
-                    raise RuntimeError(f"Voice returned no audio for chunk {idx + 1}; chapter was not published")
-                
-                outfile.write(bytes(chunk_bytes))
+                outfile.write(chunk_bytes)
                 wrote_audio = True
                 
                 await asyncio.sleep(0.01)
@@ -628,25 +732,23 @@ async def generate_voice_preview(
     filepath = PREVIEW_DIR / filename
 
     if not filepath.exists():
-        communicate = edge_tts.Communicate(text=spoken_text, voice=resolved_voice, rate=eff_rate, pitch=eff_pitch)
-        raw = bytearray()
-        async for chunk_data in communicate.stream():
-            if chunk_data["type"] == "audio":
-                raw.extend(chunk_data["data"])
-        if raw:
-            trail_ms = _calibrated_trailing_pad_ms(spoken_text, is_ka=is_ka)
-            mastered = await asyncio.to_thread(
-                trim_speech_silence,
-                bytes(raw),
-                25,
-                trail_ms,
-                is_ka,
-                is_female,
-                clean_preset or None,
-            )
-            filepath.write_bytes(mastered)
-        else:
-            await communicate.save(str(filepath))
+        raw_bytes, _actual_voice = await _stream_edge_tts_audio(
+            text=spoken_text,
+            voice=resolved_voice,
+            rate=eff_rate,
+            pitch=eff_pitch,
+        )
+        trail_ms = _calibrated_trailing_pad_ms(spoken_text, is_ka=is_ka)
+        mastered = await asyncio.to_thread(
+            trim_speech_silence,
+            raw_bytes,
+            25,
+            trail_ms,
+            is_ka,
+            is_female,
+            clean_preset or None,
+        )
+        filepath.write_bytes(mastered)
 
     return f"/api/audio/preview/{filename}"
 
@@ -672,7 +774,7 @@ PRESET_TO_EDGE_VOICE: Dict[str, str] = {
     "en-gb-thomas": "en-GB-ThomasNeural",
 
     # 🇺🇸 English American & Ultra-Human Multilingual HD Neural Presets
-    "en-us-andrew": "en-US-AndrewMultilingualNeural",
+    "en-us-andrew": "en-US-AndrewNeural",
     "en-us-brian": "en-US-BrianMultilingualNeural",
     "en-us-emma": "en-US-EmmaMultilingualNeural",
     "en-us-ava": "en-US-AvaMultilingualNeural",
@@ -686,7 +788,7 @@ PRESET_TO_EDGE_VOICE: Dict[str, str] = {
     "en-neutral": "en-US-AriaNeural",
 
     # 🌍 Multilingual HD
-    "multi-puck": "en-US-AndrewMultilingualNeural",
+    "multi-puck": "en-US-AndrewNeural",
     "multi-fenrir": "en-US-BrianMultilingualNeural",
 }
 
@@ -917,22 +1019,12 @@ async def synthesize_single_speech(
     fut.add_done_callback(lambda f: None if f.cancelled() else f.exception())
     _IN_FLIGHT_TTS[hash_key] = fut
     try:
-        communicate = edge_tts.Communicate(
+        raw_bytes, _actual_voice = await _stream_edge_tts_audio(
             text=spoken_text,
             voice=chosen_voice,
             rate=rate_str,
-            pitch=pitch_str
+            pitch=pitch_str,
         )
-
-        audio_data = bytearray()
-        async for chunk_data in communicate.stream():
-            if chunk_data["type"] == "audio":
-                audio_data.extend(chunk_data["data"])
-
-        if not audio_data:
-            raise RuntimeError(f"Edge-TTS returned no audio for voice '{chosen_voice}'")
-
-        raw_bytes = bytes(audio_data)
         trail_ms = _calibrated_trailing_pad_ms(spoken_text, is_ka=is_ka)
         audio_bytes = await asyncio.to_thread(
             trim_speech_silence,
@@ -1004,47 +1096,18 @@ async def synthesize_speech_with_timings(
     pitch_str = format_tts_pitch(pitch) if pitch is not None else default_pitch
     spoken_text = prepare_ka_tts_utterance(verbalize_georgian_for_tts(text)) if is_ka else prepare_en_tts_utterance(text)
 
-    try:
-        communicate = edge_tts.Communicate(
-            text=spoken_text,
-            voice=chosen_voice,
-            rate=rate_str,
-            pitch=pitch_str,
-            boundary="WordBoundary",
-        )
-    except TypeError:
-        communicate = edge_tts.Communicate(
-            text=spoken_text,
-            voice=chosen_voice,
-            rate=rate_str,
-            pitch=pitch_str,
-        )
-
-    audio_data = bytearray()
-    timings: List[Dict[str, object]] = []
-    boundary_type = "none"
-
-    async for chunk_data in communicate.stream():
-        ctype = chunk_data.get("type")
-        if ctype == "audio":
-            audio_data.extend(chunk_data["data"])
-        elif ctype in ("WordBoundary", "SentenceBoundary"):
-            boundary_type = ctype
-            timings.append({
-                "text": chunk_data.get("text", ""),
-                "offset_ms": round(float(chunk_data.get("offset", 0)) / 10000.0, 1),
-                "duration_ms": round(float(chunk_data.get("duration", 0)) / 10000.0, 1),
-            })
-
-    if not audio_data:
-        raise RuntimeError(f"Edge-TTS returned no timed audio for voice '{chosen_voice}'")
+    raw_bytes, timings, boundary_type, actual_voice = await _stream_edge_tts_timed(
+        text=spoken_text,
+        voice=chosen_voice,
+        rate=rate_str,
+        pitch=pitch_str,
+    )
 
     # Keep raw Edge-TTS stream untouched so word timestamps stay 100% aligned to playback time
-    raw_bytes = bytes(audio_data)
     return {
         "audio_base64": base64.b64encode(raw_bytes).decode("ascii"),
         "mime_type": "audio/mpeg",
-        "voice": chosen_voice,
+        "voice": actual_voice,
         "preset": clean_preset or None,
         "rate": rate_str,
         "pitch": pitch_str,
