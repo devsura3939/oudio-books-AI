@@ -26,6 +26,11 @@ html {
     background-color: var(--bg-cosmic);
     color-scheme: dark;
     -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
+    max-width: 100%;
+}
+html.theme-light {
+    color-scheme: light;
 }
 @media (max-width: 767px) {
     html {
@@ -43,6 +48,8 @@ body {
     background-size: auto, auto, auto, 28px 28px;
     background-attachment: scroll;
     min-height: 100svh;
+    overflow-x: clip;
+    max-width: 100%;
     overscroll-behavior-x: none;
     text-rendering: optimizeLegibility;
 }
@@ -163,6 +170,26 @@ input[type="range"]::-moz-range-thumb {
     cursor: pointer;
     border: 2px solid #05070b;
     box-shadow: 0 0 12px rgba(62, 244, 200, 0.65);
+}
+
+html.theme-light input[type="range"] {
+    background: #cbd5e1;
+}
+
+html.theme-light input[type="range"]::-webkit-slider-thumb {
+    background: #0d9488;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 8px rgba(13, 148, 136, 0.4);
+}
+
+html.theme-light input[type="range"]::-webkit-slider-thumb:hover {
+    background: #0f766e;
+}
+
+html.theme-light input[type="range"]::-moz-range-thumb {
+    background: #0d9488;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 8px rgba(13, 148, 136, 0.4);
 }
 
 /* Animated Soundwave Equalizer */
@@ -687,7 +714,7 @@ select:focus-visible,
     }
 }
 
-/* ── Universal Select Dropdown Styling (Dark Theme & High Contrast) ── */
+/* ── Universal Select Dropdown Styling (Dark & Light High Contrast on Windows Chrome) ── */
 select {
     color-scheme: dark !important;
 }
@@ -709,6 +736,7 @@ select optgroup {
 
 #voiceModalSelect,
 #elevenLabsVoiceSelect,
+#elevenLabsVoiceSelectKa,
 .glass-select {
     color-scheme: dark !important;
     background-color: #121620 !important;
@@ -718,21 +746,69 @@ select optgroup {
 }
 
 #voiceModalSelect:focus,
-#elevenLabsVoiceSelect:focus {
+#elevenLabsVoiceSelect:focus,
+#elevenLabsVoiceSelectKa:focus {
     border-color: #38bdf8 !important;
     box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25) !important;
 }
 
 #voiceModalSelect option,
-#elevenLabsVoiceSelect option {
+#elevenLabsVoiceSelect option,
+#elevenLabsVoiceSelectKa option {
     background-color: #121620 !important;
     color: #ffffff !important;
 }
 
 #voiceModalSelect optgroup,
-#elevenLabsVoiceSelect optgroup {
+#elevenLabsVoiceSelect optgroup,
+#elevenLabsVoiceSelectKa optgroup {
     background-color: #090d15 !important;
     color: #38bdf8 !important;
+}
+
+html.theme-light select {
+    color-scheme: light !important;
+}
+
+html.theme-light select option {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+}
+
+html.theme-light select optgroup {
+    background-color: #f1f5f9 !important;
+    color: #0f766e !important;
+}
+
+html.theme-light #voiceModalSelect,
+html.theme-light #elevenLabsVoiceSelect,
+html.theme-light #elevenLabsVoiceSelectKa,
+html.theme-light .glass-select {
+    color-scheme: light !important;
+    background-color: #f1f5f9 !important;
+    color: #0f172a !important;
+    border: 1.5px solid rgba(15, 23, 42, 0.18) !important;
+}
+
+html.theme-light #voiceModalSelect:focus,
+html.theme-light #elevenLabsVoiceSelect:focus,
+html.theme-light #elevenLabsVoiceSelectKa:focus {
+    border-color: #0d9488 !important;
+    box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.22) !important;
+}
+
+html.theme-light #voiceModalSelect option,
+html.theme-light #elevenLabsVoiceSelect option,
+html.theme-light #elevenLabsVoiceSelectKa option {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+}
+
+html.theme-light #voiceModalSelect optgroup,
+html.theme-light #elevenLabsVoiceSelect optgroup,
+html.theme-light #elevenLabsVoiceSelectKa optgroup {
+    background-color: #f1f5f9 !important;
+    color: #0f766e !important;
 }
 
 
@@ -756,6 +832,15 @@ select optgroup {
 .reading-dialog button:hover { background:#33464c; }
 .reading-dialog button:focus-visible,.reading-dialog select:focus-visible,.reading-dialog input:focus-visible { outline:2px solid #7bd8c8; outline-offset:2px; }
 .reading-dialog .reading-primary { background:#7bd8c8; color:#072b29; font-weight:700; }
+html.theme-light .reading-dialog { color:#0f172a; background:#ffffff; border-color:rgba(15,23,42,0.16); box-shadow:0 24px 70px rgba(15,23,42,0.22); }
+html.theme-light .reading-dialog::backdrop { background:rgba(15,23,42,0.42); }
+html.theme-light .reading-dialog p { color:#475569; }
+html.theme-light .reading-dialog button,
+html.theme-light .reading-dialog input,
+html.theme-light .reading-dialog select { background:#f1f5f9; border-color:rgba(15,23,42,0.16); color:#0f172a; }
+html.theme-light .reading-dialog button:hover { background:#e2e8f0; }
+html.theme-light .reading-dialog .reading-primary { background:#0d9488; color:#ffffff; border-color:#0f766e; }
+html.theme-light .reading-dialog .reading-primary:hover { background:#0f766e; }
 .reading-bookmark { display:flex; align-items:center; gap:8px; }
 .reading-bookmark button:first-child { flex:1; overflow-wrap:anywhere; }
 .reading-bookmark button:last-child { width:auto; font-size:12px; }
@@ -793,6 +878,25 @@ select optgroup {
     transform: scale(1.25);
     filter: drop-shadow(0 0 6px rgba(234, 179, 8, 0.8));
 }
+.reader-theme-sepia .reader-bookmark-pin,
+.reader-theme-light .reader-bookmark-pin {
+    color: #b45309 !important;
+}
+.reader-theme-sepia .reader-sentence.bookmarked-sentence,
+.reader-theme-sepia .reader-sentence.has-bookmark,
+.reader-theme-light .reader-sentence.bookmarked-sentence,
+.reader-theme-light .reader-sentence.has-bookmark {
+    background: rgba(180, 83, 9, 0.14) !important;
+    border-bottom: 2px solid #b45309;
+}
+.reader-theme-sepia .reader-sentence.bookmarked-sentence.active-sentence,
+.reader-theme-sepia .reader-sentence.has-bookmark.active-sentence,
+.reader-theme-light .reader-sentence.bookmarked-sentence.active-sentence,
+.reader-theme-light .reader-sentence.has-bookmark.active-sentence {
+    background: rgba(14, 116, 144, 0.22) !important;
+    border-bottom: 2px solid #0369a1;
+    color: #0f172a;
+}
 .toc-bookmark-item {
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(234, 179, 8, 0.25);
@@ -818,7 +922,11 @@ select optgroup {
 /* Auth screens stay usable with mobile keyboards and password managers. */
 [data-admin-build][hidden],
 [data-admin-only][hidden] { display:none !important; }
-#authGateScreen { height:100dvh; align-items:safe center; }
+#authGateScreen {
+    height: 100dvh;
+    align-items: safe center;
+    padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
 #authGateScreen input:not([type=checkbox]) { font-size:16px; min-height:48px; }
 #authGateScreen button { min-height:44px; }
 #authGateScreen button:disabled { opacity:.55; cursor:wait; }
@@ -896,6 +1004,195 @@ html.theme-light .ui-skeleton::after {
     background: linear-gradient(90deg, transparent 0%, rgba(79, 70, 229, 0.12) 50%, transparent 100%);
 }
 
+/* ── Cross-Device Sync Status Banner, Retry Control & Library Sync Pill ── */
+.sync-status-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    background: rgba(14, 19, 32, 0.94);
+    border: 1px solid rgba(46, 230, 197, 0.28);
+    color: #e2e8f0;
+    box-shadow: 0 10px 26px -12px rgba(2, 6, 23, 0.65);
+    contain: layout style;
+}
+.sync-status-banner[hidden] {
+    display: none !important;
+}
+.sync-status-banner.is-syncing,
+.sync-status-banner[data-state="syncing"] {
+    border-color: rgba(56, 189, 248, 0.38);
+    background: rgba(12, 24, 38, 0.95);
+    color: #e0f2fe;
+}
+.sync-status-banner.is-error,
+.sync-status-banner.is-warning,
+.sync-status-banner[data-state="error"],
+.sync-status-banner[data-state="warning"] {
+    border-color: rgba(245, 158, 11, 0.46);
+    background: rgba(36, 24, 10, 0.95);
+    color: #fef3c7;
+}
+.sync-status-banner.is-synced,
+.sync-status-banner[data-state="synced"] {
+    border-color: rgba(16, 185, 129, 0.36);
+    background: rgba(10, 28, 22, 0.94);
+    color: #d1fae5;
+}
+.sync-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    background: #2ee6c5;
+    flex-shrink: 0;
+}
+.sync-status-banner.is-syncing .sync-status-dot,
+.sync-status-banner[data-state="syncing"] .sync-status-dot,
+.library-sync-pill.is-syncing .sync-status-dot,
+.library-sync-pill[data-state="syncing"] .sync-status-dot {
+    background: #38bdf8;
+    animation: syncStatusPulse 1.4s ease-in-out infinite;
+}
+.sync-status-banner.is-error .sync-status-dot,
+.sync-status-banner.is-warning .sync-status-dot,
+.sync-status-banner[data-state="error"] .sync-status-dot,
+.sync-status-banner[data-state="warning"] .sync-status-dot,
+.library-sync-pill.is-error .sync-status-dot,
+.library-sync-pill[data-state="error"] .sync-status-dot {
+    background: #f59e0b;
+}
+@keyframes syncStatusPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.42; transform: scale(0.84); }
+}
+.sync-retry-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 9999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: rgba(245, 158, 11, 0.22);
+    border: 1px solid rgba(251, 191, 36, 0.55);
+    color: #fef3c7;
+    flex-shrink: 0;
+    cursor: pointer;
+}
+.sync-retry-btn:hover {
+    background: rgba(245, 158, 11, 0.34);
+    border-color: rgba(251, 191, 36, 0.78);
+}
+.sync-retry-btn:focus-visible {
+    outline: 2px solid #fbbf24;
+    outline-offset: 2px;
+}
+.library-sync-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 4px 10px;
+    border-radius: 9999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(14, 19, 32, 0.90);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    color: #cbd5e1;
+    white-space: nowrap;
+}
+.library-sync-pill.is-syncing,
+.library-sync-pill[data-state="syncing"] {
+    border-color: rgba(56, 189, 248, 0.40);
+    color: #bae6fd;
+}
+.library-sync-pill.is-error,
+.library-sync-pill.is-warning,
+.library-sync-pill[data-state="error"],
+.library-sync-pill[data-state="warning"] {
+    border-color: rgba(245, 158, 11, 0.48);
+    background: rgba(36, 24, 10, 0.92);
+    color: #fde68a;
+}
+.library-sync-pill.is-synced,
+.library-sync-pill[data-state="synced"] {
+    border-color: rgba(16, 185, 129, 0.36);
+    color: #a7f3d0;
+}
+html.theme-light .sync-status-banner {
+    background: #ffffff;
+    border-color: rgba(13, 148, 136, 0.30);
+    color: #0f172a;
+    box-shadow: 0 10px 24px -12px rgba(15, 23, 42, 0.14);
+}
+html.theme-light .sync-status-banner.is-syncing,
+html.theme-light .sync-status-banner[data-state="syncing"] {
+    background: #f0f9ff;
+    border-color: rgba(2, 132, 199, 0.35);
+    color: #0c4a6e;
+}
+html.theme-light .sync-status-banner.is-error,
+html.theme-light .sync-status-banner.is-warning,
+html.theme-light .sync-status-banner[data-state="error"],
+html.theme-light .sync-status-banner[data-state="warning"] {
+    background: #fffbeb;
+    border-color: rgba(217, 119, 6, 0.45);
+    color: #78350f;
+}
+html.theme-light .sync-status-banner.is-synced,
+html.theme-light .sync-status-banner[data-state="synced"] {
+    background: #ecfdf5;
+    border-color: rgba(5, 150, 105, 0.34);
+    color: #065f46;
+}
+html.theme-light .sync-retry-btn {
+    background: #d97706;
+    border-color: #b45309;
+    color: #ffffff;
+}
+html.theme-light .sync-retry-btn:hover {
+    background: #b45309;
+}
+html.theme-light .library-sync-pill {
+    background: #ffffff;
+    border-color: rgba(15, 23, 42, 0.14);
+    color: #334155;
+}
+html.theme-light .library-sync-pill.is-syncing,
+html.theme-light .library-sync-pill[data-state="syncing"] {
+    background: #f0f9ff;
+    border-color: rgba(2, 132, 199, 0.32);
+    color: #0369a1;
+}
+html.theme-light .library-sync-pill.is-error,
+html.theme-light .library-sync-pill.is-warning,
+html.theme-light .library-sync-pill[data-state="error"],
+html.theme-light .library-sync-pill[data-state="warning"] {
+    background: #fffbeb;
+    border-color: rgba(217, 119, 6, 0.45);
+    color: #92400e;
+}
+html.theme-light .library-sync-pill.is-synced,
+html.theme-light .library-sync-pill[data-state="synced"] {
+    background: #ecfdf5;
+    border-color: rgba(5, 150, 105, 0.32);
+    color: #047857;
+}
+@media (pointer: coarse), (max-width: 767px) {
+    .sync-retry-btn {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 16px;
+    }
+}
+
 /* ── Reduced Motion Accessibility & Battery Saver ── */
 @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto !important; }
@@ -903,6 +1200,7 @@ html.theme-light .ui-skeleton::after {
     #luminaResumeBanner,
     .reading-resume-anchor,
     #wbChunkLog > div,
+    .sync-status-dot,
     .ui-skeleton::after {
         animation: none !important;
     }

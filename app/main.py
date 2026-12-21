@@ -1,13 +1,18 @@
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 import asyncio
+import binascii
 import hashlib
 import httpx
 import json
+import math
 import os
+import secrets
 import shutil
 import threading
 import time
+import traceback
+import urllib.error
 from typing import Any, Dict, List, Optional, Tuple
 from pathlib import Path
 import re
@@ -33,7 +38,8 @@ from app.tts_engine import (
 from app.storage import (
     save_book_session, get_book_session, tag_mp3_metadata,
     create_book_zip_package, sanitize_filename,
-    book_lock, recover_stale_chapters
+    book_lock, recover_stale_chapters,
+    is_safe_storage_segment, safe_book_audio_dir
 )
 from app.image_processor import (
     score_image_sharpness, select_best_burst_frame,
@@ -83,6 +89,10 @@ from contextlib import asynccontextmanager
 
 _OCR_BULKHEAD_WAIT_SEC = float(os.environ.get("ENGBOT_OCR_BULKHEAD_WAIT_SEC", "8.0"))
 _FFMPEG_BULKHEAD_WAIT_SEC = float(os.environ.get("ENGBOT_FFMPEG_BULKHEAD_WAIT_SEC", "6.0"))
+_MAX_UPLOAD_BYTES = max(1, int(os.environ.get("ENGBOT_MAX_UPLOAD_MB", "100"))) * 1024 * 1024
+_MAX_IMAGE_B64_BYTES = max(1, int(os.environ.get("ENGBOT_MAX_IMAGE_MB", "25"))) * 1024 * 1024
+_MAX_AUDIO_B64_BYTES = max(1, int(os.environ.get("ENGBOT_MAX_AUDIO_MB", "50"))) * 1024 * 1024
+_MAX_TTS_CHARS = int(os.environ.get("ENGBOT_MAX_TTS_CHARS", "20000"))
 
 _OCR_CACHE = BoundedTTLCache(
     max_entries=int(os.environ.get("ENGBOT_OCR_CACHE_MAX", "128")),
@@ -94,6 +104,145 @@ _GLOSSARY_CACHE = BoundedTTLCache(
 )
 register_cache_stats_provider("ocr", _OCR_CACHE.stats)
 register_cache_stats_provider("glossary", _GLOSSARY_CACHE.stats)
+
+
+def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
+    """RFC 9110 weak/strong ETag matcher supporting `W/"..."`, multi-tag lists, and `*`."""
+    if not if_none_match or not etag:
+        return False
+    target = etag.strip()
+    if target.startswith(("W/", "w/")):
+        target = target[2:].strip()
+    for raw_tag in if_none_match.split(","):
+        tag = raw_tag.strip()
+        if not tag:
+            continue
+        if tag == "*":
+            return True
+        if tag.startswith(("W/", "w/")):
+            tag = tag[2:].strip()
+        if tag == target:
+            return True
+    return False
+
+
+async def _read_json_dict(req: Request, *, allow_empty: bool = False) -> Dict[str, Any]:
+    """Parse JSON request body into a dict, returning HTTP 400 on malformed or non-object payloads."""
+    raw = await req.body()
+    if not raw or not raw.strip():
+        if allow_empty:
+            return {}
+        raise HTTPException(status_code=400, detail="Request body must be valid JSON.")
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Malformed JSON request body.")
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="JSON request body must be an object.")
+    return parsed
+
+
+def _parse_int(
+    value: Any,
+    default: int,
+    *,
+    minimum: Optional[int] = None,
+    maximum: Optional[int] = None,
+    field: str = "value",
+) -> int:
+    if value is None or value == "":
+        result = default
+    elif isinstance(value, bool):
+        raise HTTPException(status_code=400, detail=f"Invalid integer for '{field}'.")
+    else:
+        try:
+            result = int(value)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"Invalid integer for '{field}'.")
+    if minimum is not None and result < minimum:
+        result = minimum
+    if maximum is not None and result > maximum:
+        result = maximum
+    return result
+
+
+def _parse_float(
+    value: Any,
+    default: float,
+    *,
+    minimum: Optional[float] = None,
+    maximum: Optional[float] = None,
+    field: str = "value",
+) -> float:
+    if value is None or value == "":
+        result = default
+    elif isinstance(value, bool):
+        raise HTTPException(status_code=400, detail=f"Invalid number for '{field}'.")
+    else:
+        try:
+            result = float(value)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"Invalid number for '{field}'.")
+    if not math.isfinite(result):
+        raise HTTPException(status_code=400, detail=f"Invalid number for '{field}'.")
+    if minimum is not None and result < minimum:
+        result = minimum
+    if maximum is not None and result > maximum:
+        result = maximum
+    return result
+
+
+def _decode_base64_payload(
+    raw_value: Any,
+    *,
+    default_mime: str,
+    max_bytes: int,
+    field: str = "data",
+) -> Tuple[bytes, str]:
+    """Safely decode raw base64 or `data:<mime>;base64,<data>` with strict 400/413 error handling."""
+    if not isinstance(raw_value, str) or not raw_value.strip():
+        raise HTTPException(status_code=400, detail=f"Missing or invalid {field}.")
+    payload = raw_value.strip()
+    mime_type = default_mime
+    if payload.startswith("data:"):
+        if "," not in payload:
+            raise HTTPException(status_code=400, detail=f"Malformed data URL in {field}.")
+        header, b64_data = payload.split(",", 1)
+        if ":" in header:
+            extracted_mime = header.split(":", 1)[1].split(";", 1)[0].strip()
+            if extracted_mime:
+                mime_type = extracted_mime
+    elif "," in payload:
+        header, b64_data = payload.split(",", 1)
+        if "audio/" in header or "image/" in header:
+            if ":" in header:
+                extracted_mime = header.split(":", 1)[1].split(";", 1)[0].strip()
+                if extracted_mime:
+                    mime_type = extracted_mime
+    else:
+        b64_data = payload
+
+    b64_clean = b64_data.strip()
+    if not b64_clean:
+        raise HTTPException(status_code=400, detail=f"Empty base64 payload in {field}.")
+    # Pre-check encoded size before allocating decoded buffer (~4/3 expansion + whitespace tolerance)
+    if len(b64_clean) > int(max_bytes * 1.45) + 64:
+        raise HTTPException(
+            status_code=413,
+            detail=f"{field} exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MB).",
+        )
+    try:
+        decoded = base64.b64decode(b64_clean, validate=False)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail=f"Invalid base64 encoding in {field}.")
+    if not decoded:
+        raise HTTPException(status_code=400, detail=f"Empty decoded payload in {field}.")
+    if len(decoded) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"{field} exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MB).",
+        )
+    return decoded, mime_type
 
 
 def _enforce_rate_limit(req: Request, scope: str, capacity: float, refill_per_sec: float) -> None:
@@ -152,21 +301,46 @@ _ALLOWED_CORS_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_ALLOWED_CORS_ORIGINS,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["X-Process-Time-Ms", "ETag", "Retry-After"],
-)
 
 # Mount static files (HTML, CSS, JS)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 # Compression, cache headers, content-hashed asset URLs and PWA routes (/sw.js, /manifest.webmanifest)
 web_assets.install(app)
+
+
+class UnhandledErrorJSONMiddleware:
+    """
+    Pure ASGI safety net running INSIDE CORSMiddleware so unexpected 500 exceptions
+    still return clean JSON AND preserve browser CORS headers + X-Process-Time-Ms
+    instead of escaping to Starlette's bare ServerErrorMiddleware without CORS.
+    """
+
+    def __init__(self, app_asgi) -> None:
+        self.app = app_asgi
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def send_wrapper(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception as exc:
+            if response_started:
+                raise
+            print(f"[UnhandledErrorJSONMiddleware] {scope.get('method', '')} {scope.get('path', '')}: {exc}")
+            traceback.print_exc()
+            resp = JSONResponse({"detail": "Internal server error"}, status_code=500)
+            await resp(scope, receive, send)
 
 
 class APIGZipMiddleware:
@@ -188,6 +362,8 @@ class APIGZipMiddleware:
     def _should_compress_api(cls, scope: dict) -> bool:
         path: str = scope.get("path", "")
         if not path.startswith("/api/"):
+            return False
+        if scope.get("method") == "OPTIONS":
             return False
         if path in cls._SKIP_EXACT or path.startswith(cls._SKIP_PREFIXES):
             return False
@@ -245,11 +421,26 @@ class RequestMetricsAndPolicyMiddleware:
             RUNTIME_METRICS.on_request_end()
 
 
+# Starlette middleware order is LIFO (last added = outermost):
+# RequestMetricsAndPolicyMiddleware -> CORSMiddleware -> APIGZipMiddleware -> UnhandledErrorJSONMiddleware -> web_assets -> routes
+# Keeping CORSMiddleware outside GZip and UnhandledErrorJSONMiddleware guarantees 400/401/403/413/422/429/500/503
+# responses always include browser CORS headers.
+app.add_middleware(UnhandledErrorJSONMiddleware)
 app.add_middleware(APIGZipMiddleware, minimum_size=800, compresslevel=5)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_ALLOWED_CORS_ORIGINS,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Process-Time-Ms", "ETag", "Retry-After"],
+)
 app.add_middleware(RequestMetricsAndPolicyMiddleware)
 
 # Progress subscribers: dict of book_id -> list of bounded asyncio.Queue
 _PROGRESS_SUBSCRIBERS: Dict[str, List[asyncio.Queue]] = {}
+_MAX_PROGRESS_BOOKS = 256
 _MAX_PROGRESS_SUBS_PER_BOOK = 64
 _MAX_PROGRESS_QUEUE_SIZE = 256
 
@@ -259,20 +450,21 @@ def broadcast_progress(book_id: str, payload: dict):
     if not subs:
         return
     dead = None
-    for q in subs:
+    for q in list(subs):
         try:
             q.put_nowait(payload)
         except Exception:
-            # Queue is closed or broken: drop the subscriber so the list
+            # Queue is full, closed, or broken: drop the subscriber so the list
             # cannot grow without bound across long-lived sessions.
             if dead is None:
                 dead = []
             dead.append(q)
     if dead:
         for q in dead:
-            subs.remove(q)
+            if q in subs:
+                subs.remove(q)
         if not subs:
-            del _PROGRESS_SUBSCRIBERS[book_id]
+            _PROGRESS_SUBSCRIBERS.pop(book_id, None)
 
 @app.get("/")
 async def serve_index(request: Request):
@@ -295,7 +487,7 @@ async def list_voices(request: Request):
         "ETag": etag,
         "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
     }
-    if request.headers.get("if-none-match") == etag:
+    if _etag_matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=cache_headers)
     return Response(content=raw_bytes, media_type="application/json", headers=cache_headers)
 
@@ -303,10 +495,7 @@ async def list_voices(request: Request):
 async def preview_voice(req: Request):
     """Generate audio sample preview for a given voice or narrator preset."""
     try:
-        try:
-            body = await req.json()
-        except Exception:
-            body = {}
+        body = await _read_json_dict(req, allow_empty=True)
         target_preset = body.get("preset") or None
         target_voice = body.get("voice") or None
         target_text = body.get("text")
@@ -320,6 +509,8 @@ async def preview_voice(req: Request):
             preset=target_preset,
         )
         return {"preview_url": url}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -341,17 +532,16 @@ async def tts_endpoint(
     """
     _enforce_rate_limit(req, "tts", capacity=120.0, refill_per_sec=3.0)
     try:
-        body = {}
+        body: Dict[str, Any] = {}
         if req.method == "POST":
-            try:
-                body = await req.json()
-            except Exception:
-                body = {}
+            body = await _read_json_dict(req, allow_empty=True)
 
         target_text = body.get("text") or text or ""
         target_text = str(target_text).strip()
         if not target_text:
             raise HTTPException(status_code=400, detail="Text is required for TTS synthesis")
+        if len(target_text) > _MAX_TTS_CHARS:
+            raise HTTPException(status_code=400, detail=f"Text exceeds {_MAX_TTS_CHARS} character limit for TTS")
 
         target_preset = body.get("preset") or preset or ""
         target_voice = body.get("voice") or voice or ""
@@ -376,7 +566,7 @@ async def tts_endpoint(
             "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
             "Access-Control-Allow-Headers": "*",
         }
-        if req.method == "GET" and req.headers.get("if-none-match") == etag:
+        if req.method == "GET" and _etag_matches(req.headers.get("if-none-match"), etag):
             return Response(status_code=304, headers=tts_headers)
 
         return Response(
@@ -400,7 +590,7 @@ async def tts_timed_endpoint(req: Request):
     _enforce_rate_limit(req, "tts_timed", capacity=60.0, refill_per_sec=1.5)
     try:
         from app.tts_engine import synthesize_speech_with_timings
-        body = await req.json()
+        body = await _read_json_dict(req)
         target_text = str(body.get("text") or "").strip()
         if not target_text:
             raise HTTPException(status_code=400, detail="Text is required for timed TTS synthesis")
@@ -435,7 +625,7 @@ async def build_book_glossary_endpoint(req: Request):
     try:
         from app.translation_engine import build_book_glossary
         from app.chapter_context import build_chapter_context_brief
-        body = await req.json()
+        body = await _read_json_dict(req)
         title = str(body.get("title") or "").strip()
         sample_text = str(body.get("sample_text") or body.get("text") or "").strip()
         chapter_sample = str(body.get("full_chapter_sample") or body.get("chapter_text") or sample_text).strip()
@@ -533,8 +723,8 @@ async def server_translate(req: Request):
     """
     _enforce_rate_limit(req, "translate", capacity=90.0, refill_per_sec=2.0)
     try:
-        body = await req.json()
-        text = body.get("text", "")
+        body = await _read_json_dict(req)
+        text = str(body.get("text") or "")
         source_lang = body.get("source_lang", "auto")
         target_lang = body.get("target_lang", "ka")
         api_key = body.get("api_key") or req.headers.get("x-goog-api-key") or req.headers.get("x-gemini-key") or os.environ.get("GEMINI_API_KEY")
@@ -714,10 +904,12 @@ async def save_ai_key(req: Request):
     if not await _is_admin_request_async(req):
         raise HTTPException(status_code=403, detail="Admin authorization required to update server AI key.")
     try:
-        body = await req.json()
-        key = (body.get("gemini_api_key") or body.get("api_key") or "").strip()
+        body = await _read_json_dict(req)
+        key = str(body.get("gemini_api_key") or body.get("api_key") or "").strip()
         if not key:
             raise HTTPException(status_code=400, detail="API key is required")
+        if any(ord(ch) < 32 for ch in key) or len(key) > 512:
+            raise HTTPException(status_code=400, detail="Invalid API key format")
 
         os.environ["GEMINI_API_KEY"] = key
 
@@ -732,7 +924,7 @@ async def save_ai_key(req: Request):
                     if env_path.exists():
                         content = env_path.read_text(encoding="utf-8")
                     if "GEMINI_API_KEY=" in content:
-                        new_content = re.sub(r'GEMINI_API_KEY=.*', f'GEMINI_API_KEY={key}', content)
+                        new_content = re.sub(r'GEMINI_API_KEY=.*', lambda _: f'GEMINI_API_KEY={key}', content)
                     else:
                         new_content = content.rstrip() + f"\nGEMINI_API_KEY={key}\n"
                     env_path.write_text(new_content, encoding="utf-8")
@@ -1055,11 +1247,12 @@ async def server_ai_gateway(req: Request):
     """
     _enforce_rate_limit(req, "ai", capacity=45.0, refill_per_sec=1.0)
     try:
-        body = await req.json()
-        prompt = body.get("prompt", "")
-        system_prompt = body.get("systemPrompt") or body.get("system_prompt", "")
-        temperature = float(body.get("temperature", 0.2))
-        max_tokens = int(body.get("maxTokens") or body.get("max_tokens", 8192))
+        body = await _read_json_dict(req)
+        prompt = str(body.get("prompt") or "")
+        system_prompt = str(body.get("systemPrompt") or body.get("system_prompt") or "")
+        temperature = _parse_float(body.get("temperature"), 0.2, minimum=0.0, maximum=2.0, field="temperature")
+        raw_max_tokens = body.get("maxTokens") if body.get("maxTokens") is not None else body.get("max_tokens")
+        max_tokens = _parse_int(raw_max_tokens, 8192, minimum=1, maximum=32768, field="max_tokens")
         task_tier = str(body.get("task_tier") or body.get("tier") or "auto").strip().lower()
         language = str(body.get("language") or body.get("lang") or "").strip().lower()[:2]
         task_type = str(body.get("task_type") or "general").strip().lower()
@@ -1245,11 +1438,11 @@ async def book_recap_endpoint(req: Request):
     """
     _enforce_rate_limit(req, "book_recap", capacity=40.0, refill_per_sec=0.8)
     try:
-        body = await req.json()
+        body = await _read_json_dict(req)
         title = str(body.get("title") or "Untitled Book").strip()[:160]
         author = str(body.get("author") or "").strip()[:120]
         chapter_title = str(body.get("chapter_title") or "").strip()[:160]
-        progress_pct = int(body.get("progress_pct") or 0)
+        progress_pct = _parse_int(body.get("progress_pct"), 0, minimum=0, maximum=100, field="progress_pct")
         mode = str(body.get("mode") or "catch_up").strip().lower()
         if mode not in ("catch_up", "overview", "key_ideas"):
             mode = "catch_up"
@@ -1433,11 +1626,11 @@ async def book_recap_stream_endpoint(req: Request):
     _enforce_rate_limit(req, "book_recap", capacity=40.0, refill_per_sec=0.8)
     from app.ollama_client import ollama_chat_stream
 
-    body = await req.json()
+    body = await _read_json_dict(req)
     title = str(body.get("title") or "Untitled Book").strip()[:160]
     author = str(body.get("author") or "").strip()[:120]
     chapter_title = str(body.get("chapter_title") or "").strip()[:160]
-    progress_pct = int(body.get("progress_pct") or 0)
+    progress_pct = _parse_int(body.get("progress_pct"), 0, minimum=0, maximum=100, field="progress_pct")
     mode = str(body.get("mode") or "catch_up").strip().lower()
     if mode not in ("catch_up", "overview", "key_ideas"):
         mode = "catch_up"
@@ -1567,10 +1760,26 @@ async def book_recap_stream_endpoint(req: Request):
         ]
 
         def _push(item: tuple) -> None:
+            # Never drop terminal 'end'/'error' sentinels when queue is full (prevents consumer hang)
+            if q.full():
+                if item[0] in ("end", "error"):
+                    try:
+                        q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                else:
+                    return
             try:
                 q.put_nowait(item)
             except asyncio.QueueFull:
                 pass
+
+        def _safe_push(item: tuple) -> None:
+            try:
+                loop.call_soon_threadsafe(_push, item)
+            except RuntimeError:
+                # Event loop already closed after client disconnect
+                cancel_event.set()
 
         def _producer():
             try:
@@ -1589,18 +1798,28 @@ async def book_recap_stream_endpoint(req: Request):
                 ):
                     if cancel_event.is_set():
                         break
-                    loop.call_soon_threadsafe(_push, ("delta", delta, eng_name))
+                    _safe_push(("delta", delta, eng_name))
             except Exception as err:
-                loop.call_soon_threadsafe(_push, ("error", str(err), short_eng))
+                _safe_push(("error", str(err), short_eng))
             finally:
-                loop.call_soon_threadsafe(_push, ("end", "", short_eng))
+                _safe_push(("end", "", short_eng))
 
-        loop.run_in_executor(None, _producer)
+        producer_fut = loop.run_in_executor(None, _producer)
         collected: List[str] = []
         used_eng = short_eng
+        disconnected = False
         try:
             while True:
-                kind, val, eng_name = await q.get()
+                try:
+                    kind, val, eng_name = await asyncio.wait_for(q.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    if await req.is_disconnected():
+                        disconnected = True
+                        break
+                    if producer_fut.done() and q.empty():
+                        break
+                    yield ": keepalive\n\n"
+                    continue
                 if kind == "delta":
                     used_eng = eng_name or used_eng
                     collected.append(val)
@@ -1611,6 +1830,9 @@ async def book_recap_stream_endpoint(req: Request):
                     break
         finally:
             cancel_event.set()
+
+        if disconnected:
+            return
 
         full_text = "".join(collected).strip()
         if full_text:
@@ -1706,7 +1928,12 @@ async def transcribe_endpoint(
         force_model = req.headers.get("x-force-model") or None
 
         if file is not None:
-            audio_bytes = await file.read()
+            audio_bytes = await file.read(_MAX_AUDIO_B64_BYTES + 1)
+            if len(audio_bytes) > _MAX_AUDIO_B64_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Audio upload exceeds maximum allowed size ({_MAX_AUDIO_B64_BYTES // (1024 * 1024)} MB).",
+                )
             mime_type = file.content_type or "audio/mp3"
             language = req.query_params.get("language", "auto")
             prompt = req.query_params.get("prompt")
@@ -1715,9 +1942,9 @@ async def transcribe_endpoint(
             if not api_key:
                 api_key = req.query_params.get("api_key")
         else:
-            body = await req.json()
-            if "audio_base64" in body and body["audio_base64"]:
-                raw_b64 = str(body["audio_base64"])
+            body = await _read_json_dict(req)
+            if "audio_base64" in body and body["audio_base64"] is not None:
+                raw_b64 = body["audio_base64"]
             language = body.get("language", "auto")
             prompt = body.get("prompt")
             force_engine = body.get("force_engine") or force_engine
@@ -1732,12 +1959,12 @@ async def transcribe_endpoint(
             local_audio = audio_bytes
             local_mime = mime_type
             if local_audio is None and raw_b64 is not None:
-                b64_payload = raw_b64
-                if "," in b64_payload:
-                    header, b64_payload = b64_payload.split(",", 1)
-                    if "audio/" in header:
-                        local_mime = header.split(";")[0].split(":")[1]
-                local_audio = base64.b64decode(b64_payload)
+                local_audio, local_mime = _decode_base64_payload(
+                    raw_b64,
+                    default_mime=mime_type,
+                    max_bytes=_MAX_AUDIO_B64_BYTES,
+                    field="audio_base64",
+                )
 
             if not local_audio:
                 return {"_http_status": 400, "detail": "No audio data provided"}
@@ -1800,20 +2027,18 @@ async def ocr_endpoint(req: Request):
     """
     _enforce_rate_limit(req, "ocr", capacity=60.0, refill_per_sec=1.5)
     try:
-        body = await req.json()
+        body = await _read_json_dict(req)
         image_str = body.get("image") or body.get("image_base64")
         if not image_str:
             raise HTTPException(status_code=400, detail="Missing image data")
 
         def _decode_and_ocr():
-            mime_type = "image/jpeg"
-            if image_str.startswith("data:"):
-                header, b64_data = image_str.split(",", 1)
-                if ";" in header and ":" in header:
-                    mime_type = header.split(";")[0].split(":")[1]
-                image_bytes = base64.b64decode(b64_data)
-            else:
-                image_bytes = base64.b64decode(image_str)
+            image_bytes, mime_type = _decode_base64_payload(
+                image_str,
+                default_mime="image/jpeg",
+                max_bytes=_MAX_IMAGE_B64_BYTES,
+                field="image",
+            )
 
             lang = body.get("lang") or body.get("language") or "kat"
             hint = body.get("hint")
@@ -1916,10 +2141,10 @@ async def parse_page_endpoint(req: Request):
     _enforce_rate_limit(req, "parse_page", capacity=80.0, refill_per_sec=2.0)
     raw_text = ""
     try:
-        body = await req.json()
-        raw_text = (body.get("raw_text") or body.get("text") or "").strip()
+        body = await _read_json_dict(req)
+        raw_text = str(body.get("raw_text") or body.get("text") or "").strip()
         image_str = body.get("image") or body.get("image_base64")
-        lang = body.get("lang") or body.get("language") or "auto"
+        lang = str(body.get("lang") or body.get("language") or "auto")
         page_num = body.get("page_number") or body.get("page") or 1
         hint = body.get("hint")
         force_refresh = bool(body.get("force_refresh", False))
@@ -1951,14 +2176,12 @@ async def parse_page_endpoint(req: Request):
 
             # 2. If image is supplied, check OCR cache then run vision OCR under bulkhead
             if image_str:
-                mime_type = "image/jpeg"
-                if image_str.startswith("data:"):
-                    header, b64_data = image_str.split(",", 1)
-                    if ";" in header and ":" in header:
-                        mime_type = header.split(";")[0].split(":")[1]
-                    image_bytes = base64.b64decode(b64_data)
-                else:
-                    image_bytes = base64.b64decode(image_str)
+                image_bytes, mime_type = _decode_base64_payload(
+                    image_str,
+                    default_mime="image/jpeg",
+                    max_bytes=_MAX_IMAGE_B64_BYTES,
+                    field="image",
+                )
 
                 ocr_cache_key = hashlib.sha256(
                     image_bytes + f"|{lang}|{hint or ''}|{force_engine}|{force_model or ''}".encode("utf-8")
@@ -2081,18 +2304,22 @@ async def server_burst_fuse(req: Request):
     """
     _enforce_rate_limit(req, "burst_fuse", capacity=30.0, refill_per_sec=0.75)
     try:
-        body = await req.json()
+        body = await _read_json_dict(req)
         frames_b64 = body.get("frames", [])
-        if not frames_b64:
+        if not isinstance(frames_b64, list) or not frames_b64:
             raise HTTPException(status_code=400, detail="No frames provided")
         frames_b64 = frames_b64[:8]
 
         def _fuse_worker():
             frame_bytes_list = []
             for f in frames_b64:
-                if "," in f:
-                    f = f.split(",", 1)[1]
-                frame_bytes_list.append(base64.b64decode(f))
+                frame_bytes, _ = _decode_base64_payload(
+                    f,
+                    default_mime="image/jpeg",
+                    max_bytes=_MAX_IMAGE_B64_BYTES,
+                    field="frame",
+                )
+                frame_bytes_list.append(frame_bytes)
 
             with OCR_CPU_BULKHEAD.acquire(timeout=_OCR_BULKHEAD_WAIT_SEC) as acquired:
                 if not acquired:
@@ -2132,23 +2359,33 @@ async def supabase_admin_session(req: Request):
     try:
         session = await asyncio.to_thread(get_admin_session)
         return session
+    except (RuntimeError, urllib.error.URLError, TimeoutError) as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/supabase/books")
-async def supabase_books(req: Request):
-    """Fetches admin books directly from Supabase Postgres (admin-only)."""
+async def supabase_books(req: Request, limit: Optional[int] = None, offset: int = 0):
+    """Fetches admin books directly from Supabase Postgres (admin-only, optional pagination)."""
     if not await _is_admin_request_async(req):
         raise HTTPException(status_code=403, detail="Admin authorization required.")
+    if limit is not None and (limit < 1 or limit > 100):
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 100.")
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be >= 0.")
     try:
-        return await asyncio.to_thread(fetch_supabase_books)
+        if limit is None and offset == 0:
+            return await asyncio.to_thread(fetch_supabase_books)
+        return await asyncio.to_thread(fetch_supabase_books, limit=limit, offset=offset)
+    except (RuntimeError, urllib.error.URLError, TimeoutError) as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 def _extract_verified_claims(req: Request) -> Optional[dict]:
     auth_header = req.headers.get("Authorization", "").strip()
-    if auth_header.startswith("Bearer "):
+    if auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
         if token:
             return verify_supabase_jwt(token)
@@ -2177,8 +2414,8 @@ def _is_admin_request(req: Request) -> bool:
     claims = _extract_verified_claims(req)
     if claims:
         token_email = (claims.get("email") or "").strip().lower()
-        token_sub = str(claims.get("sub") or claims.get("user_id") or "")
-        if token_email == ADMIN_EMAIL or token_sub == ADMIN_USER_ID:
+        token_sub = str(claims.get("sub") or claims.get("user_id") or "").strip()
+        if (ADMIN_EMAIL and token_email == ADMIN_EMAIL) or (ADMIN_USER_ID and token_sub == ADMIN_USER_ID):
             return True
         return False
 
@@ -2224,10 +2461,11 @@ async def get_admin_server_stats(request: Request):
 @app.post("/api/public/auth/recover")
 async def public_auth_recover(request: Request):
     """Generates an authentic password recovery link for the specified user."""
+    _enforce_rate_limit(request, "auth_recover", capacity=10.0, refill_per_sec=0.1)
     try:
-        body = await request.json()
-        email = (body.get("email") or "").strip().lower()
-        if not email or "@" not in email:
+        body = await _read_json_dict(request)
+        email = str(body.get("email") or "").strip().lower()
+        if not email or "@" not in email or any(ord(c) < 32 for c in email):
             raise HTTPException(status_code=400, detail="A valid email address is required.")
         return await asyncio.to_thread(generate_recovery_link, email)
     except HTTPException:
@@ -2238,27 +2476,69 @@ async def public_auth_recover(request: Request):
 @app.post("/api/upload")
 async def upload_pdf(request: Request, file: UploadFile = File(...)):
     """Upload and process a PDF file into chapters off the async event loop."""
+    async def _close_upload() -> None:
+        close_fn = getattr(file, "close", None)
+        if callable(close_fn):
+            res = close_fn()
+            if asyncio.iscoroutine(res):
+                await res
+
     _enforce_rate_limit(request, "upload", capacity=20.0, refill_per_sec=0.35)
     raw_filename = (file.filename or "").strip()
     if not raw_filename.lower().endswith(".pdf"):
+        await _close_upload()
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    file_id = sanitize_filename(Path(raw_filename).stem)[:20]
-    temp_path = UPLOAD_DIR / f"{file_id}_{sanitize_filename(Path(raw_filename).name)}"
+    base_name = raw_filename.replace("\\", "/").rsplit("/", 1)[-1]
+    file_id = sanitize_filename(Path(base_name).stem)[:20]
+    safe_name = sanitize_filename(base_name)
+    if not safe_name.lower().endswith(".pdf"):
+        safe_name = f"{safe_name}.pdf"
+    upload_root = UPLOAD_DIR.resolve()
+    temp_path = (upload_root / f"{file_id}_{secrets.token_hex(6)}_{safe_name}").resolve()
+    if temp_path.parent != upload_root or not temp_path.is_relative_to(upload_root):
+        await _close_upload()
+        raise HTTPException(status_code=400, detail="Invalid upload filename.")
 
     def _save_and_extract():
-        with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-        with OCR_CPU_BULKHEAD.acquire(timeout=max(10.0, _OCR_BULKHEAD_WAIT_SEC)) as acquired:
-            if not acquired:
-                raise HTTPException(
-                    status_code=503,
-                    detail="PDF parsing pool is busy. Please retry shortly.",
-                    headers={"Retry-After": "5"},
-                )
-            book_data = extract_pdf_data(temp_path)
-            save_book_session(book_data)
-            return book_data
+        written = 0
+        header_probe = bytearray()
+        try:
+            with open(temp_path, "wb") as buffer:
+                while True:
+                    chunk = file.file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > _MAX_UPLOAD_BYTES:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"PDF file exceeds maximum allowed size ({_MAX_UPLOAD_BYTES // (1024 * 1024)} MB).",
+                        )
+                    if len(header_probe) < 1024:
+                        header_probe.extend(chunk[: 1024 - len(header_probe)])
+                    buffer.write(chunk)
+            if written == 0:
+                raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
+            if b"%PDF-" not in bytes(header_probe):
+                raise HTTPException(status_code=400, detail="File is not a valid PDF document.")
+
+            with OCR_CPU_BULKHEAD.acquire(timeout=max(10.0, _OCR_BULKHEAD_WAIT_SEC)) as acquired:
+                if not acquired:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="PDF parsing pool is busy. Please retry shortly.",
+                        headers={"Retry-After": "5"},
+                    )
+                book_data = extract_pdf_data(temp_path)
+                save_book_session(book_data)
+                return book_data
+        except Exception:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     try:
         return await asyncio.to_thread(_save_and_extract)
@@ -2266,6 +2546,8 @@ async def upload_pdf(request: Request, file: UploadFile = File(...)):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to parse PDF: {str(e)}")
+    finally:
+        await _close_upload()
 
 @app.get("/api/book/{book_id}")
 async def get_book(book_id: str):
@@ -2278,6 +2560,8 @@ async def get_book(book_id: str):
 @app.put("/api/book/{book_id}/chapter/{chapter_id}")
 async def update_chapter(book_id: str, chapter_id: int, req: ChapterUpdateRequest):
     """Edit chapter title or text before synthesis."""
+    if not is_safe_storage_segment(book_id):
+        raise HTTPException(status_code=404, detail="Book not found")
     # Serialize read-modify-write with concurrent TTS workers on this book.
     async with book_lock(book_id):
         book = await asyncio.to_thread(get_book_session, book_id)
@@ -2310,8 +2594,10 @@ async def _process_chapter_tts(
     book = await asyncio.to_thread(get_book_session, book_id)
     if not book:
         return
-        
-    book_dir = AUDIO_DIR / book_id
+
+    book_dir = safe_book_audio_dir(book_id)
+    if book_dir is None:
+        return
     await asyncio.to_thread(book_dir.mkdir, parents=True, exist_ok=True)
     
     clean_title = sanitize_filename(chapter.title)[:40]
@@ -2450,13 +2736,23 @@ async def start_generation(req: TTSGenerateRequest, background_tasks: Background
 @app.get("/api/progress/{book_id}")
 async def progress_stream(book_id: str, request: Request):
     """Server-Sent Events endpoint for real-time progress stream."""
-    queue: asyncio.Queue = asyncio.Queue(maxsize=_MAX_PROGRESS_QUEUE_SIZE)
-    subs = _PROGRESS_SUBSCRIBERS.setdefault(book_id, [])
-    while len(subs) >= _MAX_PROGRESS_SUBS_PER_BOOK:
-        subs.pop(0)
-    subs.append(queue)
-    
+    if not is_safe_storage_segment(book_id):
+        raise HTTPException(status_code=400, detail="Invalid book ID")
+
     async def event_generator():
+        queue: asyncio.Queue = asyncio.Queue(maxsize=_MAX_PROGRESS_QUEUE_SIZE)
+        # Register INSIDE generator try/finally so aborted connections before body start never leak
+        if book_id not in _PROGRESS_SUBSCRIBERS and len(_PROGRESS_SUBSCRIBERS) >= _MAX_PROGRESS_BOOKS:
+            empty_keys = [k for k, v in _PROGRESS_SUBSCRIBERS.items() if not v]
+            for k in empty_keys:
+                _PROGRESS_SUBSCRIBERS.pop(k, None)
+            if len(_PROGRESS_SUBSCRIBERS) >= _MAX_PROGRESS_BOOKS:
+                oldest_book = next(iter(_PROGRESS_SUBSCRIBERS))
+                _PROGRESS_SUBSCRIBERS.pop(oldest_book, None)
+        subs = _PROGRESS_SUBSCRIBERS.setdefault(book_id, [])
+        while len(subs) >= _MAX_PROGRESS_SUBS_PER_BOOK:
+            subs.pop(0)
+        subs.append(queue)
         try:
             # Send initial ping
             yield f"data: {json.dumps({'event': 'connected', 'book_id': book_id})}\n\n"
@@ -2470,12 +2766,13 @@ async def progress_stream(book_id: str, request: Request):
                     # Keep-alive heartbeat
                     yield ": ping\n\n"
         finally:
-            if book_id in _PROGRESS_SUBSCRIBERS:
-                if queue in _PROGRESS_SUBSCRIBERS[book_id]:
-                    _PROGRESS_SUBSCRIBERS[book_id].remove(queue)
-                if not _PROGRESS_SUBSCRIBERS[book_id]:
+            cur_subs = _PROGRESS_SUBSCRIBERS.get(book_id)
+            if cur_subs is not None:
+                if queue in cur_subs:
+                    cur_subs.remove(queue)
+                if not cur_subs:
                     _PROGRESS_SUBSCRIBERS.pop(book_id, None)
-                    
+
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
@@ -2488,9 +2785,14 @@ async def progress_stream(book_id: str, request: Request):
 @app.get("/api/audio/preview/{filename}")
 async def stream_preview_audio(filename: str):
     """Stream voice sample preview MP3 with strict path-traversal guard and long-lived cache headers."""
-    preview_root = PREVIEW_DIR.resolve()
-    preview_path = (preview_root / filename).resolve()
-    if not preview_path.is_relative_to(preview_root):
+    if not is_safe_storage_segment(filename, max_len=180):
+        raise HTTPException(status_code=400, detail="Invalid preview path")
+    try:
+        preview_root = PREVIEW_DIR.resolve()
+        preview_path = (preview_root / filename).resolve()
+    except (OSError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid preview path")
+    if preview_path.parent != preview_root or not preview_path.is_relative_to(preview_root):
         raise HTTPException(status_code=400, detail="Invalid preview path")
     if not preview_path.exists() or not preview_path.is_file():
         raise HTTPException(status_code=404, detail="Preview file not found")
@@ -2502,10 +2804,15 @@ async def stream_preview_audio(filename: str):
 
 @app.get("/api/audio/{book_id}/{filename}")
 async def stream_audio(book_id: str, filename: str):
-    """Stream generated MP3 audio file with range headers and path-traversal guard."""
-    audio_root = AUDIO_DIR.resolve()
-    audio_path = (audio_root / book_id / filename).resolve()
-    if not audio_path.is_relative_to(audio_root):
+    """Stream generated MP3 audio file with range headers and strict per-book path-traversal guard."""
+    book_dir = safe_book_audio_dir(book_id)
+    if book_dir is None or not is_safe_storage_segment(filename, max_len=180):
+        raise HTTPException(status_code=400, detail="Invalid audio path")
+    try:
+        audio_path = (book_dir / filename).resolve()
+    except (OSError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid audio path")
+    if audio_path.parent != book_dir or not audio_path.is_relative_to(book_dir):
         raise HTTPException(status_code=400, detail="Invalid audio path")
     if not audio_path.exists() or not audio_path.is_file():
         raise HTTPException(status_code=404, detail="Audio file not found")
@@ -2644,10 +2951,7 @@ async def training_context(req: Request):
 @app.post("/api/train/propose")
 async def training_propose(req: Request):
     """Propose candidate rule items. Server runs benchmark immediately off the event loop."""
-    try:
-        body = await req.json()
-    except Exception:
-        body = {}
+    body = await _read_json_dict(req, allow_empty=True)
     raw_key = _extract_training_key(req, body)
     key_info = await asyncio.to_thread(verify_key, raw_key)
     if not key_info:
@@ -2658,6 +2962,8 @@ async def training_propose(req: Request):
         raise HTTPException(status_code=400, detail="session_id is required")
     
     items = body.get("items", [])
+    if not isinstance(items, list):
+        raise HTTPException(status_code=400, detail="items must be a list")
     model = body.get("model")
     note = body.get("note")
     
@@ -2736,13 +3042,12 @@ async def embeddinggemma_health():
 @app.post("/api/embeddinggemma/search")
 async def embeddinggemma_search(req: Request):
     """Cross-modal semantic search across scanned book pages and audio chunks."""
-    try:
-        body = await req.json()
-    except Exception:
-        body = {}
-    query = body.get("query", "")
-    top_k = int(body.get("top_k", 5))
-    dim = int(body.get("dim", 256))
+    if not get_embeddinggemma_engine:
+        raise HTTPException(status_code=503, detail="EmbeddingGemma engine is not available")
+    body = await _read_json_dict(req)
+    query = str(body.get("query") or "").strip()
+    top_k = _parse_int(body.get("top_k"), 5, minimum=1, maximum=100, field="top_k")
+    dim = _parse_int(body.get("dim"), 256, minimum=32, maximum=2048, field="dim")
     if not query:
         raise HTTPException(status_code=400, detail="Query parameter is required")
     
@@ -2757,13 +3062,12 @@ async def embeddinggemma_search(req: Request):
 @app.post("/api/embeddinggemma/index-page")
 async def embeddinggemma_index_page(req: Request):
     """Indexes a scanned book page or text chunk in the EmbeddingGemma 2 vector space."""
-    try:
-        body = await req.json()
-    except Exception:
-        body = {}
-    doc_id = body.get("doc_id", "doc_default")
-    page_number = int(body.get("page_number", 1))
-    title = body.get("title", f"Page {page_number}")
+    if not get_embeddinggemma_engine:
+        raise HTTPException(status_code=503, detail="EmbeddingGemma engine is not available")
+    body = await _read_json_dict(req)
+    doc_id = str(body.get("doc_id") or "doc_default")
+    page_number = _parse_int(body.get("page_number"), 1, minimum=1, maximum=100000, field="page_number")
+    title = str(body.get("title") or f"Page {page_number}")
     text_content = body.get("text_content")
 
     engine = await asyncio.to_thread(get_embeddinggemma_engine)
@@ -2778,12 +3082,11 @@ async def embeddinggemma_transcribe_and_translate(req: Request):
     """
     Decodes a visual document crop or book page into verbatim transcription and neural translation.
     """
-    try:
-        body = await req.json()
-    except Exception:
-        body = {}
-    query_or_doc_id = body.get("query_or_doc_id") or body.get("doc_id", "")
-    target_language = body.get("target_language", "ka")
+    if not get_embeddinggemma_engine:
+        raise HTTPException(status_code=503, detail="EmbeddingGemma engine is not available")
+    body = await _read_json_dict(req)
+    query_or_doc_id = str(body.get("query_or_doc_id") or body.get("doc_id") or "")
+    target_language = str(body.get("target_language") or "ka")
     text_content = body.get("text_content") or body.get("text")
 
     engine = await asyncio.to_thread(get_embeddinggemma_engine)

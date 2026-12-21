@@ -63,18 +63,205 @@
   var libraryChangeCallback = null;
   var channelGeneration = 0;
 
+  var MANIFEST_PAGE_SIZE = 500;
+  var CHAPTER_CONTENT_PAGE_SIZE = 15;
+  var BOOK_ID_BATCH_SIZE = 8;
+  var CHAPTER_UPSERT_MAX_ROWS = 15;
+  var CHAPTER_UPSERT_MAX_CHARS = 600000;
+
+  var lastSyncError = null;
+  var lastSyncStatus = {
+    ok: true,
+    fromCache: false,
+    error: null,
+    isAuthError: false,
+    bookCount: 0,
+    timestamp: null,
+  };
+
+  function isAuthError(err) {
+    if (!err) return false;
+    if (err.isAuthError === true) return true;
+    var status = Number(err.status || err.statusCode || 0);
+    if (status === 401 || status === 403) return true;
+    var code = String(err.code || "").toUpperCase();
+    if (
+      code === "PGRST301" ||
+      code === "PGRST302" ||
+      code === "42501" ||
+      code === "AUTH_SESSION_MISSING" ||
+      code === "INVALID_JWT" ||
+      code === "SESSION_NOT_FOUND"
+    ) {
+      return true;
+    }
+    var name = String(err.name || "");
+    if (name === "AuthSessionMissingError" || name === "AuthApiError") return true;
+    var msg = String(err.message || err.details || err.hint || "");
+    return /jwt expired|invalid jwt|not authenticated|auth session missing|invalid claim|token.*expired|unauthorized|permission denied/i.test(msg);
+  }
+
+  function makeAuthError(errOrMessage) {
+    var err = errOrMessage instanceof Error
+      ? errOrMessage
+      : new Error(
+          (errOrMessage && errOrMessage.message) ||
+          (typeof errOrMessage === "string" ? errOrMessage : "Cloud session expired or missing. Please sign in again.")
+        );
+    err.isAuthError = true;
+    if (!err.status) err.status = (errOrMessage && (errOrMessage.status || errOrMessage.statusCode)) || 401;
+    if (!err.code) err.code = (errOrMessage && errOrMessage.code) || "AUTH_SESSION_MISSING";
+    return err;
+  }
+
+  function isRetryableBatchError(err) {
+    if (!err || isAuthError(err)) return false;
+    var status = Number(err.status || err.statusCode || 0);
+    if (status === 413 || status === 414 || status === 500 || status === 502 || status === 503 || status === 504) {
+      return true;
+    }
+    var name = String(err.name || "");
+    if (name === "AbortError" || name === "TimeoutError" || name === "TypeError") return true;
+    var text = String(err.message || "") + " " + String(err.details || "") + " " + String(err.code || "");
+    return /\b(413|414|502|503|504)\b|bad gateway|uri too long|request-uri|too big|too large|header|payload|gateway timeout|timed?\s*out|timeout|failed to fetch|networkerror|network error|load failed|fetch failed|econnreset|socket hang up|aborted/i.test(text);
+  }
+
+  function formatSyncError(err) {
+    if (!err) return null;
+    return {
+      message: String(err.message || err.error_description || err.details || err || "Cloud sync failed"),
+      code: err.code ? String(err.code) : null,
+      status: Number(err.status || err.statusCode || 0) || null,
+      isAuthError: isAuthError(err),
+      timestamp: Date.now(),
+    };
+  }
+
+  function recordSyncSuccess(bookCount) {
+    lastSyncError = null;
+    lastSyncStatus = {
+      ok: true,
+      fromCache: false,
+      error: null,
+      isAuthError: false,
+      bookCount: Number(bookCount || 0),
+      timestamp: Date.now(),
+    };
+  }
+
+  function recordSyncError(err, fromCache, bookCount) {
+    var formatted = formatSyncError(err);
+    lastSyncError = formatted;
+    lastSyncStatus = {
+      ok: false,
+      fromCache: Boolean(fromCache),
+      error: formatted,
+      isAuthError: Boolean(formatted && formatted.isAuthError),
+      bookCount: Number(bookCount || 0),
+      timestamp: formatted ? formatted.timestamp : Date.now(),
+    };
+  }
+
+  function getPersistentStorage() {
+    if (typeof window !== "undefined" && window.EngbotLibrarySync && typeof window.EngbotLibrarySync.persistentStorage === "function") {
+      return window.EngbotLibrarySync.persistentStorage(URL_);
+    }
+    return null;
+  }
+
+  async function ensureFreshAuthSession(forceRefresh) {
+    var c = ensureClient();
+    if (!c || !c.auth) return { checked: false, ok: true };
+    var hasGetSession = typeof c.auth.getSession === "function";
+    var hasRefresh = typeof c.auth.refreshSession === "function";
+    if (!hasGetSession && !hasRefresh) {
+      return { checked: false, ok: true };
+    }
+
+    try {
+      var session = null;
+      if (forceRefresh && hasRefresh) {
+        var forced = await c.auth.refreshSession();
+        if (forced && forced.error) {
+          return { checked: true, ok: false, error: makeAuthError(forced.error) };
+        }
+        session = forced && forced.data && forced.data.session ? forced.data.session : null;
+      } else if (hasGetSession) {
+        var res = await c.auth.getSession();
+        if (res && res.error) {
+          if (hasRefresh) {
+            var recovered = await c.auth.refreshSession();
+            session = recovered && !recovered.error && recovered.data ? recovered.data.session : null;
+          }
+          if (!session) {
+            return { checked: true, ok: false, error: makeAuthError(res.error) };
+          }
+        } else {
+          session = res && res.data ? res.data.session : null;
+        }
+        if (session && session.access_token) {
+          var nowSec = Math.floor(Date.now() / 1000);
+          var exp = Number(session.expires_at || 0);
+          if (exp && exp - nowSec < 60 && hasRefresh) {
+            var refreshed = await c.auth.refreshSession();
+            if (refreshed && !refreshed.error && refreshed.data && refreshed.data.session && refreshed.data.session.access_token) {
+              session = refreshed.data.session;
+            } else if (exp <= nowSec) {
+              return { checked: true, ok: false, error: makeAuthError((refreshed && refreshed.error) || "Supabase JWT expired") };
+            }
+          }
+        } else if (hasRefresh) {
+          var attempted = await c.auth.refreshSession();
+          if (attempted && !attempted.error && attempted.data && attempted.data.session && attempted.data.session.access_token) {
+            session = attempted.data.session;
+          }
+        }
+      }
+
+      if (!session || !session.access_token) {
+        return { checked: true, ok: false, error: makeAuthError("Cloud session expired or missing. Please sign in again.") };
+      }
+      if (userId && session.user && session.user.id && String(session.user.id) !== String(userId)) {
+        return { checked: true, ok: false, error: makeAuthError("Authenticated session does not match active account") };
+      }
+      return { checked: true, ok: true, session: session };
+    } catch (err) {
+      return { checked: true, ok: false, error: makeAuthError(err) };
+    }
+  }
+
+  async function withAuthRetry(fn) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isAuthError(err)) throw err;
+      var ref = await ensureFreshAuthSession(true);
+      if (ref.checked && ref.ok) {
+        return await fn();
+      }
+      throw makeAuthError(err);
+    }
+  }
+
   async function libraryRevision(ownerId) {
     if (!revisionSupported) return null;
-    var result = await client.rpc('get_library_revision');
-    if (result.error) {
-      // Old deployments retain manifest reconciliation until SQL is installed.
-      if (result.error.code === 'PGRST202' || result.error.code === '42883') {
-        revisionSupported = false;
-        return null;
+    return withAuthRetry(async function () {
+      var result = await client.rpc('get_library_revision');
+      if (result.error) {
+        // Old deployments retain manifest reconciliation until SQL is installed.
+        if (
+          result.error.code === 'PGRST202' ||
+          result.error.code === '42883' ||
+          (Number(result.status || result.error.status || 0) === 404 && /get_library_revision/i.test(String(result.error.message || '')))
+        ) {
+          revisionSupported = false;
+          return null;
+        }
+        throw result.error;
       }
-      throw result.error;
-    }
-    return ownerId === userId ? String(result.data) : null;
+      if (result.data === null || result.data === undefined || result.data === '') return null;
+      return ownerId === userId ? String(result.data) : null;
+    });
   }
 
   function sdk() {
@@ -184,6 +371,26 @@
           storage: createResilientAuthStorage(),
         },
       });
+      if (client && client.auth && typeof client.auth.onAuthStateChange === "function") {
+        try {
+          client.auth.onAuthStateChange(function (event, session) {
+            if (event === "SIGNED_OUT") {
+              unsubscribeLibraryChanges();
+              userId = null;
+              if (incrementalLibrary) incrementalLibrary.clear();
+              return;
+            }
+            if ((event === "SIGNED_IN" || event === "TOKEN_REFRESHED") && session && session.access_token && session.user && session.user.id) {
+              var nextUid = session.user.id;
+              if (userId && userId !== nextUid) {
+                unsubscribeLibraryChanges();
+                if (incrementalLibrary) incrementalLibrary.clear();
+              }
+              userId = nextUid;
+            }
+          });
+        } catch (_) {}
+      }
     }
     return client;
   }
@@ -316,8 +523,29 @@
         userId = res.data.user.id;
         return true;
       }
+      if (typeof c.auth.refreshSession === "function") {
+        var refreshed = await c.auth.refreshSession();
+        if (refreshed && !refreshed.error && refreshed.data && refreshed.data.user) {
+          userId = refreshed.data.user.id;
+          return true;
+        }
+        if (refreshed && !refreshed.error && refreshed.data && refreshed.data.session && refreshed.data.session.user) {
+          userId = refreshed.data.session.user.id;
+          return true;
+        }
+      }
     } catch (err) {
       console.warn("[LuminaStore] auth check failed:", err);
+      if (c.auth && typeof c.auth.refreshSession === "function") {
+        try {
+          var recovered = await c.auth.refreshSession();
+          var recUser = recovered && recovered.data && (recovered.data.user || (recovered.data.session && recovered.data.session.user));
+          if (!recovered.error && recUser && recUser.id) {
+            userId = recUser.id;
+            return true;
+          }
+        } catch (_) {}
+      }
     }
 
     // Check if cached session exists in sessionStorage or remembered localStorage
@@ -595,13 +823,34 @@
   }
 
   async function signOut() {
+    var prevUserId = userId;
     var c = ensureClient();
     if (c) {
       try { await c.auth.signOut(); } catch (e) {}
     }
     unsubscribeLibraryChanges();
     userId = null;
-    if (incrementalLibrary) incrementalLibrary.clear();
+    revisionSupported = true;
+    lastSyncError = null;
+    lastSyncStatus = {
+      ok: true,
+      fromCache: false,
+      error: null,
+      isAuthError: false,
+      bookCount: 0,
+      timestamp: null,
+    };
+    if (incrementalLibrary) {
+      if (typeof incrementalLibrary.resetCache === "function" && prevUserId) {
+        try { await incrementalLibrary.resetCache(prevUserId); } catch (_) {}
+      }
+      incrementalLibrary.clear();
+    } else if (prevUserId) {
+      var st = getPersistentStorage();
+      if (st && typeof st.remove === "function") {
+        try { await st.remove(prevUserId); } catch (_) {}
+      }
+    }
     try {
       sessionStorage.removeItem("lumina_auth_user");
       sessionStorage.clear();
@@ -829,28 +1078,90 @@
   }
 
   /**
-   * Paginated chapters loader so PostgREST's row cap (PGRST_MAX_ROWS) can never
-   * silently truncate chapters for users with large libraries or long books.
+   * Paginated books loader so PostgREST's row cap (PGRST_MAX_ROWS) can never
+   * silently truncate large shelves.
+   */
+  async function fetchBooksPaginated(ownerOverride) {
+    if (!isReady()) return [];
+    var targetOwner = ownerOverride || userId;
+    var allRows = [];
+    var seenIds = new Set();
+    for (var offset = 0; ; offset += MANIFEST_PAGE_SIZE) {
+      var page = await withAuthRetry(async function () {
+        var res = await client
+          .from("books")
+          .select("*")
+          .eq("user_id", targetOwner)
+          .order("created_at", { ascending: true })
+          .order("id")
+          .range(offset, offset + MANIFEST_PAGE_SIZE - 1);
+        if (res.error) throw res.error;
+        return res;
+      });
+      var chunk = page.data || [];
+      var added = 0;
+      for (var i = 0; i < chunk.length; i++) {
+        var row = chunk[i];
+        var key = row && row.id !== undefined ? String(row.id) : null;
+        if (key && seenIds.has(key)) continue;
+        if (key) seenIds.add(key);
+        allRows.push(row);
+        added++;
+      }
+      if (chunk.length < MANIFEST_PAGE_SIZE || added === 0) break;
+    }
+    return allRows;
+  }
+
+  /**
+   * Paginated chapters loader with compact book_id batches, small mobile-friendly
+   * chapter content pages (<= 15 rows), and adaptive page-size halving on 502/413/414/timeout.
    */
   async function fetchChaptersPaginated(bookIds) {
     if (!isReady() || !Array.isArray(bookIds) || !bookIds.length) return [];
     var allRows = [];
-    // Batch book IDs to keep URL query string compact and avoid PostgREST URI limits
-    for (var b = 0; b < bookIds.length; b += 25) {
-      var batch = bookIds.slice(b, b + 25);
-      for (var offset = 0; ; offset += 500) {
-        var page = await client
-          .from("chapters")
-          .select("*")
-          .eq("user_id", userId)
-          .in("book_id", batch)
-          .order("book_id")
-          .order("chapter_index")
-          .range(offset, offset + 499);
-        if (page.error) throw page.error;
-        var chunk = page.data || [];
-        allRows.push.apply(allRows, chunk);
-        if (chunk.length < 500) break;
+    var seenIds = new Set();
+    for (var b = 0; b < bookIds.length; b += BOOK_ID_BATCH_SIZE) {
+      var batch = bookIds.slice(b, b + BOOK_ID_BATCH_SIZE);
+      var pageSize = CHAPTER_CONTENT_PAGE_SIZE;
+      var offset = 0;
+      while (true) {
+        var chunk = null;
+        while (true) {
+          try {
+            var page = await withAuthRetry(async function () {
+              var res = await client
+                .from("chapters")
+                .select("*")
+                .eq("user_id", userId)
+                .in("book_id", batch)
+                .order("book_id")
+                .order("chapter_index")
+                .range(offset, offset + pageSize - 1);
+              if (res.error) throw res.error;
+              return res;
+            });
+            chunk = page.data || [];
+            break;
+          } catch (err) {
+            if (pageSize > 1 && isRetryableBatchError(err)) {
+              pageSize = Math.max(1, Math.floor(pageSize / 2));
+              continue;
+            }
+            throw err;
+          }
+        }
+        var added = 0;
+        for (var i = 0; i < chunk.length; i++) {
+          var row = chunk[i];
+          var key = row && row.id !== undefined ? String(row.id) : null;
+          if (key && seenIds.has(key)) continue;
+          if (key) seenIds.add(key);
+          allRows.push(row);
+          added++;
+        }
+        if (chunk.length < pageSize || added === 0) break;
+        offset += chunk.length;
       }
     }
     return allRows;
@@ -862,100 +1173,269 @@
     return fetchChaptersPaginated([bookRowId]);
   }
 
+  /**
+   * Explicitly clear in-memory + IndexedDB revision cache so the next read
+   * performs a full authoritative cloud reconciliation.
+   */
+  async function invalidateLibraryCache() {
+    var targetUser = userId;
+    if (incrementalLibrary) {
+      if (typeof incrementalLibrary.resetCache === "function") {
+        await incrementalLibrary.resetCache(targetUser);
+      } else {
+        incrementalLibrary.invalidate({ clearStorage: true });
+      }
+      return true;
+    }
+    var st = getPersistentStorage();
+    if (st && targetUser && typeof st.remove === "function") {
+      try { await st.remove(targetUser); } catch (_) {}
+    }
+    return true;
+  }
+
   /** Every book owned by the signed-in user, in studio shape. */
-  async function getAllBooks() {
+  async function getAllBooks(options) {
     if (!isReady()) return [];
+    var opts = (options && typeof options === "object") ? options : {};
+    var forceRefresh = Boolean(opts.forceRefresh);
+    var allowCacheFallback = opts.allowCacheFallback !== false && !opts.strict;
+
+    // Verify auth session before reading so an expired/missing JWT can never
+    // silently return an empty [] RLS result and wipe local books.
+    var authCheck = await ensureFreshAuthSession(false);
+    if (authCheck.checked && !authCheck.ok) {
+      recordSyncError(authCheck.error, false, 0);
+      throw authCheck.error;
+    }
+
     if (window.EngbotLibrarySync) {
       if (!incrementalLibrary) incrementalLibrary = window.EngbotLibrarySync.create({
         owner: function () {return userId;},
         getRevision: libraryRevision,
-        storage: window.EngbotLibrarySync.persistentStorage ? window.EngbotLibrarySync.persistentStorage(URL_) : null,
+        batchSize: CHAPTER_CONTENT_PAGE_SIZE,
+        storage: getPersistentStorage(),
         load: async function (table, columns, ids, ownerId) {
+          if (ids && ids.length === 0) return [];
           var records = [];
+          var seenIds = new Set();
+          var pageSize = MANIFEST_PAGE_SIZE;
           // Paginate both manifests and content: PostgREST's row cap must never
           // make later chapters or books appear deleted or absent.
-          for (var offset = 0; ; offset += 500) {
-            var query = client.from(table).select(columns).eq('user_id',ownerId).order('id').range(offset,offset+499);
-            if (ids) query = query.in('id',ids);
-            var page = await query;
-            if (page.error) throw page.error;
-            records.push.apply(records,page.data || []);
-            if (!page.data || page.data.length < 500) return records;
+          for (var offset = 0; ; offset += pageSize) {
+            var page = await withAuthRetry(async function () {
+              var query = client.from(table).select(columns).eq('user_id', ownerId).order('id').range(offset, offset + pageSize - 1);
+              if (ids) query = query.in('id', ids);
+              var res = await query;
+              if (res.error) throw res.error;
+              return res;
+            });
+            var rows = page.data || [];
+            var added = 0;
+            for (var i = 0; i < rows.length; i++) {
+              var r = rows[i];
+              var key = r && r.id !== undefined ? String(r.id) : null;
+              if (key && seenIds.has(key)) continue;
+              if (key) seenIds.add(key);
+              records.push(r);
+              added++;
+            }
+            if (rows.length < pageSize || added === 0) return records;
           }
         },
       });
-      var snapshot;
+      var snapshot = null;
+      var servedFromCache = false;
       try {
-        snapshot = await incrementalLibrary.read();
+        snapshot = await incrementalLibrary.read({ forceRefresh: forceRefresh });
       } catch (readError) {
-        var storage = window.EngbotLibrarySync.persistentStorage ? window.EngbotLibrarySync.persistentStorage(URL_) : null;
-        if (storage && userId) {
-          try {
-            var cached = await storage.get(userId);
-            if (cached && Array.isArray(cached.books) && Array.isArray(cached.chapters) && cached.books.length > 0) {
-              snapshot = cached;
+        if (isAuthError(readError)) {
+          var retryAuth = await ensureFreshAuthSession(true);
+          if (retryAuth.checked && retryAuth.ok) {
+            try {
+              snapshot = await incrementalLibrary.read({ forceRefresh: true });
+            } catch (retryErr) {
+              var authFailure = isAuthError(retryErr) ? makeAuthError(retryErr) : retryErr;
+              recordSyncError(authFailure, false, 0);
+              throw authFailure;
             }
-          } catch (_) {}
+          } else {
+            var taggedAuth = makeAuthError(readError);
+            recordSyncError(taggedAuth, false, 0);
+            throw taggedAuth;
+          }
         }
         if (!snapshot) {
-          try {
-            var directFall = await client.from("books").select("*").eq("user_id", userId).order("created_at", { ascending: true });
-            if (!directFall.error && directFall.data && directFall.data.length > 0) {
-              var fRows = directFall.data;
-              var fChapters = await fetchChaptersPaginated(fRows.map(function (r) { return r.id; }));
-              var fByBook = {};
-              fChapters.forEach(function (row) { (fByBook[row.book_id] = fByBook[row.book_id] || []).push(row); });
-              return fRows.map(function (row) { return toStudioBook(row, fByBook[row.id]); });
+          console.warn("[LuminaStore] Incremental cloud sync failed:", readError);
+          recordSyncError(readError, false, 0);
+          if (allowCacheFallback) {
+            var storage = getPersistentStorage();
+            if (storage && userId) {
+              try {
+                var cached = await storage.get(userId);
+                var validOwner = !cached || cached.owner === undefined || cached.owner === userId;
+                if (cached && validOwner && Array.isArray(cached.books) && Array.isArray(cached.chapters) && cached.books.length > 0) {
+                  snapshot = cached;
+                  servedFromCache = true;
+                  recordSyncError(readError, true, cached.books.length);
+                }
+              } catch (_) {}
             }
-          } catch (_) {}
-          throw readError;
+          }
+          if (!snapshot) {
+            try {
+              var fRows = await fetchBooksPaginated(userId);
+              if (fRows.length > 0) {
+                var fChapters = await fetchChaptersPaginated(fRows.map(function (r) { return r.id; }));
+                var fByBook = {};
+                fChapters.forEach(function (row) { (fByBook[row.book_id] = fByBook[row.book_id] || []).push(row); });
+                var fallbackBooks = fRows.map(function (row) { return toStudioBook(row, fByBook[row.id]); });
+                recordSyncSuccess(fallbackBooks.length);
+                return fallbackBooks;
+              }
+            } catch (directErr) {
+              if (isAuthError(directErr)) {
+                var directAuthErr = makeAuthError(directErr);
+                recordSyncError(directAuthErr, false, 0);
+                throw directAuthErr;
+              }
+            }
+            throw readError;
+          }
         }
       }
       if (snapshot && Array.isArray(snapshot.books) && snapshot.books.length > 0) {
-        incrementalLibrary.takeDeletedBooks().forEach(function(book) {
-          if (libraryChangeCallback) libraryChangeCallback({table:'books',payload:{eventType:'DELETE',old:book}});
-        });
+        if (!servedFromCache) {
+          incrementalLibrary.takeDeletedBooks().forEach(function(book) {
+            if (libraryChangeCallback) libraryChangeCallback({table:'books',payload:{eventType:'DELETE',old:book}});
+          });
+        }
         var indexed = {};
         snapshot.chapters.forEach(function (chapter) {(indexed[chapter.book_id] ||= []).push(chapter);});
-        return snapshot.books.sort(function(a,b) {return String(a.created_at).localeCompare(String(b.created_at));})
+        var resultBooks = snapshot.books.slice().sort(function(a,b) {return String(a.created_at).localeCompare(String(b.created_at));})
           .map(function(book) {return toStudioBook(book,indexed[book.id] || []);});
+        if (!servedFromCache) recordSyncSuccess(resultBooks.length);
+        return resultBooks;
       }
-      // If incremental sync reported 0 books, verify against direct PostgREST before returning empty
+      // If incremental sync reported 0 books, re-verify auth and check PostgREST directly
+      // before returning an authoritative empty library.
+      var postAuth = await ensureFreshAuthSession(false);
+      if (postAuth.checked && !postAuth.ok) {
+        recordSyncError(postAuth.error, false, 0);
+        throw postAuth.error;
+      }
       try {
-        var directCheck = await client.from("books").select("*").eq("user_id", userId).order("created_at", { ascending: true });
-        if (!directCheck.error && directCheck.data && directCheck.data.length > 0) {
-          var cRows = directCheck.data;
+        var cRows = await fetchBooksPaginated(userId);
+        if (cRows.length > 0) {
           var cChapters = await fetchChaptersPaginated(cRows.map(function (r) { return r.id; }));
           var cByBook = {};
           cChapters.forEach(function (row) { (cByBook[row.book_id] = cByBook[row.book_id] || []).push(row); });
           if (incrementalLibrary) incrementalLibrary.invalidate();
-          return cRows.map(function (row) { return toStudioBook(row, cByBook[row.id]); });
+          var verifiedBooks = cRows.map(function (row) { return toStudioBook(row, cByBook[row.id]); });
+          recordSyncSuccess(verifiedBooks.length);
+          return verifiedBooks;
         }
-      } catch (_) {}
+      } catch (checkErr) {
+        if (isAuthError(checkErr)) {
+          var checkAuthErr = makeAuthError(checkErr);
+          recordSyncError(checkAuthErr, false, 0);
+          throw checkAuthErr;
+        }
+        recordSyncError(checkErr, false, 0);
+        throw checkErr;
+      }
+      // Authoritative 0-book library: drain any deleted books so the last deleted
+      // book is still reconciled out of local mirrors on other devices.
+      incrementalLibrary.takeDeletedBooks().forEach(function(book) {
+        if (libraryChangeCallback) libraryChangeCallback({table:'books',payload:{eventType:'DELETE',old:book}});
+      });
+      recordSyncSuccess(0);
       return [];
     }
-    var books = await client
-      .from("books")
-      .select("*")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: true });
-    if (books.error) throw books.error;
-    var rows = books.data || [];
-    if (!rows.length) return [];
+    var rows;
+    try {
+      rows = await fetchBooksPaginated(userId);
+    } catch (err) {
+      recordSyncError(err, false, 0);
+      throw isAuthError(err) ? makeAuthError(err) : err;
+    }
+    if (!rows.length) {
+      recordSyncSuccess(0);
+      return [];
+    }
 
-    var chaptersData = await fetchChaptersPaginated(
-      rows.map(function (r) {
-        return r.id;
-      }),
-    );
+    var chaptersData;
+    try {
+      chaptersData = await fetchChaptersPaginated(
+        rows.map(function (r) {
+          return r.id;
+        }),
+      );
+    } catch (chapErr) {
+      recordSyncError(chapErr, false, 0);
+      throw isAuthError(chapErr) ? makeAuthError(chapErr) : chapErr;
+    }
 
     var byBook = {};
     chaptersData.forEach(function (row) {
       (byBook[row.book_id] = byBook[row.book_id] || []).push(row);
     });
-    return rows.map(function (row) {
+    var studioBooks = rows.map(function (row) {
       return toStudioBook(row, byBook[row.id]);
     });
+    recordSyncSuccess(studioBooks.length);
+    return studioBooks;
+  }
+
+  function estimateChapterRowChars(chapterRow) {
+    if (!chapterRow) return 0;
+    var size = 256 + String(chapterRow.title || "").length + String(chapterRow.text_content || "").length;
+    if (chapterRow.metadata && typeof chapterRow.metadata.text_ka === "string") {
+      size += chapterRow.metadata.text_ka.length;
+    }
+    return size;
+  }
+
+  function chunkChaptersForUpsert(rows) {
+    var batches = [];
+    var current = [];
+    var currentChars = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var rowChars = estimateChapterRowChars(row);
+      if (
+        current.length > 0 &&
+        (current.length >= CHAPTER_UPSERT_MAX_ROWS || currentChars + rowChars > CHAPTER_UPSERT_MAX_CHARS)
+      ) {
+        batches.push(current);
+        current = [];
+        currentChars = 0;
+      }
+      current.push(row);
+      currentChars += rowChars;
+    }
+    if (current.length > 0) batches.push(current);
+    return batches;
+  }
+
+  async function upsertChapterBatchAdaptive(batch, checkOwner) {
+    checkOwner();
+    var sanitized = sanitizeForPostgres(batch);
+    try {
+      await withAuthRetry(async function () {
+        var saved = await client.from('chapters').upsert(sanitized, { onConflict: 'book_id,chapter_index' });
+        if (saved.error) throw saved.error;
+        return saved;
+      });
+    } catch (err) {
+      if (batch.length > 1 && isRetryableBatchError(err)) {
+        var mid = Math.max(1, Math.floor(batch.length / 2));
+        await upsertChapterBatchAdaptive(batch.slice(0, mid), checkOwner);
+        await upsertChapterBatchAdaptive(batch.slice(mid), checkOwner);
+        return;
+      }
+      throw err;
+    }
   }
 
   /**
@@ -970,16 +1450,50 @@
     var run = saveQueue.catch(function () {}).then(async function () {
       function checkOwner() {if (ownerId !== userId || !isReady()) throw new Error('Account changed during save');}
       checkOwner();
-      if (!incrementalLibrary) await getAllBooks();
+      var authCheck = await ensureFreshAuthSession(false);
+      if (authCheck.checked && !authCheck.ok) {
+        recordSyncError(authCheck.error, false, 0);
+        throw authCheck.error;
+      }
+      if (!incrementalLibrary) {
+        try {
+          await getAllBooks();
+        } catch (primeErr) {
+          if (isAuthError(primeErr)) throw primeErr;
+        }
+      }
       checkOwner();
-      var snapshot = incrementalLibrary ? await incrementalLibrary.read() : null;
+      var snapshot = null;
+      if (incrementalLibrary) {
+        try {
+          snapshot = await incrementalLibrary.read();
+        } catch (snapErr) {
+          if (isAuthError(snapErr)) throw snapErr;
+          snapshot = null;
+        }
+      }
       checkOwner();
-      var existing;
-      if (snapshot) existing = snapshot.books.find(function (b) {return b.slug === row.slug;});
-      else {
-        var found = await client.from('books').select('*').eq('user_id',ownerId).eq('slug',row.slug).maybeSingle();
-        if (found.error) throw found.error;
-        existing = found.data;
+      var existing = null;
+      if (snapshot) {
+        existing = snapshot.books.find(function (b) {
+          return (
+            (b.slug && b.slug === row.slug) ||
+            (frozenBook.row_id && b.id === frozenBook.row_id) ||
+            (isUuidString(row.slug) && b.id === row.slug)
+          );
+        });
+      }
+      if (!existing) {
+        var found = await withAuthRetry(async function () {
+          var q = filterBookById(
+            client.from('books').select('*').eq('user_id', ownerId),
+            frozenBook.row_id || row.slug
+          ).maybeSingle();
+          var res = await q;
+          if (res.error) throw res.error;
+          return res;
+        });
+        existing = found.data || null;
       }
       checkOwner();
       var bookRowId;
@@ -987,17 +1501,49 @@
         if (existing) {
           bookRowId = existing.id;
           if (!window.EngbotLibrarySync || window.EngbotLibrarySync.changedRows([row],[existing],'slug').length) {
-            var upd = await client.from('books').update(row).eq('id',bookRowId).eq('user_id',ownerId);
-            if (upd.error) throw upd.error;
+            await withAuthRetry(async function () {
+              var upd = await client.from('books').update(row).eq('id',bookRowId).eq('user_id',ownerId);
+              if (upd.error) throw upd.error;
+              return upd;
+            });
           }
         } else {
-          var ins = await client.from('books').insert(row).select('id').single();
-          if (ins.error) throw ins.error;
-          bookRowId = ins.data.id;
+          try {
+            var ins = await withAuthRetry(async function () {
+              var res = await client.from('books').insert(row).select('id').single();
+              if (res.error) throw res.error;
+              return res;
+            });
+            bookRowId = ins.data.id;
+          } catch (insErr) {
+            if (insErr && String(insErr.code || '') === '23505') {
+              var dup = await withAuthRetry(async function () {
+                var res = await client.from('books').select('*').eq('user_id', ownerId).eq('slug', row.slug).maybeSingle();
+                if (res.error) throw res.error;
+                return res;
+              });
+              if (!dup.data) throw insErr;
+              bookRowId = dup.data.id;
+              await withAuthRetry(async function () {
+                var upd2 = await client.from('books').update(row).eq('id', bookRowId).eq('user_id', ownerId);
+                if (upd2.error) throw upd2.error;
+                return upd2;
+              });
+            } else {
+              throw insErr;
+            }
+          }
         }
         checkOwner();
         var chapters = sanitizeForPostgres(chapterRowsFrom(frozenBook,bookRowId));
         var previous = snapshot ? snapshot.chapters.filter(function(c){return c.book_id===bookRowId;}) : [];
+        if (!snapshot && existing) {
+          try {
+            previous = await fetchBookChapters(bookRowId);
+          } catch (_) {
+            previous = [];
+          }
+        }
         var changed = window.EngbotLibrarySync ? window.EngbotLibrarySync.changedRows(chapters,previous,'chapter_index') : chapters;
         changed = changed.map(function(chapter) {
           var old = previous.find(function(c){return c.chapter_index===chapter.chapter_index;});
@@ -1007,16 +1553,17 @@
           }
           return Object.assign({},chapter,{status: resolvedStatus});
         });
-        for (var start=0;start<changed.length;start+=50) {
-          checkOwner();
-          var batch = sanitizeForPostgres(changed.slice(start,start+50));
-          var saved = await client.from('chapters').upsert(batch,{onConflict:'book_id,chapter_index'});
-          if (saved.error) throw saved.error;
+        var upsertBatches = chunkChaptersForUpsert(changed);
+        for (var bi = 0; bi < upsertBatches.length; bi++) {
+          await upsertChapterBatchAdaptive(upsertBatches[bi], checkOwner);
         }
         checkOwner();
         if (!snapshot || previous.some(function(c){return c.chapter_index>=chapters.length;})) {
-          var removed = await client.from('chapters').delete().eq('book_id',bookRowId).eq('user_id',ownerId).gte('chapter_index',chapters.length);
-          if (removed.error) throw removed.error;
+          await withAuthRetry(async function () {
+            var removed = await client.from('chapters').delete().eq('book_id',bookRowId).eq('user_id',ownerId).gte('chapter_index',chapters.length);
+            if (removed.error) throw removed.error;
+            return removed;
+          });
         }
         return true;
       } finally {if(incrementalLibrary)incrementalLibrary.invalidate();}
@@ -1044,85 +1591,175 @@
   }
 
   /**
-   * Delete by studio id (slug or id) — chapters cascade, storage files purged.
-   * True deletion removes DB records and cleans up storage buckets (book-pdfs, book-audio, book-files).
+   * Delete by studio id (slug or id) — deletes chapters + book row, evicts from
+   * revision cache + IndexedDB, and purges storage files. Serialized on saveQueue
+   * so an in-flight save can never resurrect a deleted book.
    */
   async function deleteBook(studioId) {
     if (!isReady()) return false;
+    var ownerId = userId;
     var sid = String(studioId);
-    var rowId = null;
-    var pdfPath = null;
 
-    try {
-      var findRes = await filterBookById(
-        client
-          .from("books")
-          .select("id, slug, pdf_path")
-          .eq("user_id", userId),
-        sid
-      ).maybeSingle();
-      if (findRes && findRes.data) {
-        rowId = findRes.data.id;
-        pdfPath = findRes.data.pdf_path;
+    var run = saveQueue.catch(function () {}).then(async function () {
+      if (ownerId !== userId || !isReady()) throw new Error("Account changed during delete");
+
+      var authCheck = await ensureFreshAuthSession(false);
+      if (authCheck.checked && !authCheck.ok) {
+        recordSyncError(authCheck.error, false, 0);
+        throw authCheck.error;
       }
-    } catch (eFind) {
-      console.warn("[supabase-store] find before delete warning:", eFind);
-    }
 
-    // 1. Delete DB row (chapters cascade via foreign key in Supabase)
-    try {
-      if (rowId) {
-        await client.from("books").delete().eq("user_id", userId).eq("id", rowId);
+      var rowId = null;
+      var pdfPath = null;
+
+      try {
+        var findRes = await withAuthRetry(async function () {
+          var res = await filterBookById(
+            client
+              .from("books")
+              .select("id, slug, pdf_path")
+              .eq("user_id", ownerId),
+            sid
+          ).maybeSingle();
+          if (res && res.error) throw res.error;
+          return res;
+        });
+        if (findRes && findRes.data) {
+          rowId = findRes.data.id;
+          pdfPath = findRes.data.pdf_path;
+        }
+      } catch (eFind) {
+        if (isAuthError(eFind)) {
+          var findAuthErr = makeAuthError(eFind);
+          recordSyncError(findAuthErr, false, 0);
+          throw findAuthErr;
+        }
+        console.warn("[supabase-store] find before delete warning:", eFind);
       }
-      await client.from("books").delete().eq("user_id", userId).eq("slug", sid);
-      if (isUuidString(sid)) {
-        await client.from("books").delete().eq("user_id", userId).eq("id", sid);
+
+      // 1. Delete chapters explicitly (defense in depth alongside FK cascade + revision trigger)
+      //    and then delete the book row — checking .error on every PostgREST mutation.
+      try {
+        var chapterTargetId = rowId || (isUuidString(sid) ? sid : null);
+        if (chapterTargetId) {
+          await withAuthRetry(async function () {
+            var chDel = await client.from("chapters").delete().eq("user_id", ownerId).eq("book_id", chapterTargetId);
+            if (chDel && chDel.error) throw chDel.error;
+            return chDel;
+          });
+        }
+        if (rowId) {
+          await withAuthRetry(async function () {
+            var bDelId = await client.from("books").delete().eq("user_id", ownerId).eq("id", rowId);
+            if (bDelId && bDelId.error) throw bDelId.error;
+            return bDelId;
+          });
+        }
+        await withAuthRetry(async function () {
+          var bDelSlug = await client.from("books").delete().eq("user_id", ownerId).eq("slug", sid);
+          if (bDelSlug && bDelSlug.error) throw bDelSlug.error;
+          return bDelSlug;
+        });
+        if (isUuidString(sid) && String(sid) !== String(rowId || "")) {
+          await withAuthRetry(async function () {
+            var bDelSid = await client.from("books").delete().eq("user_id", ownerId).eq("id", sid);
+            if (bDelSid && bDelSid.error) throw bDelSid.error;
+            return bDelSid;
+          });
+        }
+      } catch (eDel) {
+        recordSyncError(eDel, false, 0);
+        throw isAuthError(eDel) ? makeAuthError(eDel) : eDel;
       }
-    } catch (eDel) {
-      console.warn("[supabase-store] delete book row warning:", eDel);
-    }
-    if (incrementalLibrary) incrementalLibrary.invalidate();
 
-    // 2. Real storage purge: remove PDFs, scans, and synthesized audio files
-    var targetIds = [sid];
-    if (rowId && String(rowId) !== sid) targetIds.push(String(rowId));
-
-    for (var i = 0; i < targetIds.length; i++) {
-      var tid = targetIds[i];
-
-      // A. book-pdfs (direct source PDF & scanned pages)
-      try {
-        var pdfFiles = [userId + "/" + tid + ".pdf"];
-        if (pdfPath && pdfFiles.indexOf(pdfPath) === -1) pdfFiles.push(pdfPath);
-        await client.storage.from("book-pdfs").remove(pdfFiles);
-
-        var scanList = await client.storage.from("book-pdfs").list(userId + "/scans/" + tid);
-        if (scanList && scanList.data && scanList.data.length > 0) {
-          var scanPaths = scanList.data.map(function (f) { return userId + "/scans/" + tid + "/" + f.name; });
-          await client.storage.from("book-pdfs").remove(scanPaths);
+      // 2. Evict deleted book + chapters from both in-memory cache and EngbotLibraryRevisions IndexedDB
+      if (incrementalLibrary) {
+        if (typeof incrementalLibrary.evictBook === "function") {
+          try { await incrementalLibrary.evictBook(sid, rowId); } catch (_) { incrementalLibrary.invalidate(); }
+        } else {
+          incrementalLibrary.invalidate();
         }
-      } catch (ePdf) {}
-
-      // B. book-audio (all synthesized chapter audio MP3s)
-      try {
-        var audioList = await client.storage.from("book-audio").list(userId + "/audio/" + tid);
-        if (audioList && audioList.data && audioList.data.length > 0) {
-          var audioPaths = audioList.data.map(function (f) { return userId + "/audio/" + tid + "/" + f.name; });
-          await client.storage.from("book-audio").remove(audioPaths);
+      } else {
+        var st = getPersistentStorage();
+        if (st && ownerId) {
+          try {
+            var cached = await st.get(ownerId);
+            if (cached && cached.owner === ownerId && Array.isArray(cached.books) && Array.isArray(cached.chapters)) {
+              var dropIds = new Set();
+              if (rowId) dropIds.add(String(rowId));
+              var keptBooks = cached.books.filter(function (b) {
+                var match = b && (String(b.id) === sid || String(b.slug || "") === sid || (rowId && String(b.id) === String(rowId)));
+                if (match && b.id) dropIds.add(String(b.id));
+                return !match;
+              });
+              var keptChapters = cached.chapters.filter(function (c) {
+                return !c || !dropIds.has(String(c.book_id));
+              });
+              if (keptBooks.length > 0 && typeof st.set === "function") {
+                await st.set(ownerId, {
+                  schema: 1,
+                  owner: ownerId,
+                  revision: null,
+                  books: keptBooks,
+                  chapters: keptChapters,
+                });
+              } else if (typeof st.remove === "function") {
+                await st.remove(ownerId);
+              }
+            }
+          } catch (_) {
+            if (typeof st.remove === "function") {
+              try { await st.remove(ownerId); } catch (__) {}
+            }
+          }
         }
-      } catch (eAudio) {}
+      }
 
-      // C. book-files (custom book file attachments if any)
-      try {
-        var bookList = await client.storage.from("book-files").list(userId + "/books/" + tid);
-        if (bookList && bookList.data && bookList.data.length > 0) {
-          var filePaths = bookList.data.map(function (f) { return userId + "/books/" + tid + "/" + f.name; });
-          await client.storage.from("book-files").remove(filePaths);
+      // 3. Real storage purge (best-effort): remove PDFs, scans, and synthesized audio files
+      if (client && client.storage && typeof client.storage.from === "function") {
+        var targetIds = [sid];
+        if (rowId && String(rowId) !== sid) targetIds.push(String(rowId));
+
+        for (var i = 0; i < targetIds.length; i++) {
+          var tid = targetIds[i];
+
+          // A. book-pdfs (direct source PDF & scanned pages)
+          try {
+            var pdfFiles = [ownerId + "/" + tid + ".pdf"];
+            if (pdfPath && pdfFiles.indexOf(pdfPath) === -1) pdfFiles.push(pdfPath);
+            await client.storage.from("book-pdfs").remove(pdfFiles);
+
+            var scanList = await client.storage.from("book-pdfs").list(ownerId + "/scans/" + tid);
+            if (scanList && scanList.data && scanList.data.length > 0) {
+              var scanPaths = scanList.data.map(function (f) { return ownerId + "/scans/" + tid + "/" + f.name; });
+              await client.storage.from("book-pdfs").remove(scanPaths);
+            }
+          } catch (ePdf) {}
+
+          // B. book-audio (all synthesized chapter audio MP3s)
+          try {
+            var audioList = await client.storage.from("book-audio").list(ownerId + "/audio/" + tid);
+            if (audioList && audioList.data && audioList.data.length > 0) {
+              var audioPaths = audioList.data.map(function (f) { return ownerId + "/audio/" + tid + "/" + f.name; });
+              await client.storage.from("book-audio").remove(audioPaths);
+            }
+          } catch (eAudio) {}
+
+          // C. book-files (custom book file attachments if any)
+          try {
+            var bookList = await client.storage.from("book-files").list(ownerId + "/books/" + tid);
+            if (bookList && bookList.data && bookList.data.length > 0) {
+              var filePaths = bookList.data.map(function (f) { return ownerId + "/books/" + tid + "/" + f.name; });
+              await client.storage.from("book-files").remove(filePaths);
+            }
+          } catch (eFiles) {}
         }
-      } catch (eFiles) {}
-    }
+      }
 
-    return true;
+      return true;
+    });
+    saveQueue = run;
+    return run;
   }
 
   /** Upload the original PDF into the owner's private folder. */
@@ -1454,6 +2091,8 @@
     saveAccountSettings: saveAccountSettings,
     fetchAccountSettings: fetchAccountSettings,
     getAllBooks: getAllBooks,
+    loadBooks: getAllBooks,
+    fetchBooksPaginated: fetchBooksPaginated,
     fetchChaptersPaginated: fetchChaptersPaginated,
     fetchBookChapters: fetchBookChapters,
     saveBook: saveBook,
@@ -1472,5 +2111,14 @@
     fetchActiveEnginePack: fetchActiveEnginePack,
     sanitizeForPostgres: sanitizeForPostgres,
     invalidate: function () { if (incrementalLibrary) incrementalLibrary.invalidate(); },
+    invalidateLibraryCache: invalidateLibraryCache,
+    getLastSyncError: function () { return lastSyncError; },
+    getSyncStatus: function () { return Object.assign({}, lastSyncStatus); },
+    isAuthError: isAuthError,
   };
+  Object.defineProperty(window.LuminaStore, "lastSyncError", {
+    get: function () { return lastSyncError; },
+    enumerable: true,
+    configurable: true,
+  });
 })();

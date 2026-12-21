@@ -729,8 +729,8 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=47">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=47">
+    <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=49">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=49">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -757,7 +757,17 @@
             var keysToPurge = [];
             for (var i = 0; i < localStorage.length; i++) {
                 var k = localStorage.key(i);
-                if (k && (k.indexOf('lumina_tjob_') === 0 || k.indexOf('engbot_pack_') === 0 || k.indexOf('temp_') === 0 || k.indexOf('cached_') === 0)) {
+                if (k && k.indexOf('lumina_tjob_') === 0) {
+                    var keepActiveJob = false;
+                    try {
+                        var jv = localStorage.getItem(k);
+                        if (jv && jv.length <= 8000) {
+                            var jp = JSON.parse(jv);
+                            if (jp && jp.status === 'running') keepActiveJob = true;
+                        }
+                    } catch (e) {}
+                    if (!keepActiveJob) keysToPurge.push(k);
+                } else if (k && (k.indexOf('engbot_pack_') === 0 || k.indexOf('temp_') === 0 || k.indexOf('cached_') === 0)) {
                     keysToPurge.push(k);
                 } else if (k && k.indexOf('sb-') !== 0 && k.indexOf('lumina_account_settings_') !== 0 && k.indexOf('lumina_saved_') !== 0 && k.indexOf('gemini') === -1 && k.indexOf('groq') === -1 && k.indexOf('openrouter') === -1 && k.indexOf('mistral') === -1 && k.indexOf('custom') === -1 && k.indexOf('lumina_el_') === -1) {
                     try {
@@ -1593,11 +1603,35 @@
             <!-- Digital Shelf -->
             <div>
                 <div class="library-tools">
-                    <div><h3>Your collection</h3><p id="shelfMetaText">All your books, in one place.</p></div>
+                    <div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h3>Your collection</h3>
+                            <button type="button" id="librarySyncPill" onclick="retryLibrarySync()" class="library-sync-pill inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border border-white/10 bg-white/[0.04] text-on-surface-variant hover:text-white hover:border-primary-container/40 transition" title="Sync your library across devices" aria-label="Sync library across devices">
+                                <span id="librarySyncPillIcon" class="material-symbols-outlined text-[14px]" aria-hidden="true">cloud_done</span>
+                                <span id="librarySyncPillText">Synced</span>
+                            </button>
+                        </div>
+                        <p id="shelfMetaText">All your books, in one place.</p>
+                    </div>
                     <div class="shelf-filters" role="group" aria-label="Filter library by language">
                         <button type="button" data-shelf-language="all" aria-pressed="true">All books</button>
                         <button type="button" data-shelf-language="en" aria-pressed="false">English</button>
                         <button type="button" data-shelf-language="ka" aria-pressed="false">ქართული</button>
+                    </div>
+                </div>
+                <div id="librarySyncBanner" class="sync-status-banner hidden mb-3 flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-amber-400/35 bg-amber-500/10 text-xs text-amber-100" role="status" aria-live="polite" hidden>
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                        <span id="librarySyncBannerIcon" class="material-symbols-outlined text-[18px] text-amber-300 shrink-0" aria-hidden="true">cloud_off</span>
+                        <span id="librarySyncBannerText" class="leading-snug">Cloud sync paused — showing books cached on this device.</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" id="btnRetryLibrarySync" onclick="retryLibrarySync()" class="sync-retry-btn inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-100 font-semibold text-[11px] transition">
+                            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">sync</span>
+                            <span>Retry sync</span>
+                        </button>
+                        <button type="button" onclick="dismissLibrarySyncBanner()" class="p-1 rounded-lg hover:bg-white/10 text-amber-200/80 hover:text-white transition" aria-label="Dismiss sync notice" title="Dismiss">
+                            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+                        </button>
                     </div>
                 </div>
                 <input id="mobileShelfSearch" type="search" placeholder="Search your library" aria-label="Search your library">
@@ -3929,11 +3963,11 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
       });
     </script>
 
-    <script src="static/library-sync.js?v=1.59.0&release=20"></script>
-    <script src="static/supabase-store.js?v=1.59.0&release=41"></script>
+    <script src="static/library-sync.js?v=1.59.0&release=49"></script>
+    <script src="static/supabase-store.js?v=1.59.0&release=49"></script>
     <script src="static/engine-core.js?v=1.59.0&release=42"></script>
     <script src="static/provider-runtime.js?v=1.59.0&release=20"></script>
-    <script src="static/studio-ui.js?v=1.59.0&release=20"></script>
+    <script src="static/studio-ui.js?v=1.59.0&release=49"></script>
     <script src="static/training-client.js?v=1.59.0&release=41"></script>
     <script src="static/job-store.js?v=1.59.0&release=20"></script>
     <script src="static/training-runner.js?v=1.59.0&release=20"></script>
@@ -3947,16 +3981,16 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     <script src="static/local-translation.js?v=1.59.0&release=20"></script>
     <script src="static/translation-machine.js?v=1.59.0&release=45"></script>
     <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/app.js?v=1.59.0&release=47"></script>
-    <script src="static/reading-state.js?v=1.59.0&release=47"></script>
-    <script src="static/reading-ui.js?v=1.59.0&release=47"></script>
+    <script src="static/app.js?v=1.59.0&release=49"></script>
+    <script src="static/reading-state.js?v=1.59.0&release=49"></script>
+    <script src="static/reading-ui.js?v=1.59.0&release=49"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
     <script src="static/georgian-linguistics.js?v=1.59.0&release=48"></script>
     <script src="static/english-linguistics.js?v=1.59.0&release=48"></script>
     <script src="static/engine-pack.js?v=1.59.0&release=20"></script>
     <script src="static/scanner.js?v=1.59.0&release=47"></script>
     <script src="static/embeddinggemma-studio.js?v=2.0.0&release=31"></script>
-    <script src="static/pwa-install.js?v=1.59.0&release=31" defer></script>
+    <script src="static/pwa-install.js?v=1.59.0&release=49" defer></script>
 
     <!-- ════════════════ Catch Me Up (Server-LLM AI Recap) Modal ════════════════ -->
     <div id="catchMeUpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="AI Book Recap" onclick="if (event.target === this) closeCatchMeUpRecap()">

@@ -22,16 +22,53 @@ _CACHE_LOCK = threading.Lock()
 _FILE_WRITE_LOCK = threading.RLock()
 
 
+_INVALID_SEGMENT_CHARS = set('/\\:*?"<>|')
+_WINDOWS_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
+
+
+def is_safe_storage_segment(value: str, max_len: int = 128) -> bool:
+    """Strictly validate a single path segment (book_id or filename) against traversal, NUL, and control chars."""
+    if not isinstance(value, str) or not value or len(value) > max_len:
+        return False
+    if value in (".", "..") or ".." in value:
+        return False
+    if value.strip() != value:
+        return False
+    for ch in value:
+        if ord(ch) < 32 or ch in _INVALID_SEGMENT_CHARS:
+            return False
+    return True
+
+
 def _safe_book_meta_path(book_id: str) -> Optional[Path]:
-    if not book_id or not isinstance(book_id, str):
+    if not is_safe_storage_segment(book_id, max_len=128):
         return None
-    if "/" in book_id or "\\" in book_id or ".." in book_id:
+    try:
+        upload_root = UPLOAD_DIR.resolve()
+        candidate = (upload_root / f"{book_id}_meta.json").resolve()
+        if candidate.parent != upload_root or not candidate.is_relative_to(upload_root):
+            return None
+        return candidate
+    except (OSError, ValueError):
         return None
-    upload_root = UPLOAD_DIR.resolve()
-    candidate = (upload_root / f"{book_id}_meta.json").resolve()
-    if not candidate.is_relative_to(upload_root):
+
+
+def safe_book_audio_dir(book_id: str) -> Optional[Path]:
+    """Resolve and validate the per-book audio directory strictly 1 level beneath AUDIO_DIR."""
+    if not is_safe_storage_segment(book_id, max_len=128):
         return None
-    return candidate
+    try:
+        audio_root = AUDIO_DIR.resolve()
+        book_dir = (audio_root / book_id).resolve()
+        if book_dir.parent != audio_root or not book_dir.is_relative_to(audio_root):
+            return None
+        return book_dir
+    except (OSError, ValueError):
+        return None
 
 # Per-book write locks: serialize read-modify-write cycles so concurrent
 # requests (e.g. generate + chapter update) cannot drop each other's updates.
@@ -45,11 +82,13 @@ def book_lock(book_id: str) -> asyncio.Lock:
         lock = asyncio.Lock()
         _BOOK_LOCKS[book_id] = lock
         while len(_BOOK_LOCKS) > _BOOK_LOCKS_MAX:
-            k, v = next(iter(_BOOK_LOCKS.items()))
-            if not v.locked():
-                _BOOK_LOCKS.pop(k, None)
-            else:
+            evict_key = next(
+                (k for k, v in _BOOK_LOCKS.items() if k != book_id and not v.locked()),
+                None,
+            )
+            if evict_key is None:
                 break
+            _BOOK_LOCKS.pop(evict_key, None)
     else:
         _BOOK_LOCKS.move_to_end(book_id)
     return lock
@@ -143,27 +182,50 @@ def tag_mp3_metadata(mp3_path: Path, title: str, author: str, album: str, track_
     audio.save(str(mp3_path))
 
 def create_book_zip_package(book: BookData) -> Optional[Path]:
-    """Create a ZIP archive containing all completed chapter MP3s for a book."""
-    book_dir = AUDIO_DIR / book.id
-    if not book_dir.exists():
+    """Create a ZIP archive atomically containing all completed chapter MP3s for a book."""
+    book_dir = safe_book_audio_dir(book.id)
+    if book_dir is None or not book_dir.exists() or not book_dir.is_dir():
         return None
-    
-    zip_path = AUDIO_DIR / f"{book.id}_{sanitize_filename(book.title)}_Audiobook.zip"
-    
+
+    audio_root = AUDIO_DIR.resolve()
+    zip_path = (audio_root / f"{book.id}_{sanitize_filename(book.title)}_Audiobook.zip").resolve()
+    if zip_path.parent != audio_root or not zip_path.is_relative_to(audio_root):
+        return None
+
     # Check if there are completed mp3s
-    mp3_files = list(book_dir.glob("*.mp3"))
+    mp3_files = [p for p in sorted(book_dir.glob("*.mp3")) if p.is_file() and p.resolve().parent == book_dir]
     if not mp3_files:
         return None
-        
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for mp3_file in sorted(mp3_files):
-            zf.write(mp3_file, arcname=mp3_file.name)
-            
+
+    tmp_zip = zip_path.with_name(f".{book.id}.{os.getpid()}.{threading.get_ident()}.zip.tmp")
+    try:
+        with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+            for mp3_file in mp3_files:
+                zf.write(mp3_file, arcname=mp3_file.name)
+        with _FILE_WRITE_LOCK:
+            for attempt in range(8):
+                try:
+                    os.replace(tmp_zip, zip_path)
+                    break
+                except PermissionError:
+                    if attempt == 7:
+                        raise
+                    time.sleep(0.01 * (attempt + 1))
+    except Exception:
+        try:
+            tmp_zip.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
     return zip_path
 
 def sanitize_filename(name: str) -> str:
     """Sanitize string for safe cross-platform filenames."""
     import re
-    cleaned = re.sub(r'[\x00-\x1f\/\\:\*\?\"<>\|]+', '_', str(name or '')).strip(' .')
+    cleaned = re.sub(r'[\x00-\x1f\/\\:\*\?\"<>\|]+', '_', str(name or ''))
+    cleaned = re.sub(r'\.{2,}', '.', cleaned).strip(' .')
     cleaned = cleaned[:120].strip(' .')
-    return cleaned or "book"
+    if not cleaned or cleaned.upper().split('.')[0] in _WINDOWS_RESERVED_NAMES:
+        return f"book_{cleaned}" if cleaned else "book"
+    return cleaned

@@ -31,7 +31,7 @@
                 return currentSentenceIndex;
             }
         }
-        if (readerMode === 'scroll') {
+        if (readerMode === 'scroll' && DOM?.readerScrollContainer) {
             if (readerAnchor?.book === readerBook?.id && String(readerAnchor.chapter) === String(readerChapterId)
                 && (readerAnchor.scrollLocked || Math.abs(DOM.readerScrollContainer.scrollTop - readerAnchor.scrollTop) < 2)) return readerAnchor.index;
             const top = DOM.readerScrollContainer.getBoundingClientRect().top;
@@ -94,7 +94,7 @@
                     const rawProg = localStorage.getItem('lumina_book_progress_' + (book.id || book.slug));
                     if (rawProg) {
                         const parsed = JSON.parse(rawProg);
-                        if (parsed && parsed.chapterId && book.chapters?.some(c => String(c.id) === String(parsed.chapterId))) {
+                        if (parsed && (!parsed.userId || parsed.userId === owner) && parsed.chapterId && book.chapters?.some(c => String(c.id) === String(parsed.chapterId))) {
                             saved = { chapterId: parsed.chapterId, sentence: parsed.sentenceIndex || 0, language };
                         }
                     }
@@ -149,7 +149,7 @@
                         const rawProg = localStorage.getItem('lumina_book_progress_' + (book.id || book.slug));
                         if (rawProg) {
                             const parsed = JSON.parse(rawProg);
-                            if (parsed && parsed.chapterId && book.chapters.some(c => String(c.id) === String(parsed.chapterId))) {
+                            if (parsed && (!parsed.userId || parsed.userId === owner) && parsed.chapterId && book.chapters.some(c => String(c.id) === String(parsed.chapterId))) {
                                 saved = { chapterId: parsed.chapterId, sentence: parsed.sentenceIndex || 0, language };
                             }
                         }
@@ -169,7 +169,7 @@
                 controls.append(select);
                 button(controls, 'Start selected chapter', () => finish({ chapterId: select.value, language, sentence: 0 }));
                 button(controls, 'Start from the beginning', () => finish({ chapterId: book.chapters[0]?.id, language, sentence: 0 }));
-                const marks = Object.entries(entries).filter(([slot, entry]) => slot.startsWith('bookmark:') && !entry.value.deleted && (!language || entry.value.language === language || !entry.value.language));
+                const marks = Object.entries(entries).filter(([slot, entry]) => slot.startsWith('bookmark:') && entry?.value && !entry.value.deleted && (!language || entry.value.language === language || !entry.value.language));
                 if (marks.length) { const h = document.createElement('h3'); h.textContent = 'Bookmarks'; controls.append(h); }
                 for (const [slot, entry] of marks) {
                     const row = document.createElement('div'); row.className = 'reading-bookmark'; controls.append(row);
@@ -227,6 +227,13 @@
             try { backupEntries = JSON.parse(localStorage.getItem(backupKey) || '{}'); } catch (_) {}
             const merged = { ...backupEntries, ...(entries || {}) };
 
+            const chapterOrder = new Map();
+            if (Array.isArray(book.chapters)) {
+                book.chapters.forEach((c, idx) => {
+                    if (c && c.id !== undefined) chapterOrder.set(String(c.id), idx);
+                });
+            }
+
             return Object.entries(merged)
                 .filter(([slot, entry]) => slot.startsWith('bookmark:') && entry?.value && !entry.value.deleted && (!language || entry.value.language === language))
                 .map(([slot, entry]) => ({
@@ -236,7 +243,10 @@
                 }))
                 .sort((a, b) => {
                     if (String(a.chapterId) !== String(b.chapterId)) {
-                        return Number(a.chapterId) - Number(b.chapterId);
+                        const ia = chapterOrder.has(String(a.chapterId)) ? chapterOrder.get(String(a.chapterId)) : Number(a.chapterId);
+                        const ib = chapterOrder.has(String(b.chapterId)) ? chapterOrder.get(String(b.chapterId)) : Number(b.chapterId);
+                        if (Number.isFinite(ia) && Number.isFinite(ib) && ia !== ib) return ia - ib;
+                        return String(a.chapterId).localeCompare(String(b.chapterId));
                     }
                     return (a.sentence || 0) - (b.sentence || 0);
                 });
@@ -417,5 +427,19 @@
         const activeBook = (typeof readerBook !== 'undefined' && readerBook) || (typeof currentBook !== 'undefined' && currentBook);
         if (activeBook) void syncBook(activeBook);
     });
-    window.EngbotReadingUI = { choose, capture, bookmark, restore, readIndex, followAudio, releaseScrollAnchor, store, getBookmarks, removeBookmark, notifyBookmarksChanged, syncBook };
+    function resetForAccountChange() {
+        try { closeDialog?.(null); } catch (_) {}
+        activeDialog = null;
+        closeDialog = null;
+        readerAnchor = null;
+        restorePending = false;
+        clearTimeout(scrollTimer);
+        if (typeof cancelAnimationFrame === 'function' && restoreScrollRafId !== null) {
+            cancelAnimationFrame(restoreScrollRafId);
+            restoreScrollRafId = null;
+        }
+        _lastBookSyncAt.clear();
+        try { store.reset?.(); } catch (_) {}
+    }
+    window.EngbotReadingUI = { choose, capture, bookmark, restore, readIndex, followAudio, releaseScrollAnchor, store, getBookmarks, removeBookmark, notifyBookmarksChanged, syncBook, resetForAccountChange };
 })();

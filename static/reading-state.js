@@ -180,7 +180,7 @@
                 subscribedOwner = owner;
                 channel = sb.channel('reader-entries-' + owner).on('postgres_changes', { event: '*', schema: 'public', table: 'reader_entries', filter: 'user_id=eq.' + owner }, event => {
                     if (user() !== owner || !event.new?.slot) return;
-                    for (const entry of contexts.values()) if (entry.owner === owner && (entry.rowId === event.new.book_id || entry.book?.row_id === event.new.book_id)) {
+                    for (const entry of contexts.values()) if (!entry.deleted && entry.owner === owner && (entry.rowId === event.new.book_id || entry.book?.row_id === event.new.book_id)) {
                         const prevSig = entriesSignature(entry.entries);
                         entry.entries = merge(entry.entries, [event.new]); write(entry);
                         if (entriesSignature(entry.entries) !== prevSig) {
@@ -351,7 +351,23 @@
             storage.removeItem(key);
             try { storage.removeItem('lumina_bookmarks_v2:' + owner + ':' + bookId); } catch (_) {}
         }
-        return { load, save, flush, forget, entries: book => context(book).entries };
+        function reset() {
+            for (const ctx of contexts.values()) {
+                ctx.deleted = true;
+                clearTimeout(ctx.timer);
+                ctx.timer = null;
+            }
+            contexts.clear();
+            if (channel) {
+                try {
+                    const sb = client();
+                    if (sb && typeof sb.removeChannel === 'function') sb.removeChannel(channel);
+                } catch (_) {}
+                channel = null;
+            }
+            subscribedOwner = null;
+        }
+        return { load, save, flush, forget, reset, entries: book => context(book).entries };
     }
     return { hash, position, resolve, merge, create };
 });

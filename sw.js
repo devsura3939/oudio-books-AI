@@ -13,7 +13,7 @@
  *
  * Bump CACHE_VERSION to drop every old cache on the next visit.
  */
-const CACHE_VERSION = 'engbot-v1.59.0-r48';
+const CACHE_VERSION = 'engbot-v1.59.0-r49';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
@@ -92,6 +92,15 @@ function isCacheable(response) {
   return response && (response.ok || response.type === 'opaque');
 }
 
+function isBackendPath(pathname) {
+  const relPath = pathname.startsWith(BASE_PATH) ? pathname.slice(BASE_PATH.length) : pathname.replace(/^\/+/, '');
+  return /^(?:api|rest|auth|storage|realtime|functions)(?:\/|$)/i.test(relPath);
+}
+
+function isAuthCallbackUrl(url) {
+  return ['code', 'token_hash', 'access_token', 'refresh_token', 'type'].some((k) => url.searchParams.has(k));
+}
+
 async function networkFirstNavigation(event) {
   const cache = await caches.open(SHELL_CACHE);
   try {
@@ -101,7 +110,11 @@ async function networkFirstNavigation(event) {
       network,
       new Promise((_, reject) => setTimeout(() => reject(new Error('nav-timeout')), NAV_TIMEOUT_MS)),
     ]);
-    if (response && response.ok) cache.put(SCOPE_URL, response.clone());
+    const reqUrl = new URL(event.request.url);
+    const contentType = (response && response.headers && response.headers.get('content-type')) || '';
+    if (response && response.ok && contentType.includes('text/html') && !isAuthCallbackUrl(reqUrl)) {
+      cache.put(SCOPE_URL, response.clone());
+    }
     return response;
   } catch (_) {
     const cached = (await cache.match(SCOPE_URL)) || (await caches.match(SCOPE_URL));
@@ -159,6 +172,9 @@ async function staleWhileRevalidate(request, cacheName) {
     .then(async (response) => {
       if (isCacheable(response)) {
         await cache.put(request, response.clone());
+        if (cacheName === ASSET_CACHE) {
+          evictOldVersions(cache, request).catch(() => undefined);
+        }
         const limit = CACHE_LIMITS[cacheName];
         if (limit) pruneCacheEntries(cache, limit).catch(() => undefined);
       }
@@ -176,7 +192,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   const sameOrigin = url.origin === self.location.origin;
   const inScope = sameOrigin && url.pathname.startsWith(BASE_PATH);
-  const isApi = sameOrigin && url.pathname.startsWith(BASE_PATH + 'api/');
+  const isApi = sameOrigin && isBackendPath(url.pathname);
+
+  // Never intercept Supabase REST/Auth/Storage/Realtime or backend API calls on any origin.
+  if (isApi || /^\/(?:rest|auth|storage|realtime|functions)\/v\d+\//i.test(url.pathname)) return;
 
   if (request.mode === 'navigate') {
     if (inScope && !isApi) event.respondWith(networkFirstNavigation(event));

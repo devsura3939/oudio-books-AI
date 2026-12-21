@@ -2983,10 +2983,17 @@ function setupPlayerDockForResume(book, chapterId, sentenceIndex = 0, lang = 'en
     const dockFallback = document.getElementById('dockCoverFallback');
     if (DOM.dockCover) {
         if (currentBook.coverUrl) {
+            DOM.dockCover.onerror = () => {
+                DOM.dockCover.onerror = null;
+                DOM.dockCover.classList.add('hidden');
+                const fb = document.getElementById('dockCoverFallback');
+                if (fb) fb.classList.remove('hidden');
+            };
             DOM.dockCover.src = currentBook.coverUrl;
             DOM.dockCover.classList.remove('hidden');
             if (dockFallback) dockFallback.classList.add('hidden');
         } else {
+            DOM.dockCover.onerror = null;
             DOM.dockCover.src = '';
             DOM.dockCover.classList.add('hidden');
             if (dockFallback) dockFallback.classList.remove('hidden');
@@ -3294,6 +3301,342 @@ let realtimeRefreshTimer = null;
 let realtimeRefreshBusy = false;
 let realtimeRefreshRequested = false;
 let realtimePollTimer = null;
+const LIBRARY_RESYNC_COOLDOWN_MS = 15000;
+let _lastLibraryResyncAt = 0;
+
+const _cloudSyncState = {
+    status: 'idle', // 'idle' | 'syncing' | 'synced' | 'error'
+    message: '',
+    lastSyncedAt: 0,
+    lastError: null,
+    dismissed: false,
+    pendingUploads: 0,
+    pendingDeletes: 0,
+};
+
+function getCloudSyncState() {
+    return Object.assign({}, _cloudSyncState);
+}
+window.getCloudSyncState = getCloudSyncState;
+
+function _invalidateLuminaStoreCache() {
+    try {
+        if (!window.LuminaStore) return;
+        if (typeof window.LuminaStore.invalidateLibraryCache === 'function') {
+            window.LuminaStore.invalidateLibraryCache();
+        } else if (typeof window.LuminaStore.invalidate === 'function') {
+            window.LuminaStore.invalidate();
+        }
+    } catch (_) {}
+}
+
+function _readLuminaStoreSyncError() {
+    try {
+        if (!window.LuminaStore) return null;
+        if (typeof window.LuminaStore.getLastSyncError === 'function') {
+            return window.LuminaStore.getLastSyncError() || null;
+        }
+        return window.LuminaStore.lastSyncError || null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function updateCloudSyncUI() {
+    if (typeof document === 'undefined') return;
+    const banner = document.getElementById('librarySyncBanner');
+    const bannerIcon = document.getElementById('librarySyncBannerIcon');
+    const bannerText = document.getElementById('librarySyncBannerText');
+    const pill = document.getElementById('librarySyncPill');
+    const pillIcon = document.getElementById('librarySyncPillIcon');
+    const pillText = document.getElementById('librarySyncPillText');
+
+    const isSignedInCloud = Boolean(usingCloud && currentUser && currentUser.email);
+    const hasPending = (_cloudSyncState.pendingUploads || 0) + (_cloudSyncState.pendingDeletes || 0) > 0;
+
+    if (pill) {
+        if (!isSignedInCloud) {
+            pill.classList.add('hidden');
+        } else {
+            pill.classList.remove('hidden');
+            pill.dataset.syncStatus = _cloudSyncState.status;
+            if (pillIcon && pillText) {
+                if (_cloudSyncState.status === 'syncing') {
+                    pillIcon.textContent = 'sync';
+                    pillIcon.classList.add('animate-spin');
+                    pillText.textContent = 'Syncing…';
+                } else if (_cloudSyncState.status === 'error') {
+                    pillIcon.textContent = 'cloud_off';
+                    pillIcon.classList.remove('animate-spin');
+                    pillText.textContent = 'Sync paused';
+                } else if (hasPending) {
+                    pillIcon.textContent = 'cloud_upload';
+                    pillIcon.classList.remove('animate-spin');
+                    pillText.textContent = 'Sync pending';
+                } else {
+                    pillIcon.textContent = 'cloud_done';
+                    pillIcon.classList.remove('animate-spin');
+                    pillText.textContent = 'Synced';
+                }
+            }
+        }
+    }
+
+    if (banner) {
+        const shouldShow = isSignedInCloud && !_cloudSyncState.dismissed && (_cloudSyncState.status === 'error' || hasPending);
+        if (shouldShow) {
+            banner.hidden = false;
+            banner.classList.remove('hidden');
+            banner.dataset.syncStatus = _cloudSyncState.status;
+            if (bannerIcon) {
+                bannerIcon.textContent = _cloudSyncState.status === 'error' ? 'cloud_off' : 'cloud_upload';
+            }
+            if (bannerText) {
+                if (_cloudSyncState.message) {
+                    bannerText.textContent = _cloudSyncState.message;
+                } else if (_cloudSyncState.pendingUploads > 0) {
+                    const n = _cloudSyncState.pendingUploads;
+                    bannerText.textContent = `${n} book${n === 1 ? '' : 's'} saved on this device — waiting to sync to cloud.`;
+                } else if (_cloudSyncState.pendingDeletes > 0) {
+                    bannerText.textContent = 'A book deletion is waiting to sync across your devices.';
+                } else {
+                    bannerText.textContent = 'Cloud sync paused — showing books cached on this device.';
+                }
+            }
+        } else {
+            banner.hidden = true;
+            banner.classList.add('hidden');
+        }
+    }
+
+    try {
+        if (typeof updateCabinetUI === 'function') updateCabinetUI();
+    } catch (_) {}
+}
+
+function setCloudSyncState(status, message = '', error = null) {
+    _cloudSyncState.status = status;
+    _cloudSyncState.message = message || '';
+    _cloudSyncState.lastError = error || null;
+    if (status === 'synced') {
+        _cloudSyncState.lastSyncedAt = Date.now();
+        _cloudSyncState.dismissed = false;
+    } else if (status === 'error') {
+        _cloudSyncState.dismissed = false;
+    }
+    try {
+        _cloudSyncState.pendingUploads = typeof getPendingCloudUploadIds === 'function' ? getPendingCloudUploadIds().size : 0;
+        _cloudSyncState.pendingDeletes = typeof getPendingCloudDeleteIds === 'function' ? getPendingCloudDeleteIds().size : 0;
+    } catch (_) {}
+    updateCloudSyncUI();
+}
+
+function dismissLibrarySyncBanner() {
+    _cloudSyncState.dismissed = true;
+    updateCloudSyncUI();
+}
+window.dismissLibrarySyncBanner = dismissLibrarySyncBanner;
+
+function resetHeroToEmptyState() {
+    if (DOM?.heroTitle) DOM.heroTitle.textContent = 'Choose your next read';
+    if (DOM?.heroAuthor) {
+        DOM.heroAuthor.textContent = '';
+        if (DOM.heroAuthor.style) DOM.heroAuthor.style.display = 'none';
+    }
+    if (DOM?.heroMetaStats) DOM.heroMetaStats.textContent = '';
+    if (DOM?.heroGeorgianBadge) DOM.heroGeorgianBadge.classList.add('hidden');
+    if (DOM?.heroLiveSubtitle) DOM.heroLiveSubtitle.textContent = 'Select a book from your library to get started.';
+    if (DOM?.heroProgressText) DOM.heroProgressText.textContent = '0% completed';
+    if (DOM?.heroProgressBarInner && DOM.heroProgressBarInner.style) DOM.heroProgressBarInner.style.width = '0%';
+    if (DOM?.heroProgressCircle && DOM.heroProgressCircle.style) DOM.heroProgressCircle.style.strokeDashoffset = 289;
+    if (DOM?.heroCover) {
+        DOM.heroCover.onerror = null;
+        DOM.heroCover.src = '';
+    }
+    if (DOM?.chaptersContainer) DOM.chaptersContainer.classList.add('hidden');
+    if (DOM?.chaptersList) DOM.chaptersList.innerHTML = '';
+}
+window.resetHeroToEmptyState = resetHeroToEmptyState;
+
+function cleanupActiveBookState(bookId, rowId = null, bookTitle = '') {
+    const idStr = bookId !== undefined && bookId !== null ? String(bookId) : '';
+    const rowStr = rowId !== undefined && rowId !== null ? String(rowId) : '';
+    const matchesBook = (b) => {
+        if (!b) return false;
+        if (idStr && (String(b.id) === idStr || (b.slug && String(b.slug) === idStr))) return true;
+        if (rowStr && b.row_id && String(b.row_id) === rowStr) return true;
+        if (bookTitle && b.title && b.title === bookTitle && !idStr) return true;
+        return false;
+    };
+
+    const matchedCurrent = matchesBook(currentBook);
+    const matchedReader = matchesBook(typeof readerBook !== 'undefined' ? readerBook : null);
+
+    // Clear per-book progress & active session pointers if they reference this deleted book
+    try {
+        if (idStr) localStorage.removeItem('lumina_book_progress_' + idStr);
+        const rawSess = localStorage.getItem(LUMINA_ACTIVE_SESSION_KEY);
+        if (rawSess) {
+            const parsed = JSON.parse(rawSess);
+            if (parsed && String(parsed.bookId) === idStr) {
+                localStorage.removeItem(LUMINA_ACTIVE_SESSION_KEY);
+            }
+        }
+        if (localStorage.getItem(LUMINA_LAST_BOOK_KEY) === idStr) {
+            localStorage.removeItem(LUMINA_LAST_BOOK_KEY);
+        }
+    } catch (_) {}
+
+    // Close AI Recap modal if it is currently showing the deleted book
+    try {
+        if (typeof _activeRecapState !== 'undefined' && _activeRecapState && String(_activeRecapState.bookId) === idStr) {
+            if (typeof closeCatchMeUpRecap === 'function') closeCatchMeUpRecap();
+            _activeRecapState.book = null;
+            _activeRecapState.bookId = null;
+        }
+    } catch (_) {}
+
+    if (!matchedCurrent && !matchedReader) return false;
+
+    // Cancel any active whole-book translation for this book
+    try {
+        if (typeof isTranslatingWholeBook !== 'undefined' && isTranslatingWholeBook && matchedCurrent && typeof cancelWholeBookTranslation === 'function') {
+            cancelWholeBookTranslation();
+        }
+    } catch (_) {}
+
+    try { if (typeof stopSpeech === 'function') stopSpeech(); } catch (_) {}
+    try {
+        if (typeof audioElement !== 'undefined' && audioElement) {
+            audioElement.pause();
+            audioElement.src = '';
+        }
+    } catch (_) {}
+    try { if (typeof clearNarrationBuffers === 'function') clearNarrationBuffers(); } catch (_) {}
+    try { if (typeof releaseScreenWakeLock === 'function') releaseScreenWakeLock(); } catch (_) {}
+    try {
+        if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && navigator.mediaSession) {
+            navigator.mediaSession.playbackState = 'none';
+            navigator.mediaSession.metadata = null;
+        }
+    } catch (_) {}
+
+    if (typeof isPlaying !== 'undefined') isPlaying = false;
+    if (typeof isPaused !== 'undefined') isPaused = false;
+    if (typeof sentenceQueue !== 'undefined') sentenceQueue = [];
+    if (typeof currentSentenceIndex !== 'undefined') currentSentenceIndex = 0;
+    if (typeof secondsElapsed !== 'undefined') secondsElapsed = 0;
+
+    // Null readerBook BEFORE closeReader so closeReader cannot re-save position/session for the deleted book
+    if (matchedReader || matchedCurrent) {
+        if (typeof readerBook !== 'undefined') readerBook = null;
+        if (typeof readerChapterId !== 'undefined') readerChapterId = null;
+        try { if (typeof closeToCDrawer === 'function') closeToCDrawer(); } catch (_) {}
+        try {
+            if (typeof closeReader === 'function' && (typeof readerActive === 'undefined' || readerActive)) {
+                closeReader({ skipSave: true });
+            } else if (DOM?.readerView) {
+                if (typeof readerActive !== 'undefined') readerActive = false;
+                DOM.readerView.classList.remove('active');
+                if (typeof document !== 'undefined' && document.body && document.body.style) {
+                    document.body.style.overflow = '';
+                }
+            }
+        } catch (_) {}
+        const readerModal = typeof document !== 'undefined' ? document.getElementById('kindleReaderModal') : null;
+        if (readerModal && !readerModal.classList.contains('hidden')) {
+            readerModal.classList.add('hidden');
+        }
+    }
+
+    if (matchedCurrent) {
+        currentBook = null;
+        currentPlayingChapterId = null;
+    }
+
+    // Properly hide player dock (must remove translate-y-0 & opacity-100 so Tailwind classes don't keep it visible!)
+    if (DOM?.playerDock) {
+        DOM.playerDock.classList.remove('translate-y-0', 'opacity-100');
+        DOM.playerDock.classList.add('translate-y-12', 'opacity-0', 'pointer-events-none');
+    }
+    const resumePill = typeof document !== 'undefined' ? document.getElementById('dockResumePill') : null;
+    if (resumePill) resumePill.classList.add('hidden');
+    if (DOM?.dockTitle) DOM.dockTitle.textContent = '';
+    if (DOM?.dockSubtitle) DOM.dockSubtitle.textContent = '';
+    if (DOM?.dockCover) {
+        DOM.dockCover.onerror = null;
+        DOM.dockCover.src = '';
+        DOM.dockCover.classList.add('hidden');
+    }
+    const dockFallback = typeof document !== 'undefined' ? document.getElementById('dockCoverFallback') : null;
+    if (dockFallback) dockFallback.classList.remove('hidden');
+    if (DOM?.chaptersContainer) DOM.chaptersContainer.classList.add('hidden');
+    if (DOM?.chaptersList) DOM.chaptersList.innerHTML = '';
+
+    return true;
+}
+window.cleanupActiveBookState = cleanupActiveBookState;
+
+function triggerLibraryResync(opts = {}) {
+    const { reason = 'auto', force = false, manual = false } = opts;
+    if (!currentUser || !usingCloud) return false;
+    const now = Date.now();
+    const hasPending = (_cloudSyncState.pendingUploads || 0) + (_cloudSyncState.pendingDeletes || 0) > 0;
+    const bypassCooldown = Boolean(force || manual || _cloudSyncState.status === 'error' || hasPending);
+    if (!bypassCooldown && (now - _lastLibraryResyncAt) < LIBRARY_RESYNC_COOLDOWN_MS) {
+        return false;
+    }
+    _lastLibraryResyncAt = now;
+    if (force || manual || _cloudSyncState.status === 'error') {
+        _invalidateLuminaStoreCache();
+        _lastShelfRenderSig = '';
+    }
+    scheduleRealtimeLibraryRefresh({ table: 'books', payload: { eventType: manual ? 'MANUAL_SYNC' : 'RESYNC', reason } });
+    return true;
+}
+window.triggerLibraryResync = triggerLibraryResync;
+
+async function retryLibrarySync() {
+    if (!currentUser) return false;
+    if (!usingCloud && window.LuminaStore && typeof window.LuminaStore.init === 'function') {
+        try {
+            usingCloud = await window.LuminaStore.init();
+        } catch (_) {}
+    }
+    if (!usingCloud) {
+        showToast('Cloud sync is not connected right now. Check your connection and try again.', 'warning');
+        return false;
+    }
+    _cloudSyncState.dismissed = false;
+    setCloudSyncState('syncing', 'Syncing your library across devices…');
+    _invalidateLuminaStoreCache();
+    invalidateStudioLibrary();
+    _lastShelfRenderSig = '';
+    _lastLibraryResyncAt = Date.now();
+    try {
+        await flushPendingCloudOperations();
+        await renderDigitalShelf();
+        if (typeof renderScanShelf === 'function') await renderScanShelf();
+        const books = await getAllBooks();
+        if (books.length === 0) {
+            if (currentBook) cleanupActiveBookState(currentBook.id, currentBook.row_id, currentBook.title);
+            resetHeroToEmptyState();
+        } else if (!currentBook || !books.some(b => String(b.id) === String(currentBook.id))) {
+            await selectBook(books[0].id, false);
+        }
+        if (_cloudSyncState.status === 'synced') {
+            showToast('Library synced across your devices.', 'success', 2400);
+            return true;
+        }
+        return false;
+    } catch (err) {
+        console.warn('[sync] Manual retry failed:', err);
+        setCloudSyncState('error', 'Cloud sync still unreachable — showing books cached on this device.', err);
+        showToast('Could not reach cloud library. Check your connection and retry.', 'warning');
+        return false;
+    }
+}
+window.retryLibrarySync = retryLibrarySync;
 
 function scheduleRealtimeLibraryRefresh(change) {
     realtimeRefreshRequested = true;
@@ -3302,12 +3645,12 @@ function scheduleRealtimeLibraryRefresh(change) {
     if (change?.table === 'books' && payload.eventType === 'DELETE') {
         const id = row.slug || row.id;
         if (id) {
-            markBookAsDeleted(id, row.title, row.slug);
+            markBookAsDeleted(id, row.title, row.slug, row.id);
+            clearBookPendingCloudSync(id);
             deleteBookFromAllLocalDBs(id, row.title).catch(() => {});
-            if (currentBook && (String(currentBook.id) === String(id) || String(currentBook.row_id) === String(row.id))) {
-                currentBook = null;
-                if (DOM.chaptersContainer) DOM.chaptersContainer.classList.add('hidden');
-            }
+            forgetBookSettings(id);
+            window.EngbotReadingUI?.store?.forget(id);
+            cleanupActiveBookState(id, row.id, row.title);
         }
     }
     invalidateStudioLibrary();
@@ -3317,17 +3660,30 @@ function scheduleRealtimeLibraryRefresh(change) {
         realtimeRefreshBusy = true;
         realtimeRefreshRequested = false;
         try {
+            if (usingCloud) {
+                await flushPendingCloudOperations();
+            }
             await renderDigitalShelf();
             if (typeof renderScanShelf === 'function') await renderScanShelf();
+            const books = await getAllBooks();
             // Do not replace the active object while a translation is committing
             // chapter checkpoints; the next event will refresh it when finished.
-            if (!isTranslatingWholeBook && currentBook && !isBookDeleted(currentBook)) {
-                await selectBook(currentBook.id, false);
-                if (readerActive && readerBook && currentBook && String(readerBook.id) === String(currentBook.id)) {
-                    readerBook.bookmarks = currentBook.bookmarks || readerBook.bookmarks;
-                    if (typeof window.EngbotReadingUI?.syncBook === 'function') {
-                        void window.EngbotReadingUI.syncBook(readerBook);
+            if (!isTranslatingWholeBook) {
+                if (currentBook && !books.some(b => String(b.id) === String(currentBook.id))) {
+                    cleanupActiveBookState(currentBook.id, currentBook.row_id, currentBook.title);
+                }
+                if (currentBook && !isBookDeleted(currentBook, { matchTitle: false })) {
+                    await selectBook(currentBook.id, false);
+                    if (readerActive && readerBook && currentBook && String(readerBook.id) === String(currentBook.id)) {
+                        readerBook.bookmarks = currentBook.bookmarks || readerBook.bookmarks;
+                        if (typeof window.EngbotReadingUI?.syncBook === 'function') {
+                            void window.EngbotReadingUI.syncBook(readerBook);
+                        }
                     }
+                } else if (!currentBook && books.length > 0) {
+                    await selectBook(books[0].id, false);
+                } else if (books.length === 0) {
+                    resetHeroToEmptyState();
                 }
             }
         } catch (e) {
@@ -3347,7 +3703,9 @@ function subscribeToLibraryRealtime() {
         // path for projects where the SQL publication has not propagated yet
         // or a mobile network silently drops a websocket.
         realtimePollTimer = setInterval(() => {
-            if (currentUser && usingCloud && document.visibilityState !== 'hidden') scheduleRealtimeLibraryRefresh({ table: 'books', payload: { eventType: 'POLL' } });
+            if (currentUser && usingCloud && document.visibilityState !== 'hidden') {
+                triggerLibraryResync({ reason: 'poll' });
+            }
         }, 60000);
     }
 }
@@ -3497,11 +3855,14 @@ function getDeletedBookIds() {
     return new Set();
 }
 
-function markBookAsDeleted(bookId, title, slug) {
+function markBookAsDeleted(bookId, title, slug, rowId) {
     try {
         const set = getDeletedBookIds();
         if (bookId) {
             set.add(String(bookId).toLowerCase().trim());
+        }
+        if (rowId) {
+            set.add(String(rowId).toLowerCase().trim());
         }
         if (title) {
             const cleanTitle = String(title).toLowerCase().trim();
@@ -3517,12 +3878,15 @@ function markBookAsDeleted(bookId, title, slug) {
     }
 }
 
-function clearBookTombstone(bookId, title, slug) {
+function clearBookTombstone(bookId, title, slug, rowId) {
     try {
         const set = getDeletedBookIds();
         let changed = false;
         if (bookId) {
             changed = set.delete(String(bookId).toLowerCase().trim()) || changed;
+        }
+        if (rowId) {
+            changed = set.delete(String(rowId).toLowerCase().trim()) || changed;
         }
         if (title) {
             changed = set.delete('title:' + String(title).toLowerCase().trim()) || changed;
@@ -3536,24 +3900,174 @@ function clearBookTombstone(bookId, title, slug) {
     } catch (e) {}
 }
 
-function isBookDeleted(bookOrId) {
+function isBookDeleted(bookOrId, opts = {}) {
     if (!bookOrId) return false;
     const set = getDeletedBookIds();
     if (set.size === 0) return false;
+    const matchTitle = opts.matchTitle !== false;
 
     if (typeof bookOrId === 'string' || typeof bookOrId === 'number') {
         const idStr = String(bookOrId).toLowerCase().trim();
-        return set.has(idStr);
+        return set.has(idStr) || set.has('slug:' + idStr);
     }
 
     const b = bookOrId;
-    if (b.id && set.has(String(b.id).toLowerCase().trim())) return true;
+    if (b.id && (set.has(String(b.id).toLowerCase().trim()) || set.has('slug:' + String(b.id).toLowerCase().trim()))) return true;
+    if (b.row_id && set.has(String(b.row_id).toLowerCase().trim())) return true;
     if (b.slug && (set.has(String(b.slug).toLowerCase().trim()) || set.has('slug:' + String(b.slug).toLowerCase().trim()))) return true;
-    if (b.title) {
+    if (matchTitle && b.title) {
         const t = String(b.title).toLowerCase().trim();
         if (set.has('title:' + t)) return true;
     }
     return false;
+}
+
+// ════════════════ Pending Cloud Upload & Delete Queues (User-Scoped) ════════════════
+// Only books explicitly created/edited locally whose cloud push failed are retained across
+// authoritative cloud reconciliation; previously-synced local books missing from cloud are
+// treated as deleted on another device and purged (NEVER resurrected back into Supabase!).
+function getPendingCloudUploadsStorageKey() {
+    const uid = getCurrentUserId();
+    return 'lumina_pending_cloud_uploads_' + (uid ? encodeURIComponent(uid) : 'guest');
+}
+
+function getPendingCloudUploadIds() {
+    try {
+        const raw = localStorage.getItem(getPendingCloudUploadsStorageKey());
+        if (!raw) return new Set();
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed.map(x => String(x).toLowerCase().trim()).filter(Boolean));
+    } catch (_) {}
+    return new Set();
+}
+
+function markBookPendingCloudSync(bookId) {
+    if (!bookId) return;
+    try {
+        const set = getPendingCloudUploadIds();
+        set.add(String(bookId).toLowerCase().trim());
+        localStorage.setItem(getPendingCloudUploadsStorageKey(), JSON.stringify(Array.from(set)));
+    } catch (_) {}
+}
+
+function clearBookPendingCloudSync(bookId) {
+    if (!bookId) return;
+    try {
+        const set = getPendingCloudUploadIds();
+        if (set.delete(String(bookId).toLowerCase().trim())) {
+            localStorage.setItem(getPendingCloudUploadsStorageKey(), JSON.stringify(Array.from(set)));
+        }
+    } catch (_) {}
+}
+
+function isBookPendingCloudSync(book) {
+    if (!book) return false;
+    if (book._pendingCloudSync === true) return true;
+    const set = getPendingCloudUploadIds();
+    if (set.size === 0) return false;
+    return Boolean(
+        (book.id && set.has(String(book.id).toLowerCase().trim())) ||
+        (book.slug && set.has(String(book.slug).toLowerCase().trim()))
+    );
+}
+
+function getPendingCloudDeletesStorageKey() {
+    const uid = getCurrentUserId();
+    return 'lumina_pending_cloud_deletes_' + (uid ? encodeURIComponent(uid) : 'guest');
+}
+
+function getPendingCloudDeleteIds() {
+    try {
+        const raw = localStorage.getItem(getPendingCloudDeletesStorageKey());
+        if (!raw) return new Set();
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed.map(x => String(x).trim()).filter(Boolean));
+    } catch (_) {}
+    return new Set();
+}
+
+function markBookPendingCloudDelete(bookId) {
+    if (!bookId) return;
+    try {
+        const set = getPendingCloudDeleteIds();
+        set.add(String(bookId).trim());
+        localStorage.setItem(getPendingCloudDeletesStorageKey(), JSON.stringify(Array.from(set)));
+    } catch (_) {}
+}
+
+function clearBookPendingCloudDelete(bookId) {
+    if (!bookId) return;
+    try {
+        const set = getPendingCloudDeleteIds();
+        if (set.delete(String(bookId).trim())) {
+            localStorage.setItem(getPendingCloudDeletesStorageKey(), JSON.stringify(Array.from(set)));
+        }
+    } catch (_) {}
+}
+
+let _flushPendingCloudPromise = null;
+async function flushPendingCloudOperations() {
+    if (!usingCloud || !window.LuminaStore) return { uploadsSynced: 0, deletesSynced: 0, failed: 0 };
+    if (_flushPendingCloudPromise) return _flushPendingCloudPromise;
+    _flushPendingCloudPromise = (async () => {
+        let uploadsSynced = 0;
+        let deletesSynced = 0;
+        let failed = 0;
+
+        // 1. Retry any pending offline deletions first so deleted books stay deleted
+        const pendingDeletes = Array.from(getPendingCloudDeleteIds());
+        for (const delId of pendingDeletes) {
+            if (typeof window.LuminaStore.deleteBook !== 'function') break;
+            try {
+                const ok = await window.LuminaStore.deleteBook(delId);
+                if (ok !== false) {
+                    clearBookPendingCloudDelete(delId);
+                    deletesSynced++;
+                } else {
+                    failed++;
+                }
+            } catch (e) {
+                console.warn('[sync] Pending cloud delete retry failed for', delId, e);
+                failed++;
+            }
+        }
+
+        // 2. Retry ONLY books explicitly flagged as pending local uploads (NEVER old/deleted books!)
+        const pendingUploads = getPendingCloudUploadIds();
+        if (pendingUploads.size > 0 && typeof window.LuminaStore.saveBook === 'function') {
+            try {
+                const localBooks = await getAllLocalBooks();
+                for (const lb of localBooks) {
+                    if (!lb || !isBookPendingCloudSync(lb) || isBookDeleted(lb, { matchTitle: false }) || isDemoBook(lb)) continue;
+                    const cloudPayload = Object.assign({}, lb);
+                    delete cloudPayload._pendingCloudSync;
+                    try {
+                        const saved = await window.LuminaStore.saveBook(cloudPayload);
+                        if (saved !== false) {
+                            delete lb._pendingCloudSync;
+                            clearBookPendingCloudSync(lb.id);
+                            await saveBookToLocalDB(lb).catch(() => {});
+                            uploadsSynced++;
+                        } else {
+                            failed++;
+                        }
+                    } catch (e) {
+                        console.warn('[sync] Pending cloud upload retry failed for', lb.id, e);
+                        failed++;
+                    }
+                }
+            } catch (_) {}
+        }
+
+        if (uploadsSynced > 0 || deletesSynced > 0) {
+            _invalidateLuminaStoreCache();
+            invalidateStudioLibrary();
+        }
+        return { uploadsSynced, deletesSynced, failed };
+    })().finally(() => {
+        _flushPendingCloudPromise = null;
+    });
+    return _flushPendingCloudPromise;
 }
 
 // Public demo/classic rows were written by older releases into each user's
@@ -3661,7 +4175,8 @@ async function saveBookToDB(book) {
         book.user_id = uid;
     }
     book.updatedAt = new Date().toISOString();
-    try { clearBookTombstone(book.id, book.title, book.slug); } catch (e) {}
+    try { clearBookTombstone(book.id, book.title, book.slug, book.row_id); } catch (e) {}
+    try { clearBookPendingCloudDelete(book.id); } catch (e) {}
     // Dual persistence: always store in local IndexedDB for instant offline access
     try {
         await saveBookToLocalDB(book);
@@ -3671,10 +4186,28 @@ async function saveBookToDB(book) {
 
     // And persist to Supabase Cloud if user is authenticated
     if (usingCloud && window.LuminaStore && typeof window.LuminaStore.saveBook === 'function') {
+        const cloudPayload = Object.assign({}, book);
+        delete cloudPayload._pendingCloudSync;
         try {
-            const saved = await window.LuminaStore.saveBook(book);
+            const saved = await window.LuminaStore.saveBook(cloudPayload);
             if (saved === false) throw new Error('Cloud session is unavailable');
+            if (book._pendingCloudSync) {
+                delete book._pendingCloudSync;
+                await saveBookToLocalDB(book).catch(() => {});
+            }
+            clearBookPendingCloudSync(book.id);
+            if (_cloudSyncState.status === 'error' || _cloudSyncState.pendingUploads > 0) {
+                setCloudSyncState(getPendingCloudUploadIds().size > 0 ? 'synced' : 'synced');
+            }
         } catch (err) {
+            book._pendingCloudSync = true;
+            markBookPendingCloudSync(book.id);
+            await saveBookToLocalDB(book).catch(() => {});
+            setCloudSyncState(
+                'error',
+                `Saved "${book.title || 'book'}" on this device — cloud upload failed. Tap Retry sync when ready.`,
+                err
+            );
             throw new Error('Cloud sync failed; local copy retained: ' + err.message);
         }
     }
@@ -3703,6 +4236,7 @@ function saveBookProgress(book, progressPct, lastPlayedChapterId, sentenceIndex)
     try {
         const bookKey = 'lumina_book_progress_' + (book.id || book.slug);
         const data = {
+            userId: typeof getCurrentUserId === 'function' ? getCurrentUserId() : 'guest',
             chapterId: book.lastPlayedChapterId,
             sentenceIndex: book.lastPlayedSentenceIndex || 0,
             progressPct: progressPct,
@@ -3755,6 +4289,7 @@ function flushBookProgressImmediate(book) {
     try {
         const bookKey = 'lumina_book_progress_' + (book.id || book.slug);
         localStorage.setItem(bookKey, JSON.stringify({
+            userId: typeof getCurrentUserId === 'function' ? getCurrentUserId() : 'guest',
             chapterId: book.lastPlayedChapterId,
             sentenceIndex: book.lastPlayedSentenceIndex || 0,
             progressPct: book.progressPct || 0,
@@ -3863,8 +4398,15 @@ async function recoverAllLocalBooks() {
         } catch (e) {}
     }
 
-    // Re-save recovered books into active local store LuminaAudioStudioDB_v12 and Supabase (asynchronously)
+    // Safe local-only recovery: NEVER auto-push unverified legacy IndexedDB rows to Supabase!
+    // Pushing stale local books before cloud reconciliation caused deleted books to resurrect
+    // and stale devices to overwrite cloud updated_at timestamps. Only explicitly pending
+    // uploads (tracked via lumina_pending_cloud_uploads_<uid>) are synced by flushPendingCloudOperations().
     const currentUid = getCurrentUserId();
+    if (usingCloud && currentUid !== 'guest') {
+        await flushPendingCloudOperations();
+        return [];
+    }
     for (const book of recoveredBooks) {
         if (isBookDeleted(book)) continue;
         // Strict isolation: Never cross-sync books belonging to another account!
@@ -3880,9 +4422,6 @@ async function recoverAllLocalBooks() {
         try {
             await saveBookToLocalDB(book);
         } catch (e) {}
-        if (usingCloud && currentUid !== 'guest' && (book.user_id === currentUid || (currentUser && book.user_id === currentUser.id)) && window.LuminaStore && typeof window.LuminaStore.saveBook === 'function') {
-            window.LuminaStore.saveBook(book).catch(e => console.warn('[recovery] Cloud sync error:', e));
-        }
     }
 
     return recoveredBooks;
@@ -3897,24 +4436,33 @@ async function getAllBooks() {
 async function readAllStudioBooks() {
     let cloudBooks = [];
     let localBooks = [];
+    let cloudSyncAttempted = false;
+    let cloudSyncSucceeded = false;
+    let cloudSyncError = null;
 
     if (usingCloud && window.LuminaStore) {
+        cloudSyncAttempted = true;
+        if (_cloudSyncState.status === 'idle') {
+            setCloudSyncState('syncing', 'Syncing your cloud library…');
+        }
         try {
-            cloudBooks = await window.LuminaStore.getAllBooks();
-            if (cloudBooks && cloudBooks.length > 0 && db) {
-                const uid = getCurrentUserId();
-                try {
-                    const mtx = db.transaction('books', 'readwrite');
-                    const store = mtx.objectStore('books');
-                    for (const cb of cloudBooks) {
-                        if (isBookDeleted(cb) || isDemoBook(cb)) continue;
-                        if (!cb.user_id && uid !== 'guest') cb.user_id = uid;
-                        try { store.put(cb); } catch (_) {}
-                    }
-                } catch (_) {}
+            const fetched = await window.LuminaStore.getAllBooks();
+            const storeSyncErr = _readLuminaStoreSyncError();
+            if (storeSyncErr) {
+                // LuminaStore fell back to a local/stale snapshot due to a cloud error:
+                // treat as degraded (do NOT purge local books) and warn the user with Retry!
+                cloudSyncSucceeded = false;
+                cloudSyncError = storeSyncErr;
+                if (Array.isArray(fetched)) cloudBooks = fetched;
+                console.warn('[store] Supabase reported degraded sync error:', storeSyncErr);
+            } else if (Array.isArray(fetched)) {
+                cloudBooks = fetched;
+                cloudSyncSucceeded = true;
             }
         } catch (err) {
-            console.error('[store] Supabase read failed, falling back to local copy:', err);
+            cloudSyncSucceeded = false;
+            cloudSyncError = err;
+            console.error('[store] Supabase read failed, keeping local library copy:', err);
         }
     }
 
@@ -3924,95 +4472,236 @@ async function readAllStudioBooks() {
         console.warn('[store] Local IndexedDB read error:', err);
     }
 
-    const bookMap = new Map();
-
     const getBookKey = b => b ? String(b.id || b.row_id || b.slug || '') : '';
+    const bookIdentifiers = (b) => {
+        const ids = [];
+        if (!b) return ids;
+        if (b.id) ids.push(String(b.id).toLowerCase().trim());
+        if (b.row_id) ids.push(String(b.row_id).toLowerCase().trim());
+        if (b.slug) ids.push(String(b.slug).toLowerCase().trim());
+        return ids;
+    };
 
-    // First populate from local DB (strictly filtering out any deleted books)
+    // CASE A: Authoritative Cloud Reconciliation (cloud read succeeded!)
+    if (cloudSyncSucceeded) {
+        const authoritativeCloud = [];
+        const cloudIdSet = new Set();
+        const localByKey = new Map();
+        for (const lb of localBooks) {
+            const key = getBookKey(lb);
+            if (key) localByKey.set(key, lb);
+        }
+
+        // 1. Filter valid authoritative cloud books (never match tombstones by title alone on fresh cloud rows!)
+        for (const cb of cloudBooks) {
+            if (!cb || isDemoBook(cb)) continue;
+            if (isBookDeleted(cb, { matchTitle: false })) {
+                // This device explicitly deleted this exact book ID offline: reconcile cloud delete in background.
+                if (window.LuminaStore && typeof window.LuminaStore.deleteBook === 'function') {
+                    window.LuminaStore.deleteBook(cb.id).catch(() => {});
+                }
+                continue;
+            }
+            // Clear any stale title-only tombstone if a brand-new cloud book ID with the same title exists
+            try { clearBookTombstone(null, cb.title, null, null); } catch (_) {}
+            clearBookPendingCloudSync(cb.id);
+            const key = getBookKey(cb);
+            if (!key) continue;
+
+            const existingLocal = localByKey.get(key);
+            const chosen = cb;
+            if (existingLocal) {
+                if (!chosen.coverUrl && existingLocal.coverUrl) chosen.coverUrl = existingLocal.coverUrl;
+                // Preserve unsynced local progress if cloud progress is still 0 and local has progress
+                if ((!chosen.progressPct || chosen.progressPct === 0) && existingLocal.progressPct > 0) {
+                    const localTime = Date.parse(existingLocal.updatedAt || '') || 0;
+                    const cloudTime = Date.parse(chosen.updated_at || '') || 0;
+                    if (localTime > cloudTime) {
+                        chosen.progressPct = existingLocal.progressPct;
+                        if (existingLocal.lastPlayedChapterId != null) chosen.lastPlayedChapterId = existingLocal.lastPlayedChapterId;
+                        if (existingLocal.lastPlayedSentenceIndex != null) chosen.lastPlayedSentenceIndex = existingLocal.lastPlayedSentenceIndex;
+                    }
+                }
+            }
+            const uid = getCurrentUserId();
+            if (!chosen.user_id && uid !== 'guest') chosen.user_id = uid;
+            authoritativeCloud.push(chosen);
+            for (const ident of bookIdentifiers(chosen)) cloudIdSet.add(ident);
+        }
+
+        // 2. Reconcile local IndexedDB against authoritative cloud set:
+        //    - Purge any previously-synced local book missing from cloud (deleted on another device!).
+        //    - Preserve ONLY books explicitly marked _pendingCloudSync (created/edited locally while offline).
+        const pendingLocalOnly = [];
+        const staleLocalToPurge = [];
+        for (const lb of localBooks) {
+            if (!lb || isDemoBook(lb)) continue;
+            const idents = bookIdentifiers(lb);
+            const existsInCloud = idents.some(id => cloudIdSet.has(id));
+            if (existsInCloud) continue;
+            if (!isBookDeleted(lb, { matchTitle: false }) && isBookPendingCloudSync(lb)) {
+                pendingLocalOnly.push(lb);
+            } else {
+                staleLocalToPurge.push(lb);
+            }
+        }
+
+        // Purge deleted-on-other-device books from local IndexedDB, settings, reading state, and active player/reader
+        if (staleLocalToPurge.length > 0) {
+            for (const stale of staleLocalToPurge) {
+                try {
+                    if (db) {
+                        await deleteBookFromLocalDB(stale.id).catch(() => {});
+                    }
+                    deleteBookFromAllLocalDBs(stale.id, null).catch(() => {});
+                    forgetBookSettings(stale.id);
+                    window.EngbotReadingUI?.store?.forget(stale.id);
+                    cleanupActiveBookState(stale.id, stale.row_id, stale.title);
+                } catch (_) {}
+            }
+            console.info(`[sync] Reconciled ${staleLocalToPurge.length} cloud-deleted book(s) from local cache.`);
+        }
+
+        // Persist authoritative cloud books into local IndexedDB for instant offline availability
+        if (db && authoritativeCloud.length > 0) {
+            try {
+                const mtx = db.transaction('books', 'readwrite');
+                const store = mtx.objectStore('books');
+                for (const cb of authoritativeCloud) {
+                    try { store.put(cb); } catch (_) {}
+                }
+            } catch (_) {}
+        }
+
+        const pendingUploadsCount = pendingLocalOnly.length;
+        const pendingDeletesCount = getPendingCloudDeleteIds().size;
+        if (pendingUploadsCount > 0 || pendingDeletesCount > 0) {
+            setCloudSyncState(
+                'synced',
+                pendingUploadsCount > 0
+                    ? `${pendingUploadsCount} book${pendingUploadsCount === 1 ? '' : 's'} saved on this device — waiting to upload to cloud.`
+                    : 'A book deletion is waiting to sync across your devices.'
+            );
+        } else {
+            setCloudSyncState('synced', '');
+        }
+
+        return authoritativeCloud.concat(pendingLocalOnly);
+    }
+
+    // CASE B: Cloud sync failed (e.g., HTTP 502 / offline / auth hiccup) or local-only mode.
+    // NEVER wipe local books on a failed cloud read — preserve local cache & surface retryable warning!
+    const bookMap = new Map();
     for (const lb of localBooks) {
         if (isBookDeleted(lb) || isDemoBook(lb)) continue;
         const key = getBookKey(lb);
         if (key) bookMap.set(key, lb);
     }
-
-    // Merge cloud books (strictly filtering out deleted books)
     for (const cb of cloudBooks) {
-        if (isBookDeleted(cb) || isDemoBook(cb)) {
-            // Reconcile cloud: ensure deleted from Supabase in background
-            if (usingCloud && window.LuminaStore && typeof window.LuminaStore.deleteBook === 'function') {
-                window.LuminaStore.deleteBook(cb.id).catch(() => {});
-            }
-            continue;
-        }
+        if (!cb || isBookDeleted(cb, { matchTitle: false }) || isDemoBook(cb)) continue;
         const key = getBookKey(cb);
-        if (!key) continue;
-        if (!bookMap.has(key)) {
-            bookMap.set(key, cb);
-        } else {
-            const existing = bookMap.get(key);
-            // Prefer a later explicit revision; never upload a guessed chapter-count merge.
-            const localTime = Math.max(Date.parse(existing.updated_at || '') || 0, Date.parse(existing.updatedAt || '') || 0);
-            const cloudTime = Math.max(Date.parse(cb.updated_at || '') || 0, Date.parse(cb.updatedAt || '') || 0);
-            const chosen = localTime > cloudTime ? existing : cb;
-            if (!chosen.coverUrl) chosen.coverUrl = existing.coverUrl || cb.coverUrl;
-            bookMap.set(key, chosen);
-        }
+        if (key && !bookMap.has(key)) bookMap.set(key, cb);
     }
 
-    const merged = Array.from(bookMap.values()).filter(b => !isBookDeleted(b) && !isDemoBook(b));
-    return merged.length > 0 ? merged : localBooks.filter(b => !isBookDeleted(b) && !isDemoBook(b));
+    if (cloudSyncAttempted && cloudSyncError) {
+        const statusCode = cloudSyncError?.status || cloudSyncError?.statusCode || '';
+        const errDetail = statusCode ? ` (HTTP ${statusCode})` : '';
+        setCloudSyncState(
+            'error',
+            `Cloud sync unavailable${errDetail} — showing books cached on this device.`,
+            cloudSyncError
+        );
+        // Do not let a 10s cache trap hide recovery when user retries shortly
+        setTimeout(() => invalidateStudioLibrary(), 0);
+    }
+
+    return Array.from(bookMap.values()).filter(b => !isBookDeleted(b) && !isDemoBook(b));
 }
 
 async function loadBooks() {
-    // 1. FAST LOCAL-FIRST RENDER: Immediately render the shelf from local DB (<25ms)!
+    // 1. Reconcile & render shelf (cloud-authoritative when online; local cache safely preserved on error)
     await renderDigitalShelf();
     renderDiscoverClassics();
     try {
         if (typeof renderScanShelf === 'function') await renderScanShelf();
     } catch (e) {}
 
-    // Auto-select first book if nothing currently selected
+    // Auto-select first book from the reconciled library (or cleanly reset hero if empty)
     try {
-        const localList = (await getAllLocalBooks()).filter(b => !isBookDeleted(b));
-        if (localList.length > 0 && (!currentBook || !localList.find(b => String(b.id) === String(currentBook.id)))) {
-            selectBook(localList[0].id, false);
+        const reconciledList = await getAllBooks();
+        if (reconciledList.length > 0 && (!currentBook || !reconciledList.find(b => String(b.id) === String(currentBook.id)))) {
+            selectBook(reconciledList[0].id, false);
+        } else if (reconciledList.length === 0) {
+            if (currentBook) cleanupActiveBookState(currentBook.id, currentBook.row_id, currentBook.title);
+            resetHeroToEmptyState();
         }
     } catch (e) {}
 
-    // 2. ASYNC BACKGROUND RECONCILIATION:
-    // Run legacy DB recovery & Supabase cloud sync in background without blocking shelf UI
+    // 2. ASYNC BACKGROUND SYNC OF EXPLICIT PENDING OPERATIONS ONLY:
+    // Never blindly push old/deleted local books to Supabase!
     (async () => {
-        try {
-            await recoverAllLocalBooks();
-        } catch (e) {
-            console.warn('[store] Recovery warning in loadBooks:', e);
-        }
         if (usingCloud) {
             try {
-                await renderDigitalShelf();
-            } catch (e) {}
+                const res = await flushPendingCloudOperations();
+                if (res && (res.uploadsSynced > 0 || res.deletesSynced > 0)) {
+                    await renderDigitalShelf();
+                    if (typeof renderScanShelf === 'function') await renderScanShelf();
+                }
+            } catch (e) {
+                console.warn('[store] Background pending-sync warning in loadBooks:', e);
+            }
+        } else {
+            try {
+                await recoverAllLocalBooks();
+            } catch (e) {
+                console.warn('[store] Local recovery warning in loadBooks:', e);
+            }
         }
     })();
 }
 
-async function deleteBookFromDB(id, title, slug) {
+async function deleteBookFromDB(id, title, slug, rowId) {
     invalidateStudioLibrary();
-    // 1. Record permanent deletion tombstone
-    markBookAsDeleted(id, title, slug);
+    // 1. Record permanent deletion tombstone & drop any pending cloud upload for this book
+    markBookAsDeleted(id, title, slug, rowId);
+    clearBookPendingCloudSync(id);
 
-    // 2. Delete from Supabase Cloud
+    // 2. Delete from Supabase Cloud and verify result (surface failure & queue retry if cloud delete failed!)
+    let cloudDeleted = !usingCloud;
+    let cloudError = null;
     if (usingCloud && window.LuminaStore && typeof window.LuminaStore.deleteBook === 'function') {
         try {
-            await window.LuminaStore.deleteBook(id);
+            const res = await window.LuminaStore.deleteBook(id);
+            if (res === false) {
+                cloudError = new Error('Cloud session unavailable during delete');
+                markBookPendingCloudDelete(id);
+            } else {
+                cloudDeleted = true;
+                clearBookPendingCloudDelete(id);
+            }
         } catch (err) {
             console.error('[store] Supabase delete failed:', err);
+            cloudError = err;
+            markBookPendingCloudDelete(id);
         }
     }
 
-    // 3. Purge across all local and legacy IndexedDB databases
+    // 3. Purge across all local and legacy IndexedDB databases + local progress slot
+    try { localStorage.removeItem('lumina_book_progress_' + String(id)); } catch (_) {}
     await deleteBookFromAllLocalDBs(id, title);
+    _invalidateLuminaStoreCache();
     invalidateStudioLibrary();
-    return true;
+
+    if (usingCloud && !cloudDeleted) {
+        setCloudSyncState(
+            'error',
+            `Removed "${title || 'book'}" on this device — cloud deletion pending. Tap Retry sync when back online.`,
+            cloudError
+        );
+    } else if (usingCloud) {
+        updateCloudSyncUI();
+    }
+    return { ok: true, cloudDeleted, error: cloudError };
 }
 
 function saveBookToLocalDB(book) {
@@ -4749,6 +5438,18 @@ function triggerFileInputClick(e) {
 }
 window.triggerFileInputClick = triggerFileInputClick;
 
+const _modalStack = [];
+
+function getTopActiveModal() {
+    for (let i = _modalStack.length - 1; i >= 0; i--) {
+        const el = document.getElementById(_modalStack[i]);
+        if (el && el.classList.contains('active')) return el;
+        _modalStack.splice(i, 1);
+    }
+    return [...document.querySelectorAll('.modal-overlay.active')].at(-1) || null;
+}
+window.getTopActiveModal = getTopActiveModal;
+
 function openModal(modalId) {
     if (modalId === 'authModal') {
         openAuthGate('signin');
@@ -4806,22 +5507,29 @@ function openModal(modalId) {
         modal.setAttribute('role', 'dialog');
         modal.setAttribute('aria-modal', 'true');
         if (modalId === 'readerThemeModal') {
-            document.getElementById('readerFontFamilySelect').value = readerFontFamily;
-            document.getElementById('readerComfortToggle').checked = Boolean(readerEyeComfort);
+            const fontSel = document.getElementById('readerFontFamilySelect');
+            if (fontSel) fontSel.value = readerFontFamily;
+            const comfortToggle = document.getElementById('readerComfortToggle');
+            if (comfortToggle) comfortToggle.checked = Boolean(readerEyeComfort);
             const domObj = typeof DOM !== 'undefined' ? DOM : (typeof window !== 'undefined' ? window.DOM : null);
             if (domObj?.readerModalFontSizeText) domObj.readerModalFontSizeText.textContent = `${readerFontSize}px`;
         }
+        const existingIdx = _modalStack.indexOf(modalId);
+        if (existingIdx !== -1) _modalStack.splice(existingIdx, 1);
+        _modalStack.push(modalId);
+        const stackZ = 200 + (_modalStack.length * 10);
+
         modal.classList.add('active');
         modal.style.display = 'flex';
         modal.style.visibility = 'visible';
         modal.style.opacity = '1';
         modal.style.pointerEvents = 'auto';
-        modal.style.zIndex = '200';
+        modal.style.zIndex = String(stackZ);
         const content = modal.querySelector('.modal-content');
         if (content) {
             content.style.opacity = '1';
             content.style.pointerEvents = 'auto';
-            content.style.zIndex = '201';
+            content.style.zIndex = String(stackZ + 1);
         }
         document.body.classList.add('modal-open');
         try { modal.querySelector('button, input, select')?.focus(); } catch (_) {}
@@ -4832,6 +5540,8 @@ window._fullOpenModal = openModal;
 
 function closeModal(modalId) {
     if (modalId === 'aiSettingsModal') window.EngbotAiSettings?.hideSecrets();
+    const stackIdx = _modalStack.indexOf(modalId);
+    if (stackIdx !== -1) _modalStack.splice(stackIdx, 1);
     const modal = document.getElementById(modalId);
     if (modal) {
         if (modalId === 'authModal') {
@@ -4844,14 +5554,17 @@ function closeModal(modalId) {
         modal.style.visibility = '';
         modal.style.opacity = '';
         modal.style.pointerEvents = '';
+        modal.style.zIndex = '';
         const content = modal.querySelector('.modal-content');
         if (content) {
             content.style.opacity = '';
             content.style.pointerEvents = '';
+            content.style.zIndex = '';
         }
         modal._returnFocus?.focus?.();
     }
-    if (!document.querySelector('.modal-overlay.active')) {
+    const drawerOpen = Boolean(document.getElementById('mobileNavDrawer')?.classList.contains('active'));
+    if (!document.querySelector('.modal-overlay.active') && !drawerOpen) {
         document.body.classList.remove('modal-open');
     }
 }
@@ -6093,9 +6806,18 @@ function updateCabinetUI() {
         }
     }
     if (cloudBadge) {
-        cloudBadge.textContent = (usingCloud && userEmail)
-            ? (isAdmin ? '☁️ Supabase Cloud (OCI)' : '☁️ Cloud Synced')
-            : '💾 Local Storage';
+        if (usingCloud && userEmail) {
+            const syncSt = typeof _cloudSyncState !== 'undefined' ? _cloudSyncState : null;
+            if (syncSt && syncSt.status === 'error') {
+                cloudBadge.textContent = '⚠️ Cloud Sync Paused';
+            } else if (syncSt && ((syncSt.pendingUploads || 0) > 0 || (syncSt.pendingDeletes || 0) > 0)) {
+                cloudBadge.textContent = '⏳ Sync Pending';
+            } else {
+                cloudBadge.textContent = isAdmin ? '☁️ Supabase Cloud (OCI)' : '☁️ Cloud Synced';
+            }
+        } else {
+            cloudBadge.textContent = '💾 Local Storage';
+        }
     }
     [btnTraining, btnAiSettings].forEach(el => {
         if (!el) return;
@@ -6945,17 +7667,53 @@ async function login(email, password, rememberParam) {
             } catch (e) {}
         }
 
+        // Reset active book, audio, reader & cached shelf state so previous account data can never bleed across logins
+        try {
+            if (typeof isTranslatingWholeBook !== 'undefined' && isTranslatingWholeBook && typeof cancelWholeBookTranslation === 'function') {
+                cancelWholeBookTranslation();
+            }
+        } catch (_) {}
+        try { stopSpeech(); } catch (_) {}
+        try { if (typeof clearNarrationBuffers === 'function') clearNarrationBuffers(); } catch (_) {}
+        try { if (typeof releaseScreenWakeLock === 'function') releaseScreenWakeLock(); } catch (_) {}
+        try { if (typeof readerBook !== 'undefined') readerBook = null; } catch (_) {}
+        try { if (typeof readerChapterId !== 'undefined') readerChapterId = null; } catch (_) {}
+        try { if (typeof closeReader === 'function') closeReader({ skipSave: true }); } catch (_) {}
+        try { if (typeof sentenceQueue !== 'undefined') sentenceQueue = []; } catch (_) {}
+        try { if (typeof currentSentenceIndex !== 'undefined') currentSentenceIndex = 0; } catch (_) {}
+        try { if (typeof isPlaying !== 'undefined') isPlaying = false; } catch (_) {}
+        try { if (typeof isPaused !== 'undefined') isPaused = false; } catch (_) {}
+        try { window.EngbotReadingUI?.resetForAccountChange?.(); } catch (_) {}
+        try { if (typeof _lastShelfRenderSig !== 'undefined') _lastShelfRenderSig = ''; } catch (_) {}
+        try { if (typeof _scanShelfLastSig !== 'undefined') _scanShelfLastSig = ''; } catch (_) {}
+        try { if (typeof _invalidateLuminaStoreCache === 'function') _invalidateLuminaStoreCache(); } catch (_) {}
+        try { if (typeof invalidateStudioLibrary === 'function') invalidateStudioLibrary(); } catch (_) {}
+        try {
+            if (typeof _cloudSyncState !== 'undefined') {
+                _cloudSyncState.status = 'idle';
+                _cloudSyncState.message = '';
+                _cloudSyncState.lastError = null;
+                _cloudSyncState.dismissed = false;
+            }
+        } catch (_) {}
+        if (DOM?.playerDock) {
+            DOM.playerDock.classList.remove('translate-y-0', 'opacity-100');
+            DOM.playerDock.classList.add('translate-y-12', 'opacity-0', 'pointer-events-none');
+        }
+
         // Re-initialize database store with newly acquired Supabase credentials
         if (window.LuminaStore) {
             if (typeof window.LuminaStore.setUserId === 'function') {
                 window.LuminaStore.setUserId(currentUser.id);
             }
             usingCloud = await window.LuminaStore.init();
-            if (typeof window.LuminaStore.invalidate === 'function') {
+            if (typeof window.LuminaStore.invalidateLibraryCache === 'function') {
+                window.LuminaStore.invalidateLibraryCache();
+            } else if (typeof window.LuminaStore.invalidate === 'function') {
                 window.LuminaStore.invalidate();
             }
         }
-        invalidateStudioLibrary();
+        try { if (typeof invalidateStudioLibrary === 'function') invalidateStudioLibrary(); } catch (_) {}
         await purgeLegacyDemoBooks();
         subscribeToLibraryRealtime();
 
@@ -6973,12 +7731,16 @@ async function login(email, password, rememberParam) {
         currentBook = null;
         currentPlayingChapterId = null;
 
-        // Fast local-first library load
+        // Cloud-reconciled library load
         try {
             await loadBooks();
-            const books = await getAllBooks();
+            const books = typeof getAllBooks === 'function' ? await getAllBooks() : [];
             if (books && books.length > 0) {
-                await restoreLastActiveSessionOrFirstBook(books);
+                if (typeof restoreLastActiveSessionOrFirstBook === 'function') {
+                    await restoreLastActiveSessionOrFirstBook(books);
+                }
+            } else if (typeof resetHeroToEmptyState === 'function') {
+                resetHeroToEmptyState();
             }
         } catch (e) {
             console.warn('loadBooks error after login:', e);
@@ -7064,15 +7826,73 @@ async function logout() {
     verifiedAuthUserId = null;
     recoveryReady = false;
     window.LuminaStore?.clearAuthCallback();
-    // Stop playback and close reader to prevent audio or text from leaking into next user session
+    // Stop playback, cancel translation, and purge all in-memory book/reader state so nothing leaks to the next user
+    try {
+        if (typeof isTranslatingWholeBook !== 'undefined' && isTranslatingWholeBook && typeof cancelWholeBookTranslation === 'function') {
+            cancelWholeBookTranslation();
+        }
+    } catch (_) {}
     try { stopSpeech(); } catch (e) {}
     try {
-        if (typeof closeReader === 'function') closeReader();
+        if (typeof audioElement !== 'undefined' && audioElement) {
+            audioElement.pause();
+            audioElement.src = '';
+        }
+    } catch (_) {}
+    try { if (typeof clearNarrationBuffers === 'function') clearNarrationBuffers(); } catch (_) {}
+    try { if (typeof releaseScreenWakeLock === 'function') releaseScreenWakeLock(); } catch (_) {}
+    try {
+        if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && navigator.mediaSession) {
+            navigator.mediaSession.playbackState = 'none';
+            navigator.mediaSession.metadata = null;
+        }
+    } catch (_) {}
+    try { if (typeof isPlaying !== 'undefined') isPlaying = false; } catch (_) {}
+    try { if (typeof isPaused !== 'undefined') isPaused = false; } catch (_) {}
+    try { if (typeof sentenceQueue !== 'undefined') sentenceQueue = []; } catch (_) {}
+    try { if (typeof currentSentenceIndex !== 'undefined') currentSentenceIndex = 0; } catch (_) {}
+    try { if (typeof readerBook !== 'undefined') readerBook = null; } catch (_) {}
+    try { if (typeof readerChapterId !== 'undefined') readerChapterId = null; } catch (_) {}
+    try { if (typeof closeToCDrawer === 'function') closeToCDrawer(); } catch (_) {}
+    try { if (typeof closeCatchMeUpRecap === 'function') closeCatchMeUpRecap(); } catch (_) {}
+    try {
+        if (typeof closeReader === 'function') closeReader({ skipSave: true });
     } catch (e) {}
     currentBook = null;
     currentPlayingChapterId = null;
     if (DOM.chaptersContainer) DOM.chaptersContainer.classList.add('hidden');
-    if (DOM.playerDock) DOM.playerDock.classList.add('translate-y-12', 'opacity-0', 'pointer-events-none');
+    if (DOM.chaptersList) DOM.chaptersList.innerHTML = '';
+    if (DOM.booksGrid) DOM.booksGrid.innerHTML = '';
+    if (DOM.playerDock) {
+        DOM.playerDock.classList.remove('translate-y-0', 'opacity-100');
+        DOM.playerDock.classList.add('translate-y-12', 'opacity-0', 'pointer-events-none');
+    }
+    try {
+        const resumePill = document.getElementById('dockResumePill');
+        if (resumePill) resumePill.classList.add('hidden');
+        if (DOM.dockTitle) DOM.dockTitle.textContent = '';
+        if (DOM.dockSubtitle) DOM.dockSubtitle.textContent = '';
+        if (DOM.dockCover) {
+            DOM.dockCover.onerror = null;
+            DOM.dockCover.src = '';
+            DOM.dockCover.classList.add('hidden');
+        }
+    } catch (_) {}
+    try { if (typeof resetHeroToEmptyState === 'function') resetHeroToEmptyState(); } catch (_) {}
+    try { window.EngbotReadingUI?.resetForAccountChange?.(); } catch (_) {}
+    try { if (typeof _lastShelfRenderSig !== 'undefined') _lastShelfRenderSig = ''; } catch (_) {}
+    try { if (typeof _scanShelfLastSig !== 'undefined') _scanShelfLastSig = ''; } catch (_) {}
+    try { if (typeof invalidateStudioLibrary === 'function') invalidateStudioLibrary(); } catch (_) {}
+    try {
+        if (typeof _cloudSyncState !== 'undefined') {
+            _cloudSyncState.status = 'idle';
+            _cloudSyncState.message = '';
+            _cloudSyncState.lastError = null;
+            _cloudSyncState.dismissed = false;
+            _cloudSyncState.pendingUploads = 0;
+            _cloudSyncState.pendingDeletes = 0;
+        }
+    } catch (_) {}
 
     currentUser = null;
     try {
@@ -7082,8 +7902,8 @@ async function logout() {
     try {
         localStorage.removeItem('lumina_auth_user');
         localStorage.removeItem('lumina_remember_me');
-        localStorage.removeItem(LUMINA_ACTIVE_SESSION_KEY);
-        localStorage.removeItem(LUMINA_LAST_BOOK_KEY);
+        if (typeof LUMINA_ACTIVE_SESSION_KEY !== 'undefined') localStorage.removeItem(LUMINA_ACTIVE_SESSION_KEY);
+        if (typeof LUMINA_LAST_BOOK_KEY !== 'undefined') localStorage.removeItem(LUMINA_LAST_BOOK_KEY);
         localStorage.setItem('lumina_explicitly_logged_out', 'true');
         // Clear all Supabase auth tokens so they cannot revive session
         for (let i = localStorage.length - 1; i >= 0; i--) {
@@ -7100,6 +7920,7 @@ async function logout() {
     }
     stopLibraryRealtime();
     usingCloud = false;
+    try { if (typeof updateCloudSyncUI === 'function') updateCloudSyncUI(); } catch (_) {}
     updateAuthUI();
     updateAuthGateVisibility();
     await loadBooks();
@@ -7176,6 +7997,12 @@ window.clearActiveAiSettings = clearActiveAiSettings;
 
 window.addEventListener('hashchange', () => {
     updateAuthGateVisibility();
+    if (currentUser && currentUser.email && typeof navigate === 'function') {
+        const viewHash = String(window.location.hash || '').replace(/^#/, '').trim().toLowerCase();
+        if (['library', 'discover', 'scanner', 'embeddinggemma', 'server-stats'].includes(viewHash)) {
+            navigate(viewHash);
+        }
+    }
 });
 
 // ── ElevenLabs Voice Collection Engine ─────────────────────────────────────
@@ -8031,7 +8858,9 @@ async function previewGatewayVoice(text, lang, overridePreset = null) {
 
 function openCurrentBookInReader() {
     if (!currentBook) {
-        alert('Please select an audiobook from your shelf first.');
+        if (typeof showToast === 'function') {
+            showToast('Please select an audiobook from your shelf first.', 'info');
+        }
         return;
     }
     const chapters = Array.isArray(currentBook.chapters) ? currentBook.chapters : [];
@@ -8195,14 +9024,21 @@ async function openReader(bookId, chapterId, lang, savedPosition = null) {
     });
 }
 
-function closeReader() {
+function closeReader(opts = {}) {
     if (typeof cancelPendingReaderRender === 'function') cancelPendingReaderRender();
     if (typeof cancelPendingReaderHighlight === 'function') cancelPendingReaderHighlight();
-    window.EngbotReadingUI?.capture('read', true);
+    if (!opts.skipSave && readerBook) {
+        window.EngbotReadingUI?.capture('read', true);
+    }
     readerActive = false;
-    DOM.readerView.classList.remove('active');
-    document.body.style.overflow = 'auto';
-    saveActiveSession('closeReader');
+    if (DOM?.readerView) DOM.readerView.classList.remove('active');
+    if (typeof document !== 'undefined' && document.body && document.body.style) {
+        const hasOpenModal = typeof document.querySelector === 'function' && Boolean(document.querySelector('.modal-overlay.active'));
+        document.body.style.overflow = hasOpenModal ? '' : '';
+    }
+    if (!opts.skipSave) {
+        saveActiveSession('closeReader');
+    }
 }
 
 function onReaderChapterChange(targetChapId) {
@@ -9956,7 +10792,9 @@ function toggleReaderFullscreen() {
 // ── Full Keyboard & Touch Gestures Matrix ──────────────────────────────────
 function setupKeyboardAndTouchControls() {
     window.addEventListener('keydown', (e) => {
-        const topModal = [...document.querySelectorAll('.modal-overlay.active')].at(-1);
+        const topModal = typeof getTopActiveModal === 'function'
+            ? getTopActiveModal()
+            : [...document.querySelectorAll('.modal-overlay.active')].at(-1);
         if (topModal && e.key === 'Tab') {
             const controls = [...topModal.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]')].filter(el => !el.disabled && el.getClientRects().length);
             const first = controls[0], last = controls.at(-1);
@@ -9964,8 +10802,21 @@ function setupKeyboardAndTouchControls() {
             else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
             return;
         }
-        // ESC closes the topmost open modal, mobile nav drawer, or reader
+        // ESC closes the topmost open overlay: overflow menu -> drawers -> stacked modals -> reader
         if (e.key === 'Escape') {
+            const overflowMenu = document.getElementById('readerOverflowMenu');
+            if (overflowMenu && !overflowMenu.classList.contains('hidden')) {
+                if (typeof closeReaderOverflowMenu === 'function') closeReaderOverflowMenu();
+                else overflowMenu.classList.add('hidden');
+                e.preventDefault();
+                return;
+            }
+            const tocDrawer = document.getElementById('tocDrawer');
+            if (tocDrawer && tocDrawer.classList.contains('active')) {
+                closeToCDrawer();
+                e.preventDefault();
+                return;
+            }
             const openDrawer = document.getElementById('mobileNavDrawer');
             if (openDrawer && openDrawer.classList.contains('active')) {
                 closeMobileNav();
@@ -9975,6 +10826,8 @@ function setupKeyboardAndTouchControls() {
             if (topModal) {
                 if (topModal.id === 'wholeBookTranslateModal') {
                     minimizeTranslationPanel();
+                } else if (topModal.id === 'catchMeUpModal' && typeof closeCatchMeUpRecap === 'function') {
+                    closeCatchMeUpRecap();
                 } else {
                     closeModal(topModal.id);
                 }
@@ -14409,13 +15262,25 @@ function releaseScreenWakeLock() {
 }
 window.releaseScreenWakeLock = releaseScreenWakeLock;
 
-// Re-acquire wake lock if page becomes visible while playing
+// Re-acquire wake lock & perform throttled cross-device library re-sync on tab return / focus / reconnect
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && currentUser && usingCloud) {
-        scheduleRealtimeLibraryRefresh({table:'books',payload:{eventType:'POLL'}});
+        triggerLibraryResync({ reason: 'visibility' });
     }
     if (document.visibilityState === 'visible' && isPlaying && !isPaused) {
         requestScreenWakeLock();
+    }
+});
+
+window.addEventListener('focus', () => {
+    if (currentUser && usingCloud) {
+        triggerLibraryResync({ reason: 'focus' });
+    }
+});
+
+window.addEventListener('online', () => {
+    if (currentUser && usingCloud) {
+        triggerLibraryResync({ reason: 'online', force: true });
     }
 });
 
@@ -15850,6 +16715,7 @@ async function playChapterAudio(chapId, startSentenceIdx, forceReload = false, t
         if (dockFallback) dockFallback.classList.remove('hidden');
     }
     DOM.dockCover.onerror = () => {
+        DOM.dockCover.onerror = null;
         DOM.dockCover.classList.add('hidden');
         const fb = document.getElementById('dockCoverFallback');
         if (fb) fb.classList.remove('hidden');
@@ -17009,13 +17875,22 @@ async function handleFileUpload(file) {
             }
         };
 
+        let cloudSyncedOk = !usingCloud;
+        updateUploadProgress(
+            93,
+            usingCloud
+                ? (isGeorgianBook ? `ღრუბელში სინქრონიზაცია (${chapters.length} თავი)...` : `Syncing ${chapters.length} chapter${chapters.length === 1 ? '' : 's'} to cloud...`)
+                : (isGeorgianBook ? 'წიგნის შენახვა...' : 'Saving to library...')
+        );
         try {
             await saveBookToDB(newBook);
+            cloudSyncedOk = true;
         } catch (saveErr) {
             console.warn('[upload] saveBookToDB notice:', saveErr);
             if (saveErr.message && saveErr.message.includes('Cloud sync failed; local copy retained')) {
+                cloudSyncedOk = false;
                 if (typeof showToast === 'function') {
-                    showToast('Book saved to your device library! Cloud sync will retry in background.', 'info');
+                    showToast(`Saved "${title}" on this device — cloud sync failed. Tap "Retry sync" to upload across devices.`, 'warning', 5500);
                 }
             } else {
                 throw saveErr;
@@ -17024,14 +17899,15 @@ async function handleFileUpload(file) {
 
         // Keep the parsed text available immediately, but also retain the
         // original PDF in the user's private Supabase folder for every device.
-        if (isPdf && usingCloud && window.LuminaStore && typeof window.LuminaStore.uploadSourceFile === 'function') {
+        if (isPdf && usingCloud && cloudSyncedOk && window.LuminaStore && typeof window.LuminaStore.uploadSourceFile === 'function') {
+            updateUploadProgress(97, isGeorgianBook ? 'PDF ფაილის ღრუბელში შენახვა...' : 'Backing up original PDF to cloud...');
             try {
                 const pdfPath = await window.LuminaStore.uploadSourceFile(newBook.id, file);
                 newBook.pdf_path = pdfPath;
                 await saveBookToLocalDB(newBook);
             } catch (fileErr) {
                 console.warn('[upload] source PDF cloud upload failed:', fileErr);
-                showToast('Book text was saved, but the original PDF could not be synced yet.', 'error');
+                showToast('Book text synced, but the original PDF backup could not be uploaded yet.', 'warning');
             }
         }
         const bar = DOM.uploadProgressBar || document.getElementById('uploadProgressBar');
@@ -17040,7 +17916,15 @@ async function handleFileUpload(file) {
         const cont = DOM.uploadProgressContainer || document.getElementById('uploadProgressContainer');
         if (bar) bar.style.width = '100%';
         if (pct) pct.textContent = '100%';
-        if (status) status.textContent = isGeorgianBook ? "ქართული წიგნი წარმატებით ჩაიტვირთა!" : "Import complete!";
+        if (status) {
+            if (usingCloud && !cloudSyncedOk) {
+                status.textContent = isGeorgianBook ? 'შენახულია ამ მოწყობილობაზე • ღრუბელში ატვირთვა მოლოდინშია' : 'Saved on this device · cloud sync pending';
+            } else if (usingCloud) {
+                status.textContent = isGeorgianBook ? 'ქართული წიგნი სინქრონიზებულია ყველა მოწყობილობაზე!' : 'Synced to cloud & ready on all devices!';
+            } else {
+                status.textContent = isGeorgianBook ? "ქართული წიგნი წარმატებით ჩაიტვირთა!" : "Import complete!";
+            }
+        }
 
         // Reset file input value so uploading the same file again triggers change event
         const fileInputEl = document.getElementById('fileInput') || DOM?.fileInput;
@@ -17050,12 +17934,20 @@ async function handleFileUpload(file) {
             closeModal('uploadModal');
             if (cont) cont.classList.add('hidden');
             if (typeof navigate === 'function') navigate('library');
+            _lastShelfRenderSig = '';
             await renderDigitalShelf();
             selectBook(newBook.id, true);
-            if (typeof showToast === 'function') {
-                showToast(isGeorgianBook
-                    ? `🇬🇪 „${title}“ — წარმატებით დაემატა ბიბლიოთეკას!`
-                    : `📖 "${title}" added to your library!`, 'success');
+            if (typeof showToast === 'function' && (!usingCloud || cloudSyncedOk)) {
+                showToast(
+                    usingCloud
+                        ? (isGeorgianBook
+                            ? `☁️ „${title}“ — სინქრონიზებულია ღრუბელში (${chapters.length} თავი)!`
+                            : `☁️ "${title}" synced to cloud (${chapters.length} chapters)!`)
+                        : (isGeorgianBook
+                            ? `🇬🇪 „${title}“ — წარმატებით დაემატა ბიბლიოთეკას!`
+                            : `📖 "${title}" added to your library!`),
+                    'success'
+                );
             }
         }, 600);
 
@@ -17065,24 +17957,23 @@ async function handleFileUpload(file) {
         const pct = DOM.uploadProgressPct || document.getElementById('uploadProgressPct');
         const status = DOM.uploadStatusText || document.getElementById('uploadStatusText');
         const cont = DOM.uploadProgressContainer || document.getElementById('uploadProgressContainer');
-        // If the book was parsed and local copy was retained, complete the upload cleanly
+        // If the book was parsed and local copy was retained, complete the upload cleanly with honest sync warning
         if (newBook && (err.message || '').includes('Cloud sync failed; local copy retained')) {
-            console.warn('[upload] Non-fatal cloud sync warning during upload; local copy is intact.');
+            console.warn('[upload] Non-fatal cloud sync warning during upload; local copy is intact and queued for retry.');
             if (bar) bar.style.width = '100%';
             if (pct) pct.textContent = '100%';
-            if (status) status.textContent = isGeorgianBook ? "ქართული წიგნი წარმატებით ჩაიტვირთა!" : "Import complete!";
+            if (status) status.textContent = isGeorgianBook ? 'შენახულია ამ მოწყობილობაზე • ღრუბელში ატვირთვა მოლოდინშია' : 'Saved on this device · cloud sync pending';
             const fileInputEl = document.getElementById('fileInput') || DOM?.fileInput;
             if (fileInputEl) fileInputEl.value = '';
             setTimeout(async () => {
                 closeModal('uploadModal');
                 if (cont) cont.classList.add('hidden');
                 if (typeof navigate === 'function') navigate('library');
+                _lastShelfRenderSig = '';
                 await renderDigitalShelf();
                 selectBook(newBook.id, true);
                 if (typeof showToast === 'function') {
-                    showToast(isGeorgianBook
-                        ? `🇬🇪 „${newBook.title}“ — წარმატებით დაემატა ბიბლიოთეკას!`
-                        : `📖 "${newBook.title}" added to your library!`, 'success');
+                    showToast(`Saved "${newBook.title}" locally — cloud upload pending. Tap "Retry sync" to sync across devices.`, 'warning', 5500);
                 }
             }, 600);
             return;
@@ -17648,10 +18539,11 @@ async function selectBook(bookId, autoPlayFirst = false) {
     const title = window.EngbotUI.displayTitle(currentBook.title);
     const cover = currentBook.coverUrl && !currentBook.coverUrl.includes('undefined') ? currentBook.coverUrl : generateDynamicStudioCover(title);
     if (DOM.heroCover) {
-        DOM.heroCover.src = cover;
         DOM.heroCover.onerror = () => {
+            DOM.heroCover.onerror = null;
             DOM.heroCover.src = generateDynamicStudioCover(title);
         };
+        DOM.heroCover.src = cover;
     }
     if (DOM.heroTitle) DOM.heroTitle.textContent = title;
     if (DOM.heroAuthor) {
@@ -17745,15 +18637,22 @@ async function deleteBook(e, bookId) {
 
     let bookTitle = '';
     let bookSlug = '';
+    let bookRowId = null;
     try {
         const all = await getAllLocalBooks();
         const found = all.find(b => String(b.id) === String(bookId));
         if (found) {
             bookTitle = found.title;
             bookSlug = found.slug || '';
+            bookRowId = found.row_id || null;
         } else if (currentBook && String(currentBook.id) === String(bookId)) {
             bookTitle = currentBook.title;
             bookSlug = currentBook.slug || '';
+            bookRowId = currentBook.row_id || null;
+        } else if (typeof readerBook !== 'undefined' && readerBook && String(readerBook.id) === String(bookId)) {
+            bookTitle = readerBook.title;
+            bookSlug = readerBook.slug || '';
+            bookRowId = readerBook.row_id || null;
         }
     } catch (err) {}
 
@@ -17763,40 +18662,43 @@ async function deleteBook(e, bookId) {
     }
 
     // 1. Immediately record deletion tombstone
-    markBookAsDeleted(bookId, bookTitle, bookSlug);
+    markBookAsDeleted(bookId, bookTitle, bookSlug, bookRowId);
 
-    // 2. Stop playback and clear reader if this was active book
-    if (currentBook && (String(currentBook.id) === String(bookId) || (bookTitle && currentBook.title === bookTitle))) {
-        try { stopSpeech(); } catch (err) {}
+    // 2. Stop playback, close reader/dock/modals, and clear active session if this book was active or open
+    const wasActive = cleanupActiveBookState(bookId, bookRowId, bookTitle);
+
+    // 3. Purge across all databases and Supabase (recording retry if cloud delete fails)
+    const delResult = await deleteBookFromDB(bookId, bookTitle, bookSlug, bookRowId);
+    forgetBookSettings(bookId);
+    window.EngbotReadingUI?.store?.forget(bookId);
+
+    // 4. Update digital & scanner shelves immediately and select next remaining book or reset hero
+    _lastShelfRenderSig = '';
+    _scanShelfLastSig = '';
+    await renderDigitalShelf();
+    if (typeof renderScanShelf === 'function') {
+        try { await renderScanShelf(); } catch (_) {}
+    }
+
+    if (wasActive || !currentBook) {
         try {
-            if (audioElement) {
-                audioElement.pause();
-                audioElement.src = '';
+            const remaining = await getAllBooks();
+            if (remaining && remaining.length > 0) {
+                await selectBook(remaining[0].id, false);
+            } else {
+                resetHeroToEmptyState();
             }
-        } catch (err) {}
-        currentBook = null;
-        currentPlayingChapterId = null;
-        if (DOM.chaptersContainer) DOM.chaptersContainer.classList.add('hidden');
-        if (DOM.playerDock) DOM.playerDock.classList.add('translate-y-12', 'opacity-0', 'pointer-events-none');
-        if (typeof closeReader === 'function') {
-            closeReader();
-        }
-        const readerModal = document.getElementById('kindleReaderModal');
-        if (readerModal && !readerModal.classList.contains('hidden')) {
-            readerModal.classList.add('hidden');
+        } catch (_) {
+            resetHeroToEmptyState();
         }
     }
 
-    // 3. Purge across all databases and Supabase
-    await deleteBookFromDB(bookId, bookTitle, bookSlug);
-    forgetBookSettings(bookId);
-    window.EngbotReadingUI?.store.forget(bookId);
-
-    // 4. Update digital shelf immediately
-    await renderDigitalShelf();
-
     if (typeof showToast === 'function') {
-        showToast(`Permanently deleted ${confirmTitle}`, 'info');
+        if (usingCloud && delResult && !delResult.cloudDeleted) {
+            showToast(`Removed ${confirmTitle} on this device — cloud deletion pending. Tap "Retry sync" when online.`, 'warning', 5000);
+        } else {
+            showToast(`Permanently deleted ${confirmTitle}`, 'info');
+        }
     }
 }
 
@@ -18869,10 +19771,16 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
     }
     if (coverImg && coverIcon) {
         if (book.coverUrl && !String(book.coverUrl).includes('undefined')) {
+            coverImg.onerror = () => {
+                coverImg.onerror = null;
+                coverImg.classList.add('hidden');
+                coverIcon.classList.remove('hidden');
+            };
             coverImg.src = book.coverUrl;
             coverImg.classList.remove('hidden');
             coverIcon.classList.add('hidden');
         } else {
+            coverImg.onerror = null;
             coverImg.classList.add('hidden');
             coverIcon.classList.remove('hidden');
         }
@@ -19153,6 +20061,9 @@ async function listenRecapBook() {
 }
 
 function closeCatchMeUpRecap() {
+    if (typeof _activeRecapState !== 'undefined' && _activeRecapState) {
+        _activeRecapState.requestId = (_activeRecapState.requestId || 0) + 1;
+    }
     closeModal('catchMeUpModal');
 }
 
@@ -19255,10 +20166,11 @@ function _paintScanShelfBooks(grid, books) {
         const coverSrc = (book.coverUrl && typeof book.coverUrl === 'string' && book.coverUrl.trim().length > 5 && !book.coverUrl.includes('undefined'))
             ? book.coverUrl
             : (typeof generateDynamicStudioCover === 'function' ? generateDynamicStudioCover(book.title || 'Scanned Book', book.author || '') : '');
+        const safeIdAttr = escapeHtml(String(book.id)).replace(/'/g, "\\'");
         const card = document.createElement('div');
         card.className = 'glass-card rounded-2xl p-4 flex gap-4';
         card.innerHTML = `
-            <img src="${coverSrc}" class="w-20 h-28 rounded-xl object-cover bg-surface-container flex-shrink-0" alt="" loading="lazy" decoding="async">
+            <img src="${escapeHtml(coverSrc)}" class="w-20 h-28 rounded-xl object-cover bg-surface-container flex-shrink-0" alt="" loading="lazy" decoding="async">
             <div class="flex-grow min-w-0">
                 <div class="flex items-start gap-2">
                     <h4 class="font-bold text-white text-sm truncate flex-grow">${escapeHtml(book.title)}</h4>
@@ -19267,17 +20179,23 @@ function _paintScanShelfBooks(grid, books) {
                 <p class="text-[11px] text-on-surface-variant mt-0.5 truncate">${escapeHtml(book.author || 'Scanned book')}</p>
                 <p class="text-[11px] text-on-surface-variant mt-0.5">${stats.chaptersCount} Ch • ${pages ? pages + ' pages • ' : ''}${stats.totalFormattedTime}</p>
                 <div class="flex flex-wrap gap-1.5 mt-3">
-                    <button onclick="engbotScanListen('${book.id}')" class="px-2.5 py-1.5 rounded-lg bg-primary-container text-on-primary-container text-[11px] font-bold flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">play_arrow</span>Listen</button>
-                    <button onclick="engbotScanRead('${book.id}')" class="px-2.5 py-1.5 rounded-lg bg-white/10 text-white text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">menu_book</span>Read</button>
-                    <button onclick="engbotScanTranslate('${book.id}')" class="px-2.5 py-1.5 rounded-lg bg-georgian-gold/15 text-georgian-gold text-[11px] font-bold border border-georgian-gold/30 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">translate</span>${hasKa ? 'Re-translate' : 'Translate'}</button>
-                    <button onclick="engbotScanRetranscribe('${book.id}')" class="px-2.5 py-1.5 rounded-lg bg-secondary/20 text-secondary-fixed text-[11px] font-bold border border-secondary/30 flex items-center gap-1 hover:scale-105 transition" title="Re-transcribe with AI Neural Vision or repair OCR errors"><span class="material-symbols-outlined text-[14px]">neurology</span>Re-transcribe</button>
-                    <button onclick="engbotScanAddPages('${book.id}')" class="px-2.5 py-1.5 rounded-lg bg-white/10 text-white text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">add_a_photo</span>Add pages</button>
-                    <button onclick="engbotScanRename('${book.id}')" class="px-2.5 py-1.5 rounded-lg bg-white/5 text-on-surface-variant text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">edit</span>Edit</button>
-                    <button onclick="engbotScanPdf('${book.id}')" class="px-2.5 py-1.5 rounded-lg bg-white/5 text-on-surface-variant text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">picture_as_pdf</span>PDF</button>
-                    <button onclick="engbotScanMp3('${book.id}')" class="px-2.5 py-1.5 rounded-lg bg-white/5 text-on-surface-variant text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">audio_file</span>MP3</button>
-                    <button onclick="deleteBook(event, '${book.id}')" class="px-2.5 py-1.5 rounded-lg bg-white/5 text-error text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">delete</span></button>
+                    <button onclick="engbotScanListen('${safeIdAttr}')" class="px-2.5 py-1.5 rounded-lg bg-primary-container text-on-primary-container text-[11px] font-bold flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">play_arrow</span>Listen</button>
+                    <button onclick="engbotScanRead('${safeIdAttr}')" class="px-2.5 py-1.5 rounded-lg bg-white/10 text-white text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">menu_book</span>Read</button>
+                    <button onclick="engbotScanTranslate('${safeIdAttr}')" class="px-2.5 py-1.5 rounded-lg bg-georgian-gold/15 text-georgian-gold text-[11px] font-bold border border-georgian-gold/30 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">translate</span>${hasKa ? 'Re-translate' : 'Translate'}</button>
+                    <button onclick="engbotScanRetranscribe('${safeIdAttr}')" class="px-2.5 py-1.5 rounded-lg bg-secondary/20 text-secondary-fixed text-[11px] font-bold border border-secondary/30 flex items-center gap-1 hover:scale-105 transition" title="Re-transcribe with AI Neural Vision or repair OCR errors"><span class="material-symbols-outlined text-[14px]">neurology</span>Re-transcribe</button>
+                    <button onclick="engbotScanAddPages('${safeIdAttr}')" class="px-2.5 py-1.5 rounded-lg bg-white/10 text-white text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">add_a_photo</span>Add pages</button>
+                    <button onclick="engbotScanRename('${safeIdAttr}')" class="px-2.5 py-1.5 rounded-lg bg-white/5 text-on-surface-variant text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">edit</span>Edit</button>
+                    <button onclick="engbotScanPdf('${safeIdAttr}')" class="px-2.5 py-1.5 rounded-lg bg-white/5 text-on-surface-variant text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">picture_as_pdf</span>PDF</button>
+                    <button onclick="engbotScanMp3('${safeIdAttr}')" class="px-2.5 py-1.5 rounded-lg bg-white/5 text-on-surface-variant text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">audio_file</span>MP3</button>
+                    <button onclick="deleteBook(event, '${safeIdAttr}')" class="px-2.5 py-1.5 rounded-lg bg-white/5 text-error text-[11px] font-bold border border-white/10 flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">delete</span></button>
                 </div>
             </div>`;
+        const imgEl = card.querySelector('img');
+        if (imgEl && typeof generateDynamicStudioCover === 'function') {
+            imgEl.addEventListener('error', (ev) => {
+                ev.currentTarget.src = generateDynamicStudioCover(book.title || 'Scanned Book', book.author || '');
+            }, { once: true });
+        }
         fragment.appendChild(card);
     });
     grid.replaceChildren(fragment);

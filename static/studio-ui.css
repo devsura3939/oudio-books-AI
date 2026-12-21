@@ -15,6 +15,12 @@
     color-scheme: dark;
 }
 
+html,
+body {
+    overflow-x: clip !important;
+    max-width: 100%;
+}
+
 body {
     background-color: var(--studio-bg) !important;
     background-image:
@@ -30,7 +36,15 @@ body {
     text-rendering: optimizeLegibility;
 }
 
-#appMainContainer { min-width: 0; }
+#appMainContainer,
+#view-library,
+#view-discover,
+#view-scanner,
+#view-embeddinggemma,
+#view-server-stats,
+#booksGrid,
+#chaptersContainer,
+#heroSection { min-width: 0; max-width: 100%; }
 
 /* ── Desktop Floating Spatial Capsule Rail ──────────────────────────────── */
 #studioSidebar {
@@ -285,7 +299,9 @@ body {
     display: block;
     width: 100%;
     height: 100%;
+    aspect-ratio: 2 / 3;
     object-fit: cover;
+    background: linear-gradient(145deg, #131c31 0%, #0b101d 100%);
     border-radius: 5px 12px 12px 5px;
     border: 1px solid rgba(255, 255, 255, 0.18);
     box-shadow: -6px 10px 26px rgba(0, 0, 0, 0.65), 14px 20px 38px rgba(0, 0, 0, 0.68);
@@ -363,8 +379,12 @@ body {
     white-space: normal;
     display: -webkit-box;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    word-break: break-word;
     color: #ffffff;
     margin: 0 0 8px;
 }
@@ -386,7 +406,12 @@ body {
     font-size: 13.5px !important;
     color: #9ba8b9 !important;
     line-height: 1.5;
+    display: -webkit-box;
     -webkit-line-clamp: 1;
+    line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
     margin: 0 0 18px;
 }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
@@ -515,7 +540,7 @@ body {
     aspect-ratio: 2 / 3;
     border-radius: 7px 18px 18px 7px;
     overflow: hidden;
-    background: #101520;
+    background: linear-gradient(145deg, #131c31 0%, #0b101d 100%);
     border: 1px solid rgba(255, 255, 255, 0.13);
     box-shadow: inset 3px 0 0 rgba(255, 255, 255, 0.20), 0 18px 36px -14px rgba(2, 6, 23, 0.78);
     transform-origin: left center;
@@ -543,10 +568,18 @@ body {
     background: linear-gradient(to right, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.03) 35%, rgba(0, 0, 0, 0.45) 85%, transparent 100%);
 }
 .studio-book img {
+    display: block;
     width: 100%;
     height: 100%;
+    aspect-ratio: 2 / 3;
     object-fit: cover;
     transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+#scanShelfGrid img,
+#catchMeUpCover {
+    aspect-ratio: 2 / 3;
+    object-fit: cover;
+    background: linear-gradient(145deg, #131c31 0%, #0b101d 100%);
 }
 .studio-book-open { position: absolute; inset: 0; z-index: 1; width: 100%; border-radius: 6px 14px 14px 6px; }
 .studio-book-open:focus-visible { outline-offset: -4px !important; }
@@ -582,21 +615,33 @@ body {
     font-weight: 600;
     line-height: 1.38;
     min-height: 2.76em;
+    max-height: 2.76em;
     margin: 10px 0 4px;
     color: var(--studio-text);
     display: -webkit-box;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 .studio-book-meta {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 6px;
+    min-width: 0;
     color: var(--studio-muted);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
+}
+.studio-book-meta > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .studio-book-meta .studio-language {
     font-family: 'JetBrains Mono', ui-monospace, monospace;
@@ -607,6 +652,8 @@ body {
     background: rgba(62, 244, 200, 0.08);
     border-radius: 6px;
     padding: 1px 6px;
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 .studio-book-actions {
     position: absolute;
@@ -834,7 +881,11 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
     #elevenLabsKeySection > div:first-child > div { flex-direction: column; }
     #btnSyncElevenVoices { justify-content: center; min-height: 44px; }
 
-    #studioMain { width: 100%; padding: 76px 14px calc(272px + env(safe-area-inset-bottom)); margin: 0 !important; }
+    #studioMain {
+        width: 100%;
+        padding: calc(76px + env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) calc(272px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
+        margin: 0 !important;
+    }
     /* Soft bottom safe-area scrim prevents scrolling cards from bleeding below the floating nav island */
     body::after {
         content: "";
@@ -842,15 +893,15 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
         left: 0;
         right: 0;
         bottom: 0;
-        height: calc(36px + env(safe-area-inset-bottom));
+        height: calc(36px + env(safe-area-inset-bottom, 0px));
         z-index: 25;
         pointer-events: none;
         background: linear-gradient(to top, var(--studio-bg) 58%, transparent 100%);
     }
     #appMainContainer > header.md\:hidden {
-        top: 8px !important;
-        left: 10px !important;
-        right: 10px !important;
+        top: calc(8px + env(safe-area-inset-top, 0px)) !important;
+        left: max(10px, env(safe-area-inset-left, 0px)) !important;
+        right: max(10px, env(safe-area-inset-right, 0px)) !important;
         height: 52px;
         border-radius: 16px;
         background: rgba(11, 15, 24, 0.97) !important;
@@ -887,7 +938,7 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
         flex: 1 1 auto;
         padding: 9px 12px !important;
         font-size: 12px !important;
-        min-height: 39px !important;
+        min-height: 44px !important;
         border-radius: 12px !important;
     }
     .hero-progress { width: 100%; margin-left: 0; margin-top: 3px; gap: 4px; }
@@ -897,7 +948,7 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
     .library-tools { align-items: flex-start; flex-direction: column; gap: 10px; margin-top: 24px; padding-bottom: 12px; }
     .library-tools h3 { font-size: 17px; }
     .shelf-filters { align-self: stretch; width: 100%; }
-    .shelf-filters button { flex: 1; min-height: 38px; }
+    .shelf-filters button { flex: 1; min-height: 44px; }
     #mobileShelfSearch { display: block; width: 100%; padding: 10px 14px; margin: 0 0 16px; font-size: 16px; min-height: 44px; }
 
     #booksGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }
@@ -907,8 +958,23 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
     .studio-book h4 { font-size: 13px; margin-top: 8px; }
     .studio-book-meta { font-size: 10px; }
     .studio-book-actions { opacity: 1; transform: none; left: 6px; right: 6px; bottom: 7px; gap: 4px; padding: 3px; border-radius: 10px; }
-    .studio-book-actions button { min-height: 32px; font-size: 10.5px; border-radius: 7px; }
-    .studio-book .studio-delete { opacity: 1; width: 32px; height: 32px; right: 6px; top: 6px; }
+    .studio-book-actions button { min-height: 44px; font-size: 11px; border-radius: 7px; }
+    .studio-book .studio-delete { opacity: 1; min-width: 36px; min-height: 36px; width: 36px; height: 36px; right: 6px; top: 6px; }
+    .studio-book .studio-delete::before { content: ""; position: absolute; inset: -4px; }
+    .studio-book .studio-recap-btn { min-height: 36px; }
+    .studio-book .studio-recap-btn::before { content: ""; position: absolute; inset: -4px 0; }
+    #chaptersList button { min-height: 44px; }
+    #btnClosePlayerDockMobile,
+    #btnPlayerPlayPause,
+    #btnPlayerRewind,
+    #btnPlayerForward,
+    #mobileNavDrawer [aria-label="Close menu"],
+    #tocDrawer [aria-label="Close Table of Contents"],
+    .modal-content button[aria-label*="Close"],
+    .modal-content button[onclick*="closeModal"] {
+        min-width: 44px;
+        min-height: 44px;
+    }
 
     #chaptersContainer { padding: 16px 14px; margin-top: 24px; border-radius: 18px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42) !important; }
     #chaptersList > div { content-visibility: auto; contain-intrinsic-size: auto 84px; contain: layout style; padding: 11px 12px !important; }
@@ -970,6 +1036,9 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
 
 /* Installed Standalone PWA (Android WebAPK / iOS Home Screen): extra bottom gesture-bar clearance */
 @media (max-width: 767px) and (display-mode: standalone) {
+    #studioMain {
+        padding-bottom: calc(292px + env(safe-area-inset-bottom, 0px));
+    }
     #appMainContainer > nav.md\:hidden,
     #mobileBottomNav {
         bottom: max(16px, env(safe-area-inset-bottom, 0px)) !important;
@@ -980,26 +1049,35 @@ button[aria-busy="true"] { cursor: progress; opacity: 0.7; }
     #readerBottomToolbar {
         padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)) !important;
     }
+    #readerFloatingPageIndicator {
+        bottom: calc(20px + env(safe-area-inset-bottom, 0px)) !important;
+    }
 }
 
 @media (hover: none) { .studio-book-actions, .studio-book .studio-delete { opacity: 1; transform: none; } }
 
-/* Mobile Nav Drawer & Header Cleanup */
+/* Mobile Nav Drawer, ToC Drawer & Header Cleanup */
 #heroSection { margin-top: 0; }
 #mobileNavDrawer .drawer-content {
     background: rgba(10, 14, 22, 0.98) !important;
     border-left: 1px solid var(--studio-line);
     backdrop-filter: none !important;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+#tocDrawer .drawer-content {
+    padding-top: max(20px, env(safe-area-inset-top, 0px));
+    padding-bottom: max(20px, env(safe-area-inset-bottom, 0px));
 }
 #mobileNavDrawer .drawer-content > div:first-child .font-mono { font-family: inherit; }
 #mobileNavDrawer nav button,
-#mobileNavDrawer nav a { color: #b5bfc9; border-radius: 12px; }
+#mobileNavDrawer nav a { color: #b5bfc9; border-radius: 12px; min-height: 44px; }
 #mobileNavDrawer nav button:hover,
 #mobileNavDrawer nav a:hover { background: rgba(255, 255, 255, 0.055); color: var(--studio-text); }
 @media (max-width: 767px) {
     #appMainContainer > header .font-label-caps > span,
     #appMainContainer > header a[aria-label="GitHub Repository"] { display: none !important; }
-    #appMainContainer > header button { min-width: 40px; min-height: 40px; }
+    #appMainContainer > header button { min-width: 44px; min-height: 44px; }
     #mobileNavDrawer .drawer-content > div:last-child button:last-child {
         background: linear-gradient(135deg, #2ee6c5 0%, #38bdf8 52%, #818cf8 100%) !important;
         color: #031a21 !important;
@@ -1182,10 +1260,15 @@ html.theme-light #studioSidebar,
 html.theme-light #studioTopbar,
 html.theme-light #appMainContainer > header.md\:hidden,
 html.theme-light #appMainContainer > nav.md\:hidden,
+html.theme-light #mobileBottomNav,
 html.theme-light #mobileNavDrawer .drawer-content {
-    background: rgba(255, 255, 255, 0.92) !important;
-    border-color: rgba(15, 23, 42, 0.09) !important;
+    background: rgba(255, 255, 255, 0.95) !important;
+    border-color: rgba(15, 23, 42, 0.10) !important;
     box-shadow: 0 20px 46px -18px rgba(15, 23, 42, 0.14), inset 0 1px 0 #ffffff !important;
+}
+html.theme-light #mobileBottomNav button:hover {
+    color: #0f172a !important;
+    background: rgba(15, 23, 42, 0.05) !important;
 }
 html.theme-light #studioSidebar nav button,
 html.theme-light #studioSidebar nav a,
@@ -1290,8 +1373,14 @@ html.theme-light #playerDock #btnPlayerForward {
 html.theme-light #topProfileBtn {
     background: rgba(15, 23, 42, 0.045) !important;
     border-color: rgba(15, 23, 42, 0.12) !important;
+    color: #0f172a !important;
 }
-html.theme-light #studioTopbar button:last-child,
+html.theme-light #topAvatarBadge,
+html.theme-light #userNavSection .rounded-full {
+    background: #eef2ff !important;
+    border-color: rgba(79, 70, 229, 0.24) !important;
+    color: #0f766e !important;
+}
 html.theme-light #btnGateQuickTop {
     background: rgba(245, 158, 11, 0.12) !important;
     border-color: rgba(217, 119, 6, 0.26) !important;
@@ -1310,11 +1399,28 @@ html.theme-light .workspace-action-btn,
 html.theme-light #studioMain > section:first-child button {
     border-color: rgba(15, 23, 42, 0.12) !important;
 }
+html.theme-light #studioActionStatus {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: rgba(13, 148, 136, 0.36);
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+}
+#globalToastContainer {
+    z-index: 9999 !important;
+}
 @media (max-width: 767px) {
-    #studioActionStatus,
     #globalToastContainer {
-        top: calc(74px + env(safe-area-inset-top)) !important;
+        top: calc(72px + env(safe-area-inset-top, 0px)) !important;
         bottom: auto !important;
+        left: max(12px, env(safe-area-inset-left, 0px)) !important;
+        right: max(12px, env(safe-area-inset-right, 0px)) !important;
+        max-width: calc(100vw - 24px);
+    }
+    #studioActionStatus {
+        top: calc(128px + env(safe-area-inset-top, 0px)) !important;
+        bottom: auto !important;
+        left: max(12px, env(safe-area-inset-left, 0px));
+        right: max(12px, env(safe-area-inset-right, 0px));
     }
 }
 html.theme-light .hero-play {
@@ -1373,7 +1479,26 @@ html.theme-light textarea::placeholder {
     color: #64748b !important;
 }
 html.theme-light #authGateScreen {
-    background: rgba(244, 246, 251, 0.92) !important;
+    background: rgba(244, 246, 251, 0.96) !important;
+}
+html.theme-light #authGateScreen > div:not(.fixed) {
+    background: rgba(255, 255, 255, 0.97) !important;
+    border-color: rgba(15, 23, 42, 0.12) !important;
+    box-shadow: 0 28px 72px -18px rgba(15, 23, 42, 0.18), inset 0 1px 0 #ffffff !important;
+}
+html.theme-light #authGateScreen #gateErrorMsg {
+    background: #fff1f2 !important;
+    border-color: rgba(225, 29, 72, 0.28) !important;
+    color: #9f1239 !important;
+}
+html.theme-light #authGateScreen #gateSuccessMsg {
+    background: #ecfdf5 !important;
+    border-color: rgba(5, 150, 105, 0.30) !important;
+    color: #065f46 !important;
+}
+html.theme-light #authGateScreen #gateVerifyEmailCard > div:nth-child(3) {
+    background: #f1f5f9 !important;
+    border-color: rgba(15, 23, 42, 0.10) !important;
 }
 html.theme-light #authGateScreen #gateTabs {
     background: rgba(15, 23, 42, 0.06) !important;
@@ -1391,18 +1516,71 @@ html.theme-light #authGateScreen :is(a, span):is([class*="text-teal-"], [class*=
     color: #0f766e !important;
 }
 
-/* Light theme safe ink contrast across workspace containers */
-html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #mobileNavDrawer, #appMainContainer > header, #appMainContainer > nav, .modal-content, #authGateScreen) :is(.text-white, .text-on-surface, .text-slate-100, .text-slate-200, .text-primary) {
+/* Light theme safe ink & dark-card neutralization across modals, drawers & views */
+html.theme-light #dropZone,
+html.theme-light #cabinetUserCard,
+html.theme-light #voiceModal .modal-content > div:nth-child(2),
+html.theme-light #scanModal #scanShell button[class*="bg-surface"],
+html.theme-light #wholeBookTranslateModal [class*="bg-black"],
+html.theme-light #trainingLabModal [class*="bg-black"],
+html.theme-light #eg2DocModal > div,
+html.theme-light #eg2DocModal [class*="bg-surface"],
+html.theme-light #view-embeddinggemma [class*="bg-surface"] {
+    background: #f1f5f9 !important;
+    border-color: rgba(15, 23, 42, 0.14) !important;
     color: #0f172a !important;
 }
-html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #mobileNavDrawer, #appMainContainer > header, #appMainContainer > nav, .modal-content, #authGateScreen) :is(.text-on-surface-variant, .text-slate-300, .text-slate-400, .text-slate-500) {
+html.theme-light #dropZone {
+    border-color: rgba(13, 148, 136, 0.38) !important;
+}
+html.theme-light #dropZone:hover {
+    background: #e6f7f5 !important;
+    border-color: #0d9488 !important;
+}
+html.theme-light :is(.modal-content, #tocDrawer, #mobileNavDrawer, #view-scanner, #view-discover, #view-server-stats, #view-embeddinggemma, #eg2DocModal) :is([class*="border-white/"], [class*="border-white\\["]) {
+    border-color: rgba(15, 23, 42, 0.12) !important;
+}
+html.theme-light :is(.modal-content, #view-scanner, #view-server-stats, #view-embeddinggemma, #eg2DocModal) :is([class*="bg-white/5"], [class*="bg-white/10"], [class*="bg-white\\[0.04\\]"], [class*="bg-white\\[0.05\\]"], [class*="bg-white\\[0.06\\]"]) {
+    background-color: rgba(15, 23, 42, 0.055) !important;
+}
+html.theme-light #wbChunkLog .chunk-text { color: #334155; }
+html.theme-light #wbChunkLog > div:nth-child(odd) { background: rgba(15, 23, 42, 0.04); }
+html.theme-light #wbChapterQueue .ch-title { color: #1e293b; }
+html.theme-light #wbChapterQueue > div.ch-done .ch-title { color: #047857; }
+html.theme-light #wbChapterQueue > div.ch-active { background: rgba(79, 70, 229, 0.10); }
+html.theme-light #wbChapterQueue > div.ch-active .ch-title { color: #3730a3; }
+
+/* Light theme safe ink contrast across workspace containers */
+html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #mobileNavDrawer, #tocDrawer, #appMainContainer > header, #appMainContainer > nav, #mobileBottomNav, .modal-content, #authGateScreen, #eg2DocModal) :is(.text-white, .text-on-surface, .text-slate-100, .text-slate-200, .text-primary) {
+    color: #0f172a !important;
+}
+html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #mobileNavDrawer, #tocDrawer, #appMainContainer > header, #appMainContainer > nav, #mobileBottomNav, .modal-content, #authGateScreen, #eg2DocModal) :is(.text-on-surface-variant, .text-slate-300, .text-slate-400, .text-slate-500) {
     color: #475569 !important;
 }
-html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #mobileNavDrawer, #appMainContainer > header, #appMainContainer > nav, .modal-content, #authGateScreen) :is(.text-primary-container, .text-primary-fixed, .text-primary-fixed-dim) {
+html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #mobileNavDrawer, #tocDrawer, #appMainContainer > header, #appMainContainer > nav, #mobileBottomNav, .modal-content, #authGateScreen, #eg2DocModal) :is(.text-primary-container, .text-primary-fixed, .text-primary-fixed-dim) {
     color: #0f766e !important;
 }
-html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #mobileNavDrawer, #appMainContainer > header, #appMainContainer > nav, .modal-content, #authGateScreen) .text-georgian-gold {
+html.theme-light :is(#studioSidebar, #studioTopbar, #studioMain, #playerDock, #mobileNavDrawer, #tocDrawer, #appMainContainer > header, #appMainContainer > nav, #mobileBottomNav, .modal-content, #authGateScreen, #eg2DocModal) .text-georgian-gold {
     color: #b45309 !important;
+}
+html.theme-light :is(#btnRecapListen, #btnSaveVoiceModal, #btnAuthSignIn, #btnAuthSendReset) {
+    background: linear-gradient(135deg, #0d9488 0%, #0284c7 52%, #4f46e5 100%) !important;
+    color: #ffffff !important;
+}
+html.theme-light :is(#btnRecapListen, #btnSaveVoiceModal, #btnAuthSignIn, #btnAuthSendReset) * {
+    color: #ffffff !important;
+}
+html.theme-light #catchMeUpLangBar button.bg-primary-container {
+    background: #0d9488 !important;
+    color: #ffffff !important;
+}
+html.theme-light #accountCabinetModal button[onclick*="logout"] {
+    background: #fff1f2 !important;
+    border-color: rgba(225, 29, 72, 0.25) !important;
+    color: #be123c !important;
+}
+html.theme-light #accountCabinetModal button[onclick*="logout"] * {
+    color: #be123c !important;
 }
 html.theme-light :is(#btnNavUpload, .hero-btn-listen, #btnPlayerPlayPause, .dock-resume-pill, .studio-cta-primary, #authGateScreen button[type="submit"], #mobileNavDrawer .drawer-content > div:last-child button:last-child),
 html.theme-light :is(#btnNavUpload, .hero-btn-listen, #btnPlayerPlayPause, .dock-resume-pill, .studio-cta-primary, #authGateScreen button[type="submit"], #mobileNavDrawer .drawer-content > div:last-child button:last-child) * {
@@ -1466,10 +1644,20 @@ html.theme-light .studio-book-actions button:first-child {
 }
 
 
-/* Reader Polish: editorial measure, reachable controls, low compositing cost */
+/* Reader Polish: editorial measure, reachable controls, low compositing cost & clean z-index layers */
 #readerView { height: 100dvh !important; min-height: 100svh; contain: layout paint; }
 #readerTopToolbar,
-#readerBottomToolbar { min-height: 52px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+#readerBottomToolbar { min-height: 52px; z-index: 85 !important; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+#readerOverflowMenu { z-index: 95 !important; }
+#readerOverflowMenu .reader-overflow-item { min-height: 44px; }
+#readerFloatingPageIndicator { bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
+#readerToast {
+    z-index: 250 !important;
+    top: calc(68px + env(safe-area-inset-top, 0px)) !important;
+    max-width: calc(100vw - 24px);
+    text-align: center;
+}
+#eg2DocModal { z-index: 210 !important; }
 #readerScrollContainer { scrollbar-gutter: stable; overscroll-behavior-y: contain; touch-action: pan-y; scrollbar-color: #6f817f transparent; }
 .book-page-spread { max-width: min(1440px, 96vw) !important; gap: clamp(12px, 1.6vw, 24px) !important; contain: layout paint; }
 .book-page-card { padding: clamp(22px, 2.8vw, 44px) !important; border-radius: 16px !important; contain: layout paint; }
@@ -1501,9 +1689,9 @@ html.theme-light .studio-book-actions button:first-child {
     #readerTopToolbar { padding-top: max(8px, env(safe-area-inset-top, 0px)) !important; }
     #readerTopToolbar .reader-desktop-only { display: none !important; }
     #readerTopToolbar > div:last-child { gap: 4px; }
-    #readerTopToolbar .reader-btn { min-height: 40px; min-width: 40px; justify-content: center; }
+    #readerTopToolbar .reader-btn { min-height: 44px; min-width: 44px; justify-content: center; }
     #readerBottomToolbar { padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important; touch-action: manipulation; }
-    #readerBottomToolbar button { min-height: 40px; touch-action: manipulation; }
+    #readerBottomToolbar button { min-height: 44px; min-width: 44px; touch-action: manipulation; }
     .book-page-spread { max-width: 100% !important; }
     .book-page-card { padding: 18px 16px !important; border-radius: 12px !important; }
     .book-page-card .book-page-text-flow > div { width: 100%; }
@@ -1515,7 +1703,7 @@ html.theme-light .studio-book-actions button:first-child {
     .studio-book h4 { font-size: 12px; }
     .studio-book-meta { font-size: 9.5px; }
     #readerTopToolbar { padding-inline: 8px !important; }
-    #readerTopToolbar .reader-btn { min-width: 36px; min-height: 36px; padding-inline: 6px; }
+    #readerTopToolbar .reader-btn { min-width: 40px; min-height: 44px; padding-inline: 6px; }
 }
 
 @media (max-width: 768px) {
@@ -1593,12 +1781,42 @@ html.theme-light .sleep-timer-active {
 #readerView.reader-theme-light .reader-overflow-menu,
 #readerView.reader-theme-sepia .reader-overflow-menu {
     background: rgba(252, 249, 242, 0.98);
-    border: 1px solid rgba(40, 32, 20, 0.14);
+    border: 1px solid rgba(40, 32, 20, 0.16);
     color: #1f1b16;
+}
+#readerView.reader-theme-light .reader-overflow-menu .text-primary-container,
+#readerView.reader-theme-light .reader-overflow-menu .text-primary-fixed,
+#readerView.reader-theme-sepia .reader-overflow-menu .text-primary-container,
+#readerView.reader-theme-sepia .reader-overflow-menu .text-primary-fixed {
+    color: #0f766e !important;
+}
+#readerView.reader-theme-light .reader-overflow-menu .text-georgian-gold,
+#readerView.reader-theme-sepia .reader-overflow-menu .text-georgian-gold {
+    color: #b45309 !important;
+}
+#readerView.reader-theme-light .reader-overflow-menu .text-secondary,
+#readerView.reader-theme-sepia .reader-overflow-menu .text-secondary {
+    color: #4338ca !important;
+}
+#readerView.reader-theme-light .reader-overflow-menu .border-white\/10,
+#readerView.reader-theme-sepia .reader-overflow-menu .border-white\/10 {
+    border-color: rgba(40, 32, 20, 0.14) !important;
+}
+#readerView.reader-theme-light #readerTopToolbar .text-primary-fixed,
+#readerView.reader-theme-sepia #readerTopToolbar .text-primary-fixed {
+    color: #0f766e !important;
+}
+#readerView.reader-theme-light #readerTopToolbar .text-georgian-gold,
+#readerView.reader-theme-sepia #readerTopToolbar .text-georgian-gold {
+    color: #9a5b0c !important;
+}
+#readerView.reader-theme-light #readerBottomToolbar button:not(.reader-btn-primary):hover,
+#readerView.reader-theme-sepia #readerBottomToolbar button:not(.reader-btn-primary):hover {
+    background: rgba(40, 32, 20, 0.10) !important;
 }
 #readerView.reader-theme-light .reader-overflow-item:hover,
 #readerView.reader-theme-sepia .reader-overflow-item:hover {
-    background: rgba(40, 32, 20, 0.07);
+    background: rgba(40, 32, 20, 0.08);
 }
 .home-bookmarks-hub {
     background: linear-gradient(135deg, rgba(245, 196, 81, 0.09), rgba(46, 230, 197, 0.05));

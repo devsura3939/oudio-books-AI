@@ -94,3 +94,86 @@ test('Offline or missing revision never treats a disk snapshot as current cloud 
   await create({...h.options,getRevision:async()=>null}).read();
   assert.equal(h.calls.filter(call=>call.columns==='id,updated_at').length,2);
 });
+
+test('IndexedDB QuotaExceededError fails silently without breaking sync and evicts stale cached snapshot',async()=>{
+  const h=durableFixture();
+  const disk=new Map();
+  let removedUsers=[];
+  let cleared=false;
+  const staleSnap={schema:1,owner:'alice',revision:'0',books:[{id:'old',user_id:'alice',updated_at:'0'}],chapters:[]};
+  disk.set('alice',staleSnap);
+  const quotaStorage={
+    get:async user=>structuredClone(disk.get(user)),
+    set:async()=>{const err=new Error('The quota has been exceeded.');err.name='QuotaExceededError';throw err;},
+    remove:async user=>{removedUsers.push(user);disk.delete(user);},
+    clear:async()=>{cleared=true;disk.clear();}
+  };
+  const sync=create({...h.options,storage:quotaStorage});
+  const res=await sync.read();
+  assert.equal(res.books.length,1);
+  assert.equal(res.books[0].id,'b');
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(cleared||removedUsers.includes('alice'),'Stale snapshot must be evicted when QuotaExceededError occurs');
+  assert.equal(disk.has('alice'),false,'Stale pre-mutation snapshot must not remain in IndexedDB');
+});
+
+test('Oversized snapshot skips IndexedDB caching and evicts stale entry cleanly',async()=>{
+  const h=durableFixture();
+  const disk=new Map([['alice',{schema:1,owner:'alice',revision:'0',books:[{id:'old',user_id:'alice',updated_at:'0'}],chapters:[]}]]);
+  let setCalls=0;
+  const storage={
+    get:async user=>structuredClone(disk.get(user)),
+    set:async(user,val)=>{setCalls++;disk.set(user,structuredClone(val));},
+    remove:async user=>{disk.delete(user);}
+  };
+  h.rows.chapters[0].text_content='A'.repeat(20000);
+  const sync=create({...h.options,storage,maxCacheBytes:4096});
+  const res=await sync.read();
+  assert.equal(res.chapters[0].text_content.length,20000);
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(setCalls,0,'Oversized snapshot must skip storage.set');
+  assert.equal(disk.has('alice'),false,'Stale entry must be removed when snapshot exceeds mobile cache cap');
+});
+
+test('evictBook removes deleted book + chapters from memory and persistent cache immediately',async()=>{
+  const h=durableFixture();
+  h.rows.books.push({id:'b2',slug:'nexus',user_id:'alice',updated_at:'1'});
+  h.rows.chapters.push({id:'c2',book_id:'b2',user_id:'alice',updated_at:'1',text_content:'Nexus text'});
+  const storage={
+    get:async user=>structuredClone(h.disk.get(user)),
+    set:async(user,value)=>h.disk.set(user,structuredClone(value)),
+    remove:async user=>h.disk.delete(user),
+  };
+  const sync=create({...h.options,storage});
+  const initial=await sync.read();
+  assert.equal(initial.books.length,2);
+  await new Promise(r=>setTimeout(r,15));
+  await sync.evictBook('nexus','b2');
+  const cached=h.disk.get('alice');
+  assert.ok(cached,'Remaining valid book stays cached');
+  assert.equal(cached.revision,null,'Eviction resets cached revision to null to force next server check');
+  assert.equal(cached.books.some(b=>b.id==='b2'),false,'Deleted book must be absent from IndexedDB cache');
+  assert.equal(cached.chapters.some(c=>c.book_id==='b2'),false,'Deleted book chapters must be absent from IndexedDB cache');
+});
+
+test('forceRefresh bypasses matching revision and incomplete cached book self-heals',async()=>{
+  const h=durableFixture();
+  const sync=create(h.options);
+  await sync.read();
+  h.calls.length=0;
+  await sync.read();
+  assert.equal(h.calls.length,0,'Normal read reuses matching revision');
+  await sync.read({forceRefresh:true});
+  assert.equal(h.calls.filter(c=>c.columns==='id,updated_at').length,2,'forceRefresh must re-fetch manifests');
+
+  // Corrupt cached snapshot where book says total_chapters=118 but 0 chapters cached
+  h.disk.set('alice',{
+    schema:1,owner:'alice',revision:'1',
+    books:[{id:'b',user_id:'alice',updated_at:'1',total_chapters:118}],
+    chapters:[]
+  });
+  h.calls.length=0;
+  const healed=await create(h.options).read();
+  assert.equal(healed.chapters.length,1,'Incomplete cached book must trigger reconciliation and recover chapters');
+  assert.ok(h.calls.length>0);
+});
