@@ -136,7 +136,38 @@ _KA_EMBEDDED_HOMOGLYPH_MAP = {
 _KA_EMBEDDED_HOMOGLYPH_RE = re.compile(
     r'(?<=[\u10D0-\u10FA])([aoecAOEC\u0430\u0410\u043E\u041E\u0435\u0415\u0441\u0421]{1,2})(?=[\u10D0-\u10FA])'
 )
+_KA_MIXED_TOKEN_RE = re.compile(
+    r'(?<![A-Za-z\u10A0-\u10FF\u1C90-\u1CBF\u0400-\u04FF])'
+    r'[A-Za-z\u10D0-\u10FA\u0400-\u04FF]{2,}'
+    r'(?![A-Za-z\u10A0-\u10FF\u1C90-\u1CBF\u0400-\u04FF])'
+)
 _KA_PIPE_IN_WORD_RE = re.compile(r'(?<=[\u10D0-\u10FA])\|(?=[\u10D0-\u10FA])')
+
+
+def _repair_ka_homoglyph_token(m: re.Match) -> str:
+    """
+    Convert leading, interior, AND trailing Latin/Cyrillic homoglyphs (a/o/e/c) attached
+    to a Georgian Mkhedruli word (e.g. 'საქართველo' -> 'საქართველო', 'eნa' -> 'ენა').
+    Strictly leaves pure English words, acronyms ('API', 'OCR', 'CEO', 'CEOში'), and
+    tokens with non-homoglyph Latin letters ('Oracleში', 'Google-ის') completely untouched.
+    """
+    tok = m.group(0)
+    has_ka = False
+    has_homoglyph = False
+    for ch in tok:
+        if "\u10D0" <= ch <= "\u10FA":
+            has_ka = True
+        elif ch in _KA_EMBEDDED_HOMOGLYPH_MAP:
+            has_homoglyph = True
+        else:
+            # Any non-Mkhedruli, non-homoglyph letter (b/d/f/g/h/i/j/k/l/m/n/p/q/r/s/t/u/v/w/x/y/z) -> abort token repair
+            return tok
+    if not (has_ka and has_homoglyph):
+        return tok
+    # Guard uppercase Latin acronyms attached without hyphen (e.g. 'CEOში', 'EAში')
+    if re.search(r'[A-Z]{2,}', tok):
+        return tok
+    return "".join(_KA_EMBEDDED_HOMOGLYPH_MAP.get(ch, ch) for ch in tok)
 
 _KA_COMPOUND_HYPHEN_PAIRS = (
     ("ერთ", "ერთ"),
@@ -196,8 +227,9 @@ def clean_ocr_text_artifacts(text: str, lang: str = "auto") -> str:
     # 1. Strip invisible zero-width chars and stray Arabic Presentation Forms
     t = re.sub(r'[\u200B-\u200D\uFEFF\uFB50-\uFDFF\uFE70-\uFEFE]', '', t)
 
-    # 2. Repair Latin/Cyrillic homoglyphs ONLY when strictly flanked by Mkhedruli letters
+    # 2. Repair Latin/Cyrillic homoglyphs attached to (leading/interior/trailing) Georgian Mkhedruli words
     if re.search(r'[\u10D0-\u10FA]', t):
+        t = _KA_MIXED_TOKEN_RE.sub(_repair_ka_homoglyph_token, t)
         t = _KA_EMBEDDED_HOMOGLYPH_RE.sub(
             lambda m: "".join(_KA_EMBEDDED_HOMOGLYPH_MAP.get(ch, ch) for ch in m.group(1)),
             t,

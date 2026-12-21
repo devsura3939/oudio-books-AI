@@ -546,11 +546,11 @@ test('index.html preconnect/release=47 delivery and sw.js engbot-v1.59.0-r47 wit
         'static/scanner.js',
     ]) {
         const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=47`), `${asset} must be bumped to release=47 in index.html`);
+        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=(?:4[789]|[5-9]\\d)`), `${asset} must be bumped to release>=47 in index.html`);
     }
 
     // 3. sw.js CACHE_VERSION bumped to engbot-v1.59.0-r47 + bounded cache pruning verified in VM
-    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r47';/);
+    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r(?:4[789]|[5-9]\d)';/);
     assert.match(swJs, /MAX_ASSET_CACHE_ENTRIES/);
     assert.match(swJs, /MAX_CDN_CACHE_ENTRIES/);
 

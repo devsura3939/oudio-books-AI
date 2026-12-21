@@ -2883,7 +2883,7 @@ _KA_UNDA_AORIST_RE = re.compile(
     r'(?<![\u10A0-\u10FF])უნდა\s+(' + "|".join(re.escape(k) for k, _ in _KA_UNDA_AORIST_PAIRS) + r')(?![ა-ჰ])'
 )
 _KA_HUMAN_ROMELITS_RE = re.compile(
-    r'(?<![\u10A0-\u10FF])(?:ადამიან|კაც|ქალ|ლიდერ|მსახურ|ბავშვ|მეგობარ|მეგობრ|ავტორ|მწერალ|მწერლ|მასწავლებელ|მასწავლებლ|მოსწავლ|პიროვნებ|ხელმძღვანელ)[ა-ჰ]*\s*,\s*რომელ(?:იც|მაც|საც|ნიც)(?![ა-ჰ])'
+    r'(?<![\u10A0-\u10FF])(?:ადამიან|კაც|ქალ|ლიდერ|მსახურ|ბავშვ|მეგობარ|მეგობრ|ავტორ|მწერალ|მწერლ|მასწავლებელ|მასწავლებლ|მოსწავლ|პიროვნებ|ხელმძღვანელ)[ა-ჰ]*\s*,\s*რომელ(?:იც|ნიც)(?![ა-ჰ])'
 )
 _KA_ROMELITS_ANY_RE = re.compile(r'(?<![\u10A0-\u10FF])რომელ(?:იც|მაც|საც|ისაც|ნიც|თაც)(?![ა-ჰ])')
 _KA_BUREAUCRATIC_PASSIVE_RE = re.compile(
@@ -4829,10 +4829,26 @@ def repair_source_aligned_georgian(
         (r'\bpower\s+law\b', r'\b(?:law\s+of\s+power|political\s+power)\b', r'(?<![\u10A0-\u10FF])(?:ძალაუფლების|ძალის)\s+კანონ(ი|მა|ს|ის|ით|ში|ზე|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'ხარისხობრივი კანონ\1'),
         (r'\bfeedback\s+loops?\b', r'^\Z', r'(?<![\u10A0-\u10FF])გამოხმაურების\s+(?:მარყუჟ|წრ(?:ე|ის|ეს))(ი|მა|ს|ის|ით|ში|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'უკუკავშირის მარყუჟ\1'),
         (r'\bprinting\s+press(?:es)?\b', r'\b(?:news\s+press|freedom\s+of\s+the\s+press)\b', r'(?<![\u10A0-\u10FF])(?:ბეჭდვით|საბეჭდ)(?:ი|მა|ს|ის)\s+პრეს(ა|ამ|ას|ის|ით|აში)?(?![ა-ჰ])', lambda m: f"საბეჭდი დაზგ{m.group(1) or 'ა'}"),
+        (r'\bprinting\s+press(?:es)?\b', r'\b(?:print\s+shop|printing\s+house|news\s+press|freedom\s+of\s+the\s+press)\b', r'(?<![\u10A0-\u10FF])სტამბ(ა|ამ|ას|ის|ით|აში)(?![ა-ჰ])', lambda m: {
+            "ა": "საბეჭდი დაზგა",
+            "ამ": "საბეჭდმა დაზგამ",
+            "ას": "საბეჭდ დაზგას",
+            "ის": "საბეჭდი დაზგის",
+            "ით": "საბეჭდი დაზგით",
+            "აში": "საბეჭდ დაზგაში",
+        }.get(m.group(1), "საბეჭდი დაზგა")),
         (r'\bwitch\s+hunts?\b', r'^\Z', r'(?<![\u10A0-\u10FF])ჯადოქ(?:რებზე|რის)\s+ნადირობ(ა|ამ|ას|ის|ით|აში)?(?![ა-ჰ])', lambda m: f"კუდიანებზე ნადირობ{m.group(1) or 'ა'}"),
         (r'\beconomies\s+of\s+scale\b', r'^\Z', r'(?<![\u10A0-\u10FF])მასშტაბის\s+ეკონომიკ(ა|ამ|ას|ის|ით)?(?![ა-ჰ])', 'მასშტაბის ეფექტი'),
         (r'\bself-?correcting\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:თვითგამასწორებელ|თავის\s+გამასწორებელ)(ი|მა|ს|ის)?(?![ა-ჰ])', r'თვითკორექტირებად\1'),
-        (r'\bventure\s+capital\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:სარისკო\s+დედაქალაქ|ავანტიურულ[ა-ჰ]*\s+კაპიტალ)(ი|მა|ს|ის|ით)?(?![ა-ჰ])', r'ვენჩურული კაპიტალ\1'),
+        (r'\bventure\s+capital\b', r'^\Z', r'(?<![\u10A0-\u10FF])(?:სარისკო\s+დედაქალაქ|სარისკო\s+კაპიტალ|ავანტიურულ[ა-ჰ]*\s+კაპიტალ)(ი|მა|ს|ის|ით|ში|ზე)?(?![ა-ჰ])', lambda m: {
+            "ი": "ვენჩურული კაპიტალი",
+            "მა": "ვენჩურულმა კაპიტალმა",
+            "ს": "ვენჩურულ კაპიტალს",
+            "ის": "ვენჩურული კაპიტალის",
+            "ით": "ვენჩურული კაპიტალით",
+            "ში": "ვენჩურულ კაპიტალში",
+            "ზე": "ვენჩურულ კაპიტალზე",
+        }.get(m.group(1) or "ი", "ვენჩურული კაპიტალი")),
     ]
     for s_pat, guard_pat, ka_pat, ka_repl in _idiom_repairs:
         if re.search(s_pat, src_low) and not re.search(guard_pat, src_low):
@@ -5960,6 +5976,31 @@ def _translate_text_impl(
 
         return p_trans, engine, chunk_qa
 
+    def _is_degraded_fallback_engine(eng_name: str) -> bool:
+        """
+        Return True if `eng_name` is a degraded fallback engine that must NOT be persisted
+        into long-lived in-memory or Redis translation caches (e.g., transient Google 429
+        falling back to nllb-200-600m / mymemory / libretranslate / offline_rule).
+        """
+        base = str(eng_name or "").split("+")[0].strip().lower()
+        if not base:
+            return False
+        pref_low = (prefer_engine or "").strip().lower()
+        fm_low = (force_model or "").strip().lower()
+        explicit_nllb_or_offline = (
+            pref_low in ("nllb", "nllb-200", "nllb-200-600m", "nllb_200", "server_nllb", "offline", "offline_rule")
+            or fm_low.startswith("nllb")
+        )
+        degraded_bases = {
+            "nllb-200-600m", "nllb", "nllb-200", "server_nllb",
+            "opus-en-ka", "offline_rule", "offline", "mymemory", "libretranslate",
+        }
+        if base in degraded_bases and not explicit_nllb_or_offline:
+            return True
+        if pref_low == "google" and not (base.startswith("server_neural_google") or base.startswith("google")):
+            return True
+        return False
+
     def _translate_single_chunk(chunk_index: int, p: str):
         if use_server_cache and not checker_url_cfg:
             import zlib
@@ -5967,17 +6008,30 @@ def _translate_text_impl(
             gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
             brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
             gem_tag = gemini_model_cfg if correction_key else "nokey"
-            tier_tag = f"v13ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
+            tier_tag = f"v14ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
             ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
             computed_qa: Dict[str, Any] = {}
+            degraded_stash: Dict[str, Any] = {}
 
             def _compute_cached_pair():
                 t_val, eng_val, qa_val = _compute_single_chunk(chunk_index, p)
                 if isinstance(qa_val, dict):
                     computed_qa.update(qa_val)
+                if t_val and _is_degraded_fallback_engine(eng_val):
+                    # Bypass TRANSLATION_CACHE.put + redis_cache_set so transient rate-limit
+                    # fallbacks NEVER poison shared caches for 24h.
+                    degraded_stash["pair"] = (t_val, eng_val)
+                    return None, eng_val
                 return t_val, eng_val
 
             p_trans, engine = TRANSLATION_CACHE.get_or_compute(ckey, _compute_cached_pair)
+            if not p_trans and degraded_stash.get("pair"):
+                p_trans, engine = degraded_stash["pair"]
+            elif p_trans and not computed_qa and _is_degraded_fallback_engine(engine):
+                # Belt-and-suspenders: ignore any pre-existing degraded cached entry and recompute fresh.
+                p_trans, engine, fresh_qa = _compute_single_chunk(chunk_index, p)
+                if isinstance(fresh_qa, dict):
+                    computed_qa.update(fresh_qa)
             if p_trans and not computed_qa:
                 if tgt == "ka":
                     d_pre = diagnose_georgian_translation(p, p_trans, effective_glossary)

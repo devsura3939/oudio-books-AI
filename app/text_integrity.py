@@ -1666,9 +1666,14 @@ _KA_MENIAL_CHORES_CASE_MAP = {
 _KA_PRODROP_SUBORD = r'(?:რომ|როდესაც|როცა|სადაც|სანამ|ვიდრე|თუ|რადგან|რადგანაც|თუმცა|რათა)'
 _KA_PRODROP_OPT_ADV = (
     r'(?:(?:არ|ვერ|აღარ|ვეღარ|უკვე|კვლავ|ისევ|მუდმივად|ყოველთვის|ხშირად|მალე|მალევე|'
-    r'უცებ|უეცრად|ჩუმად|ნელა|მართლაც|ნამდვილად|პირველად|ბოლოს|დღეს|ახლა|მაშინ|აქ|იქ|'
+    r'უცებ|უეცრად|ჩუმად|ნელა|მშვიდად|წყნარად|მარტო|ბედნიერად|თავისუფლად|ღირსეულად|'
+    r'მოთმინებით|ყურადღებით|ფრთხილად|სწრაფად|მტკიცედ|უშიშრად|გულმოდგინედ|ერთგულად|'
+    r'აქტიურად|წარმატებით|დიდხანს|ერთად|მხიარულად|სევდიანად|ამაყად|მძიმედ|მსუბუქად|'
+    r'ღრმად|მკაფიოდ|ნათლად|სრულიად|ძლივს|თითქმის|აშკარად|სამწუხაროდ|საბედნიეროდ|'
+    r'მართლაც|ნამდვილად|პირველად|ბოლოს|დღეს|ახლა|მაშინ|აქ|იქ|'
     r'ჯერ|უპირველესად|საბოლოოდ|ბოლომდე|სრულად|კარგად|ძალიან)\s+)?'
 )
+_KA_PRODROP_INIT_ADV = r'(?:დღეს|ახლა|შემდეგ|ბოლოს|მაშინ|გუშინ|ხვალ|მალე|უცებ|უეცრად|მერე|ამჟამად|საბოლოოდ)'
 _KA_PRODROP_CONTRAST_FOLLOW = r'(?!\s*(?:კი|მხოლოდ|თავად|თვითონ|თვით|მაინც|უფრო|არამედ|და\s+არა)(?![ა-ჰ]))'
 _KA_PRODROP_3SG_VERBS = (
     r'(?:[ა-ჰ]{2,}(?:ობს|ობდა|ებდა|ავდა|ოდა|ებოდა|დებოდა)|'
@@ -1733,6 +1738,10 @@ _KA_PRODROP_RULES = (
     re.compile(rf'(?<![\u10A0-\u10FF])({_KA_PRODROP_SUBORD})\s+ისინი{_KA_PRODROP_CONTRAST_FOLLOW}\s+({_KA_PRODROP_OPT_ADV}{_KA_PRODROP_3PL_VERBS})(?![ა-ჰ])'),
     re.compile(rf'(?<![\u10A0-\u10FF])({_KA_PRODROP_SUBORD})\s+მათ{_KA_PRODROP_CONTRAST_FOLLOW}\s+({_KA_PRODROP_OPT_ADV}{_KA_PRODROP_3PL_DAT_ERG_VERBS})(?![ა-ჰ])'),
 )
+_KA_PRODROP_INIT_ADV_RE = re.compile(
+    rf'^(\s*)({_KA_PRODROP_INIT_ADV},?|და)\s+(?:ის|იგი){_KA_PRODROP_CONTRAST_FOLLOW}\s+((?:ერთადერთი\s+)?(?:იყო|არის|იქნება)|{_KA_PRODROP_OPT_ADV}{_KA_PRODROP_3SG_VERBS})(?![ა-ჰ])'
+)
+_KA_PRODROP_COORD_SPLIT_RE = re.compile(r'(\s*;\s*|,\s*მაგრამ(?![ა-ჰ])\s*|\s+—\s+)')
 
 _KA_CONTRASTIVE_SENT_RE = re.compile(
     r'(?<![\u10A0-\u10FF])(?:'
@@ -1764,7 +1773,7 @@ _KA_ARIS_SYNTHETIC_COPULA_MAP = {
 _KA_ARIS_SYNTHETIC_COPULA_RE = re.compile(
     r'(?<![\u10A0-\u10FF])არის\s+('
     + "|".join(re.escape(k) for k in _KA_ARIS_SYNTHETIC_COPULA_MAP)
-    + r')(?=(?:\s*[.,;:!?—–“”"\)\]]|\s*$|\s+(?:რომ|თუ|რადგან|რადგანაც|მაგრამ|ხოლო|თუმცა|რათა|სანამ|როცა|როდესაც|ვიდრე)(?![ა-ჰ])))'
+    + r')(?=(?:\s*[.,;:!?—–“”"\)\]]|\s*$|\s+(?:და|რომ|თუ|რადგან|რადგანაც|მაგრამ|ხოლო|თუმცა|რათა|სანამ|როცა|როდესაც|ვიდრე)(?![ა-ჰ])))'
 )
 _KA_RELATIVE_CLAUSE_PREFIX_RE = re.compile(
     r'(?<![\u10A0-\u10FF])(?:რომელიც|რომლებიც|რომელმაც|რომელსაც|რომლისაც|რომელშიც|ვინც|რაც)(?![ა-ჰ])'
@@ -1817,38 +1826,47 @@ def _apply_georgian_prodrop_and_calques(text: str) -> str:
         seg = _KA_REFLEXIVE_OBJ_VERB_RE.sub(r'საკუთარი თავი \1', seg)
         seg = _KA_REFLEXIVE_DAT_VERB_RE.sub(r'საკუთარ თავს \1', seg)
 
-        # Skip pro-drop inside contrastive antitheses (e.g. "ის უნდა გაიზარდოს, მე უნდა გავქრე")
-        if _is_contrastive_antithesis_sentence(seg):
-            parts[idx] = seg
-            continue
+        # Evaluate antithesis & pro-drop per major coordinate clause (split at ';', ', მაგრამ ', ' — ')
+        # so an antithesis after ', მაგრამ' (e.g. 'ის უნდა გაიზარდოს, მე უნდა გავქრე') stays 100% protected
+        # without blocking unrelated subordinate pro-drop in an earlier clause ('რომ ის წავიდა').
+        clauses = _KA_PRODROP_COORD_SPLIT_RE.split(seg)
+        for c_idx in range(0, len(clauses), 2):
+            cl = clauses[c_idx]
+            if not cl.strip() or _is_contrastive_antithesis_sentence(cl):
+                continue
 
-        # Wooden MT calques: 'მე მაქვს მიკერძოება ამის შესახებ' & bare 1sg/1pl epistemic openers
-        seg = re.sub(
-            r'(?<![\u10A0-\u10FF])მე\s+მაქვს\s+მიკერძოება\s+ამის\s+შესახებ(?![ა-ჰ])',
-            'ამ საკითხზე მიკერძოება მაქვს',
-            seg,
-        )
-        seg = re.sub(
-            r'(?<![\u10A0-\u10FF])მე\s+მაქვს\s+მიკერძოება(?![ა-ჰ])',
-            'მიკერძოება მაქვს',
-            seg,
-        )
-        seg = re.sub(
-            r'(?<![\u10A0-\u10FF])მე' + _KA_PRODROP_CONTRAST_FOLLOW + r'\s+(ვფიქრობ|მჯერა|მიმაჩნია|მგონია|ვიცი|ვგრძნობ)(,\s*რომ)(?![ა-ჰ])',
-            r'\1\2',
-            seg,
-        )
-        seg = re.sub(
-            r'(?<![\u10A0-\u10FF])ჩვენ' + _KA_PRODROP_CONTRAST_FOLLOW + r'\s+(ვფიქრობთ|გვჯერა|მიგვაჩნია|ვიცით|ვხედავთ|ვგრძნობთ)(,\s*რომ)(?![ა-ჰ])',
-            r'\1\2',
-            seg,
-        )
+            # Wooden MT calques: 'მე მაქვს მიკერძოება ამის შესახებ' & bare 1sg/1pl epistemic openers
+            cl = re.sub(
+                r'(?<![\u10A0-\u10FF])მე\s+მაქვს\s+მიკერძოება\s+ამის\s+შესახებ(?![ა-ჰ])',
+                'ამ საკითხზე მიკერძოება მაქვს',
+                cl,
+            )
+            cl = re.sub(
+                r'(?<![\u10A0-\u10FF])მე\s+მაქვს\s+მიკერძოება(?![ა-ჰ])',
+                'მიკერძოება მაქვს',
+                cl,
+            )
+            cl = re.sub(
+                r'(?<![\u10A0-\u10FF])მე' + _KA_PRODROP_CONTRAST_FOLLOW + r'\s+(ვფიქრობ|მჯერა|მიმაჩნია|მგონია|ვიცი|ვგრძნობ)(,\s*რომ)(?![ა-ჰ])',
+                r'\1\2',
+                cl,
+            )
+            cl = re.sub(
+                r'(?<![\u10A0-\u10FF])ჩვენ' + _KA_PRODROP_CONTRAST_FOLLOW + r'\s+(ვფიქრობთ|გვჯერა|მიგვაჩნია|ვიცით|ვხედავთ|ვგრძნობთ)(,\s*რომ)(?![ა-ჰ])',
+                r'\1\2',
+                cl,
+            )
 
-        # Precision subordinator + redundant pronoun + person-matched finite verb pro-drop
-        for rule_re in _KA_PRODROP_RULES:
-            seg = rule_re.sub(r'\1 \2', seg)
+            # Clause-initial temporal adverb + redundant 3sg pronoun + finite verb ('დღეს ის მშვიდად ცხოვრობს')
+            cl = _KA_PRODROP_INIT_ADV_RE.sub(r'\1\2 \3', cl)
 
-        parts[idx] = seg
+            # Precision subordinator + redundant pronoun + person-matched finite verb pro-drop
+            for rule_re in _KA_PRODROP_RULES:
+                cl = rule_re.sub(r'\1 \2', cl)
+
+            clauses[c_idx] = cl
+
+        parts[idx] = "".join(clauses)
     return "".join(parts)
 
 

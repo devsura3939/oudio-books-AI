@@ -594,11 +594,13 @@
         [/ბებია/, /(?:დეიდა|მამიდა|ბიცოლ)/, /\bAuntie\b/g, 'Grandmother', "Kinship mistranslation 'Auntie' for Georgian 'ბებია' (grandmother).", "Translate 'ბებია' as 'Grandmother' or 'Grandma'."],
         [/თვალი\s+შეავლ/, /(?!)^/, /\b(?:filled|ran)\s+(?:his|her|their|my)\s+eye\b/gi, 'glanced over', "Literal calque for Georgian idiom 'თვალი შეავლო'.", "Translate 'თვალი შეავლო' as 'glanced over' or 'cast a glance at'."],
         [/გულთან\s+ახლოს\s+მიიტან/, /(?!)^/, /\b(?:brought|carried)\s+(?:it\s+)?(?:close|near)\s+to\s+(?:his|her|their|my)\s+heart\b/gi, 'took it to heart', "Literal calque for Georgian idiom 'გულთან ახლოს მიიტანა'.", "Translate 'გულთან ახლოს მიიტანა' as 'took to heart'."],
+        [/ხელი\s+(?:არ\s+|აღარ\s+|ვერ\s+)?ჩაიქნი/, /ხელი\s+ჩამოართვ/, /\b(?:did\s+not|didn't)\s+(?:shake|wave|drop)\s+(?:his|her|their|my)\s+hand\b/gi, 'did not give up', "Literal/false mistranslation for Georgian idiom 'ხელი არ ჩაიქნია'.", "Translate 'ხელი არ ჩაიქნია' as 'did not give up'."],
         [/ხელი\s+ჩაიქნი/, /ხელი\s+ჩამოართვ/, /\b(?:(?:waved|dropped)\s+(?:his|her|their|my)\s+hand\s+down|shook\s+(?:his|her|their|my)\s+hand)\b/gi, 'gave up', "Literal/false mistranslation for Georgian idiom 'ხელი ჩაიქნია'.", "Translate 'ხელი ჩაიქნია' as 'gave up' or 'dismissed it with a wave'."],
         [/ფეხი\s+აუწყ/, /მოემზად/, /\b(?:(?:raised|put)\s+(?:his|her|their|my)\s+foot\s+(?:up\s+)?to|got\s+ready\s+for)\b/gi, 'kept pace with', "Literal/false mistranslation for Georgian idiom 'ფეხი აუწყო'.", "Translate 'ფეხი აუწყო' as 'kept pace with' or 'fell into step with'."],
         [/ყური\s+დაუგდ/, /(?!)^/, /\b(?:laid\s+down|dropped|threw)\s+(?:his|her|their|my|an)\s+ear\b/gi, 'listened closely', "Literal calque for Georgian idiom 'ყური დაუგდო'.", "Translate 'ყური დაუგდო' as 'listened closely' or 'heeded'."],
         [/თვალი\s+დახუჭ/, /(?!)^/, /\b(?:closed|shut)\s+(?:his|her|their|my|an)\s+eyes?\s+on\b/gi, 'turned a blind eye to', "Literal calque for Georgian idiom 'თვალი დახუჭა'.", "Translate 'თვალი დახუჭა' as 'turned a blind eye to'."],
-        [/ენა\s+ჩაუვარდ/, /(?!)^/, /\b(?:his|her|their|my)\s+tongue\s+(?:fell|dropped)\s+(?:in|inside)\b/gi, 'was left speechless', "Literal calque for Georgian idiom 'ენა ჩაუვარდა'.", "Translate 'ენა ჩაუვარდა' as 'was left speechless'."],
+        [/ენა\s+ჩაუვარდ/, /(?!)^/, /\b((?:the\s+)?[A-Za-z]+)(?:'s|’s|s')\s+tongue\s+(?:fell|dropped)(?:\s+(?:out|in|inside|down))?\b/gi, '$1 was left speechless', "Literal calque for Georgian idiom 'ენა ჩაუვარდა'.", "Translate 'ენა ჩაუვარდა' as 'was left speechless'."],
+        [/ენა\s+ჩაუვარდ/, /(?!)^/, /\b(?:his|her|their|my)\s+tongue\s+(?:fell|dropped)(?:\s+(?:out|in|inside|down))?\b/gi, 'was left speechless', "Literal calque for Georgian idiom 'ენა ჩაუვარდა'.", "Translate 'ენა ჩაუვარდა' as 'was left speechless'."],
         [/თავბრუ\s+დაეხვ/, /(?!)^/, /\b(?:head-?whirl|dizziness)\s+wrapped\s+(?:around\s+)?(?:him|her|them|me)\b/gi, 'grew dizzy', "Literal calque for Georgian idiom 'თავბრუ დაეხვა'.", "Translate 'თავბრუ დაეხვა' as 'grew dizzy' or 'felt overwhelmed'."],
         [/ფრთები\s+შეესხ/, /(?!)^/, /\bwings\s+(?:were\s+poured|poured)\s+(?:onto|on)\b/gi, 'felt inspired by', "Literal calque for Georgian idiom 'ფრთები შეესხა'.", "Translate 'ფრთები შეესხა' as 'felt inspired' or 'took flight'."],
         [/წყალს\s+გაატან/, /(?!)^/, /\b(?:sent|handed)\s+(?:it\s+)?(?:with|to)\s+the\s+water\b/gi, 'threw it away', "Literal calque for Georgian idiom 'წყალს გაატანა'.", "Translate 'წყალს გაატანა' as 'threw away' or 'wasted'."],
@@ -626,16 +628,19 @@
         [/ნეტავ[\s\S]{0,80}გვცოდნოდ/, /(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])/, /\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+known(?:\s+us)?\b/gi, 'If only we had known', "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვცოდნოდა'.", "Translate 'ნეტავ ... გვცოდნოდა' as 'If only we had known'."],
         [/ნეტავ[\s\S]{0,80}გვექნ/, /(?<![ა-ჰ])(?:შენ|თქვენ)(?![ა-ჰ])/, /\b(?:(?:If\s+only|I\s+wish|Would\s+that)\s+)?(?:you|they|he|she)\s+(?:would\s+have|should\s+have|had)\s+done(?:\s+(?:it\s+)?(?:for|to)\s+us)?\b/gi, 'If only we had done', "Person flip on Georgian 1st-person plural optative 'ნეტავ ... გვექნა'.", "Translate 'ნეტავ ... გვექნა' as 'If only we had done'."],
         // Iteration 3 deterministic KA -> EN idiom calque repairs (parity with Python)
+        [/გული\s+დასწყდ/, /გული\s+შეეკუმშ/, /\b([A-Z][a-z]+)(?:'s|’s)\s+heart\s+sank\b/g, '$1 felt disappointed', "Literal/imprecise rendering for Georgian idiom 'გული დასწყდა'.", "Translate 'გული დასწყდა' as 'felt disappointed / saddened'."],
         [/გული\s+დასწყდ/, /(?!)^/, /\b(?:his|her|their|my)\s+heart\s+(?:broke\s+off|snapped\s+off|fell\s+short)\b/gi, 'felt disappointed', "Literal calque for Georgian idiom 'გული დასწყდა'.", "Translate 'გული დასწყდა' as 'felt disappointed / heartbroken'."],
         [/თვალი\s+გაუსწორ/, /(?!)^/, /\bstraightened\s+(?:his|her|their|my)\s+eyes?\b/gi, 'faced squarely', "Literal calque for Georgian idiom 'თვალი გაუსწორა'.", "Translate 'თვალი გაუსწორა' as 'faced squarely' or 'looked straight in the eye'."],
+        [/თვალი\s+გაუსწორ/, /(?!)^/, /\b(?:looked|stared)\s+at\s+(the\s+truth|reality|the\s+facts|danger)\b/gi, 'faced $1', "Literal rendering for Georgian idiom 'თვალი გაუსწორა'.", "Translate 'თვალი გაუსწორა' as 'faced' or 'looked straight in the eye'."],
         [/ფეხი\s+აითრი/, /(?!)^/, /\b(?:pulled|lifted|dragged)\s+up\s+(his|her|their|my)\s+(?:foot|leg)\b/gi, 'dragged $1 feet', "Literal calque for Georgian idiom 'ფეხი აითრია'.", "Translate 'ფეხი აითრია' as 'dragged one's feet' or 'hesitated'."],
         [/კბილი\s+დაადგ/, /(?!)^/, /\b(?:put|placed|set)\s+(his|her|their|my)\s+tooth\s+on\b/gi, 'set $1 sights on', "Literal calque for Georgian idiom 'კბილი დაადგა'.", "Translate 'კბილი დაადგა' as 'set one's sights on'."],
         [/კბილი\s+დაადგ/, /(?!)^/, /\b(?:put|placed|set)\s+a\s+tooth\s+on\b/gi, 'set sights on', "Literal calque for Georgian idiom 'კბილი დაადგა'.", "Translate 'კბილი დაადგა' as 'set one's sights on'."],
-        [/გულზე\s+მოეშვ/, /(?!)^/, /\b(?:it\s+)?loosened\s+on\s+(?:his|her|their|my)\s+heart\b/gi, 'felt a wave of relief', "Literal calque for Georgian idiom 'გულზე მოეშვა'.", "Translate 'გულზე მოეშვა' as 'felt a wave of relief'."],
+        [/გულზე\s+მოეშვ/, /(?!)^/, /\b(?:he|she|it)\s+(?:fell|dropped|loosened|let\s+go)\s+on\s+([A-Z][a-z]+)(?:'s|’s)\s+heart\b/gi, '$1 felt a wave of relief', "Literal calque for Georgian idiom 'გულზე მოეშვა'.", "Translate 'გულზე მოეშვა' as 'felt a wave of relief'."],
+        [/გულზე\s+მოეშვ/, /(?!)^/, /\b(?:(?:he|she|it)\s+(?:fell|dropped|loosened|let\s+go)|(?:it\s+)?loosened)\s+on\s+(?:his|her|their|my)\s+heart\b/gi, 'felt a wave of relief', "Literal calque for Georgian idiom 'გულზე მოეშვა'.", "Translate 'გულზე მოეშვა' as 'felt a wave of relief'."],
         [/ხელცარიელ/, /(?!)^/, /\bhand-?empty\b/gi, 'empty-handed', "Literal calque for Georgian 'ხელცარიელი'.", "Translate 'ხელცარიელი' as 'empty-handed'."],
         [/უკან\s+არ\s+დაიხი/, /(?!)^/, /\bdid\s+not\s+step\s+back\s+behind\b/gi, 'did not back down', "Literal calque for Georgian idiom 'უკან არ დაიხია'.", "Translate 'უკან არ დაიხია' as 'did not back down'."],
         [/თავი\s+მოაბ/, /(?!)^/, /\btied\s+(?:a|his|her|their|my)\s+head\s+to\b/gi, 'managed to finish', "Literal calque for Georgian idiom 'თავი მოაბა'.", "Translate 'თავი მოაბა' as 'managed to finish' or 'pulled together'."],
-        [/შუბლი\s+შეიკრ/, /(?!)^/, /\b(?:tied|bound|fastened)\s+(his|her|their|my)\s+forehead\b/gi, 'furrowed $1 brow', "Literal calque for Georgian idiom 'შუბლი შეიკრა'.", "Translate 'შუბლი შეიკრა' as 'furrowed one's brow' or 'frowned'."],
+        [/შუბლი\s+შეიკრ/, /(?!)^/, /\b(?:tied|bound|fastened|closed|knitted|knit)\s+(his|her|their|my)\s+forehead\b/gi, 'furrowed $1 brow', "Literal calque for Georgian idiom 'შუბლი შეიკრა'.", "Translate 'შუბლი შეიკრა' as 'furrowed one's brow' or 'frowned'."],
         [/ცაზე\s+ფრინავ/, /(?!)^/, /\bwas\s+flying\s+(?:on|in)\s+the\s+sky\b/gi, 'was over the moon', "Literal calque for Georgian idiom 'ცაზე ფრინავდა'.", "Translate 'ცაზე ფრინავდა' as 'was over the moon'."],
         [/თვალი\s+აეხილ/, /(?!)^/, /\b(his|her|their|my)\s+eye\s+was\s+peeled\s+open\b/gi, '$1 eyes were opened', "Literal calque for Georgian idiom 'თვალი აეხილა'.", "Translate 'თვალი აეხილა' as 'had one's eyes opened'."],
         [/ხელი\s+გაუმართ/, /(?!)^/, /\bstraightened\s+(?:a|his|her|their|my)\s+hand\s+(?:for|to)\b/gi, 'lent a helping hand to', "Literal calque for Georgian idiom 'ხელი გაუმართა'.", "Translate 'ხელი გაუმართა' as 'lent a helping hand'."],
@@ -820,6 +825,14 @@
         ['აკაკი', /\bAkaki\b/i],
         ['ვაჟა', /\bVazha\b/i],
         ['ერეკლე', /\bErekle\b/i],
+        ['ლუკა', /\bLuka\b/i],
+        ['სანდრო', /\bSandro\b/i],
+        ['გურამ', /\bGuram\b/i],
+        ['ოთარ', /\bOtar\b/i],
+        ['ლაშა', /\bLasha\b/i],
+        ['ზაზა', /\bZaza\b/i],
+        ['კახა', /\bKakha\b/i],
+        ['მიხეილ', /\b(?:Mikheil|Mikhail)\b/i],
         ['მამა', /\b(?:father|dad|papa)\b/i],
         ['მამის', /\b(?:father|dad|papa)\b/i],
         ['ბაბუ', /\b(?:grandfather|grandpa)\b/i],
@@ -845,16 +858,16 @@
     function _analyzeSentenceProdropGender(src, enS, kaS, activeGender, chunkFemaleOnly, chunkMaleOnly) {
         const enHasMaleActor = EN_MALE_ACTOR_RE.test(enS);
         const enHasFemaleActor = EN_FEMALE_ACTOR_RE.test(enS);
-        const kaSFemale = kaS ? KA_FEMALE_CUES.some(c => kaS.includes(c)) : false;
-        const kaSMale = kaS ? KA_MALE_CUES.some(c => kaS.includes(c)) : false;
+        const kaSFemale = kaS ? _hasKaFemaleCue(kaS) : false;
+        const kaSMale = kaS ? _hasKaMaleCue(kaS) : false;
 
         let hasMatchedF = false;
         for (const [kaCue, enRe] of KA_EN_FEMALE_PAIRS) {
-            if (src.includes(kaCue) && enRe.test(enS)) { hasMatchedF = true; break; }
+            if (_hasKaWordCue(src, kaCue) && enRe.test(enS)) { hasMatchedF = true; break; }
         }
         let hasMatchedM = false;
         for (const [kaCue, enRe] of KA_EN_MALE_PAIRS) {
-            if (src.includes(kaCue) && enRe.test(enS)) { hasMatchedM = true; break; }
+            if (_hasKaWordCue(src, kaCue) && enRe.test(enS)) { hasMatchedM = true; break; }
         }
 
         if ((enHasMaleActor && enHasFemaleActor) || (kaSFemale && kaSMale)) {
@@ -863,8 +876,8 @@
                 const [enMat, , enSub] = enSplit;
                 const kaSplit = kaS ? _splitOnce(kaS, KA_ROM_SPLIT_RE) : [kaS];
                 const kaMat = kaSplit.length === 3 ? kaSplit[0] : '';
-                const kaMatFemale = kaMat ? KA_FEMALE_CUES.some(c => kaMat.includes(c)) : false;
-                const kaMatMale = kaMat ? KA_MALE_CUES.some(c => kaMat.includes(c)) : false;
+                const kaMatFemale = kaMat ? _hasKaFemaleCue(kaMat) : false;
+                const kaMatMale = kaMat ? _hasKaMaleCue(kaMat) : false;
 
                 const enMatFemale = EN_FEMALE_ACTOR_RE.test(enMat);
                 const enMatMale = EN_MALE_ACTOR_RE.test(enMat);
@@ -897,7 +910,7 @@
         }
         return { targetGender: null, scope: 'none', nextActive };
     }
-    const EN_MALE_ACTOR_RE = /\b(?:Giorgi|George|Davit|David|Irakli|Levan|Nika|Nikoloz|Aleksandre|Alexander|Zurab|Tornike|Vakhtang|Beka|Shota|Ilia|Akaki|Vazha|Erekle|king|monarch|prince|father|dad|papa|grandfather|grandpa|boy|son|brother|uncle|husband|man|gentleman|knight|monk|priest|soldier|captain)\b/i;
+    const EN_MALE_ACTOR_RE = /\b(?:Giorgi|George|Davit|David|Irakli|Levan|Nika|Nikoloz|Aleksandre|Alexander|Zurab|Tornike|Vakhtang|Beka|Shota|Ilia|Akaki|Vazha|Erekle|Luka|Sandro|Guram|Otar|Lasha|Zaza|Kakha|Mikheil|Mikhail|king|monarch|prince|father|dad|papa|grandfather|grandpa|boy|son|brother|uncle|husband|man|gentleman|knight|monk|priest|soldier|captain)\b/i;
     const EN_FEMALE_ACTOR_RE = /\b(?:Nino|Tamara?|Mariam|Eka|Ana|Anna|Ketevan|Maia|Maya|Natia|Elene|Sopho|Sophio|Sofo|Salome|mother|mom|mama|grandmother|grandma|granny|girl|woman|lady|madam|queen|sister|aunt|wife|daughter)\b/i;
     const EN_MALE_PRON_RE = /\b(?:he|him|his|himself)\b/gi;
     const EN_FEMALE_PRON_RE = /\b(?:she|her|hers|herself)\b/gi;
@@ -910,8 +923,27 @@
     const KA_MALE_CUES = [
         'გიორგი', 'დავით', 'ირაკლი', 'ლევან', 'ნიკა', 'ნიკოლოზ', 'ალექსანდრე',
         'ზურაბ', 'თორნიკე', 'ვახტანგ', 'ბექა', 'შოთა', 'ილია', 'აკაკი', 'ვაჟა',
-        'ერეკლე', 'მამა', 'მამის', 'პაპა', 'პაპის', 'პაპამ', 'ბაბუ', 'მეფე', 'ბიჭი', 'ბიჭის', 'ვაჟი', 'ვაჟის', 'ბიძა', 'ძმა', 'ძმის',
+        'ერეკლე', 'ლუკა', 'სანდრო', 'გურამ', 'ოთარ', 'ლაშა', 'ზაზა', 'კახა', 'მიხეილ',
+        'მამა', 'მამის', 'პაპა', 'პაპის', 'პაპამ', 'ბაბუ', 'მეფე', 'ბიჭი', 'ბიჭის', 'ვაჟი', 'ვაჟის', 'ბიძა', 'ძმა', 'ძმის',
     ];
+    const KA_CASE_SUFFIX_PAT = '(?:ი|მ|მა|ს|სა|ის|სი|ით|თი|ად|ო|ებ[ა-ჰ]*)?';
+    const KA_FEMALE_CUE_RE = new RegExp(
+        `(?<![\\u10A0-\\u10FF])(?:(?:ნინო|თამარ|მარიამ|ქეთევან|ელენე|სოფიო|ნათია|მანანა|ნაირა|სალომე|ხათუნა|ბები|გოგონ|ქალბატონ|დედოფალ)[ა-ჰ]{0,4}|(?:ეკა|ანა|მაია|სოფო|მზია|ლალი|ლია|თეა|დედა|დედის)${KA_CASE_SUFFIX_PAT})(?![ა-ჰ])`
+    );
+    const KA_MALE_CUE_RE = new RegExp(
+        `(?<![\\u10A0-\\u10FF])(?:(?:გიორგი|დავით|ირაკლი|ლევან|ნიკოლოზ|ალექსანდრ|ზურაბ|თორნიკე|ვახტანგ|აკაკი|ერეკლე|სანდრო|გურამ|ოთარ|მიხეილ|ბაბუ|მეფე|ბიჭ|ვაჟ)[ა-ჰ]{0,4}|(?:ნიკა|ბექა|შოთა|ილია|ვაჟა|ლუკა|ლაშა|ზაზა|კახა|მამა|მამის|პაპა|პაპის|პაპამ|ბიძა|ძმა|ძმის)${KA_CASE_SUFFIX_PAT})(?![ა-ჰ])`
+    );
+    function _hasKaFemaleCue(text) {
+        return Boolean(text && KA_FEMALE_CUE_RE.test(text));
+    }
+    function _hasKaMaleCue(text) {
+        return Boolean(text && KA_MALE_CUE_RE.test(text));
+    }
+    function _hasKaWordCue(text, cue) {
+        if (!text || !cue) return false;
+        const esc = cue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(?<![\\u10A0-\\u10FF])${esc}${KA_CASE_SUFFIX_PAT}(?![ა-ჰ])`).test(text);
+    }
 
     const EN_LITERARY_KNOWLEDGE_BLOCKS = {
         idioms: "NATIVE KA->EN IDIOM MASTERY: Never translate Georgian somatic or figurative idioms word-for-word. Render naturally into literary English: სული მოითქვა -> caught one's breath; ენით დაკოდილი -> wounded by harsh words; თვალი შეავლო -> glanced over; გულთან ახლოს მიიტანა -> took to heart; ხელი ჩაიქნია -> gave up / dismissed it with a wave; ფეხი აუწყო -> kept pace with; ყური დაუგდო -> heeded / listened closely; თვალი დახუჭა -> turned a blind eye; ენა ჩაუვარდა -> was left speechless; თავბრუ დაეხვა -> grew dizzy / felt overwhelmed; გული გაუტყდა -> lost heart; ფრთები შეესხა -> felt inspired / took flight; წყალს გაატანა -> threw away / wasted; ცამდე აიყვანა -> praised to the skies; ქვა ქვაზე არ დატოვა -> left no stone unturned / tore to shreds; ჭკუაზე არ იყო -> was beside oneself; გული დასწყდა -> felt saddened; მხრები აიჩეჩა -> shrugged; თავი გააქნია -> shook one's head; თვალი ვერ მოსწყვიტა -> couldn't take one's eyes off; გული გადაუშალა -> opened one's heart; კბილი კბილს დააჭირა -> gritted one's teeth; ცივი წყალი გადაასხა -> poured cold water on.",
@@ -1050,8 +1082,8 @@
 
         let gender_mismatch_count = 0;
         if (src && /[\u10A0-\u10FF]/.test(src)) {
-            let hasFemale = KA_FEMALE_CUES.some(c => src.includes(c));
-            let hasMale = KA_MALE_CUES.some(c => src.includes(c));
+            let hasFemale = _hasKaFemaleCue(src);
+            let hasMale = _hasKaMaleCue(src);
             if (chapterContext && typeof chapterContext === 'object') {
                 const cg = chapterContext.character_genders || chapterContext.characterGenders || {};
                 if (cg && typeof cg === 'object') {
@@ -1337,8 +1369,8 @@
 
     function _repairSentenceLevelGenderEn(src, text) {
         if (!src || !text || !/[\u10A0-\u10FF]/.test(src)) return text;
-        const chunkHasFemale = KA_FEMALE_CUES.some(c => src.includes(c));
-        const chunkHasMale = KA_MALE_CUES.some(c => src.includes(c));
+        const chunkHasFemale = _hasKaFemaleCue(src);
+        const chunkHasMale = _hasKaMaleCue(src);
         const chunkFemaleOnly = chunkHasFemale && !chunkHasMale;
         const chunkMaleOnly = chunkHasMale && !chunkHasFemale;
         let activeGender = chunkFemaleOnly ? 'she/her' : (chunkMaleOnly ? 'he/him' : null);
@@ -1387,7 +1419,7 @@
         if (/\b(?:we|our|us|ourselves)\b/i.test(sentence) || src.includes('მოვითქვით')) return 'our';
         if (/\b(?:they|their|them|themselves)\b/i.test(sentence) || src.includes('მოითქვეს')) return 'their';
         if (/\b(?:you|your|yourself)\b/i.test(sentence)) return 'your';
-        if (KA_FEMALE_CUES.some(c => src.includes(c)) && !KA_MALE_CUES.some(c => src.includes(c))) return 'her';
+        if (_hasKaFemaleCue(src) && !_hasKaMaleCue(src)) return 'her';
         return 'his';
     }
 

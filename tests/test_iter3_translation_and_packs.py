@@ -525,3 +525,221 @@ def test_active_pack_en_v13_100_percent_limits_and_zero_monarch_leaks():
     assert apply_pack("The judge tied his forehead.", pack["items"], "translate") == "The judge furrowed his brow."
     assert apply_pack("The envoy returned hand-empty.", pack["items"], "translate") == "The envoy returned empty-handed."
     assert apply_pack("ხელცარიელი", pack["items"], "translate") == "empty-handed"
+
+
+# ── 7. Iteration 3.1 Live-Audit P1/P2 Fixes ──────────────────────────────────
+
+
+def test_iter31_p1_degraded_fallback_never_cached_in_memory_or_redis():
+    """P1: Transient Google 429 fallback to nllb-200-600m must NEVER poison TRANSLATION_CACHE or Redis."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from app.runtime_guard import TRANSLATION_CACHE
+
+    TRANSLATION_CACHE.clear()
+    src = "The printing press reshaped every European information network."
+    nllb_out = "სტამბამ შეცვალა ევროპის საინფორმაციო ქსელი."
+    google_out = "საბეჭდმა დაზგამ შეცვალა ევროპის ყოველი საინფორმაციო ქსელი."
+
+    redis_writes = []
+
+    def _fake_redis_set(ns, key, val, ttl_sec=3600):
+        redis_writes.append((ns, key, val, ttl_sec))
+        return True
+
+    resp_429 = SimpleNamespace(status_code=429, json=lambda: None)
+    resp_200 = SimpleNamespace(status_code=200, json=lambda: [[[google_out, src]]])
+
+    # Phase 1: Simulate transient Google 429 (all 3 retry attempts fail) -> falls back to NLLB
+    with patch("app.translation_engine.is_testing_env", return_value=False), \
+         patch("app.translation_engine._http_get", return_value=resp_429), \
+         patch("app.translation_engine.GoogleTranslator", None), \
+         patch("app.nllb_translator.is_nllb_available", return_value=True), \
+         patch("app.nllb_translator.translate_with_nllb", return_value=nllb_out), \
+         patch("app.runtime_guard.redis_cache_get", return_value=None), \
+         patch("app.runtime_guard.redis_cache_set", side_effect=_fake_redis_set):
+        res_degraded = te.translate_text(src, source_lang="en", target_lang="ka", request_context={"prefer_engine": "google"})
+        assert res_degraded["success"] is True
+        assert "nllb" in res_degraded["engine"]
+        # Degraded fallback MUST NOT be persisted to Redis or in-memory TRANSLATION_CACHE
+        assert len(redis_writes) == 0, f"Degraded fallback poisoned Redis: {redis_writes}"
+        assert TRANSLATION_CACHE.stats()["entries"] == 0
+
+    # Phase 2: Google recovers -> MUST compute fresh Google and cache cleanly
+    with patch("app.translation_engine.is_testing_env", return_value=False), \
+         patch("app.translation_engine._http_get", return_value=resp_200) as mock_get, \
+         patch("app.translation_engine.GoogleTranslator", None), \
+         patch("app.runtime_guard.redis_cache_get", return_value=None), \
+         patch("app.runtime_guard.redis_cache_set", side_effect=_fake_redis_set):
+        res_good = te.translate_text(src, source_lang="en", target_lang="ka", request_context={"prefer_engine": "google"})
+        assert res_good["success"] is True
+        assert "server_neural_google" in res_good["engine"]
+        assert len(redis_writes) == 1
+        assert "server_neural_google" in redis_writes[0][2]["engine"]
+        assert TRANSLATION_CACHE.stats()["entries"] == 1
+        assert mock_get.call_count == 1
+
+        # Phase 3: Repeat request hits clean Google cache (zero extra HTTP calls)
+        res_cached = te.translate_text(src, source_lang="en", target_lang="ka", request_context={"prefer_engine": "google"})
+        assert res_cached["success"] is True
+        assert "+cache" in res_cached["engine"]
+        assert mock_get.call_count == 1
+
+    # Phase 4: Explicit prefer_engine="nllb" IS still allowed to cache normally
+    TRANSLATION_CACHE.clear()
+    redis_writes.clear()
+    with patch("app.translation_engine.is_testing_env", return_value=False), \
+         patch("app.nllb_translator.is_nllb_available", return_value=True), \
+         patch("app.nllb_translator.translate_with_nllb", return_value=nllb_out), \
+         patch("app.runtime_guard.redis_cache_get", return_value=None), \
+         patch("app.runtime_guard.redis_cache_set", side_effect=_fake_redis_set):
+        res_explicit_nllb = te.translate_text(src, source_lang="en", target_lang="ka", request_context={"prefer_engine": "nllb"})
+        assert res_explicit_nllb["success"] is True
+        assert len(redis_writes) == 1
+        assert TRANSLATION_CACHE.stats()["entries"] == 1
+    TRANSLATION_CACHE.clear()
+
+
+def test_iter31_p1_ka_to_en_male_prodrop_word_boundary_and_live_google_idioms():
+    """P1: Word-bounded KA gender cues ('მისაყვანად' != 'ანა') + live Google-MT idiom calques."""
+    # Exact live Oracle KA->EN passage where 'მისაყვანად' previously triggered false 'ანა' female match
+    src_live = (
+        "გიორგის თავიდან გული დასწყდა, როცა ხელცარიელი დაბრუნდა, მაგრამ ხელი არ ჩაიქნია და უკან არ დაიხია. "
+        "მან სიმართლეს თვალი გაუსწორა, შუბლი შეიკრა და საქმის ბოლომდე მისაყვანად ქვა ქვაზე არ დატოვა. "
+        "როდესაც მოწინააღმდეგეს ენა ჩაუვარდა და მხოლოდ მხრები აიჩეჩა, გიორგის გულზე მოეშვა."
+    )
+    raw_google = (
+        "Giorgi's heart sank when he returned empty-handed, but he did not shake his hand and did not retreat. "
+        "She looked at the truth, closed her forehead and left no stone unturned to bring the case to the end. "
+        "When the opponent's tongue fell out and he only shrugged his shoulders, he fell on Giorgi's heart."
+    )
+
+    fl_before = score_english_fluency(src_live, raw_google)
+    assert fl_before["metrics"]["gender_mismatch_count"] == 2
+    assert fl_before["metrics"]["idiom_calque_count"] >= 4
+
+    cleaned = clean_ka_to_en_translation(src_live, raw_google)
+    assert "Giorgi felt disappointed" in cleaned
+    assert "did not give up" in cleaned
+    assert "did not shake his hand" not in cleaned
+    assert "He faced the truth, furrowed his brow" in cleaned
+    assert "She looked" not in cleaned
+    assert "closed her forehead" not in cleaned
+    assert "the opponent was left speechless" in cleaned
+    assert "tongue fell out" not in cleaned
+    assert "Giorgi felt a wave of relief" in cleaned
+    assert "fell on Giorgi's heart" not in cleaned
+
+    fl_after = score_english_fluency(src_live, cleaned)
+    assert fl_after["metrics"]["gender_mismatch_count"] == 0
+    assert fl_after["metrics"]["idiom_calque_count"] == 0
+    assert fl_after["score"] == 100
+
+    # Also verify inflected male names (დავითის, ლევანის, ნიკას, ლუკას) carry he/him across sentences
+    src_davit = "დავითის აზრით, ძალიან რთული საქმე იყო. მან თვალი გაუსწორა სიმართლეს და შუბლი შეიკრა."
+    raw_davit = "In Davit's opinion, it was a very difficult task. She looked at the truth and closed her forehead."
+    fixed_davit = clean_ka_to_en_translation(src_davit, raw_davit)
+    assert "He faced the truth and furrowed his brow." in fixed_davit
+    assert score_english_fluency(src_davit, fixed_davit)["score"] == 100
+
+    # Verify JS parity for the exact live Oracle passage & inflected male cues
+    script = r"""
+    const assert = require('node:assert/strict');
+    const en = require('./static/english-linguistics.js');
+    const src = 'გიორგის თავიდან გული დასწყდა, როცა ხელცარიელი დაბრუნდა, მაგრამ ხელი არ ჩაიქნია და უკან არ დაიხია. მან სიმართლეს თვალი გაუსწორა, შუბლი შეიკრა და საქმის ბოლომდე მისაყვანად ქვა ქვაზე არ დატოვა. როდესაც მოწინააღმდეგეს ენა ჩაუვარდა და მხოლოდ მხრები აიჩეჩა, გიორგის გულზე მოეშვა.';
+    const raw = "Giorgi's heart sank when he returned empty-handed, but he did not shake his hand and did not retreat. She looked at the truth, closed her forehead and left no stone unturned to bring the case to the end. When the opponent's tongue fell out and he only shrugged his shoulders, he fell on Giorgi's heart.";
+    const cleaned = en.cleanKaToEnTranslation(src, raw);
+    assert.ok(cleaned.includes('Giorgi felt disappointed'), cleaned);
+    assert.ok(cleaned.includes('did not give up'), cleaned);
+    assert.ok(cleaned.includes('He faced the truth, furrowed his brow'), cleaned);
+    assert.ok(cleaned.includes('the opponent was left speechless'), cleaned);
+    assert.ok(cleaned.includes('Giorgi felt a wave of relief'), cleaned);
+    assert.equal(en.scoreEnglishFluency(src, cleaned).score, 100);
+    console.log('JS_31_EN_OK');
+    """
+    proc = subprocess.run([str(NODE_BIN), "-e", script], cwd=str(REPO_DIR), capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"JS EN 3.1 parity failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
+    assert "JS_31_EN_OK" in proc.stdout
+
+
+def test_iter31_p2_en_ka_3_fluency_copula_before_da_clause_antithesis_and_nonfiction():
+    """P2: Copula before 'და', clause-scoped antithesis, EN_KA_3 >= 93, plus ZTO/Nexus Google calques."""
+    # 1. Synthetic copula before 'და' + strict negation & attributive guards
+    cop_in = "ეს ნაბიჯი არის მნიშვნელოვანი და გზა არის შესაძლებელი, მაგრამ შედეგი არ არის მარტივი. ეს არის მნიშვნელოვანი საკითხი."
+    cop_out = elevate_georgian_style_rules(cop_in)
+    assert "ეს ნაბიჯი მნიშვნელოვანია და გზა შესაძლებელია, მაგრამ შედეგი არ არის მარტივი." in cop_out
+    assert "ეს არის მნიშვნელოვანი საკითხი." in cop_out
+
+    # 2. Clause-scoped antithesis guard: drops 'რომ ის წავიდა' BEFORE ', მაგრამ' while preserving antithesis AFTER
+    mix_in = "მან თქვა, რომ ის წავიდა სახლში, მაგრამ ის უნდა გაიზარდოს, მე უნდა გავქრე."
+    mix_out = elevate_georgian_style_rules(mix_in)
+    assert "რომ წავიდა სახლში" in mix_out
+    assert "ის უნდა გაიზარდოს, მე უნდა გავქრე." in mix_out
+
+    # 3. EN_KA_3 fluency lift to >= 93 (sentence-initial temporal adverb + 'და ის' pro-drop + oblique რომელმაც not penalized)
+    en_ka_3_p1 = (
+        "ნინო იყო ქალი, რომელმაც სოფელი დიდი წყალდიდობის დროს გადაარჩინა. "
+        "და ის ერთადერთი იყო, ვინც იცოდა, საიდან იწყებოდა დამალული მთის ბილიკი. "
+        "დღეს ის მშვიდად ცხოვრობს ხეობის ზემოთ. "
+        "მას ორი ვაჟი და ძველი მწყემსი ძაღლი ჰყავს, რომელიც არასდროს ტოვებს მის აივანს."
+    )
+    en_ka_3_p2 = (
+        "ეს იყო მძიმე ბრძოლა მკაცრი ზამთრისა და ხელისუფლების დუმილის წინააღმდეგ, "
+        "მაგრამ ქვის ხიდი საბოლოოდ აღდგა გაზაფხულამდე და მისი სიმამაცე არასდროს დაუვიწყებია ხეობის ხალხს."
+    )
+    e1 = elevate_georgian_style_rules(en_ka_3_p1)
+    e2 = elevate_georgian_style_rules(en_ka_3_p2)
+    assert "დღეს მშვიდად ცხოვრობს" in e1
+    assert "და ერთადერთი იყო" in e1
+    fl_p1_before = score_georgian_fluency("", en_ka_3_p1)
+    fl_p1_after = score_georgian_fluency("", e1)
+    fl_p2_after = score_georgian_fluency("", e2)
+    assert fl_p1_after["metrics"]["human_romelits_count"] == 0
+    assert fl_p1_after["score"] > fl_p1_before["score"]
+    # Per-paragraph translate_text average lifts from 89 -> >= 94
+    avg_e3 = int(round((fl_p1_after["score"] + fl_p2_after["score"]) / 2))
+    assert avg_e3 >= 93, f"Expected EN_KA_3 per-paragraph fluency >= 93, got {avg_e3} (p1={fl_p1_after}, p2={fl_p2_after})"
+    full_e3 = e1 + "\n\n" + e2
+    fl_e3 = score_georgian_fluency("", full_e3)
+    assert fl_e3["metrics"]["human_romelits_count"] == 0
+    assert fl_e3["score"] >= 91, f"Expected EN_KA_3 joined fluency >= 91, got {fl_e3}"
+
+    # 4. Zero to One 'სარისკო კაპიტალში' & Nexus 'სტამბამ' source-aligned repairs
+    zto_fixed = te.repair_source_aligned_georgian(
+        "In venture capital, returns follow a power law.",
+        "სარისკო კაპიტალში, ანაზღაურება მიჰყვება ძალაუფლების კანონს.",
+    )
+    assert "ვენჩურულ კაპიტალში" in zto_fixed
+    assert "ხარისხობრივი კანონს" in zto_fixed
+
+    nex_fixed = te.repair_source_aligned_georgian(
+        "When the printing press transformed Europe's information network.",
+        "როდესაც სტამბამ შეცვალა ევროპის საინფორმაციო ქსელი.",
+    )
+    assert "საბეჭდმა დაზგამ" in nex_fixed
+
+    # 5. JS parity for all P2 fixes
+    script = r"""
+    const assert = require('node:assert/strict');
+    const ka = require('./static/georgian-linguistics.js');
+    const cop = ka.elevateGeorgianNativeStyle('ეს ნაბიჯი არის მნიშვნელოვანი და გზა არის შესაძლებელი, მაგრამ შედეგი არ არის მარტივი. ეს არის მნიშვნელოვანი საკითხი.');
+    assert.ok(cop.includes('ეს ნაბიჯი მნიშვნელოვანია და გზა შესაძლებელია, მაგრამ შედეგი არ არის მარტივი.'), cop);
+    assert.ok(cop.includes('ეს არის მნიშვნელოვანი საკითხი.'), cop);
+
+    const mix = ka.elevateGeorgianNativeStyle('მან თქვა, რომ ის წავიდა სახლში, მაგრამ ის უნდა გაიზარდოს, მე უნდა გავქრე.');
+    assert.ok(mix.includes('რომ წავიდა სახლში'), mix);
+    assert.ok(mix.includes('ის უნდა გაიზარდოს, მე უნდა გავქრე.'), mix);
+
+    const e3 = ka.elevateGeorgianNativeStyle('და ის ერთადერთი იყო, ვინც იცოდა. დღეს ის მშვიდად ცხოვრობს ხეობის ზემოთ.');
+    assert.ok(e3.includes('და ერთადერთი იყო'), e3);
+    assert.ok(e3.includes('დღეს მშვიდად ცხოვრობს'), e3);
+
+    const zto = ka.repairSourceAlignedGeorgian('In venture capital, returns follow a power law.', 'სარისკო კაპიტალში, ანაზღაურება მიჰყვება ძალაუფლების კანონს.');
+    assert.ok(zto.includes('ვენჩურულ კაპიტალში'), zto);
+    const nex = ka.repairSourceAlignedGeorgian('When the printing press transformed Europe.', 'როდესაც სტამბამ შეცვალა ევროპა.');
+    assert.ok(nex.includes('საბეჭდმა დაზგამ'), nex);
+    console.log('JS_31_KA_OK');
+    """
+    proc = subprocess.run([str(NODE_BIN), "-e", script], cwd=str(REPO_DIR), capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"JS KA 3.1 parity failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
+    assert "JS_31_KA_OK" in proc.stdout

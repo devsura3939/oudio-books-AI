@@ -423,7 +423,8 @@ def test_pdf_scanned_page_detection_metadata_keeps_bookdata_schema_intact(tmp_pa
 def test_clean_ocr_text_artifacts_repairs_ka_homoglyphs_and_preserves_english():
     mixed = (
         "სaქართველო და ქალაქoბა მeგობრებთან ერთად საcხოვრებელ მoeდანზე.\n"
-        "In English, cat, ocean, cafe, OpenAI, CEO, e.g., i.e., and Google-ის stay exact!\n"
+        "საქართველo, eნa, oჯახი, cხოვრება, aდამიანი და სoფeლი.\n"
+        "In English, API, OCR, PDF, DNA, hello, 2026, cat, ocean, cafe, OpenAI, CEO, CEOში, e.g., i.e., and Google-ის stay exact!\n"
         "5 + 3 = 8. ჳ ჴ ჵ."
     )
     cleaned = clean_ocr_text_artifacts(mixed, lang="auto")
@@ -432,8 +433,10 @@ def test_clean_ocr_text_artifacts_repairs_ka_homoglyphs_and_preserves_english():
     assert "მეგობრებთან" in cleaned
     assert "საცხოვრებელ" in cleaned
     assert "მოედანზე" in cleaned
-    # Pure English words, abbreviations, inflected proper nouns, math & historical Georgian untouched!
-    assert "In English, cat, ocean, cafe, OpenAI, CEO, e.g., i.e., and Google-ის stay exact!" in cleaned
+    # Word-edge (leading & trailing) Latin homoglyphs attached to Georgian words
+    assert "საქართველო, ენა, ოჯახი, ცხოვრება, ადამიანი და სოფელი." in cleaned, f"Word-edge homoglyph repair failed: {cleaned}"
+    # Pure English words, abbreviations, numbers, inflected proper nouns, acronyms, math & historical Georgian untouched!
+    assert "In English, API, OCR, PDF, DNA, hello, 2026, cat, ocean, cafe, OpenAI, CEO, CEOში, e.g., i.e., and Google-ის stay exact!" in cleaned
     assert "5 + 3 = 8. ჳ ჴ ჵ." in cleaned
 
 
