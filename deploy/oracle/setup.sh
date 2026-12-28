@@ -14,6 +14,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
     curl \
     git \
     jq \
+    flac \
     python3 \
     python3-venv \
     python3-pip \
