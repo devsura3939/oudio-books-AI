@@ -4275,25 +4275,20 @@ async function saveTranslatedChapterDelta(book, chapter, chapterIndex, options =
     try { clearBookTombstone(book.id, book.title, book.slug, book.row_id); } catch (_) {}
     try { clearBookPendingCloudDelete(book.id); } catch (_) {}
 
-    if (typeof saveBookToLocalDB === 'function') {
-        await saveBookToLocalDB(book);
-    }
     if (typeof markOwnTranslationCloudWrite === 'function') {
         markOwnTranslationCloudWrite();
     }
-    try {
-        const res = await window.LuminaStore.saveChapterDelta(book, chapter, chapterIndex, {
-            syncMetadata: Boolean(options.syncMetadata),
-            nonBlocking: Boolean(options.nonBlocking),
-        });
-        return Object.assign({ mode: 'delta' }, res || { ok: true });
-    } catch (err) {
-        if (options.nonBlocking && !(window.LuminaStore?.isAuthError?.(err))) {
-            console.warn('[translation] Non-blocking chapter delta sync deferred:', err && err.message ? err.message : err);
-            return { ok: false, queued: true, mode: 'delta', error: err };
-        }
-        throw err;
-    }
+    const res = await window.LuminaStore.saveChapterDelta(book, chapter, chapterIndex, {
+        syncMetadata: Boolean(options.syncMetadata),
+        nonBlocking: Boolean(options.nonBlocking),
+        leaseToken: options.leaseToken,
+        expectedTranslation: options.expectedTranslation,
+    });
+    if (!res?.ok && !res?.queued) throw new Error('Chapter could not be saved to the cloud');
+    // The journal or cloud must already hold the chapter before the local book can
+    // advertise it as complete. An interruption before that point preserves its chunks.
+    if (typeof saveBookToLocalDB === 'function') await saveBookToLocalDB(book);
+    return Object.assign({ mode: 'delta' }, res);
 }
 if (typeof window !== 'undefined') window.saveTranslatedChapterDelta = saveTranslatedChapterDelta;
 
@@ -4568,6 +4563,15 @@ async function readAllStudioBooks() {
 
     // CASE A: Authoritative Cloud Reconciliation (cloud read succeeded!)
     if (cloudSyncSucceeded) {
+        const pendingByBook = new Map();
+        if (window.LuminaStore?.listPendingChapterDeltas) {
+            const entries = await window.LuminaStore.listPendingChapterDeltas().catch(() => []);
+            for (const [, entry] of entries) {
+                const rows = pendingByBook.get(entry.bookSlug) || [];
+                rows.push(entry);
+                pendingByBook.set(entry.bookSlug, rows);
+            }
+        }
         const authoritativeCloud = [];
         const cloudIdSet = new Set();
         const localByKey = new Map();
@@ -4594,6 +4598,17 @@ async function readAllStudioBooks() {
 
             const existingLocal = localByKey.get(key);
             const chosen = cb;
+            for (const entry of pendingByBook.get(String(cb.id)) || []) {
+                const chap = chosen.chapters?.[entry.chapterIndex];
+                const pending = entry.chapter;
+                if (!chap || String(chap.id) !== String(pending.id) || chap.text !== pending.text) continue;
+                for (const lang of ['en', 'ka']) {
+                    if (pending.translation_state?.[lang]?.source !== chap.text) continue;
+                    chap['text_' + lang] = pending['text_' + lang];
+                    chap['title_' + lang] = pending['title_' + lang];
+                    chap.translation_state = { ...chap.translation_state, [lang]: pending.translation_state[lang] };
+                }
+            }
             if (existingLocal) {
                 if (!chosen.coverUrl && existingLocal.coverUrl) chosen.coverUrl = existingLocal.coverUrl;
                 // Preserve unsynced local progress if cloud progress is still 0 and local has progress
@@ -13552,6 +13567,11 @@ function translationMachine() {
         const serverTarget = apiBase ? `${apiBase}/api/server-translate` : (!_isStaticHost ? '/api/server-translate' : 'https://92.5.71.162.sslip.io/api/server-translate');
         machineTranslator = window.EngbotTranslationMachine.create({
             assess: assessTranslation, server: serverTarget,
+            serverAccessToken: async () => {
+                const target = new URL(serverTarget, location.href);
+                if (target.origin !== location.origin && target.origin !== 'https://92.5.71.162.sslip.io') return null;
+                return await getSupabaseAccessToken(false);
+            },
             onEngine: engine => {
                 if (engine && engine.includes('hybrid_nllb')) {
                     setTranslationStage(`Server Power-Up (${engine})`);
@@ -14205,11 +14225,11 @@ async function resumeTranslationJobIfAny() {
     try {
         const books = await getAllBooks();
         const book = books.find(b => String(b.id) === String(job.bookId));
-        if (!book) { await clearTranslationJob(job.bookId); return; }
+        if (!book) return;
         if (currentBook?.id !== book.id) await selectBook(book.id, false);
         const chapNum = (Number(job.chapterIndex ?? job.chapterIdx ?? 0) || 0) + 1;
         const totalChaps = Number(job.totalChapters || book.chapters?.length || 0);
-        if (job.status === 'running') {
+        if (job.status === 'running' && job.canResume) {
             if (typeof showToast === 'function') {
                 showToast(`Recovering interrupted translation of “${book.title}” at Ch. ${chapNum}/${totalChaps}…`, 'info');
             }
@@ -14336,25 +14356,40 @@ async function startWholeBookTranslation(resume = false, forceFromScratch = fals
     if (lockScope?._isAcquiringTranslationLock) return;
     if (lockScope) lockScope._isAcquiringTranslationLock = true;
     try {
-        if (typeof navigator !== 'undefined' && navigator.locks && currentBook) {
-            const key = tjobKey(currentBook.id);
-            try {
-                let acquired = false;
-                await navigator.locks.request(key, { ifAvailable: true }, async lock => {
-                    if (lock) {
-                        acquired = true;
-                        return runWholeBookTranslation(resume, forceFromScratch);
-                    }
+        if (!currentBook) return;
+        const book = currentBook;
+        const owner = getCurrentUserId();
+        const key = tjobKey(book.id);
+        const showBusy = () => {
+            if (typeof showToast === 'function') showToast('Translation is already running in another tab or device.', 'info');
+        };
+        const run = (lock) => {
+            if (!lock) return showBusy();
+            if (currentBook !== book || getCurrentUserId() !== owner) return;
+            if (usingCloud && window.LuminaStore?.withBookTranslationLease) {
+                return window.LuminaStore.withBookTranslationLease(book.id, cloudLock => {
+                    if (!cloudLock) return showBusy();
+                    return runWholeBookTranslation(resume, forceFromScratch, {
+                        leaseToken: cloudLock.token,
+                        async check() {
+                            await lock.check?.();
+                            await cloudLock.check();
+                        },
+                    });
                 });
-                if (acquired) return;
-                return await navigator.locks.request(key, { steal: true }, async lock => {
-                    return runWholeBookTranslation(resume, forceFromScratch);
-                });
-            } catch (_) {
-                return await runWholeBookTranslation(resume, forceFromScratch);
             }
+            return runWholeBookTranslation(resume, forceFromScratch, lock);
+        };
+        if (typeof navigator !== 'undefined' && navigator.locks) {
+            return await navigator.locks.request(key, { ifAvailable: true }, run);
         }
-        return await runWholeBookTranslation(resume, forceFromScratch);
+        if (lockScope?.EngbotJobStore?.withTranslationLease) {
+            return await lockScope.EngbotJobStore.withTranslationLease(key, run);
+        }
+        return await run({});
+    } catch (error) {
+        if (typeof showToast === 'function') showToast(error.message || 'Unable to start translation safely', 'error');
+        else throw error;
     } finally {
         if (lockScope) lockScope._isAcquiringTranslationLock = false;
     }
@@ -14363,7 +14398,7 @@ async function startWholeBookTranslation(resume = false, forceFromScratch = fals
 const MAX_CONSECUTIVE_TRANSLATION_ERRORS = 3;
 let activeBookTranslationMemory = null;
 
-async function runWholeBookTranslation(resume = false, forceFromScratch = false) {
+async function runWholeBookTranslation(resume = false, forceFromScratch = false, lock = {}) {
     if (!currentBook?.chapters?.length) return;
     if (isTranslatingWholeBook) { restoreTranslationPanel(); return; }
     const targetBook = currentBook;
@@ -14407,9 +14442,23 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
         const tid = setTimeout(finish, ms);
         try { translationRequestController?.signal?.addEventListener?.('abort', finish, { once: true }); } catch (_) {}
     });
+    const syncAcceptedChapters = async () => {
+        await lock.check?.();
+        checkOwner();
+        if (!usingCloud || !window.LuminaStore?.flushPendingChapterDeltas) return;
+        const result = await window.LuminaStore.flushPendingChapterDeltas(targetBook.id, lock);
+        if (result.remaining > 0) {
+            throw new Error(`Translation saved on this device. ${result.remaining} chapter writes still need cloud sync. Resume to retry.`);
+        }
+    };
     const commitChapterSave = async (bookObj, chapObj, chapIdx, opts = {}) => {
+        await lock.check?.();
+        checkOwner();
         if (typeof saveTranslatedChapterDelta === 'function') {
-            return await saveTranslatedChapterDelta(bookObj, chapObj, chapIdx, opts);
+            return await saveTranslatedChapterDelta(bookObj, chapObj, chapIdx, {
+                ...opts, leaseToken: lock.leaseToken,
+                expectedTranslation: { language: targetLang, text: opts.previousText ?? chapObj[field] ?? '' },
+            });
         }
         await saveBookToDB(bookObj);
         return { ok: true, mode: 'full' };
@@ -14425,7 +14474,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
         try { resetLocalLatency(); } catch (_) {}
     }
 
-    const saved = await loadTranslationJob(targetBook.id);
+    const saved = forceFromScratch ? null : await loadTranslationJob(targetBook.id);
     const hasExistingTranslation = (targetBook.chapters || []).some(c => (c[field] && c[field].trim()) || (c.metadata?.[field] && c.metadata[field].trim()));
     const isRefining = targetLang === 'ka' && !forceFromScratch && (saved?.mode === 'refine' || (!saved && !resume && hasExistingTranslation));
 
@@ -14467,6 +14516,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
     if (DOM.wbChunkRate) DOM.wbChunkRate.textContent = '0 chunks/min';
     if (DOM.wbCharCounter) DOM.wbCharCounter.textContent = '0 characters accepted';
     try {
+        if (forceFromScratch) await syncAcceptedChapters();
         if (isRefining) {
             job = (saved && saved.mode === 'refine' && saved.targetLang === targetLang) ? saved : {
                 bookId: targetBook.id,
@@ -14483,6 +14533,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             job = (saved?.targetLang === targetLang && saved.mode !== 'refine') ? saved : { bookId: targetBook.id, title: targetBook.title, targetLang, chapters: {} };
         }
         job.chapters ||= {};
+        job.retranslate = forceFromScratch || Boolean(job.retranslate);
         job.ownerId = ownerId;
         job.status = 'running';
         job.totalChapters = targetBook.chapters.length;
@@ -14555,7 +14606,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
         buildChapterQueue(targetBook, job);
 
         if (window.LuminaStore?.createJob && usingCloud) {
-            cloudJob = await window.LuminaStore.createJob(targetBook.id, isRefining ? 'refine' : 'parse', job.totalChapters, isRefining ? `Refining ${targetName} edition` : `Translating to ${targetName}`);
+            cloudJob = await window.LuminaStore.createJob(targetBook.id, isRefining ? 'refine' : 'parse', job.totalChapters, isRefining ? `Refining ${targetName} edition` : `Translating to ${targetName}`, job.cloudJobId);
+            if (cloudJob) job.cloudJobId = cloudJob.id;
         }
 
         if (isRefining) {
@@ -14656,6 +14708,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
 
                 // 7. Commit refined chapter state & history
                 checkOwner();
+                const previousText = chapter[field] ?? chapter.metadata?.[field] ?? '';
                 chapter.translation_history ||= [];
                 if (chapter[field] && chapter[field] !== refined) {
                     chapter.translation_history.push({ language: targetLang, text: chapter[field], savedAt: new Date().toISOString() });
@@ -14672,6 +14725,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                 chapter.translation_state[targetLang] = { status: 'complete', source, mode: 'refine', refinedAt: new Date().toISOString() };
 
                 await commitChapterSave(targetBook, chapter, index, {
+                    previousText,
                     syncMetadata: completed === 0 || (completed + 1) % 10 === 0,
                     nonBlocking: isBigBook && usingCloud,
                 });
@@ -14728,7 +14782,14 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             }
             job.telemetry.completedAt = Date.now();
             targetBook.translation_telemetry = JSON.parse(JSON.stringify(job.telemetry));
-            await saveBookToDB(targetBook);
+            await syncAcceptedChapters();
+            if (usingCloud && lock.leaseToken) {
+                const finalIndex = targetBook.chapters.length - 1;
+                await commitChapterSave(targetBook, targetBook.chapters[finalIndex], finalIndex, { syncMetadata: true });
+            } else {
+                await saveBookToDB(targetBook);
+            }
+            await lock.check?.();
             await saveTranslatedBookEdition(targetBook, targetLang);
             if (cloudJob) await cloudJob.update(completed, job.totalChapters, 'done', `${targetName} edition refined`);
             await clearTranslationJob(targetBook.id);
@@ -14799,7 +14860,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                 (existingCp.sourceHash === srcHash || existingCp.source === srcText)
             );
             const bookStateComplete = Boolean(
-                hasCommittedChap &&
+                hasCommittedChap && (!job.retranslate || completedIdSet.has(key)) &&
                 ((ch.translation_state?.[targetLang]?.status === 'complete' && ch.translation_state[targetLang].source === srcText) ||
                  completedIdSet.has(key))
             );
@@ -14870,9 +14931,6 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             activeTranslationTimeTracker.setPhase('Translating');
             if (typeof renderTranslationTimingUI === 'function') renderTranslationTimingUI();
         }
-        if (window.LuminaStore?.createJob && usingCloud) {
-            cloudJob = await window.LuminaStore.createJob(targetBook.id, 'parse', job.totalChapters, `Translating to ${targetName}`);
-        }
         const config = JSON.stringify({targetLang, chunking:'bounded-sentence-v4', transport:'complete-utf8-v1', layout:'source-paragraph-boundaries-v4', geminiModel, geminiPasses, openRouterModel, customProviderModel,
             phases:window.EngbotTranslationPhases?.VERSION || '', mode:typeof translationBudgetMode !== 'undefined' ? translationBudgetMode : 'budget', phaseLimit, localModel:window.EngbotLmStudio?.settings()?.model || '',
             glossary: targetBook.glossary || [], pack: window.EngbotPack?.version(targetLang) || 0});
@@ -14892,10 +14950,12 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             const alreadyCompleteInCheckpoint = Boolean(
                 checkpoint &&
                 checkpoint.status === 'complete' &&
+                hasCommittedTranslation &&
+                chapter.translation_state?.[targetLang]?.source === source &&
                 (checkpoint.sourceHash === srcHash || checkpoint.source === source)
             );
             const alreadyCompleteOnBook = Boolean(
-                hasCommittedTranslation &&
+                hasCommittedTranslation && (!job.retranslate || completedIdSet.has(key)) &&
                 ((chapter.translation_state?.[targetLang]?.status === 'complete' && chapter.translation_state[targetLang].source === source) ||
                  (completedIdSet.has(key) && (!chapter.translation_state?.[targetLang]?.source || chapter.translation_state[targetLang].source === source)))
             );
@@ -14923,6 +14983,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                     Array.isArray(job.partialChapterChunks) &&
                     job.partialChapterChunks.length === chunks.length &&
                     checkpoint &&
+                    checkpoint.config === config &&
                     (checkpoint.sourceHash === srcHash || checkpoint.source === source)
                 );
                 checkpoint = job.chapters[key] = {
@@ -15170,7 +15231,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                 checkOwner();
                 if (window.EngbotTranslationPhases) {
                     job.phaseBudget = getPhaseTranslator().snapshot();
-                    await saveTranslationJob(job, key);
+                    await lock.check?.();
+                await saveTranslationJob(job, key);
                 }
                 if (cancelTranslationFlag) { inFlightChunks.clear(); break; } // Late provider responses cannot commit after stop.
                 checkOwner();
@@ -15367,6 +15429,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                     en: String(targetLang === 'ka' ? chunks[i] : output).slice(-240),
                     ka: String(targetLang === 'ka' ? output : chunks[i]).slice(-280),
                 }].slice(-3);
+                await lock.check?.();
                 await saveTranslationJob(job, key);
                 if (!cancelTranslationFlag && activeConcurrency > 1 && i + 1 < chunks.length) {
                     fillWindow(i + 1);
@@ -15446,7 +15509,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                     if (qaSweep && Array.isArray(qaSweep.outputs) && qaSweep.outputs.length === chunks.length) {
                         checkpoint.outputs = qaSweep.outputs;
                         job.partialChapterChunks = checkpoint.outputs.slice();
-                        await saveTranslationJob(job, key);
+                        await lock.check?.();
+                await saveTranslationJob(job, key);
                     }
                 } catch (qaErr) {
                     if (qaErr && qaErr.name === 'AbortError') throw qaErr;
@@ -15483,6 +15547,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             if (!chapterHeadingRes.ok) throw chapterHeadingRes.err;
             chapter['title_' + targetLang] = chapterHeadingRes.val;
             checkOwner();
+            const previousText = chapter[field] ?? chapter.metadata?.[field] ?? '';
             chapter.translation_history ||= [];
             if (chapter[field] && chapter[field] !== translated) {
                 chapter.translation_history.push({language:targetLang, text:chapter[field], savedAt:new Date().toISOString()});
@@ -15494,6 +15559,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             chapter.translation_state[targetLang] = {status:'complete', source, config};
             // O(1) single-chapter cloud delta save + local IndexedDB persistence (eliminates O(N^2) full-book save storm!)
             await commitChapterSave(targetBook, chapter, index, {
+                previousText,
                 syncMetadata: completed === 0 || (completed + 1) % 10 === 0,
                 nonBlocking: isBigBook && usingCloud,
             });
@@ -15556,6 +15622,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                 job.chapterIndex = index;
                 job.currentChapterChunksDone = checkpoint.outputs.filter(Boolean).length;
                 job.partialChapterChunks = checkpoint.outputs.slice();
+                await lock.check?.();
                 await saveTranslationJob(job, key);
 
                 if (job.consecutiveErrors < MAX_CONSECUTIVE_TRANSLATION_ERRORS) {
@@ -15587,9 +15654,10 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
                 }
                 job.status = 'paused';
                 job.error = errMsg;
+                await lock.check?.();
                 await saveTranslationJob(job, key);
                 if (usingCloud && window.LuminaStore?.flushPendingChapterDeltas) {
-                    try { await window.LuminaStore.flushPendingChapterDeltas(targetBook.id); } catch (_) {}
+                    try { await window.LuminaStore.flushPendingChapterDeltas(targetBook.id, lock); } catch (_) {}
                 }
                 if (cloudJob) {
                     try { await cloudJob.update(completed, job.totalChapters, 'failed', `Paused at Ch. ${index + 1}/${job.totalChapters}: ${errMsg}`); } catch (_) {}
@@ -15624,7 +15692,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
             job.status = 'paused';
             await saveTranslationJob(job);
             if (usingCloud && window.LuminaStore?.flushPendingChapterDeltas) {
-                try { await window.LuminaStore.flushPendingChapterDeltas(targetBook.id); } catch (_) {}
+                try { await window.LuminaStore.flushPendingChapterDeltas(targetBook.id, lock); } catch (_) {}
             }
             if (cloudJob) await cloudJob.update(completed, job.totalChapters, 'failed', 'Paused by user; resume retains accepted segments');
             return;
@@ -15640,18 +15708,16 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false)
         }
         job.telemetry.completedAt = Date.now();
         targetBook.translation_telemetry = JSON.parse(JSON.stringify(job.telemetry));
-        if (usingCloud && window.LuminaStore?.flushPendingChapterDeltas) {
-            try { await window.LuminaStore.flushPendingChapterDeltas(targetBook.id); } catch (_) {}
-        }
+        await syncAcceptedChapters();
         if (typeof markOwnTranslationCloudWrite === 'function') markOwnTranslationCloudWrite();
         // ONE final metadata/book sync on completion (not 118 O(N^2) full-book saves!)
-        if (isBigBook && usingCloud && window.LuminaStore?.saveChapterDelta && targetBook.chapters.length > 0) {
+        if ((isBigBook || lock.leaseToken) && usingCloud && window.LuminaStore?.saveChapterDelta && targetBook.chapters.length > 0) {
             const lastIdx = targetBook.chapters.length - 1;
-            if (typeof saveBookToLocalDB === 'function') await saveBookToLocalDB(targetBook).catch(() => {});
-            await window.LuminaStore.saveChapterDelta(targetBook, targetBook.chapters[lastIdx], lastIdx, { syncMetadata: true, nonBlocking: false });
+            await commitChapterSave(targetBook, targetBook.chapters[lastIdx], lastIdx, { syncMetadata: true, nonBlocking: false });
         } else {
             await saveBookToDB(targetBook);
         }
+        await lock.check?.();
         await saveTranslatedBookEdition(targetBook, targetLang);
         if (cloudJob) await cloudJob.update(completed, job.totalChapters, 'done', `${targetName} edition complete`);
         await clearTranslationJob(targetBook.id);
@@ -15740,27 +15806,11 @@ function skipCurrentTranslationSegment() {
 if (typeof window !== 'undefined') window.skipCurrentTranslationSegment = skipCurrentTranslationSegment;
 
 async function confirmResetAndTranslateFromScratch() {
-    if (!currentBook) return;
-    const ok = confirm('Do you want to discard the existing Georgian translation and re-translate this book from scratch?');
-    if (!ok) return;
-    const targetLang = EngbotCore.bookSourceLanguage(currentBook) === 'ka' ? 'en' : 'ka';
-    const field = 'text_' + targetLang;
-    (currentBook.chapters || []).forEach(chap => {
-        chap[field] = '';
-        if (chap.metadata) {
-            chap.metadata[field] = '';
-            delete chap.metadata.literary_elevated;
-            delete chap.metadata.refined_at;
-            delete chap.metadata.refining_engine;
-        }
-        if (chap.translation_state) delete chap.translation_state[targetLang];
-    });
-    currentBook.translatedLangs = (currentBook.translatedLangs || []).filter(l => l !== targetLang);
-    await clearTranslationJob(currentBook.id);
-    await saveBookToDB(currentBook);
-    showToast('Reset complete. Starting translation from scratch…', 'info');
-    return startWholeBookTranslation(false, true);
+    if (!currentBook || isTranslatingWholeBook) return;
+    const confirmed = confirm('Start a new translation? Your saved edition remains available while the new translation runs.');
+    if (confirmed) return startWholeBookTranslation(false, true);
 }
+
 if (typeof window !== 'undefined') window.confirmResetAndTranslateFromScratch = confirmResetAndTranslateFromScratch;
 
 function updateTranslationControls(running) {
@@ -16827,7 +16877,7 @@ async function fetchGatewaySpeechUrl(text, lang, overridePreset = null, priority
     const spoken = lang === 'ka'
         ? applyGeorgianProsody(verbalizeGeorgianTextForTTS(text), sentenceType)
         : applyEnglishProsody(verbalizeEnglishTextForTTS(text), sentenceType);
-    if (!spoken || !spoken.trim()) return null;
+    if (!spoken || !spoken.trim() || spoken.length > 20000) return null;
 
     const v = engbotVoice(preset);
     let edgeVoice = v ? v.edgeVoice : (lang === 'ka' ? 'ka-GE-GiorgiNeural' : 'en-GB-RyanNeural');
@@ -16875,7 +16925,7 @@ async function fetchGatewaySpeechUrl(text, lang, overridePreset = null, priority
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                text: spoken.slice(0, 3800),
+                text: spoken,
                 preset,
                 voice: edgeVoice,
                 rate: rateParam,
@@ -18555,21 +18605,26 @@ async function handleFileUpload(file) {
 
             const isCanvasBlank = (ctx, w, h) => {
                 try {
-                    const stepX = Math.max(4, Math.floor(w / 48));
-                    const stepY = Math.max(4, Math.floor(h / 48));
                     const data = ctx.getImageData(0, 0, w, h).data;
-                    let sum = 0, sumSq = 0, n = 0;
-                    for (let y = 0; y < h; y += stepY) {
-                        for (let x = 0; x < w; x += stepX) {
-                            const off = (y * w + x) * 4;
-                            const luma = 0.299 * data[off] + 0.587 * data[off + 1] + 0.114 * data[off + 2];
-                            sum += luma; sumSq += luma * luma; n++;
+                    const insetX = Math.max(1, Math.floor(w / 60)), insetY = Math.max(1, Math.floor(h / 60));
+                    const luminance = offset => 0.299 * data[offset] + 0.587 * data[offset + 1] + 0.114 * data[offset + 2];
+                    let background = 0;
+                    for (let y = insetY; y < h - insetY; y += Math.max(1, Math.floor(h / 16))) {
+                        for (let x = insetX; x < w - insetX; x += Math.max(1, Math.floor(w / 16))) {
+                            background = Math.max(background, luminance((y * w + x) * 4));
                         }
                     }
-                    if (!n) return false;
-                    const mean = sum / n;
-                    const std = Math.sqrt(Math.max(0, (sumSq / n) - mean * mean));
-                    return std < 6.5 || mean > 249;
+                    if (background < 135) return false;
+                    // Inspect all pixels and exit early on an ink cluster. Sparse text
+                    // can fall between a coarse sample grid.
+                    const threshold = Math.max(4, Math.round(w * h * 0.00008));
+                    let inkPixels = 0;
+                    for (let y = insetY; y < h - insetY; y++) {
+                        for (let x = insetX; x < w - insetX; x++) {
+                            if (luminance((y * w + x) * 4) < background - 26 && ++inkPixels >= threshold) return false;
+                        }
+                    }
+                    return true;
                 } catch (_) { return false; }
             };
 
@@ -18591,6 +18646,8 @@ async function handleFileUpload(file) {
                     await page.render({ canvasContext: cctx, viewport }).promise;
 
                     if (isCanvasBlank(cctx, canvas.width, canvas.height)) {
+                        entry.blank = true;
+                        entry.text = '';
                         canvas.width = canvas.height = 0;
                         page.cleanup();
                         ocrCompleted++;
@@ -18604,16 +18661,23 @@ async function handleFileUpload(file) {
                     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
                     let parsedText = '';
                     let engineUsed = null;
+                    let bestQuality = 0;
                     const ocrRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('ocr') : { id: 'auto', kind: 'auto' };
                     const useParsePageServer = ocrRoute.id === 'auto' || ocrRoute.kind === 'server' || ocrRoute.id === 'cloud:gemini';
 
                     // Tier 1: Server-side neural Vision / OCR + small model repair (honors admin OCR AI choice)
                     if (useParsePageServer) try {
-                        const b64 = canvas.toDataURL('image/jpeg', 0.85);
+                        const b64 = blob && await new Promise((resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onload = () => resolve(reader.result);
+                            reader.onerror = () => reject(reader.error);
+                            reader.readAsDataURL(blob);
+                        });
                         if (b64) {
                             const reqHeaders = { 'Content-Type': 'application/json' };
                             const reqPayload = {
                                 raw_text: entry.text,
+                                needs_ocr: true,
                                 image_base64: b64,
                                 lang: ocrHintLang,
                                 page_number: i
@@ -18636,8 +18700,13 @@ async function handleFileUpload(file) {
                             });
                             if (resp.ok) {
                                 const data = await resp.json();
-                                if (data && data.success && data.text && data.text.trim()) {
+                                if (data?.status === 'blank') {
+                                    entry.blank = true;
+                                    entry.text = '';
+                                } else if (data?.success && data.text?.trim()) {
                                     parsedText = data.text.trim();
+                                    bestQuality = Number.isFinite(data.quality_score) ? data.quality_score : data.needs_review ? 0.5 : 0.85;
+                                    entry.needsReview = Boolean(data.needs_review);
                                     engineUsed = data.engine || 'server-ai';
                                 }
                             }
@@ -18647,12 +18716,15 @@ async function handleFileUpload(file) {
                     }
 
                     // Tier 2: In-browser local OCR (LuminaScanner)
-                    if (!parsedText && blob && window.LuminaScanner) {
+                    if (!entry.blank && (!parsedText || bestQuality < 0.55) && blob && window.LuminaScanner) {
                         try {
                             const ocr = await window.LuminaScanner.transcribeBlob(blob, ocrHintLang);
-                            if (ocr && ocr.text && ocr.text.trim()) {
+                            if (ocr?.text?.trim() && (!parsedText ||
+                                (!ocr.unreadable && Number(ocr.quality) > bestQuality * 100 + 10 &&
+                                 ocr.text.trim().length >= parsedText.length * 0.8))) {
                                 parsedText = ocr.text.trim();
                                 engineUsed = ocr.engine || 'local-ocr';
+                                entry.needsReview = Boolean(ocr.unreadable || ocr.warning);
                             }
                         } catch (scannerErr) {
                             console.warn(`[upload] Page ${i} local OCR notice:`, scannerErr.message);
@@ -18662,6 +18734,8 @@ async function handleFileUpload(file) {
                     if (parsedText) {
                         entry.text = parsedText;
                         entry.ocr = engineUsed;
+                    } else if (!entry.blank) {
+                        entry.needsReview = true;
                     }
                     canvas.width = canvas.height = 0;
                     page.cleanup();
@@ -18704,7 +18778,12 @@ async function handleFileUpload(file) {
 
             const outline = await window.EngbotBookStructure.outline(pdf);
             const structure = detectBookStructure(pageTexts, { isKa: isGeorgianBook, outline });
-            importSummary = { method: structure.method, emptyPages: structure.emptyPages, ocrPages: pageTexts.filter(p => p.ocr).map(p => p.index) };
+            importSummary = {
+                method: structure.method,
+                emptyPages: structure.emptyPages,
+                ocrPages: pageTexts.filter(p => p.ocr).map(p => p.index),
+                pagesForReview: rawPages.filter(p => p.needsReview).map(p => p.index),
+            };
             title = usableMeta(info.Title)
                 || structure.title
                 || title;
@@ -18812,8 +18891,15 @@ async function handleFileUpload(file) {
         const cont = DOM.uploadProgressContainer || document.getElementById('uploadProgressContainer');
         if (bar) bar.style.width = '100%';
         if (pct) pct.textContent = '100%';
+        const reviewPages = importSummary?.pagesForReview || [];
+        if (reviewPages.length) {
+            const listed = reviewPages.slice(0, 12).join(', ') + (reviewPages.length > 12 ? ', …' : '');
+            showToast("Compare the imported text with PDF pages " + listed + ".", 'warning', 7000);
+        }
         if (status) {
-            if (usingCloud && !cloudSyncedOk) {
+            if (reviewPages.length) {
+                status.textContent = "Imported with " + reviewPages.length + " pages to review";
+            } else if (usingCloud && !cloudSyncedOk) {
                 status.textContent = isGeorgianBook ? 'შენახულია ამ მოწყობილობაზე • ღრუბელში ატვირთვა მოლოდინშია' : 'Saved on this device · cloud sync pending';
             } else if (usingCloud) {
                 status.textContent = isGeorgianBook ? 'ქართული წიგნი სინქრონიზებულია ყველა მოწყობილობაზე!' : 'Synced to cloud & ready on all devices!';
@@ -20801,6 +20887,8 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
             const decoder = new TextDecoder();
             let buf = '';
             let streamed = '';
+            let completedStream = false;
+            let failedStream = false;
             while (true) {
                 const { value, done } = await reader.read();
                 if (done) break;
@@ -20822,13 +20910,16 @@ async function openCatchMeUpRecap(bookIdOrObj = null, options = {}) {
                         } else if (evt.type === 'delta' && evt.text) {
                             streamed += evt.text;
                             if (bodyEl) bodyEl.innerHTML = formatRecapHtml(streamed);
-                        } else if (evt.type === 'done' && evt.engine) {
-                            llmEngine = evt.engine;
+                        } else if (evt.type === 'done') {
+                            completedStream = true;
+                            if (evt.engine) llmEngine = evt.engine;
+                        } else if (evt.type === 'error') {
+                            failedStream = true;
                         }
                     } catch (_) {}
                 }
             }
-            if (streamed.trim().length >= 30) {
+            if (completedStream && !failedStream && streamed.trim().length >= 30) {
                 llmText = streamed.trim();
             }
         }

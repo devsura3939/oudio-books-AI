@@ -19,6 +19,7 @@ class Chapter(BaseModel):
 
 class BookData(BaseModel):
     id: str
+    owner_id: Optional[str] = None
     filename: str
     title: str
     author: Optional[str] = "Unknown Author"

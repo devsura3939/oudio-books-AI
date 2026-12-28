@@ -80,7 +80,8 @@ class EmbeddingGemmaEngine:
         self.is_production_model = False
         self.model = None
         self._lock = threading.RLock()
-        self.storage_file = os.path.join(os.path.dirname(__file__), "..", "data", "embeddinggemma_index.json")
+        self.storage_file = os.path.abspath(os.environ.get("ENGBOT_EMBEDDING_INDEX_PATH") or
+                                            os.path.join(os.path.dirname(__file__), "..", "data", "embeddinggemma_index.json"))
         self.index_records: List[Dict[str, Any]] = []
         self._init_model()
         self._load_index()
@@ -301,7 +302,7 @@ class EmbeddingGemmaEngine:
         # 4. If text_content was passed directly in request, build dynamic doc record
         if text_content and text_content.strip():
             matched_translations = {}
-            if target_doc and (target_doc.get("doc_id") == query_or_doc_id or target_doc.get("transcription") == text_content.strip()):
+            if target_doc and target_doc.get("transcription") == text_content.strip():
                 matched_translations = dict(target_doc.get("translations", {}))
             target_doc = {
                 "doc_id": query_or_doc_id or "direct_input",
@@ -312,7 +313,7 @@ class EmbeddingGemmaEngine:
             }
 
         if not target_doc:
-            target_doc = dict(DEFAULT_CORPUS[0])
+            return {"success": False, "translation": "", "alignment_score": None, "error": "Document unavailable"}
 
         transcription = (text_content or target_doc.get("transcription") or target_doc.get("text_content") or "").strip()
         translations = target_doc.get("translations") or {}
@@ -351,8 +352,7 @@ class EmbeddingGemmaEngine:
                 if in_index:
                     self._save_index()
             else:
-                # Absolute safety fallback for Georgian
-                translated_text = f"[ქართული თარგმანი დამუშავების პროცესშია...]: {transcription}"
+                translated_text = ""
         else:
             # Other target languages (e.g. en, es, fr, de)
             if candidate:
@@ -361,10 +361,10 @@ class EmbeddingGemmaEngine:
                 try:
                     from app.translation_engine import translate_text
                     trans_res = translate_text(transcription, source_lang="auto", target_lang=target_language)
-                    translated_text = trans_res.get("translated", transcription)
+                    translated_text = trans_res.get("translated", "")
                     engine_used = trans_res.get("engine", "server_neural_translate")
                 except Exception:
-                    translated_text = transcription
+                    translated_text = ""
 
         # Compute cross-lingual alignment score
         alignment_score = self.verify_cross_lingual_alignment(transcription, translated_text)
@@ -375,6 +375,7 @@ class EmbeddingGemmaEngine:
             "page_number": target_doc.get("page_number", 1),
             "transcription": transcription,
             "translation": translated_text,
+            "success": bool(translated_text.strip()),
             "target_language": target_language,
             "engine": engine_used,
             "alignment_score": alignment_score
@@ -410,8 +411,8 @@ class EmbeddingGemmaEngine:
         enhanced = enhanced.replace('\xad', '')
 
         # 2. Compute cross-modal alignment score if image is provided
-        alignment_score = 0.94
-        if image_bytes and len(image_bytes) > 0:
+        alignment_score = None
+        if self.is_production_model and image_bytes:
             try:
                 img_vec = np.array(self.encode_image(image_bytes, dim=128), dtype=np.float32)
                 txt_vec = np.array(self.encode_text(enhanced[:400], is_query=False, dim=128), dtype=np.float32)
@@ -419,8 +420,7 @@ class EmbeddingGemmaEngine:
                 norm_t = np.linalg.norm(txt_vec)
                 if norm_i > 1e-9 and norm_t > 1e-9:
                     sim = float(np.dot(img_vec, txt_vec) / (norm_i * norm_t))
-                    # Map to 0.70 - 0.99 confidence interval
-                    alignment_score = round(float(0.70 + 0.28 * max(0.0, min(1.0, (sim + 1.0) / 2.0))), 3)
+                    alignment_score = round(sim, 3)
             except Exception as e:
                 logger.warning(f"EmbeddingGemma cross-modal alignment calculation note: {e}")
 
@@ -515,13 +515,13 @@ class EmbeddingGemmaEngine:
             "matches": matches
         }
 
-    def verify_cross_lingual_alignment(self, source_text: str, target_text: str) -> float:
+    def verify_cross_lingual_alignment(self, source_text: str, target_text: str) -> Optional[float]:
         """
         Computes multilingual semantic alignment similarity between source text (English)
         and target translation (Georgian) in EmbeddingGemma vector space.
         """
-        if not source_text or not target_text:
-            return 0.50
+        if not self.is_production_model or not source_text or not target_text:
+            return None
 
         # If target text is Georgian and source is English, check cross-lingual vector similarity
         s_vec = np.array(self.encode_text(source_text[:400], is_query=False, dim=128), dtype=np.float32)
@@ -531,9 +531,8 @@ class EmbeddingGemmaEngine:
         norm_t = np.linalg.norm(t_vec)
         if norm_s > 1e-9 and norm_t > 1e-9:
             sim = float(np.dot(s_vec, t_vec) / (norm_s * norm_t))
-            # Rescale normalized cosine to [0.75, 0.99] for high quality literary translation
-            return round(float(0.75 + 0.23 * max(0.0, min(1.0, (sim + 1.0) / 2.0))), 3)
-        return 0.92
+            return round(sim, 3)
+        return None
 
     # =========================================================================
     # High-Fidelity Multilingual & Cross-Modal Simulation Core

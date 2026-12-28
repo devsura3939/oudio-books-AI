@@ -65,7 +65,14 @@ function makeClassList(initial = []) {
     };
 }
 
-function setupSupabaseStoreMock({ failChapterIndexOnce = -1 } = {}) {
+function setupSupabaseStoreMock({ failChapterIndexOnce = -1, mutations = new Map() } = {}) {
+    const journal = {
+        async putMutation(key, entry) { mutations.set(key, structuredClone(entry)); },
+        async listMutations(prefix) { return [...mutations].filter(([key]) => key.startsWith(prefix)); },
+        async acknowledgeMutation(key, id) {
+            if (mutations.get(key)?.mutationId === id) mutations.delete(key);
+        },
+    };
     const uid = '2b4b9033-0000-4000-8000-000000000001';
     const bookUuid = 'aaaaaaaa-0000-4000-8000-000000000118';
     const user = { id: uid };
@@ -171,6 +178,7 @@ function setupSupabaseStoreMock({ failChapterIndexOnce = -1 } = {}) {
         location: new URL('https://studio.example.test/'),
         supabase: { createClient: () => client },
         EngbotLibrarySync: libSyncMod,
+        EngbotJobStore: journal,
     };
     vm.runInNewContext(supabaseStoreJs, {
         window: win,
@@ -178,6 +186,7 @@ function setupSupabaseStoreMock({ failChapterIndexOnce = -1 } = {}) {
         sessionStorage: ss,
         console: { info() {}, warn() {}, error() {}, log() {} },
         structuredClone,
+        crypto: require("node:crypto").webcrypto,
         URL,
         URLSearchParams,
         Headers,
@@ -189,6 +198,42 @@ function setupSupabaseStoreMock({ failChapterIndexOnce = -1 } = {}) {
     });
     return { store: win.LuminaStore, data, writes, reads, uid, bookUuid, ls };
 }
+
+test('chapter mutations survive store recreation and replay only after acknowledgement', async () => {
+    const mutations = new Map();
+    const h = setupSupabaseStoreMock({ failChapterIndexOnce: 0, mutations });
+    await h.store.signIn('fixture@example.test', 'fixture');
+    const book = { id: 'origin-118', row_id: h.bookUuid };
+    const chapter = { id: 1, text: h.data.chapters[0].text_content, text_ka: 'სატესტო ტექსტი.' };
+    const failed = await h.store.saveChapterDelta(book, chapter, 0, { nonBlocking: true, maxRetries: 0 });
+    assert.equal(failed.queued, true);
+    const restart = setupSupabaseStoreMock({ mutations });
+    await restart.store.signIn('fixture@example.test', 'fixture');
+    assert.equal(await restart.store.getPendingDeltaCount(book.id), 1);
+    const flushed = await restart.store.flushPendingChapterDeltas(book.id);
+    assert.equal(flushed.flushed, 1);
+    assert.equal(flushed.remaining, 0);
+    assert.equal(restart.data.chapters[0].metadata.text_ka, chapter.text_ka);
+});
+
+test('whole-book translation does not steal a held browser lock', async () => {
+    let starts = 0;
+    let requests = 0;
+    const ctx = {
+        window: {}, currentBook: { id: 'fixture' }, isTranslatingWholeBook: false,
+        getCurrentUserId: () => 'fixture-owner', tjobKey: id => id,
+        runWholeBookTranslation: () => { starts++; },
+        navigator: { locks: { request: async (_key, opts, callback) => {
+            requests++;
+            assert.equal(opts.ifAvailable, true);
+            return callback(null);
+        } } },
+    };
+    vm.runInNewContext(section(appJs, 'async function startWholeBookTranslation(', 'const MAX_CONSECUTIVE_TRANSLATION_ERRORS'), ctx);
+    await ctx.startWholeBookTranslation(true);
+    assert.equal(requests, 1);
+    assert.equal(starts, 0);
+});
 
 test('1. 118-chapter big-book saveChapterDelta upserts ONLY 1 chapter row per chapter (O(N), NOT O(N^2)) + queues transient errors cleanly', async () => {
     const h = setupSupabaseStoreMock({ failChapterIndexOnce: 46 });
@@ -203,7 +248,7 @@ test('1. 118-chapter big-book saveChapterDelta upserts ONLY 1 chapter row per ch
         chapters: Array.from({ length: 118 }, (_, i) => ({
             id: i + 1,
             title: `Chapter ${i + 1}`,
-            text: `Origin chapter ${i + 1} English narrative paragraph.`,
+            text: h.data.chapters[i].text_content,
             text_ka: null,
         })),
     };
@@ -224,10 +269,10 @@ test('1. 118-chapter big-book saveChapterDelta upserts ONLY 1 chapter row per ch
         }
     }
 
-    assert.equal(h.store.getPendingDeltaCount('origin-118'), 1);
+    assert.equal(await h.store.getPendingDeltaCount('origin-118'), 1);
     const flushed = await h.store.flushPendingChapterDeltas('origin-118');
     assert.equal(flushed.flushed, 1);
-    assert.equal(h.store.getPendingDeltaCount('origin-118'), 0);
+    assert.equal(await h.store.getPendingDeltaCount('origin-118'), 0);
 
     const chapUpserts = h.writes.filter(w => w.table === 'chapters' && w.op === 'upsert');
     const totalRowsUpserted = chapUpserts.reduce((sum, w) => sum + w.rowCount, 0);
@@ -237,7 +282,7 @@ test('1. 118-chapter big-book saveChapterDelta upserts ONLY 1 chapter row per ch
 
     const bookUpdates = h.writes.filter(w => w.table === 'books' && w.op === 'update');
     assert.equal(bookUpdates.length, 2, 'Metadata synced only when requested (first + final), not 118 times');
-    assert.equal(h.reads.filter(r => r.table === 'chapters').length, 0, 'saveChapterDelta must NEVER re-read all chapters');
+    assert.equal(h.reads.filter(r => r.table === 'chapters').length, 1, 'Only the failed chapter is read to detect a conflicting source before replay');
     assert.equal(h.data.chapters[46].metadata.text_ka, 'წარმოშობა თავი 47 ქართული თარგმანი.');
     assert.ok(h.store.getLastWriteAt() > 0);
 });
@@ -338,15 +383,15 @@ test('2. EngbotJobStore compact checkpoints stay < 1 KB in localStorage, detect 
     assert.ok(ptrStr && ptrStr.length < 1024, `Expected compact <1KB localStorage pointer, got ${ptrStr?.length} bytes`);
 
     // Stale / zombie lock detection:
-    // A. Different tabSessionId (page reload / crashed tab) -> stale!
-    assert.equal(store.isStaleRunningLock(JSON.parse(ptrStr), { now: 1_001_000, currentTabId: 'tab_fresh_reload' }), true);
+    // A. A different tab with a fresh heartbeat is still the current owner.
+    assert.equal(store.isStaleRunningLock(JSON.parse(ptrStr), { now: 1_001_000, currentTabId: 'tab_fresh_reload' }), false);
     // B. Same tab but heartbeat expired (> 45s) -> stale!
     assert.equal(store.isStaleRunningLock(JSON.parse(ptrStr), { now: 1_060_000, currentTabId: 'tab_crashed_old' }), true);
     // C. Same tab with fresh heartbeat (5s old) -> live!
     assert.equal(store.isStaleRunningLock(JSON.parse(ptrStr), { now: 1_005_000, currentTabId: 'tab_crashed_old' }), false);
 
     // listResumablePointers discovers the crashed tab job cleanly
-    const found = store.listResumablePointers('lumina_tjob_user1_', { now: 1_002_000, currentTabId: 'tab_fresh_reload' });
+    const found = store.listResumablePointers('lumina_tjob_user1_', { now: 1_062_000, currentTabId: 'tab_fresh_reload' });
     assert.equal(found.length, 1);
     assert.equal(found[0].chapterIndex, 46);
     assert.equal(found[0].currentChapterChunksDone, 2);
@@ -779,8 +824,8 @@ test('4. Consecutive chapter failures gracefully auto-pause at threshold (3) wit
     assert.equal(ctx.DOM.wbProgressPct.textContent, '100%');
 });
 
-test('5. Release bump: index.html assets bumped to release=50, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r50, and boot purge preserves paused checkpoints', () => {
-    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r50';/);
+test('5. Release bump: index.html assets bumped to release=52, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r52, and boot purge preserves paused checkpoints', () => {
+    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r52';/);
 
     for (const asset of [
         'static/lm-studio.js',
@@ -796,7 +841,7 @@ test('5. Release bump: index.html assets bumped to release=50, sw.js CACHE_VERSI
         'static/app.js',
     ]) {
         const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=50`), `${asset} must be bumped to release=50 in index.html`);
+        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=52`), `${asset} must be bumped to release=52 in index.html`);
     }
 
     assert.match(indexHtml, /jp\.status === 'running' \|\| jp\.status === 'paused' \|\| jp\.status === 'failed'/, 'index.html boot purge must preserve compact paused/failed translation pointers');

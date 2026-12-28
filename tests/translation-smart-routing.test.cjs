@@ -316,3 +316,13 @@ test('EngbotTranslationMachine deduplicates simultaneous identical chunk request
 });
 
 
+
+test('Equal-length glossary edits invalidate completed translations', async () => {
+    const machine = require('../static/translation-machine.js').create({
+        assess: () => ({ ok: true }),
+        lmStudio: { available: () => true, translateDirect: async (_text, _target, opts) => opts.glossary },
+    });
+    const opts = { localOnly: true, book_id: 'fixture' };
+    assert.equal(await machine.translate('bank', 'ka', 'en', null, { ...opts, glossary: 'river' }), 'river');
+    assert.equal(await machine.translate('bank', 'ka', 'en', null, { ...opts, glossary: 'money' }), 'money');
+});

@@ -48,10 +48,35 @@
         for (const word of words) { run = word === previous ? run + 1 : 1; previous = word; longest = Math.max(longest, run); }
         return longest;
     }
+    function explicitYears(text, language) {
+        const yearPattern = language === 'ka'
+            ? /(?<![0-9])([12][0-9]{3})\s*წ(?:ელს|ლის|ლიდან|ლამდე|ლებში)(?![ა-ჰ])/gu
+            : /\b(?:in|since|during|before|after|by)\s+([12][0-9]{3})\b/gi;
+        return [...text.matchAll(yearPattern)].map(match => match[1]).sort();
+    }
+
+    function translationFidelityIssue(source, candidate, target) {
+        if (!['ka', 'en'].includes(target)) return null;
+        const src = String(source || '').trim(), out = String(candidate || '').trim();
+        const years = explicitYears(src, target === 'ka' ? 'en' : 'ka');
+        const actual = explicitYears(out, target);
+        if (years.length && actual.length && years.join(',') !== actual.join(',')) return 'year_mismatch';
+        if (src.split(/\s+/).length > 12 || /\b(?:only|just|yet|necessarily)\b|მხოლოდ|ჯერ/i.test(src)) return null;
+        const literal = target === 'ka'
+            ? /^(?:I|you|he|she|we|they|it)\s+(?:do|does|did|will|can|could)\s+not\s+[^,.!?:;]+[.!?]?$/i
+            : /^(?:მე|შენ|მან|ის|ჩვენ|თქვენ|მათ|ისინი)\s+(?:[ა-ჰ]+\s+){0,3}(?:არ|ვერ)\s+[ა-ჰ]+[.!?]?$/;
+        const negation = target === 'ka'
+            ? /(?<![ა-ჰ])(?:არ|ვერ|ნუ|ვეღარ|აღარ|არასოდეს|არასდროს|არაფერი|არავინ|ვერაფერი|ვერავინ|უარი|უარყ[ა-ჰ]+|გარეშე)(?![ა-ჰ])/
+            : /\b(?:not|never|no|nothing|nobody|none|neither|without|cannot|unable|refus\w+|fail\w+|avoid\w+)\b|n['’]t\b/i;
+        return literal.test(src) && !negation.test(out) ? 'check_negation' : null;
+    }
+
     function assessTranslation(source, output, language) {
         if (typeof output !== 'string' || !output.trim()) return { ok: false, reason: 'empty_output' };
         const src = String(source || '').trim(), out = output.trim();
         const target = normalizeLanguage(language);
+        const fidelityIssue = translationFidelityIssue(src, out, target);
+        if (fidelityIssue) return { ok: false, reason: fidelityIssue };
         // Standalone Roman numeral headings (I, II, III, IV...) preserved verbatim are always valid
         if (src === out && /^[IVXLCDM]{1,6}\.?$/.test(src)) return { ok: true };
         if (/```|<\/?(?:think|tool_call)\b|^\s*\{\s*"(?:translation|translated|text|output|chunk)"\s*:/i.test(out)) {
@@ -389,5 +414,5 @@
 
         return paragraphs.join('\n\n');
     }
-    return { transliterationLeak, normalizeLanguage, scriptCounts, detectLanguage, detectBookLanguageFromPages, assessTranslation, splitText, naturalSentences, cleanVerbatim, readingText, headingSource, localizedHeading, chapterTitle, repairIsAcceptable, geminiModels, providerOutputComplete, chapterStats, reviewDecision, bookSourceLanguage, reflowNarrativeParagraphs };
+    return { transliterationLeak, normalizeLanguage, scriptCounts, detectLanguage, detectBookLanguageFromPages, assessTranslation, translationFidelityIssue, splitText, naturalSentences, cleanVerbatim, readingText, headingSource, localizedHeading, chapterTitle, repairIsAcceptable, geminiModels, providerOutputComplete, chapterStats, reviewDecision, bookSourceLanguage, reflowNarrativeParagraphs };
 });

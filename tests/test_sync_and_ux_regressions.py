@@ -328,6 +328,8 @@ def test_storage_and_audio_path_safety_atomic_zip_and_lock_eviction(tmp_path, mo
     (audio_root / "top_level.zip").write_bytes(b"PK\x03\x04ZIP")
     (preview_root / "voice_ok.mp3").write_bytes(b"ID3PREVIEW")
 
+    storage_mod.save_book_session(BookData(id="book_a", filename="a.pdf", title="My Book", owner_id="test-owner"))
+
     # Legitimate audio & preview work
     assert client.get("/api/audio/book_a/ch1.mp3").status_code == 200
     assert client.get("/api/audio/preview/voice_ok.mp3").status_code == 200
@@ -476,4 +478,5 @@ def test_sse_recap_stream_full_queue_does_not_hang_and_progress_cleanup():
         # After generator exits, subscriber is cleaned up completely
         assert "clean_book_1" not in main_mod._PROGRESS_SUBSCRIBERS
 
-    asyncio.run(_check_lazy_registration_and_cleanup())
+    with patch.object(main_mod, "_get_private_book", new_callable=AsyncMock):
+        asyncio.run(_check_lazy_registration_and_cleanup())

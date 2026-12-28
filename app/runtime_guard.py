@@ -716,6 +716,28 @@ def is_local_llm_busy() -> bool:
     return False
 
 
+_LLM_LEASE_KEY = "engbot:llm:leases"
+_LLM_LEASE_SECONDS = 90
+
+_LLM_ACQUIRE_LUA = """
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then return 0 end
+redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[1])
+return 1
+"""
+
+_LLM_RENEW_LUA = """
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
+local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if not score or tonumber(score) <= now then return 0 end
+redis.call('ZADD', KEYS[1], 'XX', now + tonumber(ARGV[2]), ARGV[1])
+return 1
+"""
+
+
 @contextmanager
 def acquire_llm_slot(priority: str = "express", timeout: float = 6.0):
     """
@@ -756,6 +778,8 @@ def acquire_llm_slot(priority: str = "express", timeout: float = 6.0):
     lease_token = None
     deadline = time.monotonic() + max(0.05, float(timeout))
     acquired_redis = False
+    stop_renewal = threading.Event()
+    renewal_thread = None
     try:
         if r is not None:
             lease_token = f"{os.getpid()}:{uuid.uuid4().hex[:10]}"
@@ -767,13 +791,7 @@ def acquire_llm_slot(priority: str = "express", timeout: float = 6.0):
                     except Exception:
                         pass
                 try:
-                    now = time.time()
-                    pipe = r.pipeline()
-                    pipe.zremrangebyscore("engbot:llm:leases", 0, now)
-                    pipe.zcard("engbot:llm:leases")
-                    _, active_count = pipe.execute()
-                    if int(active_count or 0) < global_cap:
-                        r.zadd("engbot:llm:leases", {lease_token: now + 90.0})
+                    if r.eval(_LLM_ACQUIRE_LUA, 1, _LLM_LEASE_KEY, lease_token, global_cap, _LLM_LEASE_SECONDS):
                         acquired_redis = True
                         break
                 except Exception:
@@ -782,6 +800,18 @@ def acquire_llm_slot(priority: str = "express", timeout: float = 6.0):
             if not acquired_redis:
                 yield False
                 return
+
+        if acquired_redis:
+            def renew_lease():
+                while not stop_renewal.wait(_LLM_LEASE_SECONDS / 3):
+                    try:
+                        if not r.eval(_LLM_RENEW_LUA, 1, _LLM_LEASE_KEY, lease_token, _LLM_LEASE_SECONDS):
+                            return
+                    except Exception:
+                        _inc_redis_stat("errors")
+
+            renewal_thread = threading.Thread(target=renew_lease, daemon=True, name="engbot-llm-lease-renewal")
+            renewal_thread.start()
 
         rem = max(0.05, deadline - time.monotonic())
         with LOCAL_LLM_BULKHEAD.acquire(timeout=rem) as local_ok:
@@ -800,9 +830,12 @@ def acquire_llm_slot(priority: str = "express", timeout: float = 6.0):
                         r.set("engbot:llm:express_waiters", 0, ex=30)
                 except Exception:
                     pass
+        stop_renewal.set()
+        if renewal_thread is not None:
+            renewal_thread.join(timeout=0.5)
         if acquired_redis and r is not None and lease_token:
             try:
-                r.zrem("engbot:llm:leases", lease_token)
+                r.zrem(_LLM_LEASE_KEY, lease_token)
             except Exception:
                 pass
 

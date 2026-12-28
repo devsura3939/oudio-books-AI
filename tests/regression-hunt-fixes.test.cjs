@@ -418,7 +418,7 @@ test('EmbeddingGemmaStudio escapes untrusted HTML in doc cards/search results an
     };
     const windowStub = {
         LUMINA_RUNTIME_CONFIG: { API_URL: '' },
-        LuminaStore: { getAllBooks: async () => fakeBooks },
+        LuminaStore: { getAllBooks: async () => fakeBooks, getUserId: () => "index-test-owner" },
     };
     const ctx = vm.createContext({
         window: windowStub,
@@ -437,7 +437,7 @@ test('EmbeddingGemmaStudio escapes untrusted HTML in doc cards/search results an
     await windowStub.EmbeddingGemmaStudio.indexFromLibrary();
     await windowStub.EmbeddingGemmaStudio.indexFromLibrary();
 
-    const saved = JSON.parse(ls.getItem('eg2_oudio_docs') || '[]');
+    const saved = JSON.parse(ls.getItem('eg2_oudio_docs:index-test-owner') || '[]');
     const matching = saved.filter(d => d.doc_id === "book_b1');alert(3);//_ch_1");
     assert.equal(matching.length, 1, `indexFromLibrary duplicated chapter across repeated runs: got ${matching.length}`);
 

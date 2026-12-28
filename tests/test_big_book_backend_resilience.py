@@ -23,7 +23,7 @@ Covers all production failure modes confirmed on Oracle VM during 100+ chapter b
    - `/api/book/glossary` hard timeout degrades cleanly to fast deterministic fallback.
    - `/api/server-translate` emits additive `engine_status` (`degraded_fallback`, `gemini_cooldown_sec`,
      `google_cooldown_sec`, `quota_exhausted_engines`, `retry_after_sec`) when upstream hits 429.
-4. Degraded fallback cache-poison guard (`v14ctx:`) stays 100% intact under Gemini + Google 429s.
+4. Degraded fallback cache-poison guard (`v16ctx:`) stays 100% intact under Gemini + Google 429s.
 """
 
 from __future__ import annotations
@@ -714,8 +714,8 @@ def test_server_translate_emits_structured_retry_metadata_and_preserves_v14ctx_c
     When Gemini hits daily 429 AND Google hits 429 falling back to NLLB-200:
     1. /api/server-translate emits structured engine_status (`degraded_fallback`,
        `gemini_cooldown_sec`, `google_cooldown_sec`, `quota_exhausted_engines`, `retry_after_sec`).
-    2. Degraded NLLB fallback is NEVER written into TRANSLATION_CACHE or Redis (`v14ctx:` guard intact!).
-    3. Once Google recovers, clean Google output IS cached under `v14ctx:`.
+    2. Degraded NLLB fallback is NEVER written into TRANSLATION_CACHE or Redis (`v16ctx:` guard intact!).
+    3. Once Google recovers, clean Google output IS cached under `v16ctx:`.
     """
     src = "Robert Langdon examined the ancient inscription inside the cathedral."
     nllb_out = "რობერტ ლენგდონმა ტაძარში უძველესი წარწერა შეისწავლა."
@@ -794,7 +794,7 @@ def test_server_translate_emits_structured_retry_metadata_and_preserves_v14ctx_c
         assert len(redis_writes) == 0
         assert rg.TRANSLATION_CACHE.stats()["entries"] == 0
 
-    # Phase 2: Google recovers -> clean Google translation IS cached under v14ctx:!
+    # Phase 2: Google recovers -> clean Google translation IS cached under v16ctx:!
     rg.GOOGLE_TRANSLATE_COOLDOWN.reset()
     with patch.object(te, "is_testing_env", return_value=False), \
          patch.object(te, "_http_get", return_value=resp_200), \
@@ -821,5 +821,5 @@ def test_server_translate_emits_structured_retry_metadata_and_preserves_v14ctx_c
         assert d_ok["quota_exhausted_engines"] == []
         assert d_ok["retry_after_sec"] == 0.0
         assert len(redis_writes) == 1
-        assert ":v14ctx:" in redis_writes[0][1]
+        assert ":v16ctx:" in redis_writes[0][1]
         assert rg.TRANSLATION_CACHE.stats()["entries"] == 1

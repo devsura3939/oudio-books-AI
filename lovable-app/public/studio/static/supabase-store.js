@@ -63,7 +63,6 @@
   var libraryChangeCallback = null;
   var channelGeneration = 0;
   var bookRowIdCache = new Map();
-  var pendingChapterDeltas = new Map();
   var lastOwnWriteAt = 0;
 
   var MANIFEST_PAGE_SIZE = 500;
@@ -382,7 +381,6 @@
               unsubscribeLibraryChanges();
               userId = null;
               bookRowIdCache.clear();
-              pendingChapterDeltas.clear();
               if (incrementalLibrary) incrementalLibrary.clear();
               return;
             }
@@ -391,8 +389,7 @@
               if (userId && userId !== nextUid) {
                 unsubscribeLibraryChanges();
                 bookRowIdCache.clear();
-                pendingChapterDeltas.clear();
-                if (incrementalLibrary) incrementalLibrary.clear();
+                  if (incrementalLibrary) incrementalLibrary.clear();
               }
               userId = nextUid;
             }
@@ -839,7 +836,6 @@
     unsubscribeLibraryChanges();
     userId = null;
     bookRowIdCache.clear();
-    pendingChapterDeltas.clear();
     revisionSupported = true;
     lastSyncError = null;
     lastSyncStatus = {
@@ -1595,6 +1591,64 @@
    * with retry & non-blocking failure queueing. NEVER clones, diffs, or touches
    * any of the other N-1 chapters and NEVER reads the full library manifest!
    */
+  async function withBookTranslationLease(bookSlug, run) {
+    if (!isReady()) throw new Error("Sign in to start a cloud translation");
+    const owner = userId;
+    const token = globalThis.crypto.randomUUID();
+    const requestLease = async action => {
+      if (!isReady() || userId !== owner) throw new Error("Account changed during translation");
+      const { data, error } = await client.rpc("manage_translation_lease", {
+        p_book_key: String(bookSlug), p_token: token, p_action: action,
+      }).abortSignal(AbortSignal.timeout(8000));
+      if (error) {
+        if (error.code === "PGRST202" && action === "acquire") {
+          throw new Error("Cloud translation leases are unavailable. Apply the database migration before translating.");
+        }
+        throw error;
+      }
+      return data === true;
+    };
+    if (!await requestLease("acquire")) return run(null);
+    let lost = false;
+    let renewal = null;
+    let expiresSoon = Date.now() + 20000;
+    const check = async (force = false) => {
+      if (lost || owner !== userId) throw new DOMException("Cloud translation lease expired", "AbortError");
+      if (!force && Date.now() < expiresSoon) return;
+      if (!renewal) {
+        renewal = requestLease("renew").then(held => {
+          if (!held) throw new DOMException("Cloud translation lease expired", "AbortError");
+          expiresSoon = Date.now() + 20000;
+        }).catch(error => {
+          lost = true;
+          throw error;
+        }).finally(() => { renewal = null; });
+      }
+      return renewal;
+    };
+    const timer = setInterval(() => void check(true).catch(() => {}), 15000);
+    try {
+      return await run({ check, token });
+    } finally {
+      clearInterval(timer);
+      if (renewal) await renewal.catch(() => {});
+      await requestLease("release").catch(() => {});
+    }
+  }
+
+  function chapterMutationPrefix(owner, bookSlug) {
+    const prefix = "chapter-delta:" + encodeURIComponent(owner) + ":";
+    return bookSlug === undefined ? prefix : prefix + encodeURIComponent(bookSlug) + ":";
+  }
+
+  async function listPendingChapterDeltas(bookSlug) {
+    const owner = userId;
+    if (!owner) return [];
+    const entries = await window.EngbotJobStore.listMutations(chapterMutationPrefix(owner, bookSlug));
+    if (owner !== userId) throw new Error("Account changed during translation sync");
+    return entries;
+  }
+
   async function saveChapterDelta(book, chapter, chapterIndex, options) {
     if (!isReady() || !book || !chapter) return { ok: false, skipped: true };
     var opts = (options && typeof options === "object") ? options : {};
@@ -1603,7 +1657,10 @@
     var idx = Number.isInteger(chapterIndex) && chapterIndex >= 0
       ? chapterIndex
       : Math.max(0, (book.chapters || []).findIndex(function (c) { return c === chapter || String(c && c.id) === String(chapter.id); }));
-    var deltaKey = ownerId + ":" + bookSlug + ":" + idx;
+    if (!bookSlug || (!Number.isInteger(chapterIndex) && !(book.chapters || []).some(c => String(c.id) === String(chapter.id)))) {
+      throw new Error("Chapter delta requires a stable book and chapter");
+    }
+    var deltaKey = chapterMutationPrefix(ownerId, bookSlug) + encodeURIComponent(String(chapter.id ?? idx));
     var cacheKey = ownerId + ":" + bookSlug;
     var frozenChapter = sanitizeForPostgres(structuredClone(chapter));
     var translatedLangs = Array.isArray(book.translatedLangs) ? sanitizeForPostgres(book.translatedLangs.slice()) : null;
@@ -1614,119 +1671,157 @@
     var nonBlocking = Boolean(opts.nonBlocking);
     var knownRowId = isUuidString(book.row_id) ? book.row_id : (bookRowIdCache.get(cacheKey) || null);
     var bookMetaSnapshot = null;
+    const journal = window.EngbotJobStore;
+    const mutation = opts.replay || {
+      mutationId: globalThis.crypto.randomUUID(),
+      bookSlug,
+      bookRowId: knownRowId,
+      chapter: frozenChapter,
+      chapterIndex: idx,
+      translatedLangs,
+      glossary: bookGlossary,
+      syncMetadata,
+      translationTelemetry: syncMetadata ? book.translation_telemetry : null,
+      expectedTranslation: opts.expectedTranslation || null,
+    };
 
     var run = saveQueue.catch(function () {}).then(async function () {
       function checkOwner() { if (ownerId !== userId || !isReady()) throw new Error("Account changed during chapter delta save"); }
       checkOwner();
-      var authCheck = await ensureFreshAuthSession(false);
-      if (authCheck.checked && !authCheck.ok) {
-        recordSyncError(authCheck.error, false, 0);
-        throw authCheck.error;
+      // The journal must be committed before the first request, including auth and lookups.
+      if (opts.replay) {
+        const live = (await listPendingChapterDeltas(bookSlug)).find(([key]) => key === deltaKey);
+        if (live?.[1].mutationId !== mutation.mutationId) return { ok: false, superseded: true };
+      } else {
+        await journal.putMutation(deltaKey, mutation);
       }
-
-      var bookRowId = knownRowId || bookRowIdCache.get(cacheKey) || null;
-      if (!bookRowId || syncMetadata) {
-        var found = await withAuthRetry(async function () {
-          var q = filterBookById(
-            client.from("books").select("id, metadata").eq("user_id", ownerId),
-            bookRowId || bookSlug
-          ).maybeSingle();
-          var res = await q;
-          if (res.error) throw res.error;
-          return res;
-        });
-        if (found && found.data) {
-          bookRowId = found.data.id;
-          bookMetaSnapshot = found.data.metadata || {};
-          bookRowIdCache.set(cacheKey, bookRowId);
-          if (!book.row_id) book.row_id = bookRowId;
+      try {
+        checkOwner();
+        var authCheck = await ensureFreshAuthSession(false);
+        if (authCheck.checked && !authCheck.ok) {
+          recordSyncError(authCheck.error, false, 0);
+          throw authCheck.error;
         }
-      }
-      if (!bookRowId) {
-        // Brand-new book not yet created in Supabase: insert only the book row once.
-        var newBookRow = sanitizeForPostgres(bookRowFrom(book));
-        try {
-          var ins = await withAuthRetry(async function () {
-            var res = await client.from("books").insert(newBookRow).select("id, metadata").single();
+
+        var bookRowId = knownRowId || bookRowIdCache.get(cacheKey) || null;
+        if (!bookRowId || (!opts.leaseToken && (syncMetadata || opts.replay))) {
+          var found = await withAuthRetry(async function () {
+            var q = filterBookById(
+              client.from("books").select("id, metadata").eq("user_id", ownerId),
+              bookRowId || bookSlug
+            ).maybeSingle();
+            var res = await q;
             if (res.error) throw res.error;
             return res;
           });
-          bookRowId = ins.data.id;
-          bookMetaSnapshot = ins.data.metadata || newBookRow.metadata || {};
-        } catch (insErr) {
-          if (insErr && String(insErr.code || "") === "23505") {
-            var dup = await withAuthRetry(async function () {
-              var res = await client.from("books").select("id, metadata").eq("user_id", ownerId).eq("slug", bookSlug).maybeSingle();
+          if (found && found.data) {
+            bookRowId = found.data.id;
+            bookMetaSnapshot = found.data.metadata || {};
+            bookRowIdCache.set(cacheKey, bookRowId);
+            if (!book.row_id) book.row_id = bookRowId;
+          }
+        }
+        if (!opts.leaseToken && (opts.replay || syncMetadata) && bookRowId && !found?.data) {
+          throw new Error("Cloud book was removed. Review the pending translation before retrying.");
+        }
+        if ((opts.replay || opts.leaseToken) && !bookRowId) {
+          throw new Error("Pending chapter has no matching cloud book");
+        }
+        if (!bookRowId) {
+          // Brand-new book not yet created in Supabase: insert only the book row once.
+          var newBookRow = sanitizeForPostgres(bookRowFrom(book));
+          try {
+            var ins = await withAuthRetry(async function () {
+              var res = await client.from("books").insert(newBookRow).select("id, metadata").single();
               if (res.error) throw res.error;
               return res;
             });
-            if (!dup.data) throw insErr;
-            bookRowId = dup.data.id;
-            bookMetaSnapshot = dup.data.metadata || {};
-          } else {
-            throw insErr;
+            bookRowId = ins.data.id;
+            bookMetaSnapshot = ins.data.metadata || newBookRow.metadata || {};
+          } catch (insErr) {
+            if (insErr && String(insErr.code || "") === "23505") {
+              var dup = await withAuthRetry(async function () {
+                var res = await client.from("books").select("id, metadata").eq("user_id", ownerId).eq("slug", bookSlug).maybeSingle();
+                if (res.error) throw res.error;
+                return res;
+              });
+              if (!dup.data) throw insErr;
+              bookRowId = dup.data.id;
+              bookMetaSnapshot = dup.data.metadata || {};
+            } else {
+              throw insErr;
+            }
           }
+          bookRowIdCache.set(cacheKey, bookRowId);
+          if (!book.row_id) book.row_id = bookRowId;
         }
-        bookRowIdCache.set(cacheKey, bookRowId);
-        if (!book.row_id) book.row_id = bookRowId;
-      }
 
-      checkOwner();
-      var chapterRow = singleChapterRowFrom(frozenChapter, bookRowId, idx);
-      var maxAttempts = opts.maxRetries !== undefined ? Math.max(1, Number(opts.maxRetries) + 1) : 2;
-      var lastErr = null;
-      for (var attempt = 0; attempt < maxAttempts; attempt++) {
         checkOwner();
-        try {
-          await upsertChapterBatchAdaptive([chapterRow], checkOwner);
-          lastErr = null;
-          break;
-        } catch (err) {
-          lastErr = err;
-          if (isAuthError(err) || !isRetryableBatchError(err) || attempt + 1 >= maxAttempts) {
-            break;
-          }
-          await new Promise(function (r) { setTimeout(r, 350 * (attempt + 1)); });
-        }
-      }
-
-      if (lastErr) {
-        if (!isAuthError(lastErr)) {
-          pendingChapterDeltas.set(deltaKey, {
-            ownerId: ownerId,
-            bookSlug: bookSlug,
-            bookRowId: bookRowId,
-            chapter: frozenChapter,
-            chapterIndex: idx,
-            translatedLangs: translatedLangs,
-            glossary: bookGlossary,
-            queuedAt: Date.now(),
+        var chapterRow = singleChapterRowFrom(frozenChapter, bookRowId, idx);
+        if (opts.replay && !opts.leaseToken) {
+          const current = await withAuthRetry(async () => {
+            const res = await client.from("chapters").select("id,text_content,metadata")
+              .eq("user_id", ownerId).eq("book_id", bookRowId)
+              .eq("chapter_index", idx).maybeSingle();
+            if (res.error) throw res.error;
+            return res.data;
           });
-          if (pendingChapterDeltas.size > 200) {
-            var oldestKey = pendingChapterDeltas.keys().next().value;
-            if (oldestKey) pendingChapterDeltas.delete(oldestKey);
+          if (current && (current.text_content !== chapterRow.text_content ||
+              (current.metadata?.studio_id != null && String(current.metadata.studio_id) !== String(frozenChapter.id)))) {
+            throw new Error("The cloud chapter changed after translation. Review before syncing.");
           }
         }
-        if (nonBlocking && !isAuthError(lastErr)) {
-          console.warn("[LuminaStore] saveChapterDelta queued for retry (ch " + (idx + 1) + "):", lastErr && lastErr.message ? lastErr.message : lastErr);
-          return { ok: false, queued: true, chapterIndex: idx, error: lastErr };
+        var maxAttempts = opts.maxRetries !== undefined ? Math.max(1, Number(opts.maxRetries) + 1) : 2;
+        var lastErr = null;
+        for (var attempt = 0; attempt < maxAttempts; attempt++) {
+          checkOwner();
+          try {
+            if (opts.leaseToken) {
+              let bookPatch = null;
+              if (syncMetadata) {
+                bookPatch = {};
+                if (translatedLangs) bookPatch.translatedLangs = translatedLangs;
+                if (bookGlossary) bookPatch.glossary = bookGlossary;
+                if (mutation.translationTelemetry) bookPatch.translation_telemetry = mutation.translationTelemetry;
+              }
+              await withAuthRetry(async () => {
+                const saved = await client.rpc("save_translation_delta", {
+                  p_book_key: bookSlug,
+                  p_token: opts.leaseToken,
+                  p_chapter: chapterRow,
+                  p_book_patch: bookPatch,
+                  p_expected: mutation.expectedTranslation,
+                }).abortSignal(AbortSignal.timeout(12000));
+                if (saved.error) throw saved.error;
+                if (saved.data !== true) throw new Error("Cloud did not acknowledge the chapter");
+                return saved;
+              });
+            } else {
+              await upsertChapterBatchAdaptive([chapterRow], checkOwner);
+            }
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (isAuthError(err) || !isRetryableBatchError(err) || attempt + 1 >= maxAttempts) {
+              break;
+            }
+            await new Promise(function (r) { setTimeout(r, 350 * (attempt + 1)); });
+          }
         }
-        throw lastErr;
-      }
 
-      pendingChapterDeltas.delete(deltaKey);
-      lastOwnWriteAt = Date.now();
+        if (lastErr) throw lastErr;
 
-      if (syncMetadata) {
-        checkOwner();
-        var mergedMeta = sanitizeForPostgres(Object.assign({}, bookMetaSnapshot || {}));
-        if (translatedLangs) mergedMeta.translatedLangs = translatedLangs;
-        if (bookGlossary) mergedMeta.glossary = bookGlossary;
-        var nowIso = new Date().toISOString();
-        try {
+        lastOwnWriteAt = Date.now();
+
+        if (syncMetadata && !opts.leaseToken) {
+          checkOwner();
+          var mergedMeta = sanitizeForPostgres(Object.assign({}, bookMetaSnapshot || {}));
+          if (translatedLangs) mergedMeta.translatedLangs = translatedLangs;
+          if (bookGlossary) mergedMeta.glossary = bookGlossary;
+          var nowIso = new Date().toISOString();
           await withAuthRetry(async function () {
-            var upd = await client
-              .from("books")
+            var upd = await client.from("books")
               .update({ metadata: mergedMeta, updated_at: nowIso })
               .eq("id", bookRowId)
               .eq("user_id", ownerId);
@@ -1734,49 +1829,46 @@
             return upd;
           });
           lastOwnWriteAt = Date.now();
-        } catch (metaErr) {
-          if (isAuthError(metaErr) || !nonBlocking) throw metaErr;
-          console.warn("[LuminaStore] lightweight metadata sync deferred:", metaErr && metaErr.message ? metaErr.message : metaErr);
         }
-      }
 
-      if (incrementalLibrary) incrementalLibrary.invalidate();
-      return { ok: true, bookRowId: bookRowId, chapterIndex: idx };
+        await journal.acknowledgeMutation(deltaKey, mutation.mutationId);
+        if (incrementalLibrary) incrementalLibrary.invalidate();
+        return { ok: true, bookRowId: bookRowId, chapterIndex: idx };
+      } catch (error) {
+        if (nonBlocking && ownerId === userId && !isAuthError(error)) {
+          return { ok: false, queued: true, chapterIndex: idx, error };
+        }
+        throw error;
+      }
     });
 
     saveQueue = run.catch(function () {});
     return run;
   }
 
-  async function flushPendingChapterDeltas(bookIdFilter) {
-    if (!isReady() || pendingChapterDeltas.size === 0) return { flushed: 0, remaining: pendingChapterDeltas.size };
-    var entries = Array.from(pendingChapterDeltas.entries());
-    var flushed = 0;
-    for (var i = 0; i < entries.length; i++) {
-      var entry = entries[i][1];
-      if (!entry || entry.ownerId !== userId) continue;
-      if (bookIdFilter && String(entry.bookSlug) !== String(bookIdFilter)) continue;
-      try {
-        var res = await saveChapterDelta(
-          { id: entry.bookSlug, row_id: entry.bookRowId, translatedLangs: entry.translatedLangs, glossary: entry.glossary },
-          entry.chapter,
-          entry.chapterIndex,
-          { syncMetadata: false, nonBlocking: true, maxRetries: 1 }
-        );
-        if (res && res.ok) flushed++;
-      } catch (_) {}
+  async function flushPendingChapterDeltas(bookIdFilter, options = {}) {
+    const owner = userId;
+    if (!isReady()) throw new Error("Sign in to sync translated chapters");
+    const entries = await listPendingChapterDeltas(bookIdFilter);
+    let flushed = 0;
+    for (const [, entry] of entries) {
+      if (owner !== userId) throw new Error("Account changed during translation sync");
+      if (options.check) await options.check();
+      const result = await saveChapterDelta(
+        { id: entry.bookSlug, row_id: entry.bookRowId, translatedLangs: entry.translatedLangs, glossary: entry.glossary },
+        entry.chapter,
+        entry.chapterIndex,
+        { syncMetadata: entry.syncMetadata, nonBlocking: true, replay: entry, leaseToken: options.leaseToken }
+      );
+      if (result.ok) flushed++;
     }
-    return { flushed: flushed, remaining: pendingChapterDeltas.size };
+    return { flushed, remaining: await getPendingDeltaCount(bookIdFilter) };
   }
 
-  function getPendingDeltaCount(bookIdFilter) {
-    if (!bookIdFilter) return pendingChapterDeltas.size;
-    var count = 0;
-    pendingChapterDeltas.forEach(function (entry) {
-      if (entry && String(entry.bookSlug) === String(bookIdFilter)) count++;
-    });
-    return count;
+  async function getPendingDeltaCount(bookIdFilter) {
+    return (await listPendingChapterDeltas(bookIdFilter)).length;
   }
+
 
   function getLastWriteAt() {
     return lastOwnWriteAt;
@@ -1884,11 +1976,14 @@
 
       // 2. Evict deleted book + chapters from both in-memory cache and EngbotLibraryRevisions IndexedDB
       bookRowIdCache.delete(ownerId + ":" + sid);
-      pendingChapterDeltas.forEach(function (entry, k) {
-        if (entry && (String(entry.bookSlug) === sid || (rowId && String(entry.bookRowId) === String(rowId)))) {
-          pendingChapterDeltas.delete(k);
+      if (window.EngbotJobStore?.listMutations) {
+        const entries = await listPendingChapterDeltas();
+        for (const [key, entry] of entries) {
+          if (entry.bookSlug === sid || (rowId && entry.bookRowId === rowId)) {
+            await window.EngbotJobStore.acknowledgeMutation(key, entry.mutationId);
+          }
         }
-      });
+      }
       if (incrementalLibrary) {
         if (typeof incrementalLibrary.evictBook === "function") {
           try { await incrementalLibrary.evictBook(sid, rowId); } catch (_) { incrementalLibrary.invalidate(); }
@@ -2030,35 +2125,46 @@
    * Lightweight progress updater: updates only book metadata without touching chapters.
    * Prevents database lockups, high latency, and chapter thrashing during playback.
    */
+  // Retry an optimistic metadata update after another writer changes the row.
+  async function editBookMetadata(studioId, change) {
+    if (!isReady() || !studioId) return null;
+    const owner = userId;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (owner !== userId) return null;
+      const current = await filterBookById(
+        client.from("books").select("id, metadata, updated_at").eq("user_id", owner), String(studioId)
+      ).maybeSingle().abortSignal(AbortSignal.timeout(8000));
+      if (current.error) throw current.error;
+      if (!current.data || owner !== userId) return null;
+      const metadata = change({ ...current.data.metadata });
+      if (!metadata) return current.data.metadata;
+      let write = client.from("books").update({ metadata: sanitizeForPostgres(metadata) })
+        .eq("id", current.data.id).eq("user_id", owner);
+      if (current.data.updated_at) write = write.eq("updated_at", current.data.updated_at);
+      const saved = await write.select("id").abortSignal(AbortSignal.timeout(8000));
+      if (saved.error) throw saved.error;
+      if (owner !== userId) return null;
+      if (saved.data?.length === 1) return metadata;
+    }
+    throw new Error("The book changed during sync. Retry shortly.");
+  }
+
   async function updateProgress(studioId, progressPct, lastPlayedChapterId, lastPlayedSentenceIndex) {
-    if (!isReady()) return false;
-    var sid = String(studioId);
+    const nowIso = new Date().toISOString();
     try {
-      var bookRes = await filterBookById(
-        client
-          .from("books")
-          .select("id, metadata")
-          .eq("user_id", userId),
-        sid
-      ).maybeSingle();
-      if (!bookRes.error && bookRes.data) {
-        var meta = sanitizeForPostgres(Object.assign({}, bookRes.data.metadata || {}));
+      const saved = await editBookMetadata(studioId, meta => {
+        if (Date.parse(meta.lastPlayedAt) > Date.parse(nowIso)) return null;
         if (progressPct !== undefined && progressPct !== null) meta.progressPct = Number(progressPct);
         if (lastPlayedChapterId !== undefined && lastPlayedChapterId !== null) meta.lastPlayedChapterId = lastPlayedChapterId;
         if (lastPlayedSentenceIndex !== undefined && lastPlayedSentenceIndex !== null) meta.lastPlayedSentenceIndex = Number(lastPlayedSentenceIndex);
-        var nowIso = new Date().toISOString();
         meta.lastPlayedAt = nowIso;
-        await client
-          .from("books")
-          .update({ metadata: sanitizeForPostgres(meta), updated_at: nowIso })
-          .eq("id", bookRes.data.id)
-          .eq("user_id", userId);
-        return true;
-      }
-    } catch (e) {
-      console.warn("[LuminaStore] updateProgress error:", e);
+        return meta;
+      });
+      return Boolean(saved);
+    } catch (error) {
+      console.warn("[LuminaStore] updateProgress error:", error);
+      return false;
     }
-    return false;
   }
 
   function mergeBookmarkMaps(existingMap, incomingMap) {
@@ -2087,32 +2193,14 @@
    * Strictly scoped by user_id; merges by observed_at timestamp so concurrent devices never clobber.
    */
   async function syncBookBookmarks(studioId, bookmarksMap) {
-    if (!isReady() || !studioId) return null;
-    var sid = String(studioId);
     try {
-      var bookRes = await filterBookById(
-        client
-          .from("books")
-          .select("id, metadata")
-          .eq("user_id", userId),
-        sid
-      )
-        .maybeSingle()
-        .abortSignal(AbortSignal.timeout(8000));
-      if (bookRes.error || !bookRes.data) return null;
-      var meta = sanitizeForPostgres(Object.assign({}, bookRes.data.metadata || {}));
-      meta.bookmarks = sanitizeForPostgres(mergeBookmarkMaps(meta.bookmarks, bookmarksMap));
-      var nowIso = new Date().toISOString();
-      var upd = await client
-        .from("books")
-        .update({ metadata: sanitizeForPostgres(meta), updated_at: nowIso })
-        .eq("id", bookRes.data.id)
-        .eq("user_id", userId)
-        .abortSignal(AbortSignal.timeout(8000));
-      if (upd.error) throw upd.error;
-      return meta.bookmarks;
-    } catch (e) {
-      console.warn("[LuminaStore] syncBookBookmarks error:", e);
+      const saved = await editBookMetadata(studioId, meta => {
+        meta.bookmarks = mergeBookmarkMaps(meta.bookmarks, bookmarksMap);
+        return meta;
+      });
+      return saved?.bookmarks || null;
+    } catch (error) {
+      console.warn("[LuminaStore] syncBookBookmarks error:", error);
       return null;
     }
   }
@@ -2220,41 +2308,56 @@
    * Asynchronous cloud job tracker in Supabase 'jobs' table.
    * Lets mobile devices offload long-running OCR and translation jobs.
    */
-  async function createJob(bookId, kind, total, message) {
+  async function createJob(bookId, kind, total, message, existingJobId) {
     if (!isReady()) return null;
+    const owner = userId;
     try {
-      var bookRow = await filterBookById(
-        client.from("books").select("id").eq("user_id", userId),
-        bookId
+      const bookRow = await filterBookById(
+        client.from("books").select("id").eq("user_id", owner), bookId
       ).maybeSingle();
-      var ins = await client.from("jobs").insert({
-        user_id: userId,
-        book_id: bookRow.data ? bookRow.data.id : null,
-        kind: kind === "synthesize" ? "synthesize" : "parse",
-        status: "running",
-        progress: 0,
-        total: total || 1,
-        message: message || "Processing...",
-        started_at: new Date().toISOString(),
-      }).select("id").single();
-      if (ins.error) return null;
-      var jobId = ins.data.id;
+      if (bookRow.error || owner !== userId) return null;
+      let jobId = existingJobId;
+      if (jobId) {
+        const found = await client.from("jobs").select("id,book_id")
+          .eq("user_id", owner).eq("id", jobId).maybeSingle();
+        if (found.error) return null;
+        if (!found.data || found.data.book_id !== (bookRow.data?.id ?? null)) jobId = null;
+      }
+      if (!jobId) {
+        const ins = await client.from("jobs").insert({
+          user_id: owner,
+          book_id: bookRow.data?.id ?? null,
+          kind: kind === "synthesize" ? "synthesize" : "parse",
+          status: "running",
+          progress: 0,
+          total: total || 1,
+          message: message || "Processing...",
+          started_at: new Date().toISOString(),
+        }).select("id").single();
+        if (ins.error) return null;
+        jobId = ins.data.id;
+      }
       return {
         id: jobId,
-        update: async function (progress, totalCount, status, msg) {
+        async update(progress, totalCount, status, msg) {
+          if (!isReady() || owner !== userId) return false;
+          const now = new Date().toISOString();
           try {
-            await client.from("jobs").update({
-              progress: progress,
+            const result = await client.from("jobs").update({
+              progress,
               total: totalCount || total,
               status: status === "error" ? "failed" : (status || "running"),
               message: msg,
-              updated_at: new Date().toISOString(),
-              finished_at: (status === "done" || status === "failed") ? new Date().toISOString() : null,
-            }).eq("id", jobId);
-          } catch (e) {}
+              updated_at: now,
+              finished_at: (status === "done" || status === "failed") ? now : null,
+            }).eq("id", jobId).eq("user_id", owner);
+            return !result.error;
+          } catch (_) {
+            return false;
+          }
         }
       };
-    } catch (e) {
+    } catch (_) {
       return null;
     }
   }
@@ -2273,7 +2376,7 @@
         .select("language,version_id,enabled,engine_versions(version,items)")
         .eq("language", targetLang)
         .maybeSingle().abortSignal(AbortSignal.timeout(8000));
-      if (!res.error && (!res.data || res.data.enabled === false)) return { version: 0, items: [] };
+      if (!res.error && res.data?.enabled === false) return { version: 0, items: [], enabled: false };
       if (!res.error && res.data && res.data.engine_versions) {
         var v = res.data.engine_versions;
         return {
@@ -2315,6 +2418,8 @@
     saveChapterDelta: saveChapterDelta,
     flushPendingChapterDeltas: flushPendingChapterDeltas,
     getPendingDeltaCount: getPendingDeltaCount,
+    listPendingChapterDeltas: listPendingChapterDeltas,
+    withBookTranslationLease: withBookTranslationLease,
     getLastWriteAt: getLastWriteAt,
     deleteBook: deleteBook,
     updateProgress: updateProgress,

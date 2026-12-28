@@ -130,3 +130,19 @@ test('When localPrimary is configured and local is available, local draft runs f
     assert.deepEqual(calls,['local','machine','review']);
 });
 
+
+test('An optional cloud rewrite cannot replace a stronger accepted draft', async () => {
+    const candidate = 'მან შიშის გამო კარი არ გააღო.';
+    const { engine } = setup({
+        ensembleMode: true,
+        cloud: async () => ({ translation: candidate }),
+        scoreFluency: (_source, text) => ({ score: text === candidate ? 86 : 94 }),
+    });
+    assert.equal(await engine.translate(source, 'ka'), edited);
+});
+
+test('Explicit negations survive the browser acceptance gate in both directions', () => {
+    assert.equal(core.assessTranslation('She did not open the door.', 'მან კარი გააღო.', 'ka').reason, 'check_negation');
+    assert.equal(core.assessTranslation('მან კარი არ გააღო.', 'She opened the door.', 'en').reason, 'check_negation');
+    assert.ok(core.assessTranslation('She did not open the door.', 'მან კარი არ გააღო.', 'ka').ok);
+});

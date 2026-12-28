@@ -1233,7 +1233,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
 
   function canUseNeuralOCR() { return state.tier0 !== false || Date.now() >= state.neuralRetryAt; }
 
-  async function ocrGateway(dataUrl, lang, hint, routeOverride = null) {
+  async function ocrGateway(dataUrl, lang, hint, routeOverride = null, { localTried = false } = {}) {
     if (state.cancel) throw new Error("Scan stopped.");
     const makeSignal = (ms) => {
       const tSig = AbortSignal.timeout(ms);
@@ -1329,9 +1329,10 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
         if (geminiKey) headers["X-Gemini-Key"] = geminiKey;
         if (openRouterKey && adminRoute.kind === "auto") headers["X-OpenRouter-Key"] = openRouterKey;
         if (adminRoute.id === "cloud:gemini") bodyPayload.force_engine = "gemini";
+        else if (localTried && adminRoute.kind === "auto") bodyPayload.force_engine = "vision_auto";
       }
 
-      const ocrTimeout = adminRoute.provider === "vision" ? 65000 : (adminRoute.kind === "server" ? 45000 : 15000);
+      const ocrTimeout = adminRoute.provider === "vision" ? 65000 : (adminRoute.kind === "server" || localTried ? 45000 : 18000);
       const res = await window.EngbotProviders.request(ocrUrl, {
         method: "POST",
         signal: makeSignal(ocrTimeout),
@@ -1342,7 +1343,11 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
         state.tier0 = true;
         const data = await res.json();
         if (!window.EngbotCore.providerOutputComplete(data)) throw new Error('OCR response incomplete; retry this page');
-        return { text: data.text || "", engine: data.engine || "neural-gateway" };
+        return {
+          text: data.text || "", engine: data.engine || "neural-gateway",
+          status: data.status, needsReview: Boolean(data.needs_review), warning: data.warning,
+          suggestion: data.repair_proposal?.text, rawText: data.raw_text,
+        };
       }
       if ([401, 402, 403, 429].includes(res.status)) {
         state.tier0 = false;
@@ -2031,6 +2036,29 @@ ${text.slice(0, 10000)}`;
     return t;
   }
 
+  function comparableScanScore(result, lang, { expectedLines = 1, baseline = "" } = {}) {
+    const text = String(result.text || "").trim();
+    if (!text || /^\[\[(?:NO_TEXT|UNCLEAR)\]\]$/i.test(text)) return 0;
+    const visibleLines = text.split("\n").filter(line => line.trim()).length;
+    const words = text.match(/[\p{L}\p{N}]+/gu) || [];
+    const baselineWords = baseline.match(/[\p{L}\p{N}]+/gu) || [];
+    // Vision can reflow lines. Compare length to the local draft when there is enough evidence.
+    const coverage = baselineWords.length >= 8 ? Math.min(1, words.length / baselineWords.length)
+      : Math.min(1, Math.max(visibleLines, words.length / 5) / Math.max(1, expectedLines));
+    const confidence = Number.isFinite(result.confidence)
+      ? 0.5 + Math.max(0, Math.min(100, result.confidence)) / 200 : 1;
+    const uncertainty = result.needsReview || /\[\[UNCLEAR\]\]/.test(text) ? 0.82 : 1;
+    return scoreText(text, lang) * coverage * confidence * uncertainty;
+  }
+
+  function preservesScanCoverage(baseline, candidate) {
+    if (!baseline?.text) return true;
+    const words = text => (String(text || "").match(/[\p{L}\p{N}]+/gu) || []).length;
+    if (words(baseline.text) >= 8 && words(candidate) < words(baseline.text) * 0.8) return false;
+    const numbers = text => (String(text || "").match(/[0-9]+/g) || []).sort().join(",");
+    return baseline.score < 0.62 || numbers(baseline.text) === numbers(candidate);
+  }
+
   async function scanOnePage(page, requestedLanguage = state.lang) {
     page.status = "working";
     try {
@@ -2042,35 +2070,39 @@ ${text.slice(0, 10000)}`;
       const needsPreEnhance = (page._sharpness != null && page._sharpness < 140) ||
         (page._exposure != null && (page._exposure < 85 || page._exposure > 220));
       const enhanced = await preprocess(page, needsPreEnhance ? "enhanced" : "original");
-      const coverage = text => Math.min(1, String(text).split('\n').filter(line => line.trim()).length / Math.max(1, page._textLineCount || 1));
-      const localScore = result => scoreText(result.text, lang) * (0.5 + Math.max(0, Math.min(100, result.confidence)) / 200) * coverage(result.text);
+      const candidateScore = (result, baseline = "") => comparableScanScore(result, lang, {
+        expectedLines: page._textLineCount || 1,
+        baseline,
+      });
       const adminRoute = (typeof window !== "undefined" && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get("ocr") : { id: "auto", kind: "auto" };
 
       // Admin explicit non-auto OCR engine override (Cloud Vision, LM Studio Vision, Server Vision, or Server Tesseract)
       if (adminRoute.id !== "auto" && adminRoute.id !== "browser:tesseract") {
         const res = await ocrGateway(enhanced.dataUrl, lang, ocrHint(page, lang), adminRoute);
-        const score = scoreText(res.text, lang) * coverage(res.text);
-        attempts.push({ text: res.text, engine: res.engine || adminRoute.id, score });
+        const score = candidateScore(res);
+        attempts.push({ ...res, engine: res.engine || adminRoute.id, score });
       } else {
         try {
           const local = await ocrLocal(enhanced.blob, lang);
-          attempts.push({ text: local.text, engine: "offline", score: localScore(local), confidence: local.confidence });
+          attempts.push({ text: local.text, engine: "offline", score: candidateScore(local), confidence: local.confidence });
         } catch (err) { if (state.cancel) throw err; }
         const first = attempts[0];
         const isBlurry = (page._sharpness ?? 999) < 140;
         if (!first || first.score < 0.8) {
           try {
             const local = await ocrLocal(enhanced.blob, lang, '6');
-            attempts.push({ text: local.text, engine: 'offline+text-block', score: localScore(local), confidence: local.confidence });
+            attempts.push({ text: local.text, engine: 'offline+text-block', score: candidateScore(local), confidence: local.confidence });
           } catch (err) { if (state.cancel) throw err; }
         }
         if (adminRoute.id !== "browser:tesseract" && !attempts.some(a => a.score >= 0.8) && canUseNeuralOCR() && !state.cancel) {
           try {
-            const res = await ocrGateway(enhanced.dataUrl, lang, ocrHint(page, lang), adminRoute);
-            const score = scoreText(res.text, lang) * coverage(res.text);
-            const currentBest = [...attempts].sort((a, b) => b.score - a.score)[0];
-            if (!currentBest?.text || res.text.length >= currentBest.text.length * 0.8) {
-              attempts.push({ text: res.text, engine: res.engine || "neural", score });
+            const currentBest = attempts.reduce((best, next) => !best || next.score > best.score ? next : best, null);
+            const res = await ocrGateway(enhanced.dataUrl, lang, ocrHint(page, lang), adminRoute, { localTried: attempts.length > 0 });
+            const score = candidateScore(res, currentBest?.text || "");
+            if (res.status === "blank" && !currentBest?.text) {
+              attempts.push({ ...res, score: 1 });
+            } else if (preservesScanCoverage(currentBest, res.text)) {
+              attempts.push({ ...res, engine: res.engine || "neural", score });
             }
           } catch (err) { console.warn("[scanner] optional vision unavailable; local text retained."); }
         }
@@ -2079,7 +2111,7 @@ ${text.slice(0, 10000)}`;
             const variant = isBlurry && (first?.score || 0) < 0.55 ? "super_res" : "binary";
             const recovery = await preprocess(page, variant);
             const local = await ocrLocal(recovery.blob, lang);
-            attempts.push({ text: local.text, engine: "offline+" + variant, score: localScore(local), confidence: local.confidence });
+            attempts.push({ text: local.text, engine: "offline+" + variant, score: candidateScore(local), confidence: local.confidence });
           } catch (err) { if (state.cancel) throw err; }
         }
       }
@@ -2089,13 +2121,14 @@ ${text.slice(0, 10000)}`;
       if (state.cancel) { page.status = 'pending'; page._base = null; return; }
       // The raw recognition is the source of truth; editorial changes require review.
       page.text = window.EngbotCore.cleanVerbatim(best.text === '[[NO_TEXT]]' ? '' : best.text);
-      page.rawText = page.text;
+      page.rawText = window.EngbotCore.cleanVerbatim(best.rawText ?? page.text);
       const trainedLang = lang === 'kat' ? 'ka' : lang === 'eng' ? 'en' : window.EngbotCore.detectLanguage(page.text);
-      page.trainedSuggestion = window.EngbotPack?.apply(page.rawText, trainedLang, 'transcribe') || page.rawText;
+      page.trainedSuggestion = best.suggestion || window.EngbotPack?.apply(page.rawText, trainedLang, 'transcribe') || page.rawText;
       page.engine = best.engine;
       page.quality = Math.round((best.score || 0) * 100);
-      page.warning = page.text.includes("[[UNCLEAR]]") ? "Unclear text: inspect the image and correct before saving." : qualityWarning(page, best.score);
-      if (best.score < 0.55) {
+      page.warning = best.status === "blank" ? null : best.warning || (page.text.includes("[[UNCLEAR]]") || best.needsReview
+        ? "Check this page against the image before saving." : qualityWarning(page, best.score));
+      if (best.status !== "blank" && best.score < 0.55) {
         page.status = "unreadable";
         page.warning = page.warning || "Unreadable OCR (<55% word validity) — photo needs rescan.";
       } else {
@@ -2130,7 +2163,7 @@ ${text.slice(0, 10000)}`;
     if (!t) return 0;
     const engModule = (typeof window !== 'undefined' && window.EngbotEnglishLinguistics) ||
                       (typeof globalThis !== 'undefined' && globalThis.EngbotEnglishLinguistics);
-    if (engModule && typeof engModule.isCleanEnglishHeading === 'function' && engModule.isCleanEnglishHeading(t)) {
+    if (lang !== "kat" && lang !== "ka" && engModule && typeof engModule.isCleanEnglishHeading === 'function' && engModule.isCleanEnglishHeading(t)) {
       return 0.95;
     }
     const letters = (t.match(/\p{L}/gu) || []).length;
@@ -2142,7 +2175,7 @@ ${text.slice(0, 10000)}`;
     }
     const ka = (t.match(/\p{Script=Georgian}/gu) || []).length;
     const latin = (t.match(/[A-Za-z]/g) || []).length;
-    const expected = lang === "kat" ? ka : lang === "eng" ? latin : Math.max(ka, latin);
+    const expected = ["kat", "ka"].includes(lang) ? ka : ["eng", "en"].includes(lang) ? latin : ka + latin;
     let score = expected / letters; // right-script ratio
     const junk = (t.match(/[^\p{L}\p{N}\s.,;:!?'"()\[\]«»„“”\-—–…]/gu) || []).length;
     score -= Math.min(0.40, (junk / Math.max(30, t.length)) * 2.5);
@@ -2169,9 +2202,9 @@ ${text.slice(0, 10000)}`;
       }
     }
 
-    if (latin > ka && engModule && typeof engModule.scoreEnglishText === 'function') {
+    if (latin > ka && lang !== 'kat' && lang !== 'ka' && engModule && typeof engModule.scoreEnglishText === 'function') {
       const engScore = engModule.scoreEnglishText(t);
-      if (engScore > 0.8) score = Math.max(score, engScore);
+      score = Math.min(score, 0.45 + 0.55 * engScore);
     }
 
     score += Math.min(0.1, words.length / 3000); // reward fuller pages

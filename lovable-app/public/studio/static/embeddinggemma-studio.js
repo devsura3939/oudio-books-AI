@@ -95,23 +95,30 @@
     }, 2500);
   }
 
-  // Load persisted docs from localStorage
-  function loadPersistedDocs() {
+  let docsOwner = null;
+  const currentOwner = () => window.LuminaStore?.getUserId?.() || null;
+
+  function loadPersistedDocs(owner) {
+    state.docs = SAMPLE_CORPUS.map(doc => ({ ...doc, translations: { ...doc.translations } }));
+    if (!owner) return;
     try {
-      const saved = localStorage.getItem("eg2_oudio_docs");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          state.docs = parsed;
-        }
-      }
-    } catch (e) {}
+      const saved = localStorage.getItem("eg2_oudio_docs:" + owner);
+      const parsed = JSON.parse(saved || "null");
+      if (Array.isArray(parsed) && parsed.length) state.docs = parsed;
+    } catch (_) {}
   }
 
   function savePersistedDocs() {
+    if (!docsOwner || docsOwner !== currentOwner()) return;
     try {
-      localStorage.setItem("eg2_oudio_docs", JSON.stringify(state.docs));
-    } catch (e) {}
+      localStorage.setItem("eg2_oudio_docs:" + docsOwner, JSON.stringify(state.docs));
+    } catch (_) {}
+  }
+
+  async function privateIndexHeaders() {
+    const token = await window.LuminaStore?.getAccessToken?.();
+    if (!token) throw new Error("Sign in to access the server index");
+    return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
   }
 
   function getApiBase() {
@@ -126,8 +133,11 @@
   let _eg2Initialized = false;
   let _eg2LastHealthAt = 0;
   function initEmbeddingGemmaView() {
-    if (!_eg2Initialized) {
-      loadPersistedDocs();
+    const owner = currentOwner();
+    if (!_eg2Initialized || docsOwner !== owner) {
+      docsOwner = owner;
+      state.currentDocId = null;
+      loadPersistedDocs(owner);
       renderDocGrid();
       updateMrlLabels();
       _eg2Initialized = true;
@@ -150,8 +160,8 @@
       if (res.ok) {
         const data = await res.json();
         badge.className = "flex items-center space-x-1.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-3 py-1.5 rounded-full text-xs font-semibold";
-        text.innerText = "API Live (Server Engine)";
-        state.backendStatus = "online";
+        text.innerText = data.is_production_model ? "Embedding model ready" : "Local keyword search";
+        state.backendStatus = data.is_production_model ? "online" : "edge";
         return;
       }
     } catch (e) {}
@@ -260,7 +270,7 @@
       try {
         const res = await fetch(getApiBase() + "/api/embeddinggemma/search", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: await privateIndexHeaders(),
           body: JSON.stringify({ query: query, top_k: 4, dim: state.activeDim }),
           signal: AbortSignal.timeout(6000)
         });
@@ -275,7 +285,6 @@
     if (matches.length === 0) {
       const qTokens = query.toLowerCase().split(/\s+/).filter(Boolean);
       matches = state.docs.map(doc => {
-        let score = -0.05 + Math.random() * 0.04;
         let matchCount = 0;
         const keywords = doc.keywords || [doc.title.toLowerCase()];
         keywords.forEach(kw => {
@@ -283,12 +292,8 @@
             if (t.includes(kw) || kw.includes(t)) matchCount += 1;
           });
         });
-        if (matchCount > 0) {
-          score = 0.58 + Math.min(0.38, matchCount * 0.16) + (Math.random() * 0.03);
-        }
-        return { ...doc, score: Math.min(0.99, score) };
-      });
-      matches.sort((a, b) => b.score - a.score);
+        return { ...doc, matchCount };
+      }).filter(doc => doc.matchCount > 0).sort((a, b) => b.matchCount - a.matchCount);
     }
 
     const elapsed = Math.max(0.2, (performance.now() - t0)).toFixed(1);
@@ -296,8 +301,8 @@
 
     resGrid.innerHTML = "";
     matches.forEach((item, index) => {
-      const scoreVal = item.similarity_score !== undefined ? item.similarity_score : (item.score || 0.75);
-      const scorePercent = Math.max(0, Math.min(100, Math.round(((scoreVal + 1) / 2) * 100)));
+      const scoreVal = Number.isFinite(item.similarity_score) ? item.similarity_score : null;
+      const scorePercent = scoreVal === null ? 0 : Math.max(0, Math.min(100, Math.round(((scoreVal + 1) / 2) * 100)));
       const isStrong = scoreVal > 0.4;
       const itemKey = String(item.doc_id || item.id || "");
       const card = document.createElement("div");
@@ -311,7 +316,7 @@
           </div>
           <div class="text-right">
             <div class="text-[10px] text-slate-400 uppercase font-semibold">Similarity</div>
-            <div class="text-base sm:text-lg font-black ${isStrong ? 'text-emerald-400' : 'text-slate-400'}">${scoreVal.toFixed(4)}</div>
+            <div class="text-base sm:text-lg font-black ${isStrong ? 'text-emerald-400' : 'text-slate-400'}">${scoreVal === null ? "Keyword match" : scoreVal.toFixed(4)}</div>
           </div>
         </div>
 
@@ -367,7 +372,7 @@
       try {
         const res = await fetch(getApiBase() + "/api/embeddinggemma/transcribe-and-translate", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: await privateIndexHeaders(),
           body: JSON.stringify({
             query_or_doc_id: docId,
             doc_id: docId,
@@ -382,7 +387,7 @@
           const isValidTarget = targetLang === "ka"
             ? /[\u10A0-\u10FF]/.test(candidateTrans)
             : (targetLang === "en" ? /[A-Za-z]/.test(candidateTrans) : Boolean(candidateTrans.trim()));
-          if (isValidTarget && candidateTrans.trim()) {
+          if (data.success && isValidTarget && candidateTrans.trim()) {
             if (transText) transText.innerText = data.transcription || sourceText;
             if (translText) translText.innerText = candidateTrans;
             if (!doc.translations) doc.translations = {};
@@ -522,6 +527,8 @@
 
   // One-click index all books from Lumina library
   async function indexFromLibrary() {
+    const owner = currentOwner();
+    if (owner !== docsOwner) initEmbeddingGemmaView();
     toast("Reading books from Lumina library...", "info");
     let books = [];
     if (window.LuminaStore && typeof window.LuminaStore.getAllBooks === "function") {
@@ -530,7 +537,7 @@
       } catch (e) {}
     }
 
-    if (!books || books.length === 0) {
+    if (owner !== currentOwner() || !books || books.length === 0) {
       toast("No books found on shelf to index yet.", "warning");
       return;
     }
@@ -563,7 +570,7 @@
         try {
           fetch(getApiBase() + "/api/embeddinggemma/index-page", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: await privateIndexHeaders(),
             body: JSON.stringify({
               doc_id: newDoc.doc_id,
               page_number: newDoc.page_number,

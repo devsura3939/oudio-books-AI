@@ -416,80 +416,46 @@
     return packs[language] || null;
   }
 
+  function usablePack(data) {
+    return data && Number.isInteger(Number(data.version)) && Number(data.version) > 0 &&
+      Array.isArray(data.items) && data.items.length > 0 &&
+      data.items.every(item => item && ['glossary', 'autofix', 'qa_rule', 'ocr_fix', 'prompt_block'].includes(item.type));
+  }
+
   async function load(lang) {
     const language = String(lang || "ka").trim().toLowerCase().slice(0, 2);
+    if (language !== "ka" && language !== "en") return null;
     const revision = (loadRevision[language] = (loadRevision[language] || 0) + 1);
-
-    // 1. Try fetching directly from Supabase Cloud (works on GitHub Pages & mobile!)
-    if (win && win.LuminaStore && win.LuminaStore.fetchActiveEnginePack) {
-      try {
-        const cloudPack = await win.LuminaStore.fetchActiveEnginePack(language);
-        if (loadRevision[language] !== revision) return packs[language] || null;
-        if (cloudPack && Array.isArray(cloudPack.items)) {
-          packs[language] = {
-            items: cloudPack.items,
-            prompt: buildPrompt(cloudPack.items, "", { lang: language }),
-            version: cloudPack.version || 0,
-            enabled: cloudPack.enabled !== false,
-          };
-          writeCache();
-          return packs[language];
-        }
-      } catch (e) {}
-    }
-
-    if (typeof fetch !== "function") return null;
-
-    // 2. Fall back to local server /api/engine-pack if running locally
-    try {
-      const apiBase = (win && win.LUMINA_RUNTIME_CONFIG?.API_URL)
-        ? win.LUMINA_RUNTIME_CONFIG.API_URL.replace(/\/+$/, "")
-        : (typeof location !== "undefined" && (location.hostname.endsWith("github.io") || location.protocol === "file:")
-          ? "https://92.5.71.162.sslip.io"
-          : "");
-      const res = await fetch((apiBase || "") + "/api/engine-pack?language=" + encodeURIComponent(language), {
-        headers: { Accept: "application/json" },
-        signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (loadRevision[language] !== revision) return packs[language] || null;
-        packs[language] = {
-          items: data.items || [],
-          prompt: data.prompt || "",
-          version: data.version || 0,
-          enabled: data.enabled !== false,
-        };
+    function publish(data) {
+      if (loadRevision[language] === revision) {
+        setPack(language, data);
         writeCache();
-        return packs[language];
       }
-    } catch (e) {}
-
-    // 3. Static bundled active_pack_{lang}.json fallback (zero backend dependency on GitHub Pages / offline)
-    if (typeof location !== "undefined" && location.protocol !== "file:") {
-      try {
-        const staticRes = await fetch(`data/training/active_pack_${encodeURIComponent(language)}.json`, {
-          headers: { Accept: "application/json" },
-          signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
-        });
-        if (staticRes.ok) {
-          const data = await staticRes.json();
-          if (loadRevision[language] !== revision) return packs[language] || null;
-          if (data && Array.isArray(data.items)) {
-            packs[language] = {
-              items: data.items,
-              prompt: buildPrompt(data.items, "", { lang: language }),
-              version: data.version || 0,
-              enabled: data.enabled !== false,
-            };
-            writeCache();
-            return packs[language];
-          }
-        }
-      } catch (e) {}
+      return getPack(language);
     }
+    try {
+      const cloud = await win?.LuminaStore?.fetchActiveEnginePack?.(language);
+      if (cloud?.enabled === false) return publish({ version: cloud.version, items: [], enabled: false });
+      if (usablePack(cloud)) return publish(cloud);
+    } catch (_) {}
 
-    return null; // offline → built-in engine only
+    if (loadRevision[language] !== revision) return getPack(language);
+    if (typeof fetch === "function") {
+      const localPath = `data/training/active_pack_${language}.json`;
+      const api = win?.LUMINA_RUNTIME_CONFIG?.API_URL?.replace(/\/+$/, "") || "";
+      for (const url of [localPath, `${api}/api/engine-pack?language=${language}`]) {
+        try {
+          const response = await fetch(url, {
+            headers: { Accept: "application/json" },
+            signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+          });
+          if (!response.ok) continue;
+          const data = await response.json();
+          if (usablePack(data)) return publish(data);
+        } catch (_) {}
+      }
+    }
+    return getPack(language);
   }
 
   const api = {

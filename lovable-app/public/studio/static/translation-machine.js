@@ -94,6 +94,7 @@
         assess,
         offline = () => null,
         server = false,
+        serverAccessToken = null,
         onEngine = () => {},
         preferLocal = false,
         localLmStudio = false,
@@ -134,7 +135,7 @@
                 const onParent = () => ctrl.abort(signal.reason);
                 if (signal) signal.addEventListener('abort', onParent, { once: true });
                 try {
-                    const timeout = provider === 'server' ? 45000 : 8000;
+                    const timeout = provider === 'server' ? 105000 : 8000;
                     timer = setTimeout(() => ctrl.abort(Object.assign(new Error('Request timed out'), { name: 'TimeoutError' })), timeout);
                     const response = await fetchImpl(url, { ...options, signal: ctrl.signal });
                     clearTimeout(timer);
@@ -207,8 +208,19 @@
                 adminRoute.kind === 'local'
             );
             const backendFallbackOk = !isLocalOnly && Boolean(options?.allowBackendFallback !== undefined ? options.allowBackendFallback : allowBackendFallback);
-            const glossSig = options?.glossary ? (Array.isArray(options.glossary) ? options.glossary.length : (typeof options.glossary === 'string' ? options.glossary.length : Object.keys(options.glossary).length)) : 0;
-            const key = JSON.stringify([sourceLang, targetLang, adminRoute.id, isLocalPrimaryMode ? 'local' : '', options?.prefer_engine || '', options?.book_id || '', glossSig, source]);
+            const localClient = lmStudio || options.lmStudio || root?.EngbotLmStudio;
+            const packVersion = root?.EngbotPack?.version?.(targetLang) || 0;
+            const contextFields = [
+                'context_before', 'context_after', 'chapter_context', 'chapter_brief', 'chapterBrief',
+                'full_chapter_sample', 'prev_en', 'prev_ka', 'glossary', 'book_title', 'task_tier',
+                'prefer_engine', 'force_model', 'packGuidance', 'pack_guidance', 'chunkHints', 'chunk_hints',
+                'complexity', 'hybrid_polish', 'use_nllb_reference',
+            ];
+            const key = JSON.stringify([
+                sourceLang, targetLang, adminRoute.id, isLocalPrimaryMode, isLocalOnly, backendFallbackOk,
+                options.book_id || '', localClient?.settings?.()?.model || '', packVersion,
+                ...contextFields.map(field => options[field]), source,
+            ]);
             const cached = cache.get(key);
             if (cached && now() - cached.at < 600000) { onEngine('cache'); return cached.text; }
             if (inFlight.has(key) && !signal?.aborted) {
@@ -344,6 +356,11 @@
                         payload.gemini_model = String(gemModel).trim();
                     }
                     const headers = { 'Content-Type': 'application/json' };
+                    if (payload.book_id && serverAccessToken) {
+                        const token = await serverAccessToken();
+                        signal?.throwIfAborted();
+                        if (token) headers.Authorization = `Bearer ${token}`;
+                    }
                     const forceServer = adminRoute.kind === 'server';
                     if (forceServer) {
                         payload.force_server = true;
@@ -372,7 +389,7 @@
                     } catch (_) { /* ignore storage errors */ }
                     const data = await request('server', serverEndpoint, { method: 'POST', headers, body: JSON.stringify(payload) }, signal);
                     const engineName = data?.engine || 'server';
-                    const result = data?.success !== false && accept(data?.translated, engineName);
+                    const result = data?.success !== false && !data?.needs_review && accept(data?.translated, engineName);
                     if (result) return result;
                 }
                 // Local AI emergency fallback when server AI is unavailable (if not already tried above)

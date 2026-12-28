@@ -13,11 +13,11 @@ test('Cross-device continuity: restoreLastActiveSessionOrFirstBook selects most 
     assert.match(appJs, /savedSession = \{[\s\S]*?chapterId: resolvedChapterId[\s\S]*?sentenceIndex: resolvedSentence/, 'Should reconstruct session with chapter and sentence');
 });
 
-test('Cross-device continuity: updateProgress stores lastPlayedAt and updates updated_at in Supabase', async () => {
+test('Cross-device continuity: updateProgress stores lastPlayedAt and guards against concurrent metadata updates', async () => {
     const storeJs = fs.readFileSync(path.join(__dirname, '../static/supabase-store.js'), 'utf8');
 
     assert.match(storeJs, /meta\.lastPlayedAt = nowIso;/, 'Should set lastPlayedAt in metadata');
-    assert.match(storeJs, /update\(\{ metadata: sanitizeForPostgres\(meta\), updated_at: nowIso \}\)/, 'Should update updated_at on books table');
+    assert.match(storeJs, /write\.eq\("updated_at", current\.data\.updated_at\)/, 'Use the row timestamp to reject stale writes');
     assert.match(storeJs, /lastPlayedAt: meta\.lastPlayedAt \|\| bookRow\.updated_at/, 'toStudioBook should expose lastPlayedAt');
 });
 

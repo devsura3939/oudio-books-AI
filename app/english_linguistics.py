@@ -1478,6 +1478,14 @@ def diagnose_english_translation(
     def add(severity: str, rule: str, message: str, fix: str, span: str = ""):
         issues.append({"severity": severity, "rule": rule, "span": span, "message": message, "fix": fix})
 
+    from app.text_integrity import translation_fidelity_issue
+
+    fidelity = translation_fidelity_issue(src, cand, "en")
+    if fidelity == "year_mismatch":
+        add("critical", fidelity, "An explicit year changed in the translation.", "Preserve the original year.")
+    elif fidelity == "check_negation":
+        add("major", fidelity, "The translation may omit a negation in the source.", "Check the clause and preserve its polarity.")
+
     # 1. Model markup / preamble leak
     if re.search(r'```|</?(?:think|tool_call|output|translation)\b', cand, re.I) or _KA_TO_EN_PREAMBLE_RE.search(cand):
         add("critical", "markup_or_preamble_leak", "Model wrapper or preamble leaked into English translation.", "Output ONLY clean English prose with no headers, tags, or fences.")

@@ -84,7 +84,7 @@ test('Local OCR suffices for clear pages and optional AI cannot truncate the bas
   const ctx={state:{lang:'eng',cancel:false},preprocess:async()=>({blob:{},dataUrl:'fixture'}),ocrLocal:async()=>({text,confidence:98}),scoreText:()=>1,
     canUseNeuralOCR:()=>true,ocrGateway:async()=>{network++;return {text:'short'};},ocrHint:()=>'',qualityWarning:()=>null,
     window:{EngbotCore:{cleanVerbatim:t=>t,detectLanguage:()=> 'en'},EngbotPack:{apply:t=>t}},console};
-  vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  async function scanOnePage('),src.indexOf('  function scoreText(')),ctx);
+  vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  function comparableScanScore('),src.indexOf('  function scoreText(')),ctx);
   const page={};await ctx.scanOnePage(page);assert.equal(page.text,text);assert.equal(network,0);assert.equal(page.status,'done');
 });
 
@@ -94,7 +94,7 @@ test('High OCR confidence cannot hide missing lines; a complete alternate layout
     ocrLocal:async(_blob,_lang,mode)=>({text:mode==='6'?'პირველი სტრიქონი.\nმეორე სტრიქონი.\nმესამე სტრიქონი.':'პირველი სტრიქონი.',confidence:98}),scoreText:()=>1,
     canUseNeuralOCR:()=>true,ocrGateway:async()=>{ai++;},ocrHint:()=>'',qualityWarning:()=>null,
     window:{EngbotCore:{cleanVerbatim:t=>t,detectLanguage:()=> 'ka'},EngbotPack:{apply:t=>t}},console};
-  vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  async function scanOnePage('),src.indexOf('  function scoreText(')),ctx);
+  vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  function comparableScanScore('),src.indexOf('  function scoreText(')),ctx);
   const page={_textLineCount:3};await ctx.scanOnePage(page);
   assert.equal(page.text.split('\n').length,3);assert.equal(page.engine,'offline+text-block');assert.equal(ai,0);
 });

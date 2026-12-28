@@ -154,9 +154,7 @@ def get_book_session(book_id: str) -> Optional[BookData]:
                 with open(book_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
             book = BookData(**data)
-            # Cold load from disk = fresh process (or cache eviction).
-            if recover_stale_chapters(book):
-                save_book_session(book)
+            # Another request may still own a running synthesis. Reads never reset job state.
             with _CACHE_LOCK:
                 _BOOKS_CACHE[book_id] = book
                 _BOOKS_CACHE.move_to_end(book_id)

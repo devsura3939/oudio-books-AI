@@ -30,6 +30,35 @@ def transliteration_leak(source, candidate):
     return sum(n > 0 for n in counts) >= 3 and sum(counts) >= 4 and sum(counts) / max(1, len(out)) >= 0.16
 
 
+_YEAR_PATTERNS = {
+    "en": re.compile(r"\b(?:in|since|during|before|after|by)\s+([12][0-9]{3})\b", re.I),
+    "ka": re.compile(r"\b([12][0-9]{3})\s*წ(?:ელს|ლის|ლიდან|ლამდე|ლებში)\b"),
+}
+_EXPLICIT_NEGATION = {
+    "en": re.compile(r"\b(?:not|never|no|nothing|nobody|none|neither|without|cannot|unable|refus\w+|fail\w+|avoid\w+)\b|n['’]t\b", re.I),
+    "ka": re.compile(r"(?<![ა-ჰ])(?:არ|ვერ|ნუ|ვეღარ|აღარ|არასოდეს|არასდროს|არაფერი|არავინ|ვერაფერი|ვერავინ|უარი|უარყ\w+|გარეშე)(?![ა-ჰ])"),
+}
+
+
+def translation_fidelity_issue(source: str, candidate: str, target: str):
+    """Flag changed explicit years and simple clauses with missing negation."""
+    if target not in _YEAR_PATTERNS:
+        return None
+    original = "en" if target == "ka" else "ka"
+    source_years = _YEAR_PATTERNS[original].findall(source)
+    output_years = _YEAR_PATTERNS[target].findall(candidate)
+    if source_years and output_years and sorted(source_years) != sorted(output_years):
+        return "year_mismatch"
+    if original == "en":
+        literal = re.fullmatch(r"(?:I|you|he|she|we|they|it)\s+(?:do|does|did|will|can|could)\s+not\s+[^,.!?:;]+[.!?]?", source, re.I)
+    else:
+        literal = re.fullmatch(r"(?:მე|შენ|მან|ის|ჩვენ|თქვენ|მათ|ისინი)\s+(?:[ა-ჰ]+\s+){0,3}(?:არ|ვერ)\s+[ა-ჰ]+[.!?]?", source)
+    if literal and len(source.split()) <= 12 and not re.search(r"\b(?:only|just|yet|necessarily)\b|მხოლოდ|ჯერ", source, re.I):
+        if not _EXPLICIT_NEGATION[target].search(candidate):
+            return "check_negation"
+    return None
+
+
 def translation_is_valid(source, candidate, target):
     """Reject obvious incomplete/wrong-script results, not a semantic quality score."""
     if not isinstance(candidate, str) or not candidate.strip():
@@ -37,6 +66,8 @@ def translation_is_valid(source, candidate, target):
     if re.search(r"```|</?(?:think|tool_call)\b", candidate, re.I):
         return False
     source, candidate = source.strip(), candidate.strip()
+    if translation_fidelity_issue(source, candidate, target) == "year_mismatch":
+        return False
     # Standalone Roman numeral headings (I, II, III, IV...) preserved verbatim are always valid
     if source == candidate and re.fullmatch(r"[IVXLCDM]{1,6}\.?", source):
         return True

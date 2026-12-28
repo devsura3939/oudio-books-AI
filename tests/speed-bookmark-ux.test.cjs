@@ -252,7 +252,7 @@ test('Speech synthesis rate scaling: avoids double-speedup and preserves pitch',
     );
 });
 
-test('Cross-device per-account bookmark sync: cloud mirror, RPC fallback, deletion tombstone, and strict account isolation', async () => {
+test('Cross-device per-account bookmark sync: cloud mirror, rejected RPC, deletion tombstone, and strict account isolation', async () => {
     const readingState = require('../static/reading-state.js');
 
     // Simulated shared cloud backend partitioned strictly by user_id
@@ -361,7 +361,7 @@ test('Cross-device per-account bookmark sync: cloud mirror, RPC fallback, deleti
     await new Promise(r => setTimeout(r, 30));
 
     assert.ok(cloudBooksMeta.get('user-account-1:zero-to-one')?.['bookmark:ch4-spot'], 'Laptop bookmark must mirror to cloud books.metadata.bookmarks');
-    assert.ok(cloudReaderEntries.get('user-account-1:row-zero-to-one:bookmark:ch4-spot'), 'Laptop bookmark must fall back to reader_entries upsert when RPC fails');
+    assert.equal(cloudReaderEntries.get('user-account-1:row-zero-to-one:bookmark:ch4-spot'), undefined, 'A rejected RPC must never be bypassed by a blind upsert');
 
     // 2. Phone (Device B, Account 1, completely empty localStorage) loads the book and sees the bookmark + onChange fires
     const phoneStorage = makeStorage();

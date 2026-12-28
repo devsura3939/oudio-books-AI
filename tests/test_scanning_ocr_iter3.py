@@ -491,7 +491,6 @@ def test_ocr_sha256_lru_cache_hit_and_eviction(monkeypatch):
     monkeypatch.setattr(te, "genai", None)
     monkeypatch.setattr(te, "pytesseract", fake_tess)
     monkeypatch.setattr(te, "enhance_page_image", lambda im: im)
-    monkeypatch.setattr(te, "refine_english_with_small_model", lambda text, task="ocr_repair": text)
     monkeypatch.setattr(te, "load_active_pack", lambda _l: {"enabled": False, "items": []})
 
     img_bytes = _make_text_jpeg(0)

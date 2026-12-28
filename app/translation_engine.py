@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 import os
 import re
+import hashlib
+from functools import lru_cache
 import json
 import random
 import time
@@ -15,6 +17,7 @@ from app.text_integrity import (
     detect_language,
     split_bounded,
     translation_is_valid,
+    translation_fidelity_issue,
     polish_georgian_literary_syntax,
     reflow_narrative_paragraphs,
     elevate_georgian_style_rules,
@@ -2675,6 +2678,12 @@ def diagnose_georgian_translation(
 
     def add(severity: str, rule: str, message: str, fix: str, span: str = ""):
         issues.append({"severity": severity, "rule": rule, "span": span, "message": message, "fix": fix})
+
+    fidelity = translation_fidelity_issue(src, cand, "ka")
+    if fidelity == "year_mismatch":
+        add("critical", fidelity, "An explicit year changed in the translation.", "Preserve the original year.")
+    elif fidelity == "check_negation":
+        add("major", fidelity, "The translation may omit a negation in the source.", "Check the clause and preserve its polarity.")
 
     # 1. Foreign script pollution (Cyrillic / CJK / Arabic / Presentation Forms) & intra-word mixed-script hallucinations
     cyr = _CYRILLIC_RE.findall(cand)
@@ -5825,7 +5834,8 @@ def _translate_text_impl(
             or prefer_engine in ("kona", "kona2", "server_kona", "server", "server_auto")
         )
 
-        # Optional Stage-1 NLLB-200 semantic reference helper
+        # Reuse the reference or failure if several routing tiers need the same draft.
+        @lru_cache(maxsize=1)
         def _try_nllb_draft() -> Optional[str]:
             try:
                 from app.nllb_translator import is_nllb_available, translate_with_nllb
@@ -6247,36 +6257,50 @@ def _translate_text_impl(
                         chunk_qa["fluency_score"] = new_en_fluency["score"]
                         engine = f"{engine}+verified" if not checker_url_cfg else f"{engine}+final_checker"
 
-        if p_trans and translation_is_valid(p, p_trans, tgt):
-            with discourse_lock:
-                discourse_memory.record(p, p_trans)
-            if target_doc_id and int(chunk_qa.get("score", 100)) >= 95:
-                try:
-                    BOOK_TRANSLATION_MEMORY.record(
-                        str(target_doc_id),
-                        p,
-                        p_trans,
-                        source_lang=src,
-                        target_lang=tgt,
-                        qa_score=int(chunk_qa.get("score", 100)),
-                    )
-                except Exception:
-                    pass
-
         return p_trans, engine, chunk_qa
 
     def _is_degraded_fallback_engine(eng_name: str) -> bool:
         return is_degraded_fallback_engine(eng_name, prefer_engine=prefer_engine, force_model=force_model)
 
+    active_pack_version = None
+    if load_active_pack:
+        try:
+            active_pack_version = load_active_pack(tgt).get("version")
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def layout_matches(original: str, output: str) -> bool:
+        def paragraphs(value):
+            return [part.strip() for part in re.split(r"\n\s*\n", value or "") if part.strip()]
+
+        sources, targets = paragraphs(original), paragraphs(output)
+        return len(sources) == len(targets) and all(
+            translation_is_valid(left, right, tgt) and not translation_fidelity_issue(left, right, tgt)
+            for left, right in zip(sources, targets)
+        )
+
     def _translate_single_chunk(chunk_index: int, p: str):
         if use_server_cache and not checker_url_cfg:
-            import zlib
-            gloss_raw = _format_glossary_prompt_hint(effective_glossary)
-            gloss_tag = f"g{zlib.crc32(gloss_raw.encode('utf-8')) & 0xFFFFFFFF:x}" if gloss_raw else "g0"
-            brief_tag = f"b{zlib.crc32(chapter_brief_text.encode('utf-8')) & 0xFFFFFFFF:x}" if chapter_brief_text else "b0"
-            gem_tag = gemini_model_cfg if correction_key else "nokey"
-            tier_tag = f"v14ctx:{prefer_engine or 'auto'}:{force_model or ''}:{'srv' if force_server else 'any'}:{requested_tier}:{gem_tag}:{gloss_tag}:{brief_tag}"
-            ckey = TRANSLATION_CACHE.make_key(src, tgt, tier_tag, p)
+            context = {
+                "before": chunks[chunk_index - 1] if chunk_index > 0 else req_before_rest,
+                "after": chunks[chunk_index + 1] if chunk_index + 1 < len(chunks) else req_ctx.get("after", ""),
+                "anchor": discourse_memory.format_anchor(),
+                "book": chapter_bid_str,
+                "glossary": effective_glossary,
+                "brief": chapter_brief_text,
+                "chapter_context": chapter_brief_obj,
+                "pack": active_pack_version,
+                "model": force_model or _local_server_default_engine,
+                "route": prefer_engine,
+                "tier": requested_tier,
+                "force_server": force_server,
+                "gemini_model": gemini_model_cfg if correction_key else None,
+                "complexity": req_ctx.get("complexity"),
+                "hybrid_polish": req_ctx.get("hybrid_polish"),
+                "use_nllb_reference": req_ctx.get("use_nllb_reference"),
+            }
+            fingerprint = hashlib.sha256(json.dumps(context, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+            ckey = TRANSLATION_CACHE.make_key(src, tgt, f"v16ctx:{fingerprint}", p)
             computed_qa: Dict[str, Any] = {}
             degraded_stash: Dict[str, Any] = {}
 
@@ -6284,7 +6308,7 @@ def _translate_text_impl(
                 t_val, eng_val, qa_val = _compute_single_chunk(chunk_index, p)
                 if isinstance(qa_val, dict):
                     computed_qa.update(qa_val)
-                if t_val and _is_degraded_fallback_engine(eng_val):
+                if t_val and (_is_degraded_fallback_engine(eng_val) or not layout_matches(p, t_val)):
                     # Bypass TRANSLATION_CACHE.put + redis_cache_set so transient rate-limit
                     # fallbacks NEVER poison shared caches for 24h.
                     degraded_stash["pair"] = (t_val, eng_val)
@@ -6309,9 +6333,6 @@ def _translate_text_impl(
                     p_trans = elevate_georgian_native_style(p_trans, source=p)
                 elif src == "ka" and tgt == "en":
                     p_trans = clean_ka_to_en_translation(p, p_trans)
-            if p_trans:
-                with discourse_lock:
-                    discourse_memory.record(p, p_trans)
             if computed_qa:
                 chunk_qa = computed_qa
             elif p_trans and tgt == "ka":
@@ -6336,49 +6357,28 @@ def _translate_text_impl(
                 }
             else:
                 chunk_qa = {"checked": False, "repaired": False, "score": 100, "issues_remaining": 0, "fluency_score": 100}
-            if p_trans and not computed_qa and chapter_bid_str and int(chunk_qa.get("score", 100)) >= 95:
-                try:
-                    BOOK_TRANSLATION_MEMORY.record(
-                        chapter_bid_str, p, p_trans, source_lang=src, target_lang=tgt, qa_score=int(chunk_qa.get("score", 100))
-                    )
-                except Exception:
-                    pass
             return chunk_index, p_trans, engine, chunk_qa
         p_trans, engine, chunk_qa = _compute_single_chunk(chunk_index, p)
         return chunk_index, p_trans, engine, chunk_qa
 
-    # Bounded parallel chunk execution for multi-paragraph cloud requests (keeps local CPU sequential to avoid contention & maintain RollingDiscourseMemory)
-    can_parallelize = (
-        len(chunks) >= 3
-        and httpx.get is _ORIG_HTTPX_GET
-        and httpx.post is _ORIG_HTTPX_POST
-        and not force_server
-        and not force_model
-        and prefer_engine not in (
-            "kona", "kona2", "server_kona", "server", "server_auto",
-            "nllb", "nllb-200", "nllb-200-600m", "nllb_200", "server_nllb",
-            "hybrid", "hybrid_nllb_kona", "nllb_hybrid", "nllb+kona", "nllb+kona2",
-            "translategemma", "translategemma:4b", "translategemma_hybrid",
-        )
-        and (effective_gemini_ready or not get_kona_circuit_status()["active"])
-    )
-    if can_parallelize:
-        max_workers = min(3, len(chunks))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = [pool.submit(_translate_single_chunk, idx, chunk) for idx, chunk in enumerate(chunks)]
-            chunk_results = [f.result() for f in futures]
-    else:
-        chunk_results = [_translate_single_chunk(idx, chunk) for idx, chunk in enumerate(chunks)]
+    # Each chunk depends on the bilingual anchor produced by the preceding chunk.
+    chunk_results = (_translate_single_chunk(idx, chunk) for idx, chunk in enumerate(chunks))
 
     qa_checked_any = False
     qa_repaired_count = 0
     qa_scores: List[int] = []
     fluency_scores: List[int] = []
     qa_issues_total = 0
+    engine_counts: Dict[str, int] = {}
+    memory_pairs = []
+    degraded_any = False
 
     for chunk_index, p_trans, eng, chunk_qa in chunk_results:
         p = chunks[chunk_index]
+        eng = str(eng or "unknown")
         engine_used = eng
+        engine_counts[eng] = engine_counts.get(eng, 0) + 1
+        degraded_any = degraded_any or _is_degraded_fallback_engine(eng)
         if isinstance(chunk_qa, dict):
             if "fluency_score" in chunk_qa:
                 fluency_scores.append(int(chunk_qa.get("fluency_score", 100)))
@@ -6433,6 +6433,11 @@ def _translate_text_impl(
                     "degraded_fallback": fail_status["degraded_fallback"],
                     "quota_exhausted_engines": fail_status["quota_exhausted_engines"],
                     "retry_after_sec": fail_status["retry_after_sec"]}
+        if layout_matches(p, p_trans):
+            with discourse_lock:
+                discourse_memory.record(p, p_trans)
+            if chapter_bid_str and not _is_degraded_fallback_engine(eng) and isinstance(chunk_qa, dict):
+                memory_pairs.append((p, p_trans, int(chunk_qa.get("score", 100))))
         translated_paras.append(p_trans)
 
     translated_paragraphs = []
@@ -6442,7 +6447,7 @@ def _translate_text_impl(
         offset += len(group)
         if coalesced_mode and b_idx < len(para_batches) and len(para_batches[b_idx]) > 1:
             out_parts = [part.strip() for part in re.split(r'\n\s*\n', joined_group) if part.strip()]
-            if len(out_parts) == len(para_batches[b_idx]):
+            if len(out_parts) == len(para_batches[b_idx]) and layout_matches("\n\n".join(para_batches[b_idx]), joined_group):
                 translated_paragraphs.extend(out_parts)
             else:
                 # Paragraph count drifted inside a coalesced batch — fall back per-paragraph losslessly
@@ -6453,6 +6458,9 @@ def _translate_text_impl(
                 recovered_all = True
                 recovered_parts: List[str] = []
                 for single_para in para_batches[b_idx]:
+                    if recovered_parts:
+                        sub_ctx["prev_en"] = para_batches[b_idx][len(recovered_parts) - 1]
+                        sub_ctx["prev_ka"] = recovered_parts[-1]
                     sub_res = _translate_text_impl(
                         single_para,
                         source_lang=src,
@@ -6460,15 +6468,23 @@ def _translate_text_impl(
                         api_key=api_key,
                         request_context=sub_ctx,
                     )
-                    if sub_res.get("success") and sub_res.get("translated"):
+                    if sub_res.get("success") and not sub_res.get("needs_review") and sub_res.get("translated"):
                         recovered_parts.append(sub_res["translated"].strip())
+                        degraded_any = degraded_any or bool(sub_res.get("degraded_fallback"))
+                        for label, count in sub_res.get("engines_used", {}).items():
+                            engine_counts[label] = engine_counts.get(label, 0) + count
                     else:
                         recovered_all = False
                         break
                 if recovered_all and len(recovered_parts) == len(para_batches[b_idx]):
                     translated_paragraphs.extend(recovered_parts)
                 else:
-                    translated_paragraphs.append(joined_group)
+                    return {
+                        "translated": "", "engine": engine_used, "success": False, "needs_review": True,
+                        "error": "Could not safely recover every paragraph in the batch.",
+                        "accepted_chunks": translated_paragraphs + recovered_parts,
+                        "failed_paragraph": len(translated_paragraphs) + len(recovered_parts),
+                    }
         else:
             translated_paragraphs.append(joined_group)
 
@@ -6498,6 +6514,18 @@ def _translate_text_impl(
         }
 
     final_translated = "\n\n".join(translated_paragraphs)
+    fidelity_findings = [
+        {"paragraph": index, "rule": issue}
+        for index, (before, after) in enumerate(zip(paragraphs, translated_paragraphs))
+        if (issue := translation_fidelity_issue(before, after, tgt))
+    ]
+    if not fidelity_findings:
+        for original, output, score in memory_pairs:
+            if score >= 95:
+                try:
+                    BOOK_TRANSLATION_MEMORY.record(chapter_bid_str, original, output, source_lang=src, target_lang=tgt, qa_score=score)
+                except Exception:
+                    pass
     if fluency_scores:
         final_fluency_score = int(round(sum(fluency_scores) / len(fluency_scores)))
     elif tgt == "ka":
@@ -6523,9 +6551,12 @@ def _translate_text_impl(
         "qa_score": int(round(sum(qa_scores) / len(qa_scores))) if qa_scores else 100,
         "fluency_score": final_fluency_score,
         "qa_issues_remaining": qa_issues_total,
+        "needs_review": bool(fidelity_findings),
+        "fidelity_findings": fidelity_findings,
+        "engines_used": engine_counts,
         "chapter_context_used": bool(chapter_brief_text),
         "engine_status": eng_status,
-        "degraded_fallback": eng_status["degraded_fallback"],
+        "degraded_fallback": degraded_any or eng_status["degraded_fallback"],
         "quota_exhausted_engines": eng_status["quota_exhausted_engines"],
         "retry_after_sec": eng_status["retry_after_sec"],
     }

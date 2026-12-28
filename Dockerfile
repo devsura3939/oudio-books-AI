@@ -1,4 +1,4 @@
-﻿FROM python:3.12-slim
+ï»¿FROM python:3.12-slim
 
 WORKDIR /app
 
@@ -7,7 +7,7 @@ ENV PYTHONUNBUFFERED=1 \
     PORT=8000
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
+    gcc ffmpeg tesseract-ocr tesseract-ocr-eng tesseract-ocr-kat \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

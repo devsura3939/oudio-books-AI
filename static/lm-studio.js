@@ -208,9 +208,8 @@
         const hasExplicitTimeout = Number.isFinite(Number(requestTimeoutMs)) && Number(requestTimeoutMs) > 0;
         const defaultRequestTimeoutMs = hasExplicitTimeout ? Number(requestTimeoutMs) : 90000;
         let detected = null, discovery = null, active = null, cooldown = null, runtimeProfile = null;
-        let queueTail = Promise.resolve();
+        let queueTail = null;
         let queueDepth = 0;
-        let queueBusy = false;
         let generation = 0;
         let consecutiveFailures = 0;
         let totalSuccesses = 0;
@@ -417,24 +416,23 @@
 
         function enqueueSerial(taskFn, parentSignal) {
             parentSignal?.throwIfAborted();
-            const waitFor = queueBusy ? queueTail : null;
-            queueBusy = true;
+            const waitFor = queueTail;
             queueDepth++;
             let release;
             const gate = new Promise(resolve => { release = resolve; });
-            const nextTail = waitFor ? waitFor.then(() => gate, () => gate) : gate;
+            const nextTail = waitFor ? waitFor.then(() => gate) : gate;
             queueTail = nextTail;
+            nextTail.then(() => { if (queueTail === nextTail) queueTail = null; });
             const finish = () => {
                 queueDepth = Math.max(0, queueDepth - 1);
-                if (queueTail === nextTail) queueBusy = false;
                 release();
             };
             if (!waitFor) {
                 try {
                     return Promise.resolve(taskFn()).finally(finish);
-                } catch (err) {
+                } catch (error) {
                     finish();
-                    return Promise.reject(err);
+                    return Promise.reject(error);
                 }
             }
             return (async () => {

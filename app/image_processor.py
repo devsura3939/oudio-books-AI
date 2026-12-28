@@ -20,6 +20,9 @@ DEFAULT_MAX_EDGE = 2200
 def _ensure_pil_image(img: Union[Image.Image, bytes, bytearray]) -> Image.Image:
     if isinstance(img, (bytes, bytearray)):
         opened = Image.open(io.BytesIO(img))
+        if opened.width * opened.height > 48_000_000:
+            opened.close()
+            raise ValueError("Image dimensions exceed the processing pixel limit")
         opened.load()
         return opened
     return img
@@ -98,16 +101,40 @@ def is_blank_page_image(img: Union[Image.Image, bytes, bytearray]) -> bool:
         arr = np.asarray(gray, dtype=np.float32)
         if arr.size < 64:
             return False
-        std_val = float(np.std(arr))
-        mean_val = float(np.mean(arr))
-        if std_val < 7.5 or mean_val > 248.0:
-            return True
-        # Check whether meaningful dark ink exists relative to page background
-        p90 = float(np.percentile(arr, 90))
-        ink_ratio = float(np.mean(arr < max(40.0, p90 - 45.0)))
-        return std_val < 11.0 and ink_ratio < 0.002
+        h, w = arr.shape
+        # Ignore border shadows, while retaining sparse ink such as a visible page number.
+        margin_x, margin_y = max(1, w // 60), max(1, h // 60)
+        core = arr[margin_y:h - margin_y, margin_x:w - margin_x]
+        if not core.size:
+            return False
+        background = float(np.percentile(core, 90))
+        if background < 135.0:
+            return False
+        ink_pixels = int(np.count_nonzero(core < background - 26.0))
+        return ink_pixels < max(4, round(core.size * 0.00008)) and float(np.std(core)) < 9.0
     except Exception:
         return False
+
+
+def count_text_line_bands(image: Image.Image) -> int:
+    """Estimate visible lines from horizontal ink bands in a small, deskewed preview."""
+    gray = image.convert("L")
+    gray.thumbnail((800, 800), Image.Resampling.BOX)
+    pixels = np.asarray(gray)
+    height, width = pixels.shape
+    if min(height, width) < 100:
+        return 0
+    inset = max(1, width // 20)
+    core = pixels[:, inset:width - inset]
+    threshold = min(160, float(np.percentile(core, 75)) - 40)
+    if threshold <= 40:
+        return 0
+    ink = np.count_nonzero(core < threshold, axis=1)
+    rows = np.flatnonzero((ink >= max(5, core.shape[1] * 0.008)) & (ink < core.shape[1] * 0.85))
+    if rows.size == 0:
+        return 0
+    groups = np.split(rows, np.flatnonzero(np.diff(rows) > 4) + 1)
+    return sum(points.size >= 2 and points[-1] - points[0] >= 2 for points in groups)
 
 
 def estimate_skew_angle(gray_img: Image.Image, max_angle: float = 6.0) -> float:

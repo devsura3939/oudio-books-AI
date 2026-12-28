@@ -5,6 +5,7 @@ import os
 import re
 import threading
 from collections import OrderedDict
+from contextlib import nullcontext
 from typing import Optional, Dict, Any, Tuple
 
 try:
@@ -35,14 +36,18 @@ from app.image_processor import (
     DEFAULT_MAX_EDGE,
     apply_exif_orientation,
     clamp_image_dimensions,
+    count_text_line_bands,
     enhance_page_image,
     image_to_jpeg_bytes,
     score_image_sharpness,
     is_blank_page_image,
 )
 from app.training_engine import load_active_pack, apply_pack
-from app.english_linguistics import clean_english_ocr, refine_english_with_small_model, score_english_text
-from app.runtime_guard import get_sync_http_client, get_genai_client, LOCAL_LLM_BULKHEAD, CLOUD_API_BULKHEAD
+from app.english_linguistics import clean_english_ocr, score_english_text
+from app.runtime_guard import (
+    CLOUD_API_BULKHEAD, FFMPEG_BULKHEAD, GEMINI_CIRCUIT_BREAKER,
+    get_sync_http_client, get_genai_client,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -103,12 +108,18 @@ def _ocr_cache_get(key: Tuple[str, str, str, str, str]) -> Optional[Dict[str, An
         return out
 
 
+def is_cacheable_ocr(value: Any) -> bool:
+    """Cache usable visual evidence, with review suggestions kept alongside it."""
+    return (
+        isinstance(value, dict)
+        and bool(value.get("success") and str(value.get("text") or "").strip())
+        and value.get("engine") not in ("safe-fallback", "none", "busy", "blank-page")
+        and value.get("status") != "needs_rescan"
+    )
+
+
 def _ocr_cache_put(key: Tuple[str, str, str, str, str], value: Dict[str, Any]) -> None:
-    if not value.get("success"):
-        return
-    if not (value.get("text") or "").strip():
-        return
-    if value.get("engine") in ("safe-fallback", "none", "busy", "blank-page"):
+    if not is_cacheable_ocr(value):
         return
     stored = dict(value)
     stored["cached"] = False
@@ -386,37 +397,114 @@ def refine_georgian_with_kona(text: str, task: str = "audio_punctuation") -> str
     return cleaned_in
 
 
-def _estimate_ocr_quality(text: str, lang: str = "auto") -> float:
-    """
-    Fast heuristic confidence score [0.0..1.0] for Tesseract output so clean printed pages
-    stay on the 0.4s fast path and ONLY blurry/skewed/garbled pages escalate to local Vision LLM.
-    """
-    if not text or len(text.strip()) < 25:
-        return 0.0
-    s = text.strip()
-    total = len(s)
-    ka_chars = len(re.findall(r'[\u10A0-\u10FF\u1C90-\u1CBF]', s))
-    en_chars = len(re.findall(r'[A-Za-z]', s))
-    letters = ka_chars + en_chars
-    digits_punct = len(re.findall(r'[\d\s.,;:!?"\'()\-\u2013\u2014„“«»]', s))
-    garbage = max(0, total - letters - digits_punct)
-    garbage_ratio = garbage / max(1, total)
-    letter_ratio = letters / max(1, total)
-    words = [w for w in re.split(r'\s+', s) if w]
-    avg_word = sum(len(w) for w in words) / max(1, len(words))
+def _media_text(text: str) -> str:
+    """Unwrap only a surrounding fence and recognize the provider's empty sentinel."""
+    result = clean_verbatim(text or "")
+    fence = re.fullmatch(r"```[\w-]*\n(.*?)\n?```", result, re.S)
+    if fence:
+        result = fence.group(1).strip()
+    if re.fullmatch(r"(?:\[\[NO_(?:TEXT|SPEECH)\]\]|\s*\[\[UNCLEAR\]\]\s*)", result, re.I):
+        return ""
+    return result
 
-    score = 1.0
-    if garbage_ratio > 0.06:
-        score -= min(0.55, garbage_ratio * 3.2)
-    if letter_ratio < 0.55:
-        score -= (0.55 - letter_ratio) * 1.2
-    if avg_word < 2.6 or avg_word > 16.0:
-        score -= 0.25
-    if lang == "ka" and ka_chars < 15:
-        score -= 0.5
-    if lang == "en" and en_chars < 15:
-        score -= 0.5
-    return max(0.0, min(1.0, round(score, 3)))
+
+def _gemini_media(data: bytes, mime_type: str, prompt: str, key: Optional[str], model: str) -> str:
+    """Choose one transport per attempt. Reuse clients and share quota backoff."""
+    if not key or GEMINI_CIRCUIT_BREAKER.is_open(key, model):
+        return ""
+    try:
+        with CLOUD_API_BULKHEAD.acquire(timeout=2.0) as acquired:
+            if not acquired:
+                return ""
+            if genai is not None and types is not None:
+                response = get_genai_client(genai, key, timeout_ms=15000).models.generate_content(
+                    model=model,
+                    contents=[types.Part.from_bytes(data=data, mime_type=mime_type), prompt],
+                    config={"temperature": 0.0, "max_output_tokens": 8192},
+                )
+                candidates = getattr(response, "candidates", None) or []
+                if not candidates or str(getattr(candidates[0], "finish_reason", "")).split(".")[-1] != "STOP":
+                    return ""
+                return _media_text(getattr(response, "text", "") or "")
+
+            import base64
+            response = get_sync_http_client().post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": key},
+                json={
+                    "contents": [{"parts": [
+                        {"text": prompt},
+                        {"inlineData": {"mimeType": mime_type, "data": base64.b64encode(data).decode("ascii")}},
+                    ]}],
+                    "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
+                },
+                timeout=15.0,
+            )
+            if response.status_code != 200:
+                GEMINI_CIRCUIT_BREAKER.record_failure(key, model, status_code=response.status_code,
+                                                      response_text=getattr(response, "text", ""))
+                return ""
+            candidates = response.json().get("candidates") or []
+            if candidates and candidates[0].get("finishReason") == "STOP":
+                parts = candidates[0].get("content", {}).get("parts", [])
+                return _media_text("".join(part.get("text", "") for part in parts if not part.get("thought")))
+    except Exception as error:
+        GEMINI_CIRCUIT_BREAKER.record_failure(key, model, error=error)
+        # Provider exceptions may include request URLs or payload details.
+        print(f"[transcription_engine] Gemini media request failed ({type(error).__name__})")
+    return ""
+
+
+def _estimate_ocr_quality(text: str, lang: str = "auto") -> float:
+    """Measure script, readable words and OCR noise. This is a routing heuristic."""
+    text = _media_text(text)
+    if not text:
+        return 0.0
+    if re.fullmatch(r"(?:[0-9]{1,5}|[IVXLCDM]{1,8})[.]?", text):
+        return 0.92
+    letters = [char for char in text if char.isalpha()]
+    if not letters:
+        return 0.0
+    georgian = sum(bool(re.fullmatch(r"[\u10A0-\u10FF\u1C90-\u1CBF]", char)) for char in letters)
+    latin = sum(char.isascii() for char in letters)
+    supported = (georgian if lang == "ka" else latin if lang == "en" else georgian + latin) / len(letters)
+    junk = len(re.findall(r"[^\w\s.,:;!?\"'()\[\]„“”«»\-—–…+=$%&/]", text))
+    words = re.findall(r"[^\W\d_]+", text, re.UNICODE)
+    one_letter = sum(len(word) == 1 and word.lower() not in ("i", "a") for word in words)
+    vowel_less_ka = sum(bool(re.search(r"[ა-ჰ]", word)) and not re.search(r"[აეიოუ]", word) for word in words)
+    repeated = max((len(re.findall(r"[^\W\d_]+", match.group(0))) for match in
+                    re.finditer(r"\b([^\W\d_]+)(?:\s+\1){3,}\b", text, re.I)), default=0)
+    score = supported - min(0.40, junk / max(10, len(text)) * 3)
+    score -= min(0.45, (one_letter + vowel_less_ka) / max(1, len(words)))
+    if repeated:
+        score -= 0.35
+    if "[[UNCLEAR]]" in text or "\ufffd" in text:
+        score -= 0.18
+    if lang != "ka" and latin > georgian and len(words) >= 8:
+        score = min(score, 0.45 + 0.55 * score_english_text(text))
+    return round(max(0.0, min(1.0, score)), 3)
+
+
+def _audio_result(raw: str, lang: str, engine: str, *, polish: bool = False) -> Dict[str, Any]:
+    raw = _media_text(raw)
+    detected = detect_language(raw)
+    text = raw
+    if polish and 24 <= len(raw) <= 1200 and lang == detected == "ka" and not re.search(r"[.!?჻…]", raw):
+        candidate = refine_georgian_with_kona(raw, task="audio_punctuation")
+        # Contractions, hyphenated words, numbers and repetitions are part of the transcript.
+        signature = lambda value: re.findall(r"\w+(?:['’-]\w+)*", value.casefold().replace("’", "'"))
+        number_tokens = lambda value: re.findall(r"\d+(?:[.,:]\d+)*", value)
+        if signature(raw) == signature(candidate) and number_tokens(raw) == number_tokens(candidate):
+            text = candidate
+            if text != raw:
+                engine += "+punctuation"
+    warning = None
+    if "[[UNCLEAR]]" in text:
+        warning = "Some speech was unclear. Review the marked spans."
+    elif lang != "auto" and detected != "auto" and lang != detected:
+        warning = "The recognized script differs from the requested language."
+    return {"text": text, "raw_text": raw, "language": detected if detected != "auto" else lang,
+            "engine": engine, "success": bool(text), "needs_review": bool(warning), "warning": warning}
 
 
 def transcribe_audio_bytes(
@@ -427,137 +515,83 @@ def transcribe_audio_bytes(
     api_key: Optional[str] = None,
     force_engine: str = "auto",
     force_model: Optional[str] = None,
+    decode_slot_held: bool = False,
 ) -> Dict[str, Any]:
-    """
-    Transcribes audio bytes in Georgian or English into high-fidelity literary text.
-    Tier 1: Google Gemini 2.5 Flash multimodal transcription (native Georgian and English acoustic comprehension).
-    Tier 2: Neural SpeechRecognition (Google Web Speech API for ka-GE and en-US).
-    Supports optional `force_engine` ('auto', 'gemini', 'google_speech', 'server') for admin testing.
-    """
-    if not audio_bytes or len(audio_bytes) == 0:
+    """Transcribe spoken words without using editorial or OCR rules to change them."""
+    if not audio_bytes:
         return {"text": "", "language": language, "engine": "none", "success": False, "error": "Empty audio"}
 
-    # Normalize language code & optional engine override
     lang = normalize_language(language)
-    fe = (force_engine or "auto").strip().lower()
-    allow_gemini = fe in ("auto", "gemini", "cloud")
-    allow_speech = fe in ("auto", "google_speech", "server", "server_auto", "speech")
-    effective_key = (api_key or os.environ.get("GEMINI_API_KEY")) if allow_gemini else None
+    route = (force_engine or "auto").strip().lower()
+    mime = (mime_type or "audio/mpeg").split(";")[0].strip().lower()
+    mime = {"audio/mp3": "audio/mpeg", "audio/x-wav": "audio/wav", "audio/m4a": "audio/mp4", "video/webm": "audio/webm"}.get(mime, mime)
+    decode_formats = {"audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/webm": "webm",
+                      "audio/mp4": "mp4", "audio/aac": "aac"}
+    if audio_bytes.startswith(b"RIFF") and audio_bytes[8:12] == b"WAVE":
+        mime = "audio/wav"
+    elif audio_bytes.startswith(b"OggS"):
+        mime = "audio/ogg"
+    elif audio_bytes.startswith(b"fLaC"):
+        mime = "audio/flac"
+    elif audio_bytes.startswith(b"FORM") and audio_bytes[8:12] in (b"AIFF", b"AIFC"):
+        mime = "audio/aiff"
+    elif audio_bytes.startswith(b"\x1a\x45\xdf\xa3"):
+        mime = "audio/webm"
+    elif audio_bytes.startswith(b"ID3"):
+        mime = "audio/mpeg"
+    elif audio_bytes[4:8] == b"ftyp":
+        mime = "audio/mp4"
 
-    # Tier 1: Gemini 2.5 Flash Multimodal Audio Transcription
-    if allow_gemini and genai is not None and effective_key:
+    model = str(force_model or "").strip()
+    if not re.fullmatch(r"gemini-[a-z0-9.-]{1,60}", model):
+        model = "gemini-2.5-flash"
+    if route in ("auto", "gemini", "cloud") and mime in (*decode_formats, "audio/wav", "audio/flac"):
+        key = api_key or os.environ.get("GEMINI_API_KEY")
+        instruction = (
+            "Transcribe this recording verbatim in the original spoken language, using Georgian script for Georgian. "
+            "Keep repetitions, wording and numbers. Mark inaudible spans [[UNCLEAR]]. "
+            "Return [[NO_SPEECH]] if there is no intelligible speech. Never translate, summarize or add commentary."
+        )
+        if lang != "auto":
+            instruction += f" Expected spoken language: {lang}."
+        if prompt:
+            instruction += f" Optional context for spelling only. Use it only when supported by the audio: {str(prompt)[:800]}"
+        result = _gemini_media(audio_bytes, mime, instruction, key, model)
+        if result:
+            return _audio_result(result, lang, model)
+
+    if route in ("auto", "google_speech", "server", "server_auto", "speech") and sr is not None and lang != "auto":
         try:
-            client = genai.Client(api_key=effective_key, http_options={"timeout": 12000})
-            instruction = (
-                "You are an expert transcriber. Transcribe this audio recording verbatim in its original spoken language. "
-                "Preserve exact wording, sentence boundaries, punctuation, and capitalization. "
-                "If the audio is Georgian, use Georgian script. Preserve the speaker's wording and repetitions. Mark inaudible spans [[UNCLEAR]]; do not guess from context. "
-                "If in English, transcribe with standard English punctuation. "
-                "Do not summarize, do not translate, and do not include meta-commentary. Output ONLY the transcription."
-            )
-            if lang != "auto":
-                instruction += f" Expected spoken language: {lang}."
-            if prompt:
-                instruction += f" Context hints / glossary: {prompt}"
-
-            # Ensure mime type has valid format
-            clean_mime = mime_type.split(";")[0].strip() if mime_type else "audio/mp3"
-            if clean_mime not in ("audio/mp3", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/flac", "audio/m4a", "audio/aac"):
-                clean_mime = "audio/mp3"
-
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=[
-                    types.Part.from_bytes(data=audio_bytes, mime_type=clean_mime),
-                    instruction
-                ]
-            )
-            if response and response.text and str(getattr(response.candidates[0], "finish_reason", "")).split(".")[-1] == "STOP":
-                result_text = response.text.strip()
-                result_text = clean_verbatim(result_text)
-                detected = detect_language(result_text)
-                effective_audio_lang = detected if detected != "auto" else lang
-                if effective_audio_lang in ("en", "eng"):
-                    result_text = clean_english_ocr(result_text)
-                elif effective_audio_lang in ("ka", "kat"):
-                    result_text = refine_georgian_with_kona(result_text, task="audio_punctuation")
-                try:
-                    active_pack = load_active_pack(detected if detected != "auto" else lang)
-                    if active_pack and active_pack.get("enabled", True):
-                        candidate = apply_pack(result_text, active_pack.get("items", []), kind="transcribe")
-                        if candidate:
-                            result_text = candidate
-                except Exception:
-                    pass
-                return {
-                    "text": result_text,
-                    "language": detected,
-                    "engine": "gemini-2.5-flash",
-                    "success": True
-                }
-        except Exception as e:
-            print(f"[transcription_engine] Tier 1 Gemini audio transcription failed: {e}")
-
-    # Tier 2: Neural SpeechRecognition Fallback
-    if allow_speech and sr is not None and lang != "auto":
-        try:
-            r = sr.Recognizer()
-            r.operation_timeout = 10
-            # SpeechRecognition requires WAV or AIFF format for AudioFile
-            speech_bytes = audio_bytes
-            if speech_bytes[:4] not in (b'RIFF', b'fLaC', b'FORM') and AudioSegment is not None:
-                try:
-                    source_format = {
-                        "audio/mpeg": "mp3",
-                        "audio/mp3": "mp3",
-                        "audio/ogg": "ogg",
-                        "audio/webm": "webm",
-                        "audio/mp4": "mp4",
-                        "audio/m4a": "mp4",
-                        "audio/aac": "aac",
-                    }.get((mime_type or "").split(";")[0].strip().lower(), "mp3")
-                    converted = AudioSegment.from_file(io.BytesIO(audio_bytes), format=source_format)
+            if mime not in ("audio/wav", "audio/flac", "audio/aiff"):
+                if AudioSegment is None or mime not in decode_formats:
+                    raise ValueError("Unsupported audio format")
+                slot = nullcontext(True) if decode_slot_held else FFMPEG_BULKHEAD.acquire(timeout=2.0)
+                with slot as acquired:
+                    if not acquired:
+                        return {"text": "", "language": lang, "engine": "busy", "success": False,
+                                "error": "Audio decoding is busy. Retry shortly.", "_http_status": 503}
+                    converted = AudioSegment.from_file(io.BytesIO(audio_bytes), format=decode_formats[mime],
+                                                       duration=56)
                     wav = io.BytesIO()
                     converted.export(wav, format="wav")
                     speech_bytes = wav.getvalue()
-                except Exception as conversion_error:
-                    print(f"[transcription_engine] local audio conversion skipped: {conversion_error}")
-            if speech_bytes[:4] in (b'RIFF', b'fLaC', b'FORM'):
-                with sr.AudioFile(io.BytesIO(speech_bytes)) as source:
-                    audio_data = r.record(source)
-                target_speech_lang = "ka-GE" if lang == "ka" else "en-US"
-                text = r.recognize_google(audio_data, language=target_speech_lang)
-                if text:
-                    detected_speech_lang = lang if lang != "auto" else ("ka" if re.search(r'[\u10A0-\u10FF]', text) else "en")
-                    if target_speech_lang == "ka-GE" or re.search(r'[\u10A0-\u10FF]', text):
-                        text = refine_georgian_with_kona(text, task="audio_punctuation")
-                    elif detected_speech_lang == "en":
-                        text = clean_english_ocr(text)
-                    try:
-                        active_pack = load_active_pack(detected_speech_lang)
-                        if active_pack and active_pack.get("enabled", True):
-                            cand = apply_pack(text, active_pack.get("items", []), kind="transcribe")
-                            if cand:
-                                text = cand
-                    except Exception:
-                        pass
-                    text = clean_verbatim(text)
-                    return {
-                        "text": text,
-                        "language": detected_speech_lang,
-                        "engine": "google-web-speech+kona2" if (target_speech_lang == "ka-GE" or re.search(r'[\u10A0-\u10FF]', text)) else "google-web-speech",
-                        "success": True
-                    }
-        except Exception as e:
-            print(f"[transcription_engine] Tier 2 SpeechRecognition failed: {e}")
+            else:
+                speech_bytes = audio_bytes
+            recognizer = sr.Recognizer()
+            recognizer.operation_timeout = 10
+            with sr.AudioFile(io.BytesIO(speech_bytes)) as source:
+                if source.DURATION > 55:
+                    return {"text": "", "language": lang, "engine": "google-web-speech", "success": False,
+                            "error": "Speech fallback supports up to 55 seconds. Use Gemini or split the recording."}
+                audio_data = recognizer.record(source)
+            text = recognizer.recognize_google(audio_data, language="ka-GE" if lang == "ka" else "en-US")
+            if _media_text(text):
+                return _audio_result(text, lang, "google-web-speech", polish=True)
+        except Exception as error:
+            print(f"[transcription_engine] Speech fallback failed ({type(error).__name__})")
 
-    return {
-        "text": "",
-        "language": language,
-        "engine": "fallback_none",
-        "success": False,
-        "error": "Transcription requires GEMINI_API_KEY, or WAV/AIFF/FLAC audio with an explicit English or Georgian language for speech fallback."
-    }
+    return {"text": "", "language": lang, "engine": "fallback_none", "success": False,
+            "error": "No complete transcript was returned. Check the audio and provider, or select English or Georgian for speech fallback."}
 
 
 def transcribe_audio_file(
@@ -597,6 +631,7 @@ def transcribe_image_bytes(
     force_engine: str = "auto",
     force_model: Optional[str] = None,
     use_cache: bool = True,
+    force_refresh: bool = False,
 ) -> Dict[str, Any]:
     """
     High-accuracy neural vision OCR transcription for book photographs and camera captures.
@@ -612,14 +647,15 @@ def transcribe_image_bytes(
 
     lang = normalize_language(language)
     fe = (force_engine or "auto").strip().lower()
-    allow_gemini = fe in ("auto", "gemini", "cloud")
+    allow_gemini = fe in ("auto", "vision_auto", "gemini", "cloud")
     allow_tesseract = fe in ("auto", "tesseract", "server_tesseract", "server", "server_auto")
     force_server_vision = fe in ("server_vision", "ollama_vision", "server_model")
     effective_key = (api_key or os.environ.get("GEMINI_API_KEY")) if allow_gemini else None
 
     # 0. Fast deterministic SHA-256 LRU cache lookup (avoids redundant LLM/Tesseract CPU on re-scans)
-    cache_key = _make_ocr_cache_key(image_bytes, lang, fe, force_model, hint)
-    if use_cache:
+    cache_route = fe + ":cloud" if effective_key else fe
+    cache_key = _make_ocr_cache_key(image_bytes, lang, cache_route, force_model, hint)
+    if use_cache and not force_refresh:
         cached = _ocr_cache_get(cache_key)
         if cached is not None:
             return cached
@@ -627,9 +663,13 @@ def transcribe_image_bytes(
     # 1. Preprocess & Enhance Image for Optimal OCR (EXIF auto-orient + 2200px clamp at decode)
     processed_bytes = image_bytes
     processed_mime = mime_type
+    expected_lines = 0
     try:
         raw_img = Image.open(io.BytesIO(image_bytes))
         orig_size = raw_img.size
+        if orig_size[0] * orig_size[1] > 48_000_000:
+            return {"success": False, "text": "", "language": lang,
+                    "error": "Image dimensions exceed the OCR pixel limit"}
         orig_exif_orientation = None
         try:
             orig_exif_orientation = raw_img.getexif().get(274)
@@ -644,6 +684,7 @@ def transcribe_image_bytes(
                 "text": "",
                 "language": language,
                 "engine": "blank-page",
+                "status": "blank",
                 "success": True,
                 "needs_review": False,
                 "cached": False,
@@ -653,153 +694,79 @@ def transcribe_image_bytes(
             pil_img.size != orig_size
             or (orig_exif_orientation is not None and orig_exif_orientation != 1)
         )
-        # If image is soft, small, or has camera phone characteristics, deskew + enhance it
+        # Apply enhancement once, then estimate coverage from the same page geometry.
+        page_image = pil_img
         if sharpness < 180 or max(w, h) < 2000:
-            enhanced_img = enhance_page_image(pil_img)
-            processed_bytes = image_to_jpeg_bytes(enhanced_img, quality=92)
+            page_image = enhance_page_image(pil_img)
+            processed_bytes = image_to_jpeg_bytes(page_image, quality=92)
             processed_mime = "image/jpeg"
         elif was_reoriented_or_clamped:
-            processed_bytes = image_to_jpeg_bytes(pil_img, quality=90)
+            processed_bytes = image_to_jpeg_bytes(page_image, quality=90)
             processed_mime = "image/jpeg"
-    except Exception as e:
-        print(f"[transcription_engine] image preprocessing warning: {e}")
+        if fe in ("auto", "vision_auto", "server", "server_auto"):
+            expected_lines = count_text_line_bands(page_image)
+    except Image.DecompressionBombError:
+        return {"success": False, "text": "", "language": lang,
+                "error": "Image dimensions exceed the OCR pixel limit"}
+    except (OSError, ValueError):
+        return {"success": False, "text": "", "language": lang,
+                "error": "Unsupported or damaged image"}
 
-    instruction = vision_prompt(lang, hint)
-
-    # 3. Neural Execution via Gemini 2.5 Flash Vision (skipped when admin forces server OCR/Vision)
+    instruction = vision_prompt(lang, str(hint or "")[:800])
     result_text = ""
-    engine_name = "gemini-2.5-flash"
-    if allow_gemini and genai is not None and effective_key:
+    engine_name = "none"
+    best_score = 0.0
+
+    def consider(raw_text: str, engine: str):
+        nonlocal result_text, engine_name, best_score
+        candidate = _media_text(raw_text)
+        if not candidate:
+            return
+        score = _estimate_ocr_quality(candidate, lang)
+        if expected_lines >= 8:
+            lines = sum(bool(line.strip()) for line in candidate.splitlines())
+            words = len(re.findall(r"\w+", candidate))
+            inferred_lines = max(lines, words / 6)
+            score *= max(0.48, min(1.0, inferred_lines / (expected_lines * 0.65)))
+        if result_text:
+            # A cleaner excerpt does not replace a fuller draft. Preserve clear
+            # numeric evidence unless a user reviews the competing transcription.
+            prev_words = re.findall(r"\w+", result_text)
+            new_words = re.findall(r"\w+", candidate)
+            if len(prev_words) >= 8 and len(new_words) < 0.8 * len(prev_words):
+                return
+            if best_score >= 0.65 and sorted(re.findall(r"\d+", result_text)) != sorted(re.findall(r"\d+", candidate)):
+                return
+            if score < best_score + 0.04:
+                return
+        result_text, engine_name, best_score = candidate, engine, score
+
+    # One fast local pass. Georgian and English share the automatic scan route.
+    if allow_tesseract and pytesseract is not None:
         try:
-            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
-                if acquired:
-                    client = get_genai_client(genai, effective_key, timeout_ms=15000)
-                    clean_mime = processed_mime.split(";")[0].strip() if processed_mime else "image/jpeg"
-                    if clean_mime not in ("image/jpeg", "image/jpg", "image/png", "image/webp"):
-                        clean_mime = "image/jpeg"
+            with Image.open(io.BytesIO(processed_bytes)) as image:
+                tess_lang = {"ka": "kat", "en": "eng"}.get(lang, "kat+eng")
+                tess_options = {"timeout": 8} if hasattr(pytesseract, "Output") else {}
+                consider(pytesseract.image_to_string(image, lang=tess_lang, **tess_options), "tesseract-local")
+        except Exception as error:
+            print(f"[transcription_engine] Tesseract unavailable ({type(error).__name__})")
 
-                    response = client.models.generate_content(
-                        model="gemini-2.5-flash",
-                        contents=[
-                            types.Part.from_bytes(data=processed_bytes, mime_type=clean_mime),
-                            instruction
-                        ],
-                        config=dict(temperature=0.0)
-                    )
-                    if response and response.text and str(getattr(response.candidates[0], "finish_reason", "")).split(".")[-1] == "STOP":
-                        result_text = response.text.strip()
-        except Exception as e:
-            print(f"[transcription_engine] Tier 1 Gemini vision failed: {e}")
+    if allow_gemini and (fe != "auto" or best_score < 0.84):
+        model = str(force_model or "").strip()
+        if not re.fullmatch(r"gemini-[a-z0-9.-]{1,60}", model):
+            model = "gemini-2.5-flash"
+        consider(_gemini_media(processed_bytes, processed_mime, instruction, effective_key, model), model)
 
-    # HTTP Fallback if SDK failed or not initialized but effective_key exists
-    if allow_gemini and not result_text and effective_key:
-        try:
-            import base64
-            clean_mime = processed_mime.split(";")[0].strip() if processed_mime else "image/jpeg"
-            b64_img = base64.b64encode(processed_bytes).decode("utf-8")
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={effective_key}"
-            payload = {
-                "contents": [
-                    {
-                        "parts": [
-                            {"text": instruction},
-                            {"inlineData": {"mimeType": clean_mime, "data": b64_img}}
-                        ]
-                    }
-                ],
-                "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192}
-            }
-            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
-                if acquired:
-                    resp = get_sync_http_client().post(url, json=payload, timeout=15.0)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        cand = data.get("candidates", [])
-                        if cand and cand[0].get("finishReason") == "STOP" and cand[0].get("content", {}).get("parts", []):
-                            result_text = cand[0]["content"]["parts"][0].get("text", "").strip()
-        except Exception as e:
-            print(f"[transcription_engine] HTTP Gemini vision fallback failed: {e}")
-
-    gemini_succeeded = bool(result_text)
-
-    # Explicit Server Vision LLM override (admin testing of qwen3.5:4b / gemma4 direct Vision OCR)
-    if force_server_vision and not result_text:
+    if force_server_vision or (fe in ("auto", "vision_auto", "server", "server_auto") and best_score < 0.72):
         try:
             from app.ollama_client import ollama_vision_ocr
-            v_text, v_eng = ollama_vision_ocr(
-                processed_bytes,
-                instruction,
-                model=force_model or None,
-                max_edge=1280,
-                timeout=65.0,
+            vision_text, vision_model = ollama_vision_ocr(
+                processed_bytes, instruction, model=force_model or None,
+                max_edge=1280, timeout=55.0 if force_server_vision else 24.0,
             )
-            if v_text and v_text.strip():
-                result_text = v_text.strip()
-                engine_name = f"ollama-vision:{v_eng}"
-        except Exception as e_vis:
-            print(f"[transcription_engine] forced Vision LLM OCR failed: {e_vis}")
-
-    # Tier 2: Fast Local Tesseract first (~0.4s/page), with selective confidence-gated
-    # escalation to local Vision LLM (qwen3.5:4b / gemma4 via native Ollama /api/chat,
-    # think=False) ONLY on low-confidence/curved/shadowed pages so 4-core CPU never stalls!
-    tess_quality = 0.0
-    if allow_tesseract and not result_text and pytesseract is not None:
-        try:
-            image = Image.open(io.BytesIO(processed_bytes))
-            tess_lang = "kat" if lang == "ka" else "eng" if lang == "en" else "eng"
-            result_text = pytesseract.image_to_string(image, lang=tess_lang).strip()
-            engine_name = "tesseract-local"
-            tess_quality = _estimate_ocr_quality(result_text, lang)
-            if result_text and tess_quality >= 0.72:
-                if lang == "ka" or re.search(r'[\u10A0-\u10FF]', result_text):
-                    refined = refine_georgian_with_kona(result_text, task="ocr_repair")
-                    if refined:
-                        result_text = refined
-                        engine_name = "tesseract-local+kona2"
-                elif lang in ("en", "eng") or re.search(r'[A-Za-z]', result_text):
-                    refined = refine_english_with_small_model(result_text, task="ocr_repair")
-                    if refined:
-                        result_text = refined
-                        engine_name = "tesseract-local+english-small-model"
-        except Exception as e:
-            print(f"[transcription_engine] local Tesseract fallback unavailable: {e}")
-
-    # Tier 2.5: Selective Local Vision LLM rescue (qwen3.5:4b / gemma4, think=False)
-    # Triggered ONLY in auto/server mode when Cloud Vision did not succeed AND Tesseract was missing or low confidence (< 0.72)
-    if fe in ("auto", "server", "server_auto") and (not result_text or tess_quality < 0.72) and not gemini_succeeded:
-        try:
-            from app.ollama_client import ollama_vision_ocr
-            v_text, v_eng = ollama_vision_ocr(
-                processed_bytes,
-                instruction,
-                model=force_model or None,
-                max_edge=1280,
-                timeout=50.0,
-            )
-            if v_text and len(v_text.strip()) >= max(15, int(len(result_text) * 0.5)):
-                result_text = v_text.strip()
-                engine_name = f"ollama-vision:{v_eng}"
-        except Exception as e_vis:
-            print(f"[transcription_engine] local Vision LLM rescue skipped: {e_vis}")
-
-    # Blank page check: if image is uniform/blank white, it is a normal book blank leaf
-    if not result_text:
-        try:
-            img = Image.open(io.BytesIO(processed_bytes)).convert("L")
-            import numpy as np
-            arr = np.array(img)
-            # If standard deviation of pixel values is low (< 8) or mean brightness is very high (> 245), page is blank
-            if float(np.std(arr)) < 8.0 or float(np.mean(arr)) > 248.0:
-                return {
-                    "text": "",
-                    "language": language,
-                    "engine": "blank-page",
-                    "success": True,
-                    "needs_review": False,
-                    "cached": False,
-                }
-        except Exception:
-            pass
+            consider(vision_text, f"ollama-vision:{vision_model}")
+        except Exception as error:
+            print(f"[transcription_engine] local vision unavailable ({type(error).__name__})")
 
     if not result_text:
         # Non-fatal safe fallback: Return empty text with success=True so the book import never crashes
@@ -807,6 +774,7 @@ def transcribe_image_bytes(
             "text": "",
             "language": language,
             "engine": "safe-fallback",
+            "status": "unreadable",
             "success": True,
             "needs_review": True,
             "warning": "Page contains little or unreadable text.",
@@ -820,6 +788,7 @@ def transcribe_image_bytes(
     result_text = re.sub(r"\n?```$", "", result_text).strip()
 
     result_text = clean_verbatim(result_text)
+    result_text_before_cleanup = result_text
     detected_lang = detect_language(result_text)
     effective_img_lang = detected_lang if detected_lang != "auto" else lang
     if effective_img_lang in ("en", "eng"):
@@ -841,30 +810,19 @@ def transcribe_image_bytes(
     except Exception:
         pass
 
-    # 5. EmbeddingGemma 2 Multimodal Verification & Semantic OCR Enhancement
-    embedding_alignment_score = 0.94
-    try:
-        from app.embeddinggemma_engine import get_embeddinggemma_engine
-        eg = get_embeddinggemma_engine()
-        eg_result = eg.enhance_ocr_with_embeddinggemma(
-            ocr_text=result_text,
-            image_bytes=processed_bytes,
-            book_context_id=hint
-        )
-        if eg_result.get("enhanced_text"):
-            result_text = eg_result["enhanced_text"]
-        embedding_alignment_score = eg_result.get("alignment_score", 0.94)
-        engine_name = f"{engine_name}+embeddinggemma"
-    except Exception:
-        pass
-
+    status = "needs_rescan" if best_score < 0.55 else "needs_review" if (
+        best_score < 0.82 or "[[UNCLEAR]]" in result_text or repair_proposal
+    ) else "recognized"
     final_result = {
         "text": result_text,
         "language": detected_lang,
         "repair_proposal": repair_proposal,
-        "needs_review": "[[UNCLEAR]]" in result_text or bool(repair_proposal),
+        "needs_review": status != "recognized",
+        "status": status,
+        "quality_score": best_score,
+        "raw_text": result_text_before_cleanup,
         "engine": engine_name,
-        "embedding_alignment_score": embedding_alignment_score,
+        "embedding_alignment_score": None,
         "success": True,
         "cached": False,
     }

@@ -731,7 +731,7 @@ async def synthesize_text_to_file(
     total_chunks = len(chunks)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     
-    temp_path = output_path.with_suffix(".tmp.mp3")
+    temp_path = output_path.with_name(f".{output_path.stem}.{uuid.uuid4().hex}.tmp.mp3")
     wrote_audio = False
 
     try:
@@ -1375,10 +1375,11 @@ async def synthesize_single_speech(
             clean_preset or None,
         )
         try:
-            _atomic_write_bytes(cache_path, audio_bytes)
-            _TTS_CACHE_WRITES += 1
-            if _TTS_CACHE_WRITES % 50 == 0:
-                await asyncio.to_thread(_prune_tts_cache_if_needed, TTS_CACHE_DIR)
+            if _actual_voice == chosen_voice:
+                await asyncio.to_thread(_atomic_write_bytes, cache_path, audio_bytes)
+                _TTS_CACHE_WRITES += 1
+                if _TTS_CACHE_WRITES % 50 == 1:
+                    await asyncio.to_thread(_prune_tts_cache_if_needed, TTS_CACHE_DIR)
         except Exception as err:
             print(f"[tts_engine] Disk cache write failed: {err}")
 

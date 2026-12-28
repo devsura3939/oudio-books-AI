@@ -202,17 +202,13 @@
             return ctx.rowId = data?.id;
         }
         async function upsertReaderEntry(sb, ctx, id, slot, entry) {
-            try {
-                const { data, error } = await sb.rpc('save_reader_entry', { p_book: id, p_slot: slot, p_value: entry.value, p_observed: entry.observed_at }).abortSignal(AbortSignal.timeout(8000));
-                if (!error && data?.[0]) return data[0];
-            } catch (_) {}
-            // Fallback: direct table upsert when save_reader_entry RPC is unavailable or rejects
-            const { data, error } = await sb.from('reader_entries').upsert(
-                { user_id: ctx.owner, book_id: id, slot, value: entry.value, observed_at: entry.observed_at },
-                { onConflict: 'user_id,book_id,slot' }
-            ).select('*').abortSignal(AbortSignal.timeout(8000));
+            if (ctx.deleted || user() !== ctx.owner) return null;
+            const { data, error } = await sb.rpc('save_reader_entry', {
+                p_book: id, p_slot: slot, p_value: entry.value, p_observed: entry.observed_at,
+            }).abortSignal(AbortSignal.timeout(8000));
             if (error) throw error;
-            return data?.[0] || { slot, value: entry.value, observed_at: entry.observed_at };
+            if (!data?.[0]) throw new Error('Reading position was not acknowledged');
+            return data[0];
         }
         async function flushContext(ctx) {
             clearTimeout(ctx.timer);
@@ -265,7 +261,7 @@
                     } catch (_) {}
                 }
                 const stillPending = Object.values(ctx.entries).some(e => e.pending);
-                if (succeeded || (bookmarkMirrorOk && !stillPending)) {
+                if (!stillPending && (succeeded || bookmarkMirrorOk)) {
                     onStatus('Synced across devices');
                     succeeded = true;
                 } else if (stillPending) {

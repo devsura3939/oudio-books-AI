@@ -47,12 +47,13 @@ from app.image_processor import (
     enhance_page_image, image_to_jpeg_bytes
 )
 from app.translation_engine import translate_text
-from app.transcription_engine import transcribe_audio_bytes, transcribe_audio_file, transcribe_image_bytes
+from app.transcription_engine import is_cacheable_ocr, transcribe_audio_bytes, transcribe_audio_file, transcribe_image_bytes
 from app.supabase_bridge import (
     check_supabase_health, get_admin_session, fetch_supabase_books,
     generate_recovery_link, verify_supabase_jwt, ADMIN_EMAIL, ADMIN_USER_ID
 )
 from app.training_engine import (
+    load_active_pack,
     verify_key, open_training_session, get_training_context,
     propose_training_rules, finish_training_session, load_active_pack,
     load_benchmark_cases, evaluate_pack, DEFAULT_DEV_KEY,
@@ -461,7 +462,8 @@ class RequestMetricsAndPolicyMiddleware:
       `/api/v1/*`, and `/api/settings/ai-key`.
     """
 
-    _NO_STORE_PREFIXES = ("/api/admin/", "/api/supabase/", "/api/v1/")
+    _NO_STORE_PREFIXES = ("/api/admin/", "/api/supabase/", "/api/v1/", "/api/book/",
+                          "/api/progress/", "/api/embeddinggemma/")
     _NO_STORE_EXACT = frozenset({"/api/settings/ai-key"})
 
     def __init__(self, app_asgi) -> None:
@@ -548,6 +550,49 @@ async def serve_index(request: Request):
 async def health_check():
     """Fast non-blocking liveness & multi-user resource health telemetry."""
     return JSONResponse(get_runtime_health())
+
+@app.get("/api/ready")
+async def readiness():
+    """Check required coordination separately from optional local capabilities."""
+    from app.ollama_client import get_ollama_base_url
+
+    def ping_redis():
+        client = _runtime_guard.get_redis_client()
+        return bool(client and client.ping())
+
+    async def redis_ready():
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(ping_redis), 1.5)
+        except Exception:
+            return False
+
+    async def ollama_ready():
+        try:
+            url = f"{get_ollama_base_url().rstrip('/')}/api/tags"
+            response = await get_async_http_client().get(url, timeout=1.5)
+            return response.is_success and bool(response.json().get("models"))
+        except Exception:
+            return False
+
+    redis_ok, ollama_ok = await asyncio.gather(redis_ready(), ollama_ready())
+    required_redis = bool(os.environ.get("REDIS_URL"))
+    ready = redis_ok or not required_redis
+    return JSONResponse({
+        "status": "ready" if ready else "degraded",
+        "redis": {"required": required_redis, "ready": redis_ok},
+        "ollama_models_available": ollama_ok,
+        "ffmpeg_available": bool(shutil.which("ffmpeg")),
+        "tesseract_available": bool(shutil.which("tesseract")),
+    }, status_code=200 if ready else 503, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/engine-pack")
+async def get_engine_pack(language: str = "ka"):
+    if language not in ("ka", "en"):
+        raise HTTPException(status_code=400, detail="Unsupported engine pack language")
+    return JSONResponse(await asyncio.to_thread(load_active_pack, language),
+                        headers={"Cache-Control": "no-cache"})
+
 
 @app.get("/api/voices", response_model=List[TTSVoice])
 async def list_voices(request: Request):
@@ -862,7 +907,7 @@ async def server_translate(req: Request):
         target_lang = body.get("target_lang", "ka")
         api_key = body.get("api_key") or req.headers.get("x-goog-api-key") or req.headers.get("x-gemini-key") or os.environ.get("GEMINI_API_KEY")
         gemini_model = body.get("gemini_model") or req.headers.get("x-gemini-model")
-        checker_url = body.get("checker_url")
+        checker_url = os.environ.get("PC_LM_STUDIO_URL")
         checker_model = body.get("checker_model")
         context_before = body.get("context_before") or body.get("before") or ""
         context_after = body.get("context_after") or body.get("after") or ""
@@ -881,6 +926,14 @@ async def server_translate(req: Request):
             "translategemma", "translategemma:4b", "translategemma_hybrid",
         ):
             api_key = None
+        book_id = body.get("book_id") or body.get("doc_id")
+        memory_id = None
+        if book_id and req.headers.get("authorization"):
+            claims = await asyncio.to_thread(_extract_verified_claims, req)
+            if claims and claims.get("sub"):
+                scope = json.dumps([str(claims["sub"]), str(book_id)], ensure_ascii=False)
+                memory_id = hashlib.sha256(scope.encode("utf-8")).hexdigest()
+
         req_ctx = {
             "before": context_before,
             "after": context_after,
@@ -892,7 +945,7 @@ async def server_translate(req: Request):
             "force_server": force_server,
             "force_model": force_model,
             "complexity": body.get("complexity"),
-            "book_id": body.get("book_id") or body.get("doc_id"),
+            "book_id": memory_id,
             "book_title": body.get("book_title") or "",
             "glossary": body.get("glossary"),
             "chapter_context": body.get("chapter_context"),
@@ -1689,7 +1742,7 @@ async def book_recap_endpoint(req: Request):
         condensed = _condense_excerpt_for_llm(raw_excerpt, max_chars=2800 if api_key else 1150)
         route_tag = f"{'srv' if force_server else 'auto'}|{force_model or ''}"
         cache_key = hashlib.sha256(
-            f"{title}|{chapter_title}|{req_lang}|{mode}|{route_tag}|{condensed}".encode("utf-8")
+            json.dumps(["recap-v2", title, author, chapter_title, progress_pct, req_lang, mode, route_tag, condensed], ensure_ascii=False).encode("utf-8")
         ).hexdigest()[:24]
 
         now = time.time()
@@ -1876,7 +1929,7 @@ async def book_recap_stream_endpoint(req: Request):
     condensed = _condense_excerpt_for_llm(raw_excerpt, max_chars=2800 if api_key else 1150)
     route_tag = f"{'srv' if force_server else 'auto'}|{force_model or ''}"
     cache_key = hashlib.sha256(
-        f"{title}|{chapter_title}|{req_lang}|{mode}|{route_tag}|{condensed}".encode("utf-8")
+        json.dumps(["recap-v2", title, author, chapter_title, progress_pct, req_lang, mode, route_tag, condensed], ensure_ascii=False).encode("utf-8")
     ).hexdigest()[:24]
 
     async def _sse_gen():
@@ -1977,27 +2030,17 @@ async def book_recap_stream_endpoint(req: Request):
             {"role": "user", "content": prompt},
         ]
 
-        def _push(item: tuple) -> None:
-            # Never drop terminal 'end'/'error' sentinels when queue is full (prevents consumer hang)
-            if q.full():
-                if item[0] in ("end", "error"):
-                    try:
-                        q.get_nowait()
-                    except asyncio.QueueEmpty:
-                        pass
-                else:
-                    return
-            try:
-                q.put_nowait(item)
-            except asyncio.QueueFull:
-                pass
-
         def _safe_push(item: tuple) -> None:
-            try:
-                loop.call_soon_threadsafe(_push, item)
-            except RuntimeError:
-                # Event loop already closed after client disconnect
-                cancel_event.set()
+            if cancel_event.is_set():
+                return
+            pending = asyncio.run_coroutine_threadsafe(q.put(item), loop)
+            while not cancel_event.is_set():
+                try:
+                    pending.result(timeout=0.25)
+                    return
+                except concurrent.futures.TimeoutError:
+                    continue
+            pending.cancel()
 
         def _producer():
             try:
@@ -2026,6 +2069,8 @@ async def book_recap_stream_endpoint(req: Request):
         collected: List[str] = []
         used_eng = short_eng
         disconnected = False
+        stream_complete = False
+        stream_error = False
         try:
             while True:
                 try:
@@ -2043,17 +2088,20 @@ async def book_recap_stream_endpoint(req: Request):
                     collected.append(val)
                     yield f"data: {json.dumps({'type': 'delta', 'text': val}, ensure_ascii=False)}\n\n"
                 elif kind == "error":
+                    stream_error = True
                     yield f"data: {json.dumps({'type': 'error', 'detail': val}, ensure_ascii=False)}\n\n"
+                    break
                 elif kind == "end":
+                    stream_complete = True
                     break
         finally:
             cancel_event.set()
 
-        if disconnected:
+        if disconnected or stream_error:
             return
 
         full_text = "".join(collected).strip()
-        if full_text:
+        if stream_complete and full_text:
             payload = {"recap": full_text, "text": full_text, "language": req_lang, "engine": used_eng, "source": "llm", "mode": mode, "cached": False}
             _put_recap_cache(cache_key, now, payload)
             await asyncio.to_thread(_runtime_guard.redis_cache_set, "recap", cache_key, payload, int(_RECAP_CACHE_TTL))
@@ -2210,6 +2258,7 @@ async def transcribe_endpoint(
                         api_key=api_key,
                         force_engine=eff_engine,
                         force_model=eff_model,
+                        decode_slot_held=True,
                     )
 
             # Cloud fast-path: caller supplied Gemini API key (bypasses local FFmpeg bulkhead)
@@ -2272,7 +2321,7 @@ async def ocr_endpoint(req: Request):
                 api_key = None
 
             ocr_cache_key = hashlib.sha256(
-                image_bytes + f"|{lang}|{hint or ''}|{force_engine}|{force_model or ''}".encode("utf-8")
+                image_bytes + json.dumps(["ocr-v2", lang, hint or "", force_engine, force_model, bool(api_key or os.environ.get("GEMINI_API_KEY"))], ensure_ascii=False).encode("utf-8")
             ).hexdigest()[:32]
 
             # 1. Fast path: local LRU or cross-worker Redis cache hit (<5ms, zero bulkhead slot!)
@@ -2303,6 +2352,7 @@ async def ocr_endpoint(req: Request):
                         api_key=api_key,
                         force_engine=force_engine,
                         force_model=force_model,
+                        force_refresh=force_refresh,
                     )
 
             res, from_cache = redis_singleflight_or_run(
@@ -2312,23 +2362,12 @@ async def ocr_endpoint(req: Request):
                 ttl_sec=86400,
                 lock_ttl_sec=45,
                 wait_timeout=15.0,
-                should_cache=lambda r: isinstance(r, dict) and bool(r.get("success")) and bool((r.get("text") or "").strip()),
+                should_cache=is_cacheable_ocr,
                 bypass_cache=force_refresh,
             )
 
-            if isinstance(res, dict) and res.get("success") and (res.get("text") or "").strip():
+            if is_cacheable_ocr(res):
                 _OCR_CACHE.set(ocr_cache_key, res)
-                if not from_cache and get_embeddinggemma_engine:
-                    try:
-                        eg = get_embeddinggemma_engine()
-                        eg.index_page(
-                            doc_id=body.get("book_id", "scanned_photo"),
-                            page_number=int(body.get("page_number", 1)),
-                            title=body.get("title", f"Scanned Page {body.get('page_number', 1)}"),
-                            text_content=res["text"],
-                        )
-                    except Exception as eg_e:
-                        print(f"[EmbeddingGemma auto-index] {eg_e}")
                 out = dict(res)
                 if from_cache:
                     out["cached"] = True
@@ -2377,20 +2416,22 @@ async def parse_page_endpoint(req: Request):
             api_key = None
 
         def _parse_worker():
-            from app.english_linguistics import clean_english_ocr, refine_english_with_small_model
+            from app.english_linguistics import clean_english_ocr
+            from app.text_integrity import normalize_language
 
-            # 1. If we already have decent raw text from the PDF stream (and admin didn't force image OCR), repair & enhance it
-            if raw_text and len(raw_text.split()) >= 4 and force_engine.lower() == "auto":
-                if lang in ("en", "eng") or (lang == "auto" and not re.search(r'[\u10A0-\u10FF]', raw_text)):
-                    repaired = clean_english_ocr(raw_text)
-                    refined = refine_english_with_small_model(repaired, task="page_parse")
-                    return {
-                        "success": True,
-                        "text": refined or repaired,
-                        "engine": "server-english-small-model",
-                        "status": "repaired",
-                        "page_number": page_num,
-                    }
+            # Text-layer evidence needs no image recognition or model rewrite.
+            text_layer_letters = sum(char.isalpha() for char in raw_text)
+            use_text_layer = not image_str or (text_layer_letters >= 20 and not body.get("needs_ocr") and "\ufffd" not in raw_text)
+            if raw_text and use_text_layer and len(raw_text.split()) >= 4 and force_engine.lower() == "auto":
+                language_hint = normalize_language(lang)
+                result_text = clean_english_ocr(raw_text) if (
+                    language_hint == "en" or (language_hint == "auto" and not re.search(r"[\u10A0-\u10FF]", raw_text))
+                ) else raw_text
+                return {
+                    "success": True, "text": result_text, "raw_text": raw_text,
+                    "engine": "pdf-text-layer", "status": "ok",
+                    "needs_review": False, "page_number": page_num,
+                }
 
             # 2. If image is supplied, check OCR cache then run vision OCR under bulkhead
             if image_str:
@@ -2402,7 +2443,7 @@ async def parse_page_endpoint(req: Request):
                 )
 
                 ocr_cache_key = hashlib.sha256(
-                    image_bytes + f"|{lang}|{hint or ''}|{force_engine}|{force_model or ''}".encode("utf-8")
+                    image_bytes + json.dumps(["ocr-v2", lang, hint or "", force_engine, force_model, bool(api_key or os.environ.get("GEMINI_API_KEY"))], ensure_ascii=False).encode("utf-8")
                 ).hexdigest()[:32]
 
                 cached_ocr = None if force_refresh else _OCR_CACHE.get(ocr_cache_key)
@@ -2422,6 +2463,7 @@ async def parse_page_endpoint(req: Request):
                                 api_key=api_key,
                                 force_engine=force_engine,
                                 force_model=force_model,
+                                force_refresh=force_refresh,
                             )
 
                     result, from_cache = redis_singleflight_or_run(
@@ -2431,7 +2473,7 @@ async def parse_page_endpoint(req: Request):
                         ttl_sec=86400,
                         lock_ttl_sec=45,
                         wait_timeout=15.0,
-                        should_cache=lambda r: isinstance(r, dict) and not r.get("_busy") and bool(r.get("success")) and bool((r.get("text") or "").strip()),
+                        should_cache=is_cacheable_ocr,
                         bypass_cache=force_refresh,
                     )
 
@@ -2456,33 +2498,24 @@ async def parse_page_endpoint(req: Request):
                         "_http_status": 503,
                     }
 
-                if isinstance(result, dict) and result.get("success") and (result.get("text") or "").strip():
+                if is_cacheable_ocr(result):
                     _OCR_CACHE.set(ocr_cache_key, result)
 
-                parsed_text = (result.get("text") or "").strip() if isinstance(result, dict) else ""
-                final_text = parsed_text if parsed_text else raw_text
-
-                if final_text and not from_cache and get_embeddinggemma_engine:
-                    try:
-                        eg = get_embeddinggemma_engine()
-                        eg.index_page(
-                            doc_id=body.get("book_id", "pdf_document"),
-                            page_number=int(page_num or 1),
-                            title=body.get("title", f"Page {page_num}"),
-                            text_content=final_text,
-                        )
-                    except Exception as eg_e:
-                        print(f"[EmbeddingGemma auto-index] {eg_e}")
-
+                parsed_text = (result.get("text") or "").strip()
+                blank = result.get("engine") == "blank-page"
+                final_text = "" if blank else parsed_text or raw_text
+                needs_review = not blank and (bool(result.get("needs_review")) or not parsed_text)
                 return {
-                    "success": True,
+                    "success": bool(result.get("success")) or bool(raw_text),
                     "text": final_text,
-                    "engine": result.get("engine", "server-vision") if isinstance(result, dict) else "server-vision",
-                    "status": "ok" if final_text else "empty",
+                    "engine": result.get("engine", "server-vision"),
+                    "status": "blank" if blank else "review" if needs_review else "ok",
                     "page_number": page_num,
                     "cached": bool(from_cache),
-                    "needs_review": result.get("needs_review", False) if isinstance(result, dict) else False,
-                    "warning": result.get("warning") if isinstance(result, dict) else None,
+                    "needs_review": needs_review,
+                    "quality_score": result.get("quality_score"),
+                    "repair_proposal": result.get("repair_proposal"),
+                    "warning": result.get("warning") or result.get("error"),
                 }
 
             # 3. Fallback: clean whatever raw text is available
@@ -2505,11 +2538,12 @@ async def parse_page_endpoint(req: Request):
     except Exception as e:
         print(f"[api/parse-page] Error parsing page: {e}")
         return JSONResponse({
-            "success": True,
+            "success": bool(raw_text),
+            "needs_review": True,
             "text": raw_text,
             "engine": "resilient-fallback",
             "status": "fallback",
-            "warning": str(e)
+            "warning": "Page recognition failed. Review the image or retry."
         })
 
 
@@ -2691,6 +2725,24 @@ async def public_auth_recover(request: Request):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+async def _private_book_owner(request: Request) -> str:
+    if _runtime_guard.is_testing_env():
+        return "test-owner"
+    claims = await asyncio.to_thread(_extract_verified_claims, request)
+    owner = str((claims or {}).get("sub") or "")
+    if not owner:
+        raise HTTPException(status_code=401, detail="Sign in to access private books")
+    return owner
+
+
+async def _get_private_book(book_id: str, request: Request):
+    owner = await _private_book_owner(request)
+    book = await asyncio.to_thread(get_book_session, book_id)
+    if not book or (not _runtime_guard.is_testing_env() and book.owner_id != owner):
+        raise HTTPException(status_code=404, detail="Book not found")
+    return book
+
+
 @app.post("/api/upload")
 async def upload_pdf(request: Request, file: UploadFile = File(...)):
     """Upload and process a PDF file into chapters off the async event loop."""
@@ -2701,6 +2753,11 @@ async def upload_pdf(request: Request, file: UploadFile = File(...)):
             if asyncio.iscoroutine(res):
                 await res
 
+    try:
+        owner_id = await _private_book_owner(request)
+    except HTTPException:
+        await _close_upload()
+        raise
     _enforce_rate_limit(request, "upload", capacity=20.0, refill_per_sec=0.35)
     raw_filename = (file.filename or "").strip()
     if not raw_filename.lower().endswith(".pdf"):
@@ -2749,6 +2806,7 @@ async def upload_pdf(request: Request, file: UploadFile = File(...)):
                         headers={"Retry-After": "5"},
                     )
                 book_data = extract_pdf_data(temp_path)
+                book_data.owner_id = owner_id
                 save_book_session(book_data)
                 return book_data
         except Exception:
@@ -2768,21 +2826,21 @@ async def upload_pdf(request: Request, file: UploadFile = File(...)):
         await _close_upload()
 
 @app.get("/api/book/{book_id}")
-async def get_book(book_id: str):
+async def get_book(book_id: str, request: Request):
     """Get book metadata and chapter list."""
-    book = await asyncio.to_thread(get_book_session, book_id)
+    book = await _get_private_book(book_id, request)
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
     return book
 
 @app.put("/api/book/{book_id}/chapter/{chapter_id}")
-async def update_chapter(book_id: str, chapter_id: int, req: ChapterUpdateRequest):
+async def update_chapter(book_id: str, chapter_id: int, req: ChapterUpdateRequest, request: Request):
     """Edit chapter title or text before synthesis."""
     if not is_safe_storage_segment(book_id):
         raise HTTPException(status_code=404, detail="Book not found")
     # Serialize read-modify-write with concurrent TTS workers on this book.
     async with book_lock(book_id):
-        book = await asyncio.to_thread(get_book_session, book_id)
+        book = await _get_private_book(book_id, request)
         if not book:
             raise HTTPException(status_code=404, detail="Book not found")
 
@@ -2914,6 +2972,9 @@ async def _batch_tts_runner(req: TTSGenerateRequest):
             ]
 
             total = len(book.chapters)
+            if not target_chapters:
+                raise ValueError("No chapters selected")
+            failed_ids = []
 
             for chap in target_chapters:
                 await _process_chapter_tts(
@@ -2925,6 +2986,8 @@ async def _batch_tts_runner(req: TTSGenerateRequest):
                     pitch=req.pitch,
                     volume=req.volume
                 )
+                if chap.status != "completed":
+                    failed_ids.append(chap.id)
     except Exception as e:
         # A background task must never die silently: record the failure on the
         # book so the UI can surface a retry instead of a stuck batch.
@@ -2937,14 +3000,17 @@ async def _batch_tts_runner(req: TTSGenerateRequest):
         raise
 
     broadcast_progress(req.book_id, {
-        "event": "batch_completed",
-        "message": "All requested chapters synthesized successfully!"
+        "event": "batch_error" if failed_ids else "batch_completed",
+        "failed_chapter_ids": failed_ids,
+        "completed_count": len(target_chapters) - len(failed_ids),
+        "requested_count": len(target_chapters),
+        "message": "Audio is missing for some requested chapters." if failed_ids else "All requested chapters synthesized successfully!"
     })
 
 @app.post("/api/generate")
-async def start_generation(req: TTSGenerateRequest, background_tasks: BackgroundTasks):
+async def start_generation(req: TTSGenerateRequest, background_tasks: BackgroundTasks, request: Request):
     """Start TTS generation for selected or all chapters."""
-    book = await asyncio.to_thread(get_book_session, req.book_id)
+    book = await _get_private_book(req.book_id, request)
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
         
@@ -2956,6 +3022,8 @@ async def progress_stream(book_id: str, request: Request):
     """Server-Sent Events endpoint for real-time progress stream."""
     if not is_safe_storage_segment(book_id):
         raise HTTPException(status_code=400, detail="Invalid book ID")
+
+    await _get_private_book(book_id, request)
 
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue(maxsize=_MAX_PROGRESS_QUEUE_SIZE)
@@ -3021,11 +3089,12 @@ async def stream_preview_audio(filename: str):
     )
 
 @app.get("/api/audio/{book_id}/{filename}")
-async def stream_audio(book_id: str, filename: str):
+async def stream_audio(book_id: str, filename: str, request: Request):
     """Stream generated MP3 audio file with range headers and strict per-book path-traversal guard."""
     book_dir = safe_book_audio_dir(book_id)
     if book_dir is None or not is_safe_storage_segment(filename, max_len=180):
         raise HTTPException(status_code=400, detail="Invalid audio path")
+    await _get_private_book(book_id, request)
     try:
         audio_path = (book_dir / filename).resolve()
     except (OSError, ValueError):
@@ -3038,13 +3107,13 @@ async def stream_audio(book_id: str, filename: str):
         path=audio_path,
         media_type="audio/mpeg",
         filename=audio_path.name,
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": "private, no-store"},
     )
 
 @app.get("/api/download/zip/{book_id}")
-async def download_zip(book_id: str):
+async def download_zip(book_id: str, request: Request):
     """Download full book ZIP bundle with all chapter MP3s."""
-    book = await asyncio.to_thread(get_book_session, book_id)
+    book = await _get_private_book(book_id, request)
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
         
@@ -3055,7 +3124,8 @@ async def download_zip(book_id: str):
     return FileResponse(
         path=zip_path,
         media_type="application/zip",
-        filename=f"{sanitize_filename(book.title)}_Audiobook.zip"
+        filename=f"{sanitize_filename(book.title)}_Audiobook.zip",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 # ── Autonomous Training API for External LLMs ─────────────────────────────────
@@ -3260,6 +3330,8 @@ async def embeddinggemma_health():
 @app.post("/api/embeddinggemma/search")
 async def embeddinggemma_search(req: Request):
     """Cross-modal semantic search across scanned book pages and audio chunks."""
+    if not _runtime_guard.is_testing_env() and not await _is_admin_request_async(req):
+        raise HTTPException(status_code=403, detail="Shared document index requires admin access")
     if not get_embeddinggemma_engine:
         raise HTTPException(status_code=503, detail="EmbeddingGemma engine is not available")
     body = await _read_json_dict(req)
@@ -3280,6 +3352,8 @@ async def embeddinggemma_search(req: Request):
 @app.post("/api/embeddinggemma/index-page")
 async def embeddinggemma_index_page(req: Request):
     """Indexes a scanned book page or text chunk in the EmbeddingGemma 2 vector space."""
+    if not _runtime_guard.is_testing_env() and not await _is_admin_request_async(req):
+        raise HTTPException(status_code=403, detail="Shared document index requires admin access")
     if not get_embeddinggemma_engine:
         raise HTTPException(status_code=503, detail="EmbeddingGemma engine is not available")
     body = await _read_json_dict(req)
@@ -3300,6 +3374,8 @@ async def embeddinggemma_transcribe_and_translate(req: Request):
     """
     Decodes a visual document crop or book page into verbatim transcription and neural translation.
     """
+    if not _runtime_guard.is_testing_env() and not await _is_admin_request_async(req):
+        raise HTTPException(status_code=403, detail="Shared document index requires admin access")
     if not get_embeddinggemma_engine:
         raise HTTPException(status_code=503, detail="EmbeddingGemma engine is not available")
     body = await _read_json_dict(req)

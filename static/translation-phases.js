@@ -906,6 +906,11 @@
                 }
             }
 
+            const canReplace = replacement => !candidate || shouldAcceptRefinement({
+                source, current: candidate, candidate: replacement, target, glossary,
+                assess, diagnose, scoreFluency,
+            }).accept;
+
             // ── STANDARD / HYBRID / ENSEMBLE / LEGACY PIPELINE (100% BACKWARD COMPATIBLE) ──
             if ((localPrimary || ensembleMode || aiFirst) && localAvailable()) {
                 const drafted = await runLocal('draft');
@@ -939,7 +944,7 @@
             }
             if (!localCandidate && localAvailable() && (mode === 'quality' || difficult || !baseline)) {
                 const edited = await runLocal(baseline ? 'edit' : 'draft');
-                if (valid(edited)) { candidate = edited.translation; localCandidate = true; uncertainty = edited.uncertain === true; }
+                if (valid(edited) && canReplace(edited.translation)) { candidate = edited.translation; localCandidate = true; uncertainty = edited.uncertain === true; }
             }
             if (localCandidate && (mode === 'quality' && difficult || uncertainty || !baseline)) {
                 const review = await runLocal('review');
@@ -951,7 +956,7 @@
             const sample = (ensembleMode || aiFirst) ? true : (mode === 'quality' && difficult && state.difficultSegments % 12 === 0);
             if (ensembleMode || aiFirst || !candidate || (!localCandidate && (mode === 'quality' || difficult)) || uncertainty || sample) {
                 const refined = await runCloud(candidate ? 'edit' : 'draft');
-                if (valid(refined)) {
+                if (valid(refined) && canReplace(refined.translation)) {
                     candidate = refined.translation;
                     issues = [];
                     uncertainty = false;
@@ -977,10 +982,12 @@
             }
 
             // Pre-acceptance diagnostic re-check & surgical AI proofread repair (fluency-gated!)
+            let handledAccuracy = false;
             if (result && typeof diagnose === 'function' && remaining() >= 2500) {
                 try {
                     const diag = diagnose(source, result, target, glossary);
                     if (diag && diag.needsRepair && Array.isArray(diag.issues) && diag.issues.length) {
+                        handledAccuracy = true;
                         candidate = result;
                         issues = diag.issues.slice(0, 6).map(it => ({
                             severity: it.severity || 'major',
@@ -1016,7 +1023,7 @@
             }
 
             // Fluency-aware surgical literary polish pass (fluency-gated!)
-            if (result && typeof scoreFluency === 'function' && remaining() >= 2500) {
+            if (!handledAccuracy && result && typeof scoreFluency === 'function' && remaining() >= 2500) {
                 try {
                     const origFl = scoreFluency(source, result, target);
                     if (origFl && typeof origFl.score === 'number' && origFl.score < 84 && Array.isArray(origFl.suggestions) && origFl.suggestions.length) {

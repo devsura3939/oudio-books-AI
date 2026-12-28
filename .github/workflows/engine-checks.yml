@@ -1,22 +1,67 @@
 name: Engine regression checks
 on:
+  workflow_call:
   pull_request:
   push:
-    branches: [main, 'codex/**']
+    branches: ['codex/**']
 jobs:
   integrity:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - python: '3.12'
+            node: '24'
+          - python: '3.11'
+            node: '22'
+    env:
+      TESTING: '1'
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: ${{ matrix.node }}
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python }}
       - run: node scripts/sync-studio.mjs --check
-      - run: node --test tests/library-revision.test.cjs tests/library-save.test.cjs
-      - run: node --check static/app.js && node --check static/scanner.js && node --check static/repair-review.js
-      - run: node --experimental-strip-types --test tests/engine-reliability.test.cjs tests/training-gate.test.mjs tests/studio-ui.test.cjs tests/provider-runtime.test.cjs tests/narration-training.test.cjs tests/ai-settings.test.cjs tests/engine-coverage.test.cjs tests/reading-import.test.cjs tests/auth-flows.test.cjs tests/translation-quality.test.cjs tests/lm-studio.test.cjs tests/translation-phases.test.cjs tests/translation-smart-routing.test.cjs tests/library-sync.test.cjs tests/book-language-and-settings.test.cjs
+      - run: |
+          for file in sw.js static/*.js; do node --check "$file" || exit; done
+          node --experimental-strip-types --test tests/*.test.cjs tests/*.test.mjs
       - run: python -m pip install -r requirements.txt pytest
-      - run: python -m pytest tests/test_engine_reliability.py tests/test_narration_fidelity.py tests/test_translation_quality.py tests/test_engine_scale_and_scanning.py -q
+      - run: >-
+          python -m pytest tests -q
+          --ignore=tests/test_live_auth_e2e.py
+          --ignore=tests/test_live_endpoint.py
+          --deselect=tests/test_georgian_phonetics.py::TestGeorgianPhonetics::test_preview_generation_georgian
+
+  data-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture-db-password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: psql -h 127.0.0.1 -U postgres -d postgres -f tests/translation-leases.integration.sql
+        env:
+          PGPASSWORD: fixture-db-password
+      - run: python -m pip install -r requirements.txt
+      - run: python scripts/check-redis-lease.py
+        env:
+          ENGBOT_TEST_REDIS_URL: redis://127.0.0.1:6379/15

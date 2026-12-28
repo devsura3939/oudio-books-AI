@@ -89,12 +89,9 @@
      */
     function isStaleRunningLock(metaOrJob, {
         now = Date.now(),
-        currentTabId = TAB_SESSION_ID,
         staleMs = STALE_LOCK_MS,
     } = {}) {
         if (!metaOrJob || normalizeStatus(metaOrJob.status) !== 'running') return false;
-        const jobTab = metaOrJob.tabSessionId ? String(metaOrJob.tabSessionId) : '';
-        if (jobTab && currentTabId && jobTab !== String(currentTabId)) return true;
         const lastBeat = Number(metaOrJob.heartbeatAt || metaOrJob.updatedAt || 0);
         if (!lastBeat) return true;
         return (now - lastBeat) > staleMs;
@@ -245,6 +242,98 @@
             });
         }
 
+        const openOutbox = async () => {
+            if (!idb) throw new Error('Translation sync requires durable browser storage');
+            return open();
+        };
+
+        async function putMutation(key, entry) {
+            await openOutbox();
+            await transact('readwrite', store => store.put(entry, key));
+        }
+
+        async function listMutations(prefix) {
+            if (!idb) throw new Error('Translation sync requires durable browser storage');
+            const db = await open();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE_NAME, 'readonly');
+                const rows = [];
+                // Only walk the mutation key range. Checkpoints can contain large text.
+                const range = IDBKeyRange.bound(prefix, prefix + '\uffff');
+                const request = tx.objectStore(STORE_NAME).openCursor(range);
+                request.onsuccess = () => {
+                    const cursor = request.result;
+                    if (!cursor) return;
+                    rows.push([cursor.key, cursor.value]);
+                    cursor.continue();
+                };
+                tx.oncomplete = () => resolve(rows);
+                tx.onabort = tx.onerror = () => reject(tx.error || new Error('Unable to read pending translation writes'));
+            });
+        }
+
+        async function acknowledgeMutation(key, mutationId) {
+            const db = await openOutbox();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE_NAME, 'readwrite');
+                const store = tx.objectStore(STORE_NAME);
+                const request = store.get(key);
+                request.onsuccess = () => {
+                    if (request.result?.mutationId === mutationId) store.delete(key);
+                };
+                tx.oncomplete = () => resolve();
+                tx.onabort = tx.onerror = () => reject(tx.error || new Error('Unable to acknowledge translation write'));
+            });
+        }
+
+        async function withTranslationLease(key, run) {
+            const db = await openOutbox();
+            const leaseKey = 'translation-lease:' + key;
+            const token = TAB_SESSION_ID + ':' + Date.now();
+            const ttl = STALE_LOCK_MS;
+            let lost = false;
+
+            function change(operation) {
+                return new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE_NAME, 'readwrite');
+                    const store = tx.objectStore(STORE_NAME);
+                    const request = store.get(leaseKey);
+                    let changed = false;
+                    request.onsuccess = () => {
+                        const lease = request.result;
+                        const now = Date.now();
+                        if (operation === 'release') {
+                            if (lease?.token === token) store.delete(leaseKey);
+                            return;
+                        }
+                        const allowed = operation === 'acquire'
+                            ? !lease || lease.expiresAt <= now
+                            : lease?.token === token && lease.expiresAt > now;
+                        if (!allowed) return;
+                        changed = true;
+                        store.put({ token, expiresAt: now + ttl }, leaseKey);
+                    };
+                    tx.oncomplete = () => resolve(changed);
+                    tx.onabort = tx.onerror = () => reject(tx.error || new Error('Unable to coordinate translation tabs'));
+                });
+            }
+
+            if (!await change('acquire')) return run(null);
+            const check = async () => {
+                if (lost || !await change('renew')) {
+                    lost = true;
+                    throw new DOMException('Translation lease expired. Resume from the saved checkpoint.', 'AbortError');
+                }
+            };
+            const timer = setInterval(() => void check().catch(() => { lost = true; }), ttl / 3);
+            try {
+                return await run({ check });
+            } finally {
+                clearInterval(timer);
+                await change('release').catch(() => {});
+            }
+        }
+
         async function get(key) {
             const k = String(key);
             if (idb && typeof idb.open === 'function') {
@@ -383,7 +472,6 @@
             const targetLs = opts.storage || ls;
             if (!targetLs || typeof targetLs.length !== 'number') return [];
             const now = opts.now || Date.now();
-            const currentTabId = opts.currentTabId || TAB_SESSION_ID;
             const staleMs = opts.staleMs || STALE_LOCK_MS;
             const results = [];
             for (let i = 0; i < targetLs.length; i++) {
@@ -396,7 +484,7 @@
                     if (!parsed || typeof parsed !== 'object' || !parsed.bookId) continue;
                     const status = normalizeStatus(parsed.status);
                     if (!isResumableStatus(status)) continue;
-                    const stale = isStaleRunningLock(parsed, { now, currentTabId, staleMs });
+                    const stale = isStaleRunningLock(parsed, { now, staleMs });
                     results.push(Object.assign({}, parsed, {
                         key,
                         status,
@@ -416,6 +504,10 @@
             put,
             remove,
             listKeys,
+            withTranslationLease: idb ? withTranslationLease : undefined,
+            putMutation,
+            listMutations,
+            acknowledgeMutation,
             saveCheckpoint,
             loadCheckpoint,
             touchHeartbeat,

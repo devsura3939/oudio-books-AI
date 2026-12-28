@@ -12,6 +12,9 @@ Strictly non-executable: Only 5 data-only item types can be proposed:
 """
 
 import json
+import os
+import tempfile
+from functools import wraps
 import re
 import threading
 import uuid
@@ -28,17 +31,45 @@ _REGEX_CACHE_LOCK = threading.Lock()
 _COMPILED_LITERAL_CACHE: Dict[str, re.Pattern] = {}
 _COMPILED_AUTOFIX_CACHE: Dict[str, Optional[re.Pattern]] = {}
 _STORAGE_INITIALIZED = False
+_MUTATION_LOCK = threading.RLock()
+
+
+def _serialized_training_mutation(fn):
+    @wraps(fn)
+    def run(*args, **kwargs):
+        with _MUTATION_LOCK:
+            return fn(*args, **kwargs)
+    return run
+
+
+def _write_json(path: Path, value: Any):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(value, handle, indent=2, ensure_ascii=False)
+            handle.flush()
+        except Exception:
+            handle.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
 
 TRAINING_DIR = BASE_DIR / "data" / "training"
 TRAINING_DIR.mkdir(parents=True, exist_ok=True)
 
-KEYS_FILE = TRAINING_DIR / "training_keys.json"
+TRAINING_STATE_DIR = Path(os.environ.get("ENGBOT_TRAINING_STATE_DIR") or TRAINING_DIR)
+TRAINING_STATE_DIR.mkdir(parents=True, exist_ok=True)
+KEYS_FILE = TRAINING_STATE_DIR / "training_keys.json"
 ACTIVE_PACK_KA_FILE = TRAINING_DIR / "active_pack_ka.json"
 ACTIVE_PACK_EN_FILE = TRAINING_DIR / "active_pack_en.json"
 BENCHMARK_CASES_KA_FILE = TRAINING_DIR / "benchmark_cases_ka.json"
 BENCHMARK_CASES_EN_FILE = TRAINING_DIR / "benchmark_cases_en.json"
-SESSIONS_FILE = TRAINING_DIR / "sessions.json"
-ITERATIONS_FILE = TRAINING_DIR / "iterations.json"
+SESSIONS_FILE = TRAINING_STATE_DIR / "sessions.json"
+ITERATIONS_FILE = TRAINING_STATE_DIR / "iterations.json"
 
 PACK_LIMITS = {
     "max_items": 4000,
@@ -589,7 +620,8 @@ def init_training_storage():
                 "last_used_at": None
             }
         }
-        KEYS_FILE.write_text(json.dumps(keys_data, indent=2, ensure_ascii=False), encoding="utf-8")
+        from app.runtime_guard import is_testing_env
+        _write_json(KEYS_FILE, keys_data if is_testing_env() else {})
 
     # 2. Active Pack (KA)
     if not ACTIVE_PACK_KA_FILE.exists():
@@ -601,7 +633,7 @@ def init_training_storage():
             "items": [],
             "updated_at": datetime.now(timezone.utc).isoformat()
         }
-        ACTIVE_PACK_KA_FILE.write_text(json.dumps(initial_pack_ka, indent=2, ensure_ascii=False), encoding="utf-8")
+        _write_json(ACTIVE_PACK_KA_FILE, initial_pack_ka)
 
     # 3. Active Pack (EN)
     if not ACTIVE_PACK_EN_FILE.exists():
@@ -613,7 +645,7 @@ def init_training_storage():
             "items": [],
             "updated_at": datetime.now(timezone.utc).isoformat()
         }
-        ACTIVE_PACK_EN_FILE.write_text(json.dumps(initial_pack_en, indent=2, ensure_ascii=False), encoding="utf-8")
+        _write_json(ACTIVE_PACK_EN_FILE, initial_pack_en)
 
     # 4. Benchmark Cases (KA)
     if not BENCHMARK_CASES_KA_FILE.exists():
@@ -689,7 +721,7 @@ def init_training_storage():
                 "note": "Idiomatic literary rendering"
             }
         ]
-        BENCHMARK_CASES_KA_FILE.write_text(json.dumps(seed_cases_ka, indent=2, ensure_ascii=False), encoding="utf-8")
+        _write_json(BENCHMARK_CASES_KA_FILE, seed_cases_ka)
 
     # 5. Sessions & Iterations
     if not SESSIONS_FILE.exists():
@@ -702,9 +734,13 @@ init_training_storage()
 
 
 # ── Training API Handlers ─────────────────────────────────────────────────────
+@_serialized_training_mutation
 def verify_key(raw_key: str) -> Optional[Dict[str, Any]]:
     """Verify training key and return key metadata."""
     if not raw_key or len(raw_key) < 15:
+        return None
+    from app.runtime_guard import is_testing_env
+    if raw_key.strip() == DEFAULT_DEV_KEY and not is_testing_env():
         return None
     init_training_storage()
     try:
@@ -720,10 +756,11 @@ def verify_key(raw_key: str) -> Optional[Dict[str, Any]]:
     key_info["uses"] = key_info.get("uses", 0) + 1
     key_info["last_used_at"] = datetime.now(timezone.utc).isoformat()
     keys_data[h] = key_info
-    KEYS_FILE.write_text(json.dumps(keys_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json(KEYS_FILE, keys_data)
     return key_info
 
 
+@_serialized_training_mutation
 def generate_new_training_key(label: str = "User Generated Key", language: str = "ka", scope: str = "both") -> Dict[str, Any]:
     """Generate a new autonomous training key and store its hash in training_keys.json."""
     import secrets
@@ -747,7 +784,7 @@ def generate_new_training_key(label: str = "User Generated Key", language: str =
         "last_used_at": None
     }
     keys_data[h] = key_record
-    KEYS_FILE.write_text(json.dumps(keys_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json(KEYS_FILE, keys_data)
     return {
         "key": token,
         "key_prefix": token[:18],
@@ -783,7 +820,7 @@ def load_active_pack(language: str) -> Dict[str, Any]:
 def save_active_pack(language: str, pack: Dict[str, Any]):
     """Save active rule pack for language and refresh in-memory mtime/size cache."""
     filepath = ACTIVE_PACK_KA_FILE if language == "ka" else ACTIVE_PACK_EN_FILE
-    filepath.write_text(json.dumps(pack, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json(filepath, pack)
     try:
         st = filepath.stat()
         cache_sig = (str(filepath), st.st_mtime_ns, st.st_size)
@@ -884,6 +921,7 @@ def get_domain_prompt_blocks(
     return "\n".join(selected)
 
 
+@_serialized_training_mutation
 def open_training_session(key_info: Dict[str, Any], model: Optional[str] = None) -> Dict[str, Any]:
     """Start an authenticated training session."""
     session_id = str(uuid.uuid4())
@@ -916,7 +954,7 @@ def open_training_session(key_info: Dict[str, Any], model: Optional[str] = None)
         sessions = {}
 
     sessions[session_id] = session_record
-    SESSIONS_FILE.write_text(json.dumps(sessions, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json(SESSIONS_FILE, sessions)
 
     return {
         "session_id": session_id,
@@ -969,6 +1007,7 @@ def get_training_context(session_id: str, key_info: Dict[str, Any]) -> Dict[str,
     }
 
 
+@_serialized_training_mutation
 def propose_training_rules(
     session_id: str,
     key_info: Dict[str, Any],
@@ -1057,7 +1096,7 @@ def propose_training_rules(
         session["current_score"] = after["score"]
 
     sessions[session_id] = session
-    SESSIONS_FILE.write_text(json.dumps(sessions, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json(SESSIONS_FILE, sessions)
 
     return {
         "iteration": idx,
@@ -1074,6 +1113,7 @@ def propose_training_rules(
     }
 
 
+@_serialized_training_mutation
 def finish_training_session(
     session_id: str,
     key_info: Dict[str, Any],
@@ -1093,7 +1133,7 @@ def finish_training_session(
     session["finished_at"] = datetime.now(timezone.utc).isoformat()
     session["summary"] = summary[:2000] if summary else None
     sessions[session_id] = session
-    SESSIONS_FILE.write_text(json.dumps(sessions, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json(SESSIONS_FILE, sessions)
 
     language = key_info["language"]
     pack = load_active_pack(language)

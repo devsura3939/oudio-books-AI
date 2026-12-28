@@ -132,3 +132,26 @@ test('withPrimary executes local model first; cloud is called only if local fail
     assert.equal(cloudCalls,1);
 });
 
+
+test('Canceling a queued request preserves exclusive use of the active model', async () => {
+    let finishFirst;
+    let actualCalls = 0;
+    const { client } = fixture(async url => {
+        if (url.endsWith('/models')) return models();
+        actualCalls++;
+        if (actualCalls === 1) return new Promise(resolve => { finishFirst = () => resolve(response()); });
+        return response();
+    });
+    await connect(client);
+    const first = client.text('A');
+    const control = new AbortController();
+    const canceled = client.text('B', { signal: control.signal });
+    control.abort();
+    await assert.rejects(canceled, { name: 'AbortError' });
+    const last = client.text('C');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(actualCalls, 1);
+    finishFirst();
+    await Promise.all([first, last]);
+    assert.equal(actualCalls, 2);
+});

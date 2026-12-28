@@ -459,7 +459,9 @@ def test_main_progress_stream_cleans_empty_subscriber_keys():
             chunks.append(chunk)
         assert chunks and "connected" in chunks[0]
 
-    asyncio.run(scenario())
+    from unittest.mock import AsyncMock
+    with patch.object(m, "_get_private_book", new_callable=AsyncMock):
+        asyncio.run(scenario())
     assert "ephemeral-book-99" not in m._PROGRESS_SUBSCRIBERS, (
         f"Empty subscriber key leaked in _PROGRESS_SUBSCRIBERS: {m._PROGRESS_SUBSCRIBERS}"
     )
