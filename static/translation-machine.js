@@ -4,6 +4,7 @@
     else root.EngbotTranslationMachine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
     'use strict';
+    const SERVER_REQUEST_TIMEOUT_MS = 105000;
     const encoder = new TextEncoder();
     function utf8CharBytes(cp) {
         if (cp <= 0x7F) return 1;
@@ -135,7 +136,7 @@
                 const onParent = () => ctrl.abort(signal.reason);
                 if (signal) signal.addEventListener('abort', onParent, { once: true });
                 try {
-                    const timeout = provider === 'server' ? 105000 : 8000;
+                    const timeout = provider === 'server' ? SERVER_REQUEST_TIMEOUT_MS : 8000;
                     timer = setTimeout(() => ctrl.abort(Object.assign(new Error('Request timed out'), { name: 'TimeoutError' })), timeout);
                     const response = await fetchImpl(url, { ...options, signal: ctrl.signal });
                     clearTimeout(timer);
@@ -475,5 +476,5 @@
             unpause,
         };
     }
-    return { partition, complete, create, parseRetryAfterMs };
+    return { partition, complete, create, parseRetryAfterMs, SERVER_REQUEST_TIMEOUT_MS };
 });

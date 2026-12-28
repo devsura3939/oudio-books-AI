@@ -19,6 +19,7 @@ const core = require(path.join(ROOT, 'static', 'engine-core.js'));
 const jobStoreMod = require(path.join(ROOT, 'static', 'job-store.js'));
 const lmStudioMod = require(path.join(ROOT, 'static', 'lm-studio.js'));
 const phasesMod = require(path.join(ROOT, 'static', 'translation-phases.js'));
+const translationMachineMod = require(path.join(ROOT, 'static', 'translation-machine.js'));
 const chapterCtxMod = require(path.join(ROOT, 'static', 'chapter-context.js'));
 const packMod = require(path.join(ROOT, 'static', 'engine-pack.js'));
 const libSyncMod = require(path.join(ROOT, 'static', 'library-sync.js'));
@@ -416,12 +417,16 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
 
     function buildRunnerContext(bookRef, translateFn, {connectionIssue = '', local = true} = {}) {
         const serverOption = { hidden: true };
+        const segmentDeadlines = [];
         const ctx = vm.createContext({
             EngbotCore: core,
             console: { log() {}, warn() {}, error() {}, info() {} },
             AbortController,
             AbortSignal,
-            setTimeout,
+            setTimeout(fn, ms) {
+                if (ms >= 40000) segmentDeadlines.push(ms);
+                return setTimeout(fn, ms);
+            },
             clearTimeout,
             setInterval,
             clearInterval,
@@ -436,6 +441,7 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
             window: {
                 EngbotUI: { displayTitle: t => t },
                 EngbotJobStore: sharedStore,
+                EngbotTranslationMachine: translationMachineMod,
                 __ENGBOT_RETRY_BACKOFF_MS: 0,
                 EngbotLmStudio: {
                     enabled: () => true,
@@ -451,6 +457,12 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
                 },
             },
             localStorage: ls,
+            luminaGatewayAvailable: false,
+            geminiApiKey: '',
+            groqApiKey: '',
+            mistralApiKey: '',
+            openRouterApiKey: '',
+            customProviderUrl: '',
             getCurrentUserId: () => 'user-origin',
             currentBook: bookRef,
             isTranslatingWholeBook: false,
@@ -462,6 +474,8 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
             customProviderModel: '',
             usingCloud: true,
             detectTextLang: core.detectLanguage,
+            isDoubtedOrComplicatedSegment: () => false,
+            scoreChunkComplexity: () => 0,
             isLmStudioSelectedAsPrimary: () => local,
             getLocalLmStudioModelProfile: () => ({ tier: 'large' }),
             getOptimalTranslationPipelineProfile: () => ({
@@ -490,6 +504,8 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
             renderDigitalShelf() {},
             document: { getElementById: id => id === 'wbServerResumeOption' ? serverOption : null },
             getAllBooks: async () => [bookRef],
+            translateChunkSmart: local ? undefined : translateFn,
+            translateChunkLocal: local ? undefined : translateFn,
             translateChunkAI: translateFn,
         });
         const naturalStart = appJs.indexOf('function splitIntoNaturalSentences(');
@@ -501,6 +517,7 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
         vm.runInContext(section(appJs, 'async function saveTranslatedBookEdition(', 'window.saveTranslatedBookEdition'), ctx);
         vm.runInContext(section(appJs, 'const headingTranslations =', '// When a book is translated,'), ctx);
         ctx.serverOption = serverOption;
+        ctx.segmentDeadlines = segmentDeadlines;
         return ctx;
     }
 
@@ -564,6 +581,8 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
     const savedChunks = ctx2.buildTranslationChunks(book.chapters[8].text, 1800, 16, true).chunks;
     assert.equal(firstTranslatedSource, savedChunks[1]);
     assert.equal(run2CallsByChapter.get(9), savedChunks.length - 1, 'Chapter 9 must resume from Chunk 2 without re-translating Chunk 1');
+    assert.ok(ctx2.segmentDeadlines.length > 0);
+    assert.ok(ctx2.segmentDeadlines.every(ms => ms > translationMachineMod.SERVER_REQUEST_TIMEOUT_MS));
     assert.equal(book.chapters.every(c => c.text_ka && c.text_ka.length > 50), true, 'All 20 chapters completed');
     assert.equal(await sharedStore.loadCheckpoint('lumina_tjob_user-origin_origin-20'), null, 'Checkpoint cleaned up after 100% completion');
 });
@@ -860,8 +879,8 @@ test('4. Consecutive chapter failures gracefully auto-pause at threshold (3) wit
     assert.equal(ctx.DOM.wbProgressPct.textContent, '100%');
 });
 
-test('5. Release bump: index.html assets bumped to release=53, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r53, and boot purge preserves paused checkpoints', () => {
-    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r53';/);
+test('5. Release bump: index.html assets bumped to release=54, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r54, and boot purge preserves paused checkpoints', () => {
+    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r54';/);
 
     for (const asset of [
         'static/lm-studio.js',
@@ -877,7 +896,7 @@ test('5. Release bump: index.html assets bumped to release=53, sw.js CACHE_VERSI
         'static/app.js',
     ]) {
         const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=53`), `${asset} must be bumped to release=53 in index.html`);
+        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=54`), `${asset} must be bumped to release=54 in index.html`);
     }
 
     assert.match(indexHtml, /jp\.status === 'running' \|\| jp\.status === 'paused' \|\| jp\.status === 'failed'/, 'index.html boot purge must preserve compact paused/failed translation pointers');

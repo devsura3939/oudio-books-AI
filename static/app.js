@@ -15173,13 +15173,17 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     const isKonaPref = !isLmOnly && (typeof isServerKonaPreferred === 'function' ? isServerKonaPreferred() : ((typeof window !== 'undefined' && typeof window.isServerKonaPreferred === 'function') ? window.isServerKonaPreferred() : true));
                     const hasLocal = !!(window.EngbotLmStudio?.available());
                     const profileTimeout = Number(pipelineProfile.timeoutMs || 0);
-                    const stallLimit = isLmOnly
+                    let stallLimit = isLmOnly
                         ? Math.max(105000, profileTimeout + 15000)
                         : (hasLocal
                             ? Math.max(105000, profileTimeout + 15000)
                             : (isKonaPref
                                 ? (isDoubted ? 85000 : 60000)
                                 : (hasCloud ? 65000 : 40000)));
+                    if (pipelineProfile.engineClass === 'server_kona') {
+                        const serverTimeoutMs = window.EngbotTranslationMachine?.SERVER_REQUEST_TIMEOUT_MS ?? 105000;
+                        stallLimit = Math.max(stallLimit, serverTimeoutMs + 15000);
+                    }
                     const segTimeout = new Promise(resolve => {
                         segTimer = setTimeout(() => resolve('__STALL__'), stallLimit);
                     });
