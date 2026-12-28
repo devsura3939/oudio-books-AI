@@ -281,10 +281,11 @@ test('EngbotTranslationPhases runs targeted AI proofread repair when diagnose fl
 });
 
 test('verifyAndRepairChapterBeforeFinish deduplicates boundary sentences and repairs flagged chapter chunks before completion', async () => {
-    const helperSlice = appSource.slice(
-        appSource.indexOf('function isGeorgianProofreadImprovement('),
-        appSource.indexOf('if (typeof window !== \'undefined\') {\r\n    window.verifyAndRepairChapterBeforeFinish')
-    );
+    const source = appSource.replace(/\r\n/g, '\n');
+    const start = source.indexOf('function isGeorgianProofreadImprovement(');
+    const end = source.indexOf('if (typeof window !== \'undefined\') {\n    window.verifyAndRepairChapterBeforeFinish', start);
+    assert.ok(start >= 0 && end > start, 'Chapter proofreader fixture has valid boundaries');
+    const helperSlice = source.slice(start, end);
 
     let aiCalls = 0;
     const ctx = vm.createContext({
