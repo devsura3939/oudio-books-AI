@@ -433,7 +433,7 @@ GEORGIAN VERB SYSTEM — CORE RULES (obey exactly):
 • Suppletive: go = მიდის present / წავა future / წავიდა aorist / მსვლელობა verbal noun.
   be = ვარ present / ვიქნები future / ვიყავი aorist / ვყოფილვარ perfect.
   come = მოდის present / მოვა future / მოვიდა aorist.
-• Imperative: polite = preverb + -თ (დაწერეთ), informal = preverb + bare stem (დაწერე). Negative imperative = ნუ + future/optative: ნუ დაწერ (NOT *არ დაწერი).
+• Imperative: polite = preverb + -თ (დაწერეთ), informal = preverb + bare stem (დაწერე). Negative imperative = ნუ + future or არ + optative: ნუ დაწერ (NOT *არ დაწერი).
 • უნდა + optative = obligation: უნდა წავიდე "I must go". Want: მინდა + optative: მინდა ვნახო.`;
 
 // 1c. Syntax and literary style (from authentic-corpus calibration).
@@ -509,7 +509,7 @@ TOP 24 EN→GEORGIAN TRANSLATION DEFECTS TO AVOID:
 18. Lost preverb: *წაიკითხე for aorist. Native: წაიკითხა.
 19. Wrong thematic suffix: *წერდი for past. Native: წერდი IS "was writing"; aorist is დაწერა/დავწერე.
 20. Lost politeness: შენ vs თქვენ — match the English register (formal → თქვენ).
-21. Negative imperative with არ: *არ მიდი. Native: ნუ მიდის / ნუ მიხვალი.
+21. Negative imperative with არ: *არ მიდი. Native: არ მიხვიდე / ნუ მიხვალ.
 22. Directional motion with bare verb: "came in" → *მოვიდა when entering a room. Native: შემოვიდა.
 23. Evidentiality lost: "Apparently he left" → *როგორც ჩანს, წავიდა only. Native: თურმე წასულა (perfect + თურმე for hearsay).
 24. Version-vowel blindness: "wrote to her" → *დაწერა მას. Native: დაუწერა მას (-უ- beneficiary).`;
@@ -793,7 +793,7 @@ EN→KA DECISION TABLE — INPUT FEATURE → OUTPUT RULE (apply in order):
 3. English "did V" (completed, witnessed) → AORIST with ERG subject if transitive.
 4. English "go/come + direction particle" (in/out/up/down/across) → matching preverb: შევიდა/გავიდა/ავიდა/ჩავიდა/გადმოვიდა.
 5. English "V for someone" → version vowel -უ-: დაუწერა, უმღერა.
-6. English "don't V!" (imperative) → ნუ + verb, never არ.
+6. English "don't V!" (imperative) → ნუ + future or არ + optative.
 7. English formal "you" → თქვენ + plural agreement; casual "you" → შენ.
 8. English idiom → consult idiom table; native equivalent or plain unpacking.
 9. English "he said to me" → მითხრა (უთხრა + mi- series for 1st person object), "he said" → თქვა.
@@ -2245,7 +2245,7 @@ THREE PARTICLES:
 • ვერ = "not ABLE to" — inability/failure: ვერ ვნახე (I couldn't see / failed
   to see). Implies the subject TRIED or WANTED but was blocked.
 • ნუ = prohibitive "don't!" — negative imperative only: ნუ დაწერ (don't
-  write!), ნუ მიდი (don't go!). Never used in declaratives.
+  write!), ნუ წახვალ (don't go!). Never used in declaratives.
 
 PLACEMENT: The negative particle sits IMMEDIATELY before the conjugated
 verb, no other word between: მან არ თქვა (he didn't say). Only a proclitic
@@ -2276,7 +2276,7 @@ NEGATIVE CONCORD WORDS:
 ENGLISH MAPPING TABLE:
 • "does not / don't / didn't" → არ + verb
 • "cannot / couldn't / was unable / failed to" → ვერ + verb
-• "don't! / stop! (imperative)" → ნუ + optative form
+• "don't! / stop! (imperative)" → ნუ + future or არ + optative
 • "nobody/no one" → არავინ ... არ (+verb)
 • "nothing" → არაფერი ... არ (+verb)
 • "never" → არასოდეს ... არ (+verb)
@@ -3464,7 +3464,7 @@ Let's go out and eat → გავიდეთ და ვჭამოთ):
   არასდროს არ ...), every day=ყოველ დღე, every morning=ყოველ დილას.
 • HORTATIVE "let's + V" → მოდი(თ) + OPTATIVE 1pl: მოდი ვკითხოთ,
   გავიდეთ და ვჭამოთ, მოდი კინოზე წავიდეთ. Negative: ნუ მივდივართ
-  style prohibitive. "let us not V" → ნუ + optative.
+  style prohibitive. "let us not V" → ნუ + future or არ + optative.
 • "let me + V" → მიმეცი/მომეცი-type optative 1sg (მოვუსმინო frame) or
   მინდა ვ... paraphrase; keep the volitive, never aorist.
 MAPPING: used to V → imperfect (+ ხოლმე) · would always V → imperfect
@@ -4933,12 +4933,7 @@ const KA_SYNTACTIC_POLYPERSONAL_ENGINE = `
   - Series III (Evidential / Perfect):
     Subject takes DATIVE (-ს); Direct Object takes NOMINATIVE (-ი / vowel).
     მაგალითად: ბიჭს წიგნი წაუკითხავს / უფლისწულს ვარდი უნახავს.
-• INVIOLABLE NEGATIVE IMPERATIVE LOGIC:
-  - NEVER use declarative არ with an imperative form:
-    * Don't go! → ნუ წახვალ! (NEVER *არ წახვიდე!).
-    * Don't be afraid! → ნუ გეშინია! (NEVER *არ შეგეშინდეს!).
-    * Don't cry! → ნუ ტირი! (NEVER *არ იტირო!).
-    * Don't forget! → ნუ დაივიწყებ! (NEVER *არ დაივიწყო!).
+• Commands allow არ + optative (არ წახვიდე!) or ნუ + future (ნუ წახვალ!).
   - Negation triple distinction:
     * არ = declarative refusal or negation of fact.
     * ვერ = physical or circumstantial inability.
@@ -5024,18 +5019,7 @@ MODAL NEGATION TRIAD & PROHIBITIVE NEGATIVE IMPERATIVES (KA-128):
     1. „არ“ (Declarative/Factual Negation): Objective assertion that an action does not occur („არ ვიცი“, „არ მოვიდა“, „არ წავალ“).
     2. „ვერ“ (Potentiality/Inability Negation): Inability due to internal or external impediment („ვერ გავაკეთებ“ = I cannot do it; „ვერ მოვიდა“ = He could not come).
     3. „ნუ“ (Prohibitive / Volitional Imperative Negation): Prohibition, negative command, gentle warning, or plea.
-• STRICT PROHIBITIVE MANDATE (ნუ + IMPERATIVE STEM):
-  - In authentic literary Georgian, ALL negative commands and prohibitions MUST use „ნუ“:
-    * „ნუ წახვალ!“ (NEVER *არ წახვიდე!).
-    * „ნუ გეშინია!“ (NEVER *არ შეგეშინდეს!).
-    * „ნუ ტირი!“ (NEVER *არ იტირო!).
-    * „ნუ დაივიწყებ!“ (NEVER *არ დაივიწყო!).
-    * „ნუ დარდობ!“ (NEVER *არ იდარდო!).
-    * „ნუ ჩქარობ!“ (NEVER *არ იჩქარო!).
-    * „ნუ ნერვიულობ!“ (NEVER *არ ინერვიულო!).
-    * „ნუ დანებდები!“ (NEVER *არ დანებდე!).
-    * „ნუ შეჩერდები!“ (NEVER *არ შეჩერდე!).
-  - Using „არ“ with subjunctive/imperative verbs (*არ წახვიდე, *არ გააკეთო) is a Russian/English calque completely foreign to classical Georgian literature (Rustaveli, Ilia, Vazha, Machabeli).`;
+• Keep embedded wishes (მინდა, რომ არ წახვიდე) distinct from direct commands (ნუ წახვალ!).`;
 
 // KA-129 v1.51.0 — Georgian Compound Literary Connectors & Correlatives.
 const KA_COMPOUND_CONNECTORS = `
@@ -5236,11 +5220,7 @@ PROHIBITIVE & INABILITY NEGATIVE CONCORD (KA-142):
     * ვერაფერი შევძელი (I could do nothing — NOT *არაფერი შევძელი).
     * ვერსად წავიდოდა (could go nowhere).
 • PROHIBITIVE CONCORD IN COMMANDS ('ნუ' + PROHIBITIVE PRONOUNS):
-  - Imperative prohibitions strictly use 'ნუ' with the prohibitive pronoun series:
-    * ნურაფერს ნუ გააკეთებ (do nothing / don't do anything — NOT *არაფერი არ გააკეთო).
-    * ნურავის ნუ ეტყვი (tell nobody — NOT *არავის არ უთხრა).
-    * ნურასოდეს ნუ დაივიწყებ (never forget — NOT *არასოდეს არ დაივიწყო).
-    * ნურსად ნუ წახვალ (go nowhere — NOT *არსად არ წახვიდე).`;
+  - For direct commands consider ნურავის ნუ ეტყვი. Preserve third-person narration (მან არავის არ უთხრა).`;
 
 // KA-143 v1.54.0 — Purposive Supine Compacting (სა-...-ოდ / -ად).
 const KA_PURPOSIVE_SUPINE_SYNTHESIS = `
@@ -5853,13 +5833,9 @@ function validateGeorgianTranslation(text) {
 
     // ── v1.2.0 additions ──
 
-    // 3.14 Negative imperative with არ: "არ მიდი" is wrong; must be ნუ + verb.
-    //      Heuristic: არ directly followed by an imperative-looking bare verb
-    //      preceded by no finite marker. High-confidence pattern: არ + მიდი/წადი/
-    //      დაწერე/იცინე/ტირე (bare imperative forms).
-    const negImperativeRe = /(?<![\u10A0-\u10FF])არ\s+(მიდი|წადი|დაწერე|იცინე|ტირე|დაჯექი|ადგე|დააკვირდი|მიყევი|შემოდი|გადი)(?![\u10A0-\u10FF])/;
+    const negImperativeRe = /(?<![\u10A0-\u10FF])არ\s+(მიდი|წადი)(?![\u10A0-\u10FF])/;
     if (negImperativeRe.test(text)) {
-        issues.push({ rule: 'neg_imperative', message: 'Negative imperative with არ — Georgian requires ნუ + verb (ნუ მიდის / ნუ შემოდი).' });
+        issues.push({ rule: 'neg_imperative', message: 'Use არ წახვიდე or ნუ წახვალ for a negative command.' });
     }
 
     // 3.15 Directional motion with bare verb: "came in / went out" must carry
@@ -7229,8 +7205,9 @@ function correctGeorgianMorphology(text, opts = {}) {
 
     // ── v1.2.0 additions ──
 
-    // 4.7 Negative imperative არ → ნუ (bare imperative forms only)
-    out = out.replace(/(?<![\u10A0-\u10FF])არ\s+(მიდი|წადი|იცინე|ტირე|დაწერე|შემოდი|გადი|მიყევი)(?![\u10A0-\u10FF])/g, 'ნუ $1');
+    // Bare forms like დაწერე can be past tense. Preserve declarative negation.
+    out = out.replace(/(?<![ა-ჰ])არ[ \t]+წადი(?![ა-ჰ])/g, 'არ წახვიდე')
+        .replace(/(?<![ა-ჰ])არ[ \t]+მიდი(?![ა-ჰ])/g, 'არ მიხვიდე');
 
     // 4.8 Calqued idiom → native equivalent (highest-frequency hallucination)
     out = out.replace(/კატები და ძაღლები(სავით|ვით)?\s*წვიმს/g, 'უროსავით წვიმს');
@@ -7493,11 +7470,7 @@ function correctGeorgianMorphology(text, opts = {}) {
     out = out.replace(/\bwhether\b/gi, 'თუ');
     out = out.replace(/\bsometimes\b/gi, 'ზოგჯერ');
 
-    // 4.54 Reflexive possessive in მან-clauses: "მან ... მისი წიგნი" pattern
-    //      is ambiguous; when მან (agent) and მისი appear in the same clause
-    //      with a possessive-noun object, prefer თავისი (his own). Conservative:
-    //      only fix when მისი directly precedes a noun and მან starts the clause.
-    out = out.replace(/(?<![\u10A0-\u10FF])მან(?![\u10A0-\u10FF])([^.!?]{0,60}?)(?<![\u10A0-\u10FF])მისი(?![\u10A0-\u10FF])/g, 'მან$1თავისი');
+    // A nearby მან cannot establish possession. Resolve against the source only.
 
     // 4.55 რომ + masdar → drop რომ (masdar stands alone after მინდა/შემიძლია):
     //      "მინდა, რომ წასვლა" → "მინდა წასვლა".
@@ -9542,24 +9515,7 @@ function synthesizeGeorgianMorphology(text) {
     const kaExperiencerVerbs = `(?:სურს|სურდა|მოსწონს|მოსწონდა|ეჩვენება|ეჩვენებოდა|ეხერხება|ეზარება|სწყურია|აინტერესებს|აღელვებს|უყვარს|უყვარდა|ახსოვს|ახსოვდა|ეშინია|ეშინოდა|სტკივა|სტკიოდა|შია|სცივა|უნდა${modalUndaGuard}|უნდოდა|სჭირდება|სჭირდებოდა)`;
     out = out.replace(new RegExp(`(?<![\\u10A0-\\u10FF])ის(\\s+(?:[ა-ჰ]+\\s+)?${kaExperiencerVerbs})(?![ა-ჰ])`, 'g'), 'მას$1');
 
-    // 4. Negative Imperatives (არ -> ნუ)
-    const imperativeFixes = [
-        [/(?<![\u10A0-\u10FF])არ\s+წახვიდე(?![ა-ჰ])/g, 'ნუ წახვალ'],
-        [/(?<![\u10A0-\u10FF])არ\s+შეგეშინდეს(?![ა-ჰ])/g, 'ნუ გეშინია'],
-        [/(?<![\u10A0-\u10FF])არ\s+შეშინდე(?![ა-ჰ])/g, 'ნუ გეშინია'],
-        [/(?<![\u10A0-\u10FF])არ\s+იტირო(?![ა-ჰ])/g, 'ნუ ტირი'],
-        [/(?<![\u10A0-\u10FF])არ\s+დაივიწყო(?![ა-ჰ])/g, 'ნუ დაივიწყებ'],
-        [/(?<![\u10A0-\u10FF])არ\s+დაგავიწყდეს(?![ა-ჰ])/g, 'ნუ დაივიწყებ'],
-        [/(?<![\u10A0-\u10FF])არ\s+იდარდო(?![ა-ჰ])/g, 'ნუ დარდობ'],
-        [/(?<![\u10A0-\u10FF])არ\s+იჩქარო(?![ა-ჰ])/g, 'ნუ ჩქარობ'],
-        [/(?<![\u10A0-\u10FF])არ\s+ინერვიულო(?![ა-ჰ])/g, 'ნუ ნერვიულობ'],
-        [/(?<![\u10A0-\u10FF])არ\s+დანებდე(?![ა-ჰ])/g, 'ნუ დანებდები'],
-        [/(?<![\u10A0-\u10FF])არ\s+შეჩერდე(?![ა-ჰ])/g, 'ნუ შეჩერდები'],
-        [/(?<![\u10A0-\u10FF])არ\s+(შეშინდე|გეშინოდეს|ტირო|ინერვიულო|დაყოვნდე|მოხვიდე|გააკეთო|იტყუო)(?![\u10A0-\u10FF])/g, 'ნუ $1'],
-    ];
-    for (const [re, repl] of imperativeFixes) {
-        out = out.replace(re, repl);
-    }
+    // Preserve არ + optative, including embedded wishes and indirect speech.
 
     // 5. Anti-Bureaucratic Calque Reinforcement (Georgian Pro)
     const calques = [
@@ -9696,8 +9652,8 @@ function synthesizeGeorgianMorphology(text) {
         [/(?<![\u10A0-\u10FF])კითხა\s+მას(?![ა-ჰ])/g, 'ჰკითხა მას'],
         [/(?<![\u10A0-\u10FF])—\s*კითხა\s+მან(?![ა-ჰ])/g, '— ჰკითხა მან'],
         // Psychological & Mental State Collocations
-        [/(?<![\u10A0-\u10FF])(?:(?:მისი|თავისი)\s+)?გონება\s+დაკარგა(?![ა-ჰ])/g, 'ჭკუიდან შეიშალა'],
-        [/(?<![\u10A0-\u10FF])დაკარგა\s+(?:(?:მისი|თავისი)\s+)?გონება(?![ა-ჰ])/g, 'ჭკუიდან შეიშალა'],
+        [/(?<![\u10A0-\u10FF])თავისი\s+გონება\s+დაკარგა(?![ა-ჰ])/g, 'ჭკუიდან შეიშალა'],
+        [/(?<![\u10A0-\u10FF])დაკარგა\s+თავისი\s+გონება(?![ა-ჰ])/g, 'ჭკუიდან შეიშალა'],
         [/(?<![\u10A0-\u10FF])(?:გააკეთა|შეადგინა)\s+(?:(?:მისი|თავისი)\s+)?გონება(?!\s+ერთხელ\s+და\s+ყველასთვის)(?![ა-ჰ])/g, 'გადაწყვიტა'],
         [/(?<![\u10A0-\u10FF])შეცვალა\s+(?:(?:მისი|თავისი)\s+)?გონება(?![ა-ჰ])/g, 'გადაიფიქრა'],
         [/(?<![\u10A0-\u10FF])შეინახა\s+გონებაში(?![ა-ჰ])/g, 'გაითვალისწინა'],
@@ -9867,13 +9823,6 @@ function synthesizeGeorgianMorphology(text) {
         out = out.replace(re, repl);
     }
 
-    // 6. Reflexive Pronoun Auto-Repair: 3rd-person coreferent თავისი vs disjoint მისი
-    // Inviolability of თავისი when coreferent with clause subject:
-    // მან მისი წიგნი -> მან თავისი წიგნი, ავტორმა მისი -> ავტორმა თავისი, etc.
-    out = out.replace(/(?<![\u10A0-\u10FF])(მან|ავტორმა|კაცმა|ქალმა|ბავშვმა|ბიჭმა|გოგომ|უფლისწულმა|მეფემ)\s+მისი(?![ა-ჰ])/g, '$1 თავისი');
-    out = out.replace(/(?<![\u10A0-\u10FF])(მან|ავტორმა|კაცმა|ქალმა|ბავშვმა|ბიჭმა|გოგომ|უფლისწულმა|მეფემ)\s+მის(?![ა-ჰ])/g, '$1 თავის');
-    out = out.replace(/(?<![\u10A0-\u10FF])მათ\s+მათი(?![ა-ჰ])/g, 'მათ თავიანთი');
-    out = out.replace(/(?<![\u10A0-\u10FF])მათ\s+მათ(?=\s+[ა-ჰ]+)(?![ა-ჰ])/g, 'მათ თავიანთ');
 
     // 7. Prepositional & Postpositional Phrase Synthesis
     // Convert remaining English prepositions before Georgian nouns into synthetic Georgian cases/postpositions:
@@ -10172,12 +10121,6 @@ function synthesizeGeorgianMorphology(text) {
         [/(?<![\u10A0-\u10FF])ჰკითხა\s+მის\s+თავს(?![ა-ჰ])/g, 'თავის თავს ჰკითხა'],
         [/(?<![\u10A0-\u10FF])დარწმუნებული\s+იყო\s+მის\s+თავში(?![ა-ჰ])/g, 'თავის თავში იყო დარწმუნებული'],
         [/(?<![\u10A0-\u10FF])უთხრა\s+მის\s+თავს(?![ა-ჰ])/g, 'თავის თავს უთხრა'],
-        [/(?<![\u10A0-\u10FF])მან\s+დაინახა\s+ის(?![ა-ჰ])/g, 'მან საკუთარი თავი დაინახა'],
-        [/(?<![\u10A0-\u10FF])მან\s+აიღო\s+მისი\s+წიგნი(?![ა-ჰ])/g, 'მან თავისი წიგნი აიღო'],
-        [/(?<![\u10A0-\u10FF])მან\s+დახუჭა\s+მისი\s+თვალები(?![ა-ჰ])/g, 'მან თავისი თვალები დახუჭა'],
-        [/(?<![\u10A0-\u10FF])მან\s+გახსნა\s+მისი\s+გული(?![ა-ჰ])/g, 'მან თავისი გული გახსნა'],
-        [/(?<![\u10A0-\u10FF])მან\s+დატოვა\s+მისი\s+სახლი(?![ა-ჰ])/g, 'მან თავისი სახლი დატოვა'],
-        [/(?<![\u10A0-\u10FF])მან\s+იპოვა\s+მისი\s+გზა(?![ა-ჰ])/g, 'მან თავისი გზა იპოვა'],
     ];
     for (const [re, repl] of reflexiveFixes) {
         out = out.replace(re, repl);
@@ -10212,12 +10155,6 @@ function synthesizeGeorgianMorphology(text) {
         [/(?<![\u10A0-\u10FF])არაფერი\s+არ\s+შევძელი(?![ა-ჰ])/g, 'ვერაფერი შევძელი'],
         [/(?<![\u10A0-\u10FF])არაფერი\s+შევძელი(?![ა-ჰ])/g, 'ვერაფერი შევძელი'],
         [/(?<![\u10A0-\u10FF])არსად\s+არ\s+შეეძლო\s+წასვლა(?![ა-ჰ])/g, 'ვერსად წავიდოდა'],
-        [/(?<![\u10A0-\u10FF])არაფერი\s+(?:არ|ნუ)\s+(?:გააკეთო|გააკეთებ)(?![ა-ჰ])/g, 'ნურაფერს ნუ გააკეთებ'],
-        [/(?<![\u10A0-\u10FF])არაფერს\s+(?:არ|ნუ)\s+(?:შეეხო|შეეხები)(?![ა-ჰ])/g, 'ნურაფერს ნუ შეეხები'],
-        [/(?<![\u10A0-\u10FF])არავის\s+(?:არ|ნუ)\s+(?:უთხრა|ეტყვი)(?![ა-ჰ])/g, 'ნურავის ნუ ეტყვი'],
-        [/(?<![\u10A0-\u10FF])არასოდეს\s+(?:არ|ნუ)\s+(?:დაივიწყო|დაივიწყებ)(?![ა-ჰ])/g, 'ნურასოდეს ნუ დაივიწყებ'],
-        [/(?<![\u10A0-\u10FF])არასდროს\s+(?:არ|ნუ)\s+(?:დაბრუნდე|დაბრუნდები)(?![ა-ჰ])/g, 'ნურასდროს ნუ დაბრუნდები'],
-        [/(?<![\u10A0-\u10FF])არსად\s+(?:არ|ნუ)\s+(?:წახვიდე|წახვალ)(?![ა-ჰ])/g, 'ნურსად ნუ წახვალ'],
     ];
     for (const [re, repl] of negativeConcordFixes) {
         out = out.replace(re, repl);
@@ -10585,8 +10522,8 @@ function synthesizeGeorgianMorphology(text) {
 
     // 51. Psychological & Mental State Collocations (ფსიქოლოგიური და მენტალური მდგომარეობების იდიომები)
     const mentalIdiomFixes = [
-        [/(?<![\u10A0-\u10FF])(?:(?:მისი|თავისი)\s+)?გონება\s+დაკარგა(?![ა-ჰ])/g, 'ჭკუიდან შეიშალა'],
-        [/(?<![\u10A0-\u10FF])დაკარგა\s+(?:(?:მისი|თავისი)\s+)?გონება(?![ა-ჰ])/g, 'ჭკუიდან შეიშალა'],
+        [/(?<![\u10A0-\u10FF])თავისი\s+გონება\s+დაკარგა(?![ა-ჰ])/g, 'ჭკუიდან შეიშალა'],
+        [/(?<![\u10A0-\u10FF])დაკარგა\s+თავისი\s+გონება(?![ა-ჰ])/g, 'ჭკუიდან შეიშალა'],
         [/(?<![\u10A0-\u10FF])(?:გააკეთა|შეადგინა)\s+(?:(?:მისი|თავისი)\s+)?გონება(?!\s+ერთხელ\s+და\s+ყველასთვის)(?![ა-ჰ])/g, 'გადაწყვიტა'],
         [/(?<![\u10A0-\u10FF])შეცვალა\s+(?:(?:მისი|თავისი)\s+)?გონება(?![ა-ჰ])/g, 'გადაიფიქრა'],
         [/(?<![\u10A0-\u10FF])შეინახა\s+გონებაში(?![ა-ჰ])/g, 'გაითვალისწინა'],
@@ -10915,12 +10852,9 @@ function synthesizeGeorgianMorphology(text) {
 
     // 77. Causative-Inchoative Ergative Alternations (კაუზატიურ-ინქოატიური ერგატიული მონაცვლეობა)
     const causativeInchoativeFixes = [
-        [/(?<![\u10A0-\u10FF])კარი\s+თავისით\s+გაიღო(?![ა-ჰ])/g, 'კარი გაიღო'],
         [/(?<![\u10A0-\u10FF])ფანჯარა\s+გატყდა\s+თვითონ(?![ა-ჰ])/g, 'ფანჯარა გატყდა'],
-        [/(?<![\u10A0-\u10FF])ყინული\s+გადნა\s+თავისით(?![ა-ჰ])/g, 'ყინული გადნა'],
         [/(?<![\u10A0-\u10FF])სახლი\s+დაიწვა\s+თვითონ(?![ა-ჰ])/g, 'სახლი დაიწვა'],
         [/(?<![\u10A0-\u10FF])წყალმა\s+დაიხრჩო\s+იგი(?![ა-ჰ])/g, 'წყალში დაიხრჩო'],
-        [/(?<![\u10A0-\u10FF])ტოტი\s+გატყდა\s+თავისით(?![ა-ჰ])/g, 'ტოტი გადატყდა'],
     ];
     for (const [re, repl] of causativeInchoativeFixes) {
         out = out.replace(re, repl);
@@ -11765,7 +11699,7 @@ function diagnoseGeorgianQuality(source, candidate, glossary = null) {
         ['major', 'nominative_igi_aorist_or_exp', /(?:^|[.!?;—\n]\s*)იგი\s+(?:არ\s+)?(?:მოინანია|გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა|აინტერესებს|აინტერესებდა|უყვარს|უყვარდა|უნდა(?!\s+(?:(?:არ|ვერ)\s+)?[ა-ჰ]{2,}(?:ოს|ეს|ას|დეს|ნეს|ოდეს|ონ|ენ|ან|დნენ|ნენ|ულიყო|ილიყო)(?![ა-ჰ])|(?:\s+[ა-ჰ]{2,}){1,2}\s+(?:იყოს|გახდეს|დარჩეს|მოხდეს|გაიზარდოს|წავიდეს|მოვიდეს|შეძლოს|იქცეს|გაკეთდეს|შეიქმნას|იყვნენ|გაიზარდონ)(?![ა-ჰ]))|უნდოდა|ეშინია|ეშინოდა)(?![\u10A0-\u10FF])/, "Nominative 'იგი' used with Series II transitive aorist or experiencer verb.", "Use Ergative 'მან' for transitive aorist or Dative 'მას' for experiencer verbs."],
         ['major', 'oblique_genitive_missing_i', /(?<![\u10A0-\u10FF])(?:შორეულ|ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|მაღალ|ბნელ|უცნობ|უძველეს)\s+[ა-ჰ]+(?:ებისკენ|ებისთვის|ებიდან|ისკენ|ისთვის|იდან)(?![\u10A0-\u10FF])/, 'Consonant-stem adjective dropped required -ი before genitive/directional noun.', 'Keep -ი before genitives (შორეული სამყაროებისკენ, ძველი სადგურისკენ).'],
         ['major', 'broken_double_punctuation', /(?:,\.|;\.|:\.)/, "Broken double punctuation (',.' / ';.' / ':.') found in Georgian text.", 'Keep only the single proper punctuation mark.'],
-        ['major', 'prohibitive_ar', /(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])/, "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი)."],
+        ['major', 'prohibitive_ar', /(?<![\u10A0-\u10FF])არ\s+(?:წადი|მიდი)(?![\u10A0-\u10FF])/, "Bare imperative after არ.", "Use არ + optative or ნუ + future (არ წახვიდე / ნუ წახვალ)."],
         ['major', 'broken_prohibitive_geshini', /(?<![\u10A0-\u10FF])არ\s+გეშინი(?![ა-ჰ])/, "Broken/truncated prohibitive 'არ გეშინი'.", "Use 'ნუ გეშინია'."],
         ['major', 'prohibitive_nu_aorist', /(?<![\u10A0-\u10FF])ნუ\s+(?:გააღე|წახვედი|გააკეთე|თქვი|იყიდე|დაწერე|მოხვედი|შეხვედი|გახვედი|დაჯექი|ადექი|იკითხე|დაივიწყე)(?![\u10A0-\u10FF])/, "Prohibitive 'ნუ' combined with 2nd-person aorist verb.", "Prohibitive 'ნუ' requires Present or Future screeve (e.g. ნუ გააღებ, ნუ წახვალ)."],
         ['major', 'calque_ara_plural', /(?<![\u10A0-\u10FF])არა\s+(?:სახელები|წიგნები|სიტყვები|ადამიანები|კითხვები|დღეები)(?![\u10A0-\u10FF])/, "English 'no + plural' calqued as 'არა + plural'.", "Use 'არცერთი + singular noun' (e.g. არცერთი სახელი)."],
@@ -12538,8 +12472,14 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null, e
     // 4. Chapter-context-locked polyseme deterministic repairs (source-guarded)
     if (chapterContext && typeof chapterContext === 'object' && Array.isArray(chapterContext.polysemes)) {
         const locked = {};
+        const ctx = globalThis.EngbotChapterContext ||
+            (typeof module !== 'undefined' && module.exports && typeof require === 'function' ? require('./chapter-context.js') : null);
+        const senses = ctx?.localSenses?.(srcStr);
         for (const item of chapterContext.polysemes) {
-            if (item && item.lemma && item.ka) locked[String(item.lemma).toLowerCase()] = String(item.ka);
+            if (!item?.lemma || !item.ka || item.contrast) continue;
+            const lemma = String(item.lemma).toLowerCase();
+            if (senses?.has(lemma) && senses.get(lemma) !== item.ka) continue;
+            locked[lemma] = String(item.ka);
         }
         if (locked.order === 'ორდენი' && /\bOrder\b/.test(srcStr) && !/\b(?:warrant|summons|arrest\s+order|court\s+order)\b/.test(srcLow)) {
             out = out.replace(/(?<![\u10A0-\u10FF])ორდერ(ი|მა|ს|ის|ით|ში|ზე|თან|იდან|ისკენ|ისთვის|ებ[ა-ჰ]*)?(?![ა-ჰ])/g, 'ორდენ$1');

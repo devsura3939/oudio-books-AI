@@ -95,7 +95,11 @@
   }
 
   const cached = readCache();
-  if (cached) Object.assign(packs, cached);
+  if (cached) {
+    // Cached pre-v48 Georgian packs include unsafe possession and mood rewrites.
+    if (Array.isArray(cached.ka?.items) && cached.ka.items.some(item => item?.id === 'af-neg-08' || item?.id === 'af-refl-01')) delete cached.ka;
+    Object.assign(packs, cached);
+  }
 
   /**
    * ReDoS safety detector for pack regex patterns.

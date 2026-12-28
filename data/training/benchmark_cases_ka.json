@@ -2699,12 +2699,13 @@
     "id": "case-syntax-ka-168",
     "kind": "autofix",
     "source": "მან დაინახა ის სარკეში.",
-    "expected": "მან საკუთარი თავი დაინახა სარკეში.",
+    "expected": "მან დაინახა ის სარკეში.",
     "weight": 1.0,
     "tags": [
       "reflexive",
       "syntax"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-169",
@@ -2754,56 +2755,61 @@
     "id": "case-syntax-ka-173",
     "kind": "autofix",
     "source": "მან აიღო მისი წიგნი მაგიდიდან.",
-    "expected": "მან თავისი წიგნი აიღო მაგიდიდან.",
+    "expected": "მან აიღო მისი წიგნი მაგიდიდან.",
     "weight": 1.0,
     "tags": [
       "reflexive",
       "coreference"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-174",
     "kind": "autofix",
     "source": "მან დახუჭა მისი თვალები დაღლილობისგან.",
-    "expected": "მან თავისი თვალები დახუჭა დაღლილობისგან.",
+    "expected": "მან დახუჭა მისი თვალები დაღლილობისგან.",
     "weight": 1.0,
     "tags": [
       "reflexive",
       "coreference"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-175",
     "kind": "autofix",
     "source": "მან გახსნა მისი გული მეგობრისთვის.",
-    "expected": "მან თავისი გული გახსნა მეგობრისთვის.",
+    "expected": "მან გახსნა მისი გული მეგობრისთვის.",
     "weight": 1.0,
     "tags": [
       "reflexive",
       "coreference"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-176",
     "kind": "autofix",
     "source": "მან დატოვა მისი სახლი დილით.",
-    "expected": "მან თავისი სახლი დატოვა დილით.",
+    "expected": "მან დატოვა მისი სახლი დილით.",
     "weight": 1.0,
     "tags": [
       "reflexive",
       "coreference"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-177",
     "kind": "autofix",
     "source": "მან იპოვა მისი გზა უდაბნოში.",
-    "expected": "მან თავისი გზა იპოვა უდაბნოში.",
+    "expected": "მან იპოვა მისი გზა უდაბნოში.",
     "weight": 1.0,
     "tags": [
       "reflexive",
       "coreference"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-178",
@@ -3040,67 +3046,73 @@
     "id": "case-syntax-ka-199",
     "kind": "autofix",
     "source": "არაფერი არ გააკეთო აქ!",
-    "expected": "ნურაფერს ნუ გააკეთებ აქ!",
+    "expected": "არაფერი არ გააკეთო აქ!",
     "weight": 1.0,
     "tags": [
       "negation",
       "prohibitive"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-200",
     "kind": "autofix",
     "source": "არაფერს არ შეეხო!",
-    "expected": "ნურაფერს ნუ შეეხები!",
+    "expected": "არაფერს არ შეეხო!",
     "weight": 1.0,
     "tags": [
       "negation",
       "prohibitive"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-201",
     "kind": "autofix",
     "source": "არავის არ უთხრა ეს საიდუმლო!",
-    "expected": "ნურავის ნუ ეტყვი ეს საიდუმლო!",
+    "expected": "არავის არ უთხრა ეს საიდუმლო!",
     "weight": 1.0,
     "tags": [
       "negation",
       "prohibitive"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-202",
     "kind": "autofix",
     "source": "არასოდეს არ დაივიწყო შენი სამშობლო!",
-    "expected": "ნურასოდეს ნუ დაივიწყებ შენი სამშობლო!",
+    "expected": "არასოდეს არ დაივიწყო შენი სამშობლო!",
     "weight": 1.0,
     "tags": [
       "negation",
       "prohibitive"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-203",
     "kind": "autofix",
     "source": "არასდროს არ დაბრუნდე უკან!",
-    "expected": "ნურასდროს ნუ დაბრუნდები უკან!",
+    "expected": "არასდროს არ დაბრუნდე უკან!",
     "weight": 1.0,
     "tags": [
       "negation",
       "prohibitive"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-204",
     "kind": "autofix",
     "source": "არსად არ წახვიდე დღეს!",
-    "expected": "ნურსად ნუ წახვალ დღეს!",
+    "expected": "არსად არ წახვიდე დღეს!",
     "weight": 1.0,
     "tags": [
       "negation",
       "prohibitive"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-syntax-ka-205",
@@ -9572,25 +9584,27 @@
     "id": "case-inchoative-erg-01",
     "kind": "translate",
     "source": "ქარისგან კარი თავისით გაიღო უეცრად.",
-    "expected": "ქარისგან კარი გაიღო უეცრად.",
+    "expected": "ქარისგან კარი თავისით გაიღო უეცრად.",
     "weight": 1.0,
     "tags": [
       "ergative",
       "inchoative",
       "door"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-inchoative-erg-02",
     "kind": "translate",
     "source": "ღამით კარი თავისით გაიღო და შეეშინდა.",
-    "expected": "ღამით კარი გაიღო და შეეშინდა.",
+    "expected": "ღამით კარი თავისით გაიღო და შეეშინდა.",
     "weight": 1.0,
     "tags": [
       "ergative",
       "inchoative",
       "door"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-inchoative-erg-03",
@@ -9620,25 +9634,27 @@
     "id": "case-inchoative-erg-05",
     "kind": "translate",
     "source": "მზეზე ყინული გადნა თავისით მდინარეზე.",
-    "expected": "მზეზე ყინული გადნა მდინარეზე.",
+    "expected": "მზეზე ყინული გადნა თავისით მდინარეზე.",
     "weight": 1.0,
     "tags": [
       "ergative",
       "inchoative",
       "ice"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-inchoative-erg-06",
     "kind": "translate",
     "source": "გაზაფხულზე ყინული გადნა თავისით მთაში.",
-    "expected": "გაზაფხულზე ყინული გადნა მთაში.",
+    "expected": "გაზაფხულზე ყინული გადნა თავისით მთაში.",
     "weight": 1.0,
     "tags": [
       "ergative",
       "inchoative",
       "ice"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-inchoative-erg-07",
@@ -9692,25 +9708,27 @@
     "id": "case-inchoative-erg-11",
     "kind": "translate",
     "source": "ქარში ტოტი გატყდა თავისით ბაღში.",
-    "expected": "ქარში ტოტი გადატყდა ბაღში.",
+    "expected": "ქარში ტოტი გატყდა თავისით ბაღში.",
     "weight": 1.0,
     "tags": [
       "ergative",
       "inchoative",
       "branch"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-inchoative-erg-12",
     "kind": "translate",
     "source": "ხის ტოტი გატყდა თავისით და დაეცა.",
-    "expected": "ხის ტოტი გადატყდა და დაეცა.",
+    "expected": "ხის ტოტი გატყდა თავისით და დაეცა.",
     "weight": 1.0,
     "tags": [
       "ergative",
       "inchoative",
       "branch"
-    ]
+    ],
+    "note": "Preserve the original meaning when no English source resolves agency, possession or mood."
   },
   {
     "id": "case-directional-prev-01",

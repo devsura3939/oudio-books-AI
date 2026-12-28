@@ -8,7 +8,7 @@ Iteration 3 Comprehensive TDD Suite:
 3. Cross-Worker Redis BookTranslationMemory Sync (`engbot:btm:{book_id}`, 24h TTL, first-write-wins, fail-open)
 4. Deep KA -> EN Literary & Conversational Idioms (85+ table) & New Paronym Locks (ხელი/ხევი, წიგნი/ციხე, ბარი/ბაღი, გული/გუნდი)
 5. Python <-> JS Parity Verification (`static/georgian-linguistics.js` & `static/english-linguistics.js`)
-6. Autonomous Rule Packs: `active_pack_ka` v47 (1,250+ items, 1,150+ cases, 100.0%, 0 QA FPs, <=60 prompt blocks)
+6. Autonomous Rule Packs: `active_pack_ka` v48 (1,250+ items, 1,150+ cases, 100.0%, 0 QA FPs, <=60 prompt blocks)
    & `active_pack_en` v13 (260+ items, 235+ cases, 100.0%, 0 QA FPs, <=60 prompt blocks, ZERO monarch leaks)
 """
 import json
@@ -458,13 +458,13 @@ def test_python_and_js_linguistics_iter3_parity():
 
 
 # ---------------------------------------------------------------------------
-# 5. Autonomous Rule Packs: KA v47 & EN v13 Evaluation & Safety Invariants
+# 5. Autonomous Rule Packs: KA v48 & EN v13 Evaluation & Safety Invariants
 # ---------------------------------------------------------------------------
-def test_active_pack_ka_v47_100_percent_and_limits():
+def test_active_pack_ka_v48_100_percent_and_limits():
     pack = load_active_pack("ka")
     cases = load_benchmark_cases("ka")
 
-    assert pack["version"] == 47
+    assert pack["version"] == 48
     assert len(pack["items"]) >= 1250, f"Expected >= 1,250 KA items, got {len(pack['items'])}"
     assert len(cases) >= 1150, f"Expected >= 1,150 KA cases, got {len(cases)}"
 
@@ -478,7 +478,7 @@ def test_active_pack_ka_v47_100_percent_and_limits():
         assert ok, f"KA iter3 item {it['id']} failed validation: {err}"
 
     res = evaluate_pack(pack, cases)
-    assert res["score"] == 100.0, f"KA v47 score {res['score']} != 100.0 | failures={res['failures'][:5]}"
+    assert res["score"] == 100.0, f"KA v48 score {res['score']} != 100.0 | failures={res['failures'][:5]}"
     assert res["passed"] == res["total"] == len(cases)
     assert res["qa_false_positives"] == 0
 

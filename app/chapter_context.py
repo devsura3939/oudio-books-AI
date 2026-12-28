@@ -4393,6 +4393,9 @@ def audit_chapter_cohesion(
                         "auto_fixed": auto_fixed,
                     })
 
+    from app.ka_senses import local_senses
+    local_evidence = {}
+
     # 3. Disambiguated polyseme sense drift check (with strict word-start boundary & dual-sense contrast guard!)
     for poly in brief.get("polysemes", []):
         lemma = poly["lemma"]
@@ -4409,6 +4412,10 @@ def audit_chapter_cohesion(
         for idx in range(n):
             p_src = src_paras[idx]
             if not pat.search(p_src):
+                continue
+            if idx not in local_evidence:
+                local_evidence[idx] = local_senses(p_src)
+            if lemma in local_evidence[idx] and local_evidence[idx][lemma] != poly.get("ka"):
                 continue
             p_tr = unified[idx]
             if any(_stem_in_text(st, p_tr) for st in expected_stems):

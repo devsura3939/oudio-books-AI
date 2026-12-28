@@ -286,7 +286,7 @@ test('EngbotPack selectPromptBlocks filters unrelated monarchs for <=9B small mo
     enginePack.setPack('ka', activePackKa);
     enginePack.setPack('en', activePackEn);
 
-    assert.equal(enginePack.version('ka'), 47);
+    assert.equal(enginePack.version('ka'), 48);
     assert.equal(enginePack.version('en'), 13);
 
     // Synthetic pack items including monarch/author & 3+ landmark examples to rigorously verify small-model guard

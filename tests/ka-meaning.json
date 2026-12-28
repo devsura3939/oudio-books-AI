@@ -1,0 +1,200 @@
+{
+  "preservation": [
+    [
+      "I want you not to go.",
+      "მინდა, რომ არ წახვიდე."
+    ],
+    [
+      "He told no one.",
+      "მან არავის არ უთხრა."
+    ],
+    [
+      "Do not go!",
+      "არ წახვიდე!"
+    ],
+    [
+      "Don't go!",
+      "ნუ წახვალ!"
+    ],
+    [
+      "Please don't do this.",
+      "გთხოვ, ეს არ გააკეთო."
+    ],
+    [
+      "She asked me not to hurry.",
+      "მთხოვა, არ მეჩქარა."
+    ],
+    [
+      "He saw her.",
+      "მან დაინახა ის."
+    ],
+    [
+      "He took her book.",
+      "მან აიღო მისი წიგნი."
+    ],
+    [
+      "She opened his book.",
+      "მან მისი წიგნი გახსნა."
+    ],
+    [
+      "He opened his own book.",
+      "მან თავისი წიგნი გახსნა."
+    ],
+    [
+      "The man picked up her bag.",
+      "კაცმა მისი ჩანთა აიღო."
+    ],
+    [
+      "She lost consciousness.",
+      "მან გონება დაკარგა."
+    ],
+    [
+      "He lost consciousness.",
+      "მან დაკარგა გონება."
+    ],
+    [
+      "The door opened by itself.",
+      "კარი თავისით გაიღო."
+    ],
+    [
+      "Nobody could enter.",
+      "ვერავინ შევიდა."
+    ],
+    [
+      "You didn't write it.",
+      "შენ ეს არ დაწერე."
+    ],
+    [
+      "He didn't say anything.",
+      "მან არაფერი არ თქვა."
+    ]
+  ],
+  "senses": [
+    [
+      "We waited on the bank beside the river.",
+      "bank",
+      "ნაპირი"
+    ],
+    [
+      "The bank finally approved our request.",
+      "bank",
+      "ბანკი"
+    ],
+    [
+      "The inmate returned to his cell before noon.",
+      "cell",
+      "საკანი"
+    ],
+    [
+      "Each cell divided twice.",
+      "cell",
+      "უჯრედი"
+    ],
+    [
+      "They appealed his sentence yesterday.",
+      "sentence",
+      "განაჩენი"
+    ],
+    [
+      "Please rewrite that confusing sentence.",
+      "sentence",
+      "წინადადება"
+    ],
+    [
+      "He mailed another letter yesterday.",
+      "letter",
+      "წერილი"
+    ],
+    [
+      "Insert a lowercase letter here.",
+      "letter",
+      "ასო"
+    ],
+    [
+      "They revised the entire draft yesterday.",
+      "draft",
+      "მონახაზი"
+    ],
+    [
+      "A chilly draft came through a crack.",
+      "draft",
+      "ორპირი"
+    ],
+    [
+      "She showed a keen interest in the subject.",
+      "interest",
+      "ინტერესი"
+    ],
+    [
+      "How much interest has the loan accrued?",
+      "interest",
+      "პროცენტი"
+    ],
+    [
+      "We defended the freedom of the local press.",
+      "press",
+      "პრესა"
+    ],
+    [
+      "They repaired an antique printing press.",
+      "press",
+      "საბეჭდი დაზგა"
+    ],
+    [
+      "Her voice echoed across the hall.",
+      "voice",
+      "ხმა"
+    ],
+    [
+      "Avoid the passive voice here.",
+      "voice",
+      "გვარი"
+    ]
+  ],
+  "abstain": [
+    [
+      "He looked at the bank.",
+      "bank"
+    ],
+    [
+      "Please press the switch.",
+      "press"
+    ],
+    [
+      "The cell phone rang.",
+      "cell"
+    ],
+    [
+      "The draft began in April.",
+      "draft"
+    ],
+    [
+      "That will interest them.",
+      "interest"
+    ],
+    [
+      "The bank gave him a loan. He then walked down to the bank of the river.",
+      "bank"
+    ],
+    [
+      "The sentence about the verdict had a comma.",
+      "sentence"
+    ],
+    [
+      "The letter lay there.",
+      "letter"
+    ],
+    [
+      "The cell was locked. Another cell divided.",
+      "cell"
+    ],
+    [
+      "A calm voice spoke.",
+      "voice"
+    ],
+    [
+      "She saw the editor from the bank. The loan was refused.",
+      "bank"
+    ]
+  ]
+}

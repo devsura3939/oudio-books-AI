@@ -227,14 +227,14 @@ test('diagnoseGeorgianQuality flags real word/grammar/leakage/glossary errors an
     const glossary = [{ en: 'Peter', ka: 'პიტერი' }];
 
     // Broken draft with multiple real mistakes
-    const badDraft = '1998 წელს კაცმა თქვა, რომ მას აქვს ორი ძაღლები. არ წახვიდე დიდი ქალაქში because ის უყვარს.';
+    const badDraft = '1998 წელს კაცმა თქვა, რომ მას აქვს ორი ძაღლები. არ წადი დიდი ქალაქში because ის უყვარს.';
     const badDiag = geoLing.diagnoseGeorgianQuality(src, badDraft, glossary);
     assert.equal(badDiag.needsRepair, true);
     assert.ok(badDiag.score < 50, `Expected low score for broken draft, got ${badDiag.score}`);
     const rules = new Set(badDiag.issues.map(i => i.rule));
     assert.ok(rules.has('missing_number'), 'Should detect missing year 1999');
     assert.ok(rules.has('numeral_plural'), 'Should detect ორი ძაღლები');
-    assert.ok(rules.has('prohibitive_ar'), 'Should detect არ წახვიდე');
+    assert.ok(rules.has('prohibitive_ar'), 'Should detect არ წადი');
     assert.ok(rules.has('oblique_adj_i'), 'Should detect დიდი ქალაქში');
     assert.ok(rules.has('english_word_leak'), 'Should detect leaked "because"');
     assert.ok(rules.has('nominative_experiencer'), 'Should detect ის უყვარს');

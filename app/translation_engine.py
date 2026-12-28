@@ -12,6 +12,7 @@ from collections import Counter, OrderedDict
 from contextvars import ContextVar
 from typing import Any, Dict, List, Optional, Tuple
 import httpx
+from app.ka_senses import local_senses
 from app.text_integrity import (
     normalize_language,
     detect_language,
@@ -872,6 +873,27 @@ _KA_IDIOM_AND_CULTURE_CHUNK_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
 )
 
 _EN_TO_KA_CHUNK_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
+    (re.compile(r"\b(?:lost[ \t]+consciousness|fainted)\b", re.I), "lost consciousness = გონება დაკარგა"),
+    (re.compile(r"\b(?:(?:lost|lose)[ \t]+(?:his|her|their)[ \t]+mind)\b", re.I), "lose one's mind = ჭკუიდან შეიშალოს"),
+    (re.compile(r"\b(?:held[ \t]+(?:his|her|their|my)[ \t]+breath)\b", re.I), "held one's breath = სუნთქვა შეიკრა"),
+    (re.compile(r"\b(?:(?:his|her)[ \t]+own)\b", re.I), "his/her own = თავისი (subject's own); მისი for another person"),
+    (re.compile(r"\b(?:(?:told[ \t]+no[ \t]+one|told[ \t]+nobody|did[ \t]+not[ \t]+tell[ \t]+anyone|didn['’]t[ \t]+tell[ \t]+anyone))\b", re.I), "told no one = არავის უთხრა (past narration)"),
+    (re.compile(r"\b(?:no[ \t]+longer)\b", re.I), "no longer = აღარ"),
+    (re.compile(r"\b(?:not[ \t]+yet)\b", re.I), "not yet = ჯერ არ"),
+    (re.compile(r"\b(?:(?:could[ \t]+not|couldn['’]t)[ \t]+(?:see|hear|find|move|reach|speak))\b", re.I), "could not (inability) = ვერ"),
+    (re.compile(r"\b(?:(?:made[ \t]+up[ \t]+(?:his|her|my|their)[ \t]+mind))\b", re.I), "made up one's mind = გადაწყვიტა"),
+    (re.compile(r"\b(?:(?:took|take|taking)[ \t]+(?:it|that|something)[ \t]+for[ \t]+granted)\b", re.I), "take for granted = თავისთავად ცხადად მიიჩნიო"),
+    (re.compile(r"\b(?:(?:caught|catch)[ \t]+sight[ \t]+of)\b", re.I), "catch sight of = თვალი მოჰკრა"),
+    (re.compile(r"\b(?:shrugged[ \t]+(?:his|her|their)[ \t]+shoulders)\b", re.I), "shrugged = მხრები აიჩეჩა"),
+    (re.compile(r"\b(?:justly[ \t]+or[ \t]+not)\b", re.I), "justly or not = სამართლიანად თუ უსამართლოდ"),
+    (re.compile(r"\b(?:information[ \t]+mongers?)\b", re.I), "information monger = ინფორმაციის გამავრცელებელი (keep tone)"),
+    (re.compile(r"\b(?:public[ \t]+opinion)\b", re.I), "public opinion = საზოგადოებრივი აზრი"),
+    (re.compile(r"\b(?:rule[ \t]+of[ \t]+law)\b", re.I), "rule of law = კანონის უზენაესობა"),
+    (re.compile(r"\b(?:civil[ \t]+rights)\b", re.I), "civil rights = სამოქალაქო უფლებები"),
+    (re.compile(r"\b(?:freedom[ \t]+of[ \t]+(?:the[ \t]+)?press)\b", re.I), "freedom of the press = პრესის თავისუფლება"),
+    (re.compile(r"\b(?:checks[ \t]+and[ \t]+balances)\b", re.I), "checks and balances = ურთიერთშეკავებისა და გაწონასწორების სისტემა"),
+    (re.compile(r"\b(?:(?:approved|approve)[ \t]+the[ \t]+loan)\b", re.I), "approved the loan = სესხი დაამტკიცა"),
+    (re.compile(r"\b(?:after[ \t]+the[ \t]+blow(?:[ \t]+to[ \t]+(?:his|her|the)[ \t]+head)?)\b", re.I), "after the blow (physical) = დარტყმის შემდეგ"),
     (re.compile(r"\bmenial\s+chores?\b", re.I), "menial chores = შავ სამუშაოს"),
     (re.compile(r"\buphill\s+(?:fight|battle|struggle)\b", re.I), "uphill fight = მძიმე ბრძოლა"),
     (re.compile(r"\bby\s+listening\s+first\b", re.I), "by listening first = უპირველესად მოსმენით"),
@@ -899,6 +921,7 @@ def build_chunk_targeted_hints(
     tgt: str,
     chapter_context: Optional[Dict[str, Any]] = None,
     book_id: Optional[str] = None,
+    glossary: Any = None,
 ) -> str:
     """
     Scan ONLY the current chunk `source` (<0.2ms) and emit compact `[Chunk Locks]` strictly
@@ -963,10 +986,16 @@ def build_chunk_targeted_hints(
         for pat, hint in _KA_IDIOM_AND_CULTURE_CHUNK_RULES:
             if pat.search(source):
                 _add(hint.split("=")[0], hint)
-    elif s_lang == "en" and t_lang == "ka":
-        for pat, hint in _EN_TO_KA_CHUNK_RULES:
-            if pat.search(source):
-                _add(hint.split("=")[0], hint)
+    elif s_lang == "en" and t_lang == "ka" and glossary:
+        pairs = glossary.get("mappings", glossary) if isinstance(glossary, dict) else glossary
+        if isinstance(pairs, list):
+            pairs = {str(x.get("en") or x.get("source") or ""): x.get("ka") or x.get("target") for x in pairs if isinstance(x, dict)}
+        if isinstance(pairs, dict):
+            for term, value in pairs.items():
+                if not isinstance(term, str) or not isinstance(value, str) or not term.strip() or not value.strip():
+                    continue
+                if term not in ("title", "tone", "engine", "target_lang") and re.search(r"\b" + re.escape(term) + r"(?:s|es)?\b", source, re.I):
+                    _add(term, f"{term} => {value}")
 
     # Active BookTranslationMemory entity locks literally present in `source`
     if book_id:
@@ -980,10 +1009,20 @@ def build_chunk_targeted_hints(
                 if stem and re.search(r"(?<![\u10A0-\u10FF])" + re.escape(stem), source):
                     _add(src_term, f"{src_term} => {tgt_term}")
 
+    if s_lang == "en" and t_lang == "ka":
+        for pat, hint in _EN_TO_KA_CHUNK_RULES:
+            if pat.search(source):
+                _add(hint.split("=")[0], hint)
+        for lemma, ka in local_senses(source).items():
+            if ka:
+                _add(lemma, f"{lemma} => {ka}")
+            elif len(re.findall(r"\b" + lemma + r"(?:s|es)?\b", source, re.I)) > 1:
+                seen_keys.add(lemma)
+
     # Active chapter_context polysemes literally present in `source`
     if s_lang == "en" and t_lang == "ka" and isinstance(chapter_context, dict):
         for poly in (chapter_context.get("polysemes") or [])[:6]:
-            if not isinstance(poly, dict):
+            if not isinstance(poly, dict) or poly.get("contrast"):
                 continue
             lemma = str(poly.get("lemma") or "").strip()
             ka_val = str(poly.get("ka") or "").strip()
@@ -998,7 +1037,7 @@ def build_chunk_targeted_hints(
     for item in locks:
         add_len = len(item) + (2 if out_parts else 0)
         if total + add_len > 480:
-            break
+            continue
         out_parts.append(item)
         total += add_len
     return (header + "; ".join(out_parts)) if out_parts else ""
@@ -1171,8 +1210,8 @@ def clean_georgian_morphology(text: str) -> str:
         (r'(?<![\u10A0-\u10FF])კითხა\s+მას(?![ა-ჰ])', 'ჰკითხა მას'),
         (r'(?<![\u10A0-\u10FF])—\s*კითხა\s+მან(?![ა-ჰ])', '— ჰკითხა მან'),
         # Psychological & Mental State Collocations
-        (r'(?<![\u10A0-\u10FF])(?:(?:მისი|თავისი)\s+)?გონება\s+დაკარგა(?![ა-ჰ])', 'ჭკუიდან შეიშალა'),
-        (r'(?<![\u10A0-\u10FF])დაკარგა\s+(?:(?:მისი|თავისი)\s+)?გონება(?![ა-ჰ])', 'ჭკუიდან შეიშალა'),
+        (r'(?<![\u10A0-\u10FF])თავისი\s+გონება\s+დაკარგა(?![ა-ჰ])', 'ჭკუიდან შეიშალა'),
+        (r'(?<![\u10A0-\u10FF])დაკარგა\s+თავისი\s+გონება(?![ა-ჰ])', 'ჭკუიდან შეიშალა'),
         (r'(?<![\u10A0-\u10FF])(?:გააკეთა|შეადგინა)\s+(?:(?:მისი|თავისი)\s+)?გონება(?!\s+ერთხელ\s+და\s+ყველასთვის)(?![ა-ჰ])', 'გადაწყვიტა'),
         (r'(?<![\u10A0-\u10FF])შეცვალა\s+(?:(?:მისი|თავისი)\s+)?გონება(?![ა-ჰ])', 'გადაიფიქრა'),
         (r'(?<![\u10A0-\u10FF])შეინახა\s+გონებაში(?![ა-ჰ])', 'გაითვალისწინა'),
@@ -1345,12 +1384,9 @@ def clean_georgian_morphology(text: str) -> str:
         (r'(?<![\u10A0-\u10FF])(?:სხივებმა\s+გაჭრა\s+ღრუბლები|სხივებმა\s+გაარღვია\s+ღრუბლები)(?![ა-ჰ])', 'სხივებმა ღრუბლებში გამოაღწია'),
         (r'(?<![\u10A0-\u10FF])დილის\s+სინათლე\s+გატყდა\s+ფანჯარაში(?![ა-ჰ])', 'დილის სინათლემ ფანჯარაში შემოაღწია'),
         # Causative-Inchoative Ergative Alternations
-        (r'(?<![\u10A0-\u10FF])კარი\s+თავისით\s+გაიღო(?![ა-ჰ])', 'კარი გაიღო'),
         (r'(?<![\u10A0-\u10FF])ფანჯარა\s+გატყდა\s+თვითონ(?![ა-ჰ])', 'ფანჯარა გატყდა'),
-        (r'(?<![\u10A0-\u10FF])ყინული\s+გადნა\s+თავისით(?![ა-ჰ])', 'ყინული გადნა'),
         (r'(?<![\u10A0-\u10FF])სახლი\s+დაიწვა\s+თვითონ(?![ა-ჰ])', 'სახლი დაიწვა'),
         (r'(?<![\u10A0-\u10FF])წყალმა\s+დაიხრჩო\s+იგი(?![ა-ჰ])', 'წყალში დაიხრჩო'),
-        (r'(?<![\u10A0-\u10FF])ტოტი\s+გატყდა\s+თავისით(?![ა-ჰ])', 'ტოტი გადატყდა'),
         # Intransitive Directional Particle Preverbs
         (r'(?<![\u10A0-\u10FF])მოვიდა\s+შიგნით\s+ოთახში(?![ა-ჰ])', 'ოთახში შემოვიდა'),
         (r'(?<![\u10A0-\u10FF])მოვიდა\s+შიგნით(?![ა-ჰ])', 'შემოვიდა'),
@@ -1513,7 +1549,6 @@ def synthesize_georgian_morphology(text: str) -> str:
     - Postposition vowel syncopation and truncation (კუმშვა/კვეცა: ქალაქი -> ქალაქში, წყალი -> წყლიდან, მგელი -> მგლის)
     - Transitive Aorist Ergative case concord (უფლისწული დაინახა -> უფლისწულმა დაინახა, მეფე თქვა -> მეფემ თქვა)
     - Experiencer Dative Inversion (ის უნდა -> მას უნდა, ის სჭირდება -> მას სჭირდება, ის უყვარს -> მას უყვარს)
-    - Prohibitive negative imperatives (არ წახვიდე -> ნუ წახვალ, არ შეგეშინდეს -> ნუ გეშინია)
     """
     if not text:
         return text
@@ -1561,28 +1596,9 @@ def synthesize_georgian_morphology(text: str) -> str:
     )
     t = re.sub(r'(?<![\u10A0-\u10FF])ის(\s+(?:[ა-ჰ]+\s+)?' + experiencer_verbs + r')(?![ა-ჰ])', r'მას\g<1>', t)
 
-    # 4. Negative Imperatives: Declarative არ with imperative verbs -> prohibitive ნუ
-    imperative_fixes = [
-        (r'(?<![\u10A0-\u10FF])არ\s+წახვიდე(?![ა-ჰ])', 'ნუ წახვალ'),
-        (r'(?<![\u10A0-\u10FF])არ\s+შეგეშინდეს(?![ა-ჰ])', 'ნუ გეშინია'),
-        (r'(?<![\u10A0-\u10FF])არ\s+შეშინდე(?![ა-ჰ])', 'ნუ გეშინია'),
-        (r'(?<![\u10A0-\u10FF])არ\s+იტირო(?![ა-ჰ])', 'ნუ ტირი'),
-        (r'(?<![\u10A0-\u10FF])არ\s+დაივიწყო(?![ა-ჰ])', 'ნუ დაივიწყებ'),
-        (r'(?<![\u10A0-\u10FF])არ\s+დაგავიწყდეს(?![ა-ჰ])', 'ნუ დაივიწყებ'),
-        (r'(?<![\u10A0-\u10FF])არ\s+იდარდო(?![ა-ჰ])', 'ნუ დარდობ'),
-        (r'(?<![\u10A0-\u10FF])არ\s+იჩქარო(?![ა-ჰ])', 'ნუ ჩქარობ'),
-        (r'(?<![\u10A0-\u10FF])არ\s+ინერვიულო(?![ა-ჰ])', 'ნუ ნერვიულობ'),
-        (r'(?<![\u10A0-\u10FF])არ\s+დანებდე(?![ა-ჰ])', 'ნუ დანებდები'),
-        (r'(?<![\u10A0-\u10FF])არ\s+შეჩერდე(?![ა-ჰ])', 'ნუ შეჩერდები'),
-    ]
-    for pat, repl in imperative_fixes:
-        t = re.sub(pat, repl, t)
-
-    # 5. Reflexive Pronoun Auto-Repair: Inviolability of თავისი when coreferent with clause subject
-    t = re.sub(r'(?<![\u10A0-\u10FF])(მან|ავტორმა|მარკუს\s+ავრელიუსმა|კაცმა|ქალმა|ბავშვმა|ბიჭმა|გოგომ|უფლისწულმა|მეფემ)\s+მისი(?![ა-ჰ])', r'\g<1> თავისი', t)
-    t = re.sub(r'(?<![\u10A0-\u10FF])(მან|ავტორმა|მარკუს\s+ავრელიუსმა|კაცმა|ქალმა|ბავშვმა|ბიჭმა|გოგომ|უფლისწულმა|მეფემ)\s+მის(?![ა-ჰ])', r'\g<1> თავის', t)
-    t = re.sub(r'(?<![\u10A0-\u10FF])მათ\s+მათი(?![ა-ჰ])', 'მათ თავიანთი', t)
-    t = re.sub(r'(?<![\u10A0-\u10FF])მათ\s+მათ(?=\s+[ა-ჰ]+)(?![ა-ჰ])', 'მათ თავიანთ', t)
+    # Preserve optatives and ambiguous past-tense forms such as არ დაწერე.
+    t = re.sub(r'(?<![ა-ჰ])არ[ \t]+წადი(?![ა-ჰ])', 'არ წახვიდე', t)
+    t = re.sub(r'(?<![ა-ჰ])არ[ \t]+მიდი(?![ა-ჰ])', 'არ მიხვიდე', t)
 
     # 5b. Series III Indirect Evidential Concord with თურმე
     evidential_concord = [
@@ -2044,7 +2060,7 @@ _COMPACT_KA_SYSTEM_PROMPT = (
     "Core Rules:\n"
     "1. Natural Georgian Topic-Focus/SOV syntax; omit redundant pronouns.\n"
     "2. Series II Aorist transitive subjects take Ergative (-მა/-მ: მეფემ სთხოვა, კონფუციმ უპასუხა); experiencers take Dative (მას უნდა/უყვარს/ახსოვს); Series III takes Dative subject; მიუხედავად takes Genitive (გავლენის მიუხედავად, NEVER *-თან მიუხედავად); სთხოვა takes Dative (კონფუცის სთხოვა, NEVER *-ისგან სთხოვა).\n"
-    "3. Numerals/quantifiers take singular nouns (სამი წიგნი); negative imperatives take ნუ (ნუ წახვალ); oblique consonant-stem adjectives drop -ი (უცნობ სივრცეში).\n"
+    "3. Numerals/quantifiers take singular nouns (სამი წიგნი); negative imperatives allow არ + optative or ნუ + future; oblique consonant-stem adjectives drop -ი (უცნობ სივრცეში).\n"
     "4. Transliterate proper names phonetically (English George -> ჯორჯ, NEVER German *გეორგ); never wrap headings with 'სათაურით,'; preserve digits, facts, and paragraph count; translate idioms naturally without calques.\n"
     "Output ONLY the Georgian translation without commentary."
 )
@@ -2479,7 +2495,7 @@ _LITERARY_KA_SYSTEM_PROMPT = (
     "4. EXPERIENCER DATIVE INVERSION: Perception, volition, need, and emotional verbs strictly take Dative experiencers (მას უნდა/უყვარს/ახსოვს/სჭირდება/ეშინია/სტკივა/შია/სცივა/მოსწონს/სურს) — NEVER Nominative (*ის უყვარს, *ის საჭიროებს, *მე ვარ მშიერი).\n"
     "5. REFLEXIVES & ANIMACY: Use reflexive 'თავისი' (oblique 'თავის') whenever the possessor is the clause subject — NEVER '*მისი' for coreferent possession. Animate beings strictly take 'ჰყავს/ჰყავდა' ('მას ჰყავს ძაღლი/შვილი/მეგობარი'); inanimate objects take 'აქვს/ჰქონდა'.\n"
     "6. NUMERALS, QUANTIFIERS & ADJECTIVES: Nouns after cardinals AND negative/universal quantifiers (ორი, სამი, ათი, ბევრი, მრავალი, რამდენიმე, უამრავი, არცერთი, არავითარი, ყოველი, ნებისმიერი) MUST remain SINGULAR ('სამი წიგნი', 'არცერთი სახელი', NEVER '*არცერთი სახელები'). Watch Georgian vigesimal numbers carefully: 31–39 = ოცდათერთმეტი..ოცდაცხრამეტი, 51–59 = ორმოცდათერთმეტი..ორმოცდაცხრამეტი (fifty-nine = ორმოცდაცხრამეტი, NEVER *ორმოცდაცხრა [49]!), 71–79 = სამოცდათერთმეტი..სამოცდაცხრამეტი, 91–99 = ოთხმოცდათერთმეტი..ოთხმოცდაცხრამეტი. Consonant-stem adjectives drop -ი in oblique/postpositional cases ('დიდ ქალაქში') but keep -ი before genitives singular & plural ('ძველი სადგურისკენ', 'შორეული სამყაროებისკენ').\n"
-    "7. PROHIBITIVE NEGATION & VERSION MARKERS: Negative commands strictly use 'ნუ' ('ნუ წახვალ', 'ნუ გეშინია', 'ნუ ტირი', 'ნუ დაივიწყებ'), NEVER declarative '*არ წახვიდე'. Prefer synthetic version markers ('დაუწერა', 'აიშენა'), dynamic passives ('დაიწერა', 'გადაწყდა', NEVER '*იქნა'), and synthetic inchoatives ('ატირდა', 'ამღერდა', 'დაფიქრდა').\n"
+    "7. PROHIBITIVE NEGATION & VERSION MARKERS: Negative commands allow არ + optative (არ წახვიდე) or ნუ + future (ნუ წახვალ). Prefer synthetic version markers ('დაუწერა', 'აიშენა'), dynamic passives ('დაიწერა', 'გადაწყდა', NEVER '*იქნა'), and synthetic inchoatives ('ატირდა', 'ამღერდა', 'დაფიქრდა').\n"
     "8. IDIOMS, FALSE FRIENDS, ESSAY LEXICON & ANTI-CALQUES: Translate English idioms into genuine Georgian idioms (never literal calques like *სუნთქვა დაიჭირა -> სული მოითქვა, *მხრები შეანჯღრია -> მხრები აიჩეჩა, *გააკეთა გადაწყვეტილება -> გადაწყვიტა, *ადგილი ჰქონდა -> მოხდა, *გარე სივრცე -> ღია კოსმოსი; colloquial idioms: piece of cake -> უმარტივესი საქმე, bite the bullet -> კბილი კბილს დააჭირა და გაბედა, cold feet -> ბოლო წუთს შეშინდა, hit the nail on the head -> ზუსტად მიზანში მოარტყა, pulling someone's leg -> ეხუმრება/აშაყირებს, spill the beans -> საიდუმლო გასცა, under the weather -> შეუძლოდ, on the same page -> ერთ აზრზე, cost an arm and a leg -> ცეცხლის ფასი დაუჯდა, call it a day -> დღეისთვის დავამთავროთ, speak of the devil -> ძაღლი ახსენე და ჯოხი ხელში დაიჭირეო, break a leg -> წარმატებებს გისურვებ, fair enough -> კარგი/მისაღებია, beats me -> აზრზე არა ვარ; leadership/philosophy/ethics essay terms: servant-leader -> მსახური-ლიდერი [NEVER *სერვანტი/*სამსახური], trustee -> მეურვე [NEVER *დამნაშავე], withdrawal -> განრიდება/განმარტოება [NEVER *გადასვენება], coercive -> იძულებითი, brutal -> სასტიკი [NEVER *ბრწყინვალე], joy -> სიხარული [NEVER *სიამაყე], scholarship [academic] -> სამეცნიერო სამყარო/მეცნიერება [NEVER *სტიპენდია], personal journal -> დღიური, choices -> არჩევანი [NEVER *არჩევნები], social pressure -> ზეწოლა/დაძაბულობა [NEVER *წნევა], psychological tension -> დაძაბულობა [NEVER *ძაბვა], bias -> მიკერძოება, maxim -> მაქსიმა, one man at a time -> თითო ადამიანი ჯერზე/სათითაოდ). Never misuse false friends (actual -> რეალური not აქტუალური; accurate -> ზუსტი not აკურატული; meeting -> შეხვედრა not მიტინგი; preservative -> კონსერვანტი not პრეზერვატივი; billion -> მილიარდი not ბილიონი; decade -> ათწლეული not დეკადა; complexion -> სახის ფერი not კომპლექცია; data -> მონაცემები not დატა; magazine -> ჟურნალი not მაღაზია; novel -> რომანი not ნოველა; fabric -> ქსოვილი not ფაბრიკა; sympathetic -> თანამგრძნობი not სიმპათიური; genially -> გულთბილად not გენიალურად; quack -> შარლატანი/თაღლითი not ყაჩაღი; antiwar -> ანტისაომარი not ომისწინა; ravenous -> გაგიჟებით მონატრებული/მოწყურებული not სძულდა; glancing -> გაკვრით/ზერელე not თვალწარმტაცი; coy -> მორცხვი/თავშეკავებული not თავხედი).\n"
     "9. PROPER NAMES, HEADINGS & GLOSSARY: Transliterate character/place names (INCLUDING ALL-CAPS names like 'RANSOM K. FERN' -> 'რენსომ კ. ფერნი'; English 'George' -> 'ჯორჯ', NEVER German '*გეორგ'; 'Camus' -> 'კამიუ' [erg. კამიუმ], NEVER '*კამუსმა'; 'Williamsburg' -> 'უილიამსბურგი'; 'Monticello' -> 'მონტიჩელო'; 'Ken Kesey' -> 'კენ კიზი') phonetically into Georgian and follow any supplied Book Glossary strictly; NEVER translate a person's given name or surname as an ordinary word (e.g. NEVER '*გამოსასყიდი K. FERN'). Keep section headings clean on their own line — NEVER wrap headings in hallucinated frames like '„...“ სათაურით,' or 'ბატონი მეფე'. Never leave standalone Roman chapter numerals like 'I' translated as 'მე'.\n"
     "10. AUDIOBOOK PUNCTUATION & PURE SCRIPT: Use Georgian quotes „…“, em-dash — for dialogue/breaks, commas before მაგრამ, თუმცა, ხოლო, რადგან, როდესაც, რომელიც, and clean single terminal punctuation (. ? ! …, never ',.' or ';.'). NEVER mix Latin, Cyrillic, or Arabic letters inside a Georgian word.\n"
@@ -2823,7 +2839,7 @@ def diagnose_georgian_translation(
         ("major", "nominative_igi_aorist_or_exp", r'(?:^|[.!?;—\n]\s*)იგი\s+(?:არ\s+)?(?:მოინანია|გააღო|დაწერა|უთხრა|ააშენა|შექმნა|მოკლა|იყიდა|წაიკითხა|დაინახა|გააკეთა|იპოვა|აღმოაჩინა|გადაწყვიტა|აინტერესებს|აინტერესებდა|უყვარს|უყვარდა|უნდა(?!\s+(?:(?:არ|ვერ)\s+)?[ა-ჰ]{2,}(?:ოს|ეს|ას|დეს|ნეს|ოდეს|ონ|ენ|ან|დნენ|ნენ|ულიყო|ილიყო)(?![ა-ჰ])|(?:\s+[ა-ჰ]{2,}){1,2}\s+(?:იყოს|გახდეს|დარჩეს|მოხდეს|გაიზარდოს|წავიდეს|მოვიდეს|შეძლოს|იქცეს|გაკეთდეს|შეიქმნას|იყვნენ|გაიზარდონ)(?![ა-ჰ]))|უნდოდა|ეშინია|ეშინოდა)(?![\u10A0-\u10FF])', "Nominative 'იგი' used with Series II transitive aorist or experiencer verb.", "Use Ergative 'მან' for transitive aorist or Dative 'მას' for experiencer verbs."),
         ("major", "oblique_genitive_missing_i", r'(?<![\u10A0-\u10FF])(?:შორეულ|ძველ|ახალ|დიდ|მთელ|პირველ|შავ|თეთრ|ცივ|თბილ|მაღალ|ბნელ|უცნობ|უძველეს)\s+[ა-ჰ]+(?:ებისკენ|ებისთვის|ებიდან|ისკენ|ისთვის|იდან)(?![\u10A0-\u10FF])', "Consonant-stem adjective dropped required -ი before genitive/directional noun.", "Keep -ი before genitives (e.g. შორეული სამყაროებისკენ, ძველი სადგურისკენ)."),
         ("major", "broken_double_punctuation", r'(?:,\.|;\.|:\.)', "Broken double punctuation (',.' / ';.' / ':.') found in Georgian text.", "Keep only the single proper punctuation mark."),
-        ("major", "prohibitive_ar", r'(?<![\u10A0-\u10FF])არ\s+(?:წახვიდე|წადი|მიდი|შეგეშინდეს|შეშინდე|იტირო|დაივიწყო|დაგავიწყდეს|იდარდო|იჩქარო|დანებდე|შეჩერდე)(?![\u10A0-\u10FF])', "Declarative 'არ' used instead of prohibitive 'ნუ' for negative command.", "Use prohibitive 'ნუ' (ნუ წახვალ, ნუ გეშინია, ნუ ტირი, ნუ დაივიწყებ)."),
+        ("major", "prohibitive_ar", r'(?<![\u10A0-\u10FF])არ\s+(?:წადი|მიდი)(?![\u10A0-\u10FF])', "Bare imperative after არ.", "Use არ + optative or ნუ + future (არ წახვიდე / ნუ წახვალ)."),
         ("major", "broken_prohibitive_geshini", r'(?<![\u10A0-\u10FF])არ\s+გეშინი(?![ა-ჰ])', "Broken/truncated prohibitive 'არ გეშინი'.", "Use 'ნუ გეშინია'."),
         ("major", "prohibitive_nu_aorist", r'(?<![\u10A0-\u10FF])ნუ\s+(?:გააღე|წახვედი|გააკეთე|თქვი|იყიდე|დაწერე|მოხვედი|შეხვედი|გახვედი|დაჯექი|ადექი|იკითხე|დაივიწყე)(?![\u10A0-\u10FF])', "Prohibitive 'ნუ' combined with 2nd-person aorist verb.", "Prohibitive 'ნუ' requires Present or Future screeve (e.g. ნუ გააღებ, ნუ წახვალ)."),
         ("major", "unda_aorist_violation", r'(?<![\u10A0-\u10FF])უნდა\s+(?:გავქრი|წავედი|მოვედი|გავაკეთე|დავწერე|ვთქვი|დავრჩი|გავხდი|მოვკვდი|შევძელი|გაქრა|წავიდა|მოვიდა|დარჩა|გახდა|მოკვდა|გააკეთა|დაწერა|თქვა)(?![\u10A0-\u10FF])', "Modal 'უნდა' combined with Aorist verb instead of Optative/Subjunctive.", "Use Optative after 'უნდა' (e.g. უნდა გავქრე, უნდა წავიდე, უნდა გავაკეთო, უნდა ვთქვა)."),
@@ -3854,7 +3870,7 @@ def translate_with_local_llm(
             "1. Series II transitive verbs require Ergative subjects (-მა / -მ: კაცობრიობამ გაუშვა, მეფემ თქვა).\n"
             "2. Experiencer verbs require Dative subjects (მას უნდა/უყვარს/ახსოვს).\n"
             "3. Cardinal numerals require SINGULAR nouns (სამი წიგნი, NOT სამი წიგნები).\n"
-            "4. Negative imperatives require prohibitive ნუ (ნუ წახვალ, NOT არ წახვიდე).\n"
+            "4. Negative imperatives allow არ + optative (არ წახვიდე) or ნუ + future (ნუ წახვალ).\n"
             "5. Consonant-stem adjectives drop -ი in oblique cases (უცნობ სივრცეში).\n"
             "6. Transliterate proper names phonetically (Constant -> კონსტანტი, Rumfoord -> რამფორდი, Kazak -> კაზაკი).\n"
             "7. Somatic idioms: 'catch breath' -> 'სული მოითქვა', 'lose breath' -> 'სუნთქვა შეეკრა', 'shrug shoulders' -> 'მხრები აიჩეჩა'.\n"
@@ -4014,18 +4030,16 @@ def translate_with_kona(
             )
             messages = [{"role": "user", "content": tg_prompt}]
         elif target_lang == "ka":
-            # Crisp literary system prompt + contrastive pairs + active pack guidance + glossary + chapter brief
-            # so Ollama KV-caches the ENTIRE prefix once per chapter (0ms extra prompt eval after para 1!).
+            # Keep the reusable prefix small. Supply examples only for the actual source.
             sys_msg = (
-                "You are an expert English-to-Georgian literary translator. Translate EVERY sentence and paragraph break faithfully into natural, vivid literary Georgian (ქართული სამწერლო ენა). Output ONLY Georgian.\n"
-                "Rules: Ergative -მა/-მ for transitive aorist subjects (მეცნიერმა გააღო, ქარმა დაუბერა); Dative for experiencers & Series III (მას უნდა/უყვარს/ეშინია, ავტორს დაუწერია); "
-                "Optative after modal უნდა (უნდა გავქრე/წავიდე, NEVER *უნდა გავქრი/*წავედი); human relative ვინც instead of awkward *, რომელიც; "
-                "singular nouns after numerals & negative/universal quantifiers (სამი წიგნი, არცერთი სახელი); accurate Georgian vigesimals (fifty-nine=ორმოცდაცხრამეტი, NOT ორმოცდაცხრა); prohibitive ნუ (ნუ წახვალ, ნუ გეშინია); animate ჰყავს vs inanimate აქვს; reflexive თავისი; "
-                "drop -ი on oblique adjectives (დიდ ქალაქში) but keep -ი before genitives (ძველი სადგურისკენ, შორეული სამყაროებისკენ); synthetic passives (დაიწერა, never იქნა); transliterate ALL names including ALL-CAPS names (never translate a name literally); natural idioms (never calques or false friends like genially≠გენიალურად, quack≠ყაჩაღი, antiwar≠ომისწინა); „…“ quotes; ZERO Latin/Cyrillic/Arabic/Indic/Armenian leaks inside Georgian words.\n"
-                "Contrastive Examples:\n"
-                "- \"The scientist opened the old notebook and smiled. Do not be afraid; he has two loyal dogs.\" -> \"მეცნიერმა ძველი რვეული გადაშალა და გაიღიმა. ნუ გეშინია — მას ორი ერთგული ძაღლი ჰყავს.\"\n"
-                "- \"I must disappear; the leader who listens first faces an uphill fight.\" -> NOT \"*მე უნდა გავქრი; ლიდერი, რომელიც პირველი მოსმენით მოქმედებს, აღმართულ ბრძოლას ხვდება.\" -> YES \"უნდა გავქრე — ლიდერს, ვინც უპირველესად მოსმენას ირჩევს, მძიმე ბრძოლა ელის.\"\n"
-                "- \"Leo accompanies the party as a servant who does the menial chores.\" -> NOT \"*ლეო ახლავს წვეულებას და ცუდ საქმეებს აკეთებს.\" -> YES \"ლეო მოგზაურთა ჯგუფს მსახურად ახლავს და შავ საქმეებს ასრულებს.\""
+                "Translate English to natural literary Georgian. Output only the translation. "
+                "Preserve every sentence, paragraph break, name, number (digits), negation and speaker. "
+                "Transliterate names. Do not add quotes or explanations. Inflect glossary terms in context. "
+                "Local word senses take precedence over chapter defaults.\n"
+                "Transitive aorist: მან დაწერა; motion: ის წავიდა; experiencer: მას უყვარს. "
+                "Use უნდა + optative, სამი წიგნი, animate ჰყავს vs inanimate აქვს. "
+                "თავისი for the subject's own, მისი for another person's. Distinguish არ, inability ვერ, "
+                "commands ნუ წახვალ / არ წახვიდე and indirect speech. Use idiomatic Georgian."
             )
             if resolved_pack_guidance:
                 sys_msg = sys_msg + "\n" + resolved_pack_guidance
@@ -4222,7 +4236,7 @@ def audit_with_final_checker(
         "Re-check the Georgian DRAFT sentence by sentence against the English SOURCE.\n"
         "Fix ALL word mistakes, mistranslations, omissions, leaked English/Cyrillic/foreign-script words, "
         "case/verb agreement errors (Ergative -მა in Series II aorist, Optative after უნდა, Dative experiencers, Series III Dative, "
-        "singular nouns after numerals, prohibitive ნუ, animate ჰყავს vs inanimate აქვს, reflexive თავისი, "
+        "singular nouns after numerals, prohibitive არ + optative or ნუ + future, animate ჰყავს vs inanimate აქვს, reflexive თავისი, "
         "oblique adjective -ი truncation, native ვინც for human antecedents, synthetic passives over *იქნა), false friends, and stiff translationese.\n"
         "Preserve every fact, name, number, paragraph break, and Georgian „…“ / — punctuation. "
         "Keep already-excellent sentences intact. Output ONLY the final corrected Georgian translation."
@@ -5253,9 +5267,14 @@ def repair_source_aligned_georgian(
     # 4. Chapter-context-locked polyseme deterministic repairs (source-guarded)
     if isinstance(chapter_context, dict) and isinstance(chapter_context.get("polysemes"), list):
         locked: Dict[str, str] = {}
+        senses = local_senses(source)
         for item in chapter_context["polysemes"]:
             if isinstance(item, dict) and item.get("lemma") and item.get("ka"):
-                locked[str(item["lemma"]).lower()] = str(item["ka"])
+                lemma = str(item["lemma"]).lower()
+                # A chapter default must never overwrite contrary local evidence.
+                if item.get("contrast") or (lemma in senses and senses[lemma] != item["ka"]):
+                    continue
+                locked[lemma] = str(item["ka"])
 
         if locked.get("order") == "ორდენი" and re.search(r'\bOrder\b', source) and not re.search(r'\b(?:warrant|summons|arrest\s+order|court\s+order)\b', src_low):
             out = re.sub(r'(?<![\u10A0-\u10FF])ორდერ(ი|მა|ს|ის|ით|ში|ზე|თან|იდან|ისკენ|ისთვის|ებ[ა-ჰ]*)?(?![ა-ჰ])', r'ორდენ\1', out)
@@ -5746,7 +5765,7 @@ def _translate_text_impl(
                 BOOK_TRANSLATION_MEMORY.get_entity_locks(chapter_bid_str, source_lang=src, target_lang=tgt)
             )
         chunk_hints = build_chunk_targeted_hints(
-            p, src, tgt, chapter_context=chapter_brief_obj, book_id=chapter_bid_str or None
+            p, src, tgt, chapter_context=chapter_brief_obj, book_id=chapter_bid_str or None, glossary=effective_glossary
         )
 
         complexity_info = classify_translation_complexity(p, src, tgt)
@@ -6290,6 +6309,7 @@ def _translate_text_impl(
                 "brief": chapter_brief_text,
                 "chapter_context": chapter_brief_obj,
                 "pack": active_pack_version,
+                "ka_rules": 56 if tgt == "ka" else None,
                 "model": force_model or _local_server_default_engine,
                 "route": prefer_engine,
                 "tier": requested_tier,

@@ -217,7 +217,7 @@ def test_light_inchoative_directional_intensifier_calques_rejected_and_cleaned()
 
     cleaned = clean_georgian_morphology(bad_cand)
     assert "მზე ჰორიზონტს ეფარებოდა" in cleaned
-    assert "კარი გაიღო" in cleaned
+    assert "კარი თავისით გაიღო" in cleaned
     assert "ოთახში შემოვიდა" in cleaned
     assert "ცხადლივ" in cleaned
     assert "შემდეგ კი თქვა" in cleaned

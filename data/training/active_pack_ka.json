@@ -1,5 +1,5 @@
 {
-  "version": 47,
+  "version": 48,
   "language": "ka",
   "score": 100.0,
   "enabled": true,
@@ -3061,12 +3061,6 @@
       "replacement": "Use verbal version markers (სათავისო 'ი-': დაიწერა წერილი; სასხვისო 'უ-': შვილს წერილი დაუწერა) and ablative '-გან' (ღვთისგან ბოძებული)."
     },
     {
-      "id": "af-refl-01",
-      "type": "autofix",
-      "pattern": "მან დაინახა ის სარკეში",
-      "replacement": "მან საკუთარი თავი დაინახა სარკეში"
-    },
-    {
       "id": "af-refl-02",
       "type": "autofix",
       "pattern": "ჰკითხა მის თავს",
@@ -3089,36 +3083,6 @@
       "type": "autofix",
       "pattern": "დაინახა მისი თავი",
       "replacement": "საკუთარი თავი დაინახა"
-    },
-    {
-      "id": "af-refl-06",
-      "type": "autofix",
-      "pattern": "მან აიღო მისი წიგნი",
-      "replacement": "მან თავისი წიგნი აიღო"
-    },
-    {
-      "id": "af-refl-07",
-      "type": "autofix",
-      "pattern": "მან დახუჭა მისი თვალები",
-      "replacement": "მან თავისი თვალები დახუჭა"
-    },
-    {
-      "id": "af-refl-08",
-      "type": "autofix",
-      "pattern": "მან გახსნა მისი გული",
-      "replacement": "მან თავისი გული გახსნა"
-    },
-    {
-      "id": "af-refl-09",
-      "type": "autofix",
-      "pattern": "მან დატოვა მისი სახლი",
-      "replacement": "მან თავისი სახლი დატოვა"
-    },
-    {
-      "id": "af-refl-10",
-      "type": "autofix",
-      "pattern": "მან იპოვა მისი გზა",
-      "replacement": "მან თავისი გზა იპოვა"
     },
     {
       "id": "af-post-01",
@@ -3235,42 +3199,6 @@
       "replacement": "ვერსად წავიდოდა"
     },
     {
-      "id": "af-neg-06",
-      "type": "autofix",
-      "pattern": "არაფერი არ გააკეთო",
-      "replacement": "ნურაფერს ნუ გააკეთებ"
-    },
-    {
-      "id": "af-neg-07",
-      "type": "autofix",
-      "pattern": "არაფერს არ შეეხო",
-      "replacement": "ნურაფერს ნუ შეეხები"
-    },
-    {
-      "id": "af-neg-08",
-      "type": "autofix",
-      "pattern": "არავის არ უთხრა",
-      "replacement": "ნურავის ნუ ეტყვი"
-    },
-    {
-      "id": "af-neg-09",
-      "type": "autofix",
-      "pattern": "არასოდეს არ დაივიწყო",
-      "replacement": "ნურასოდეს ნუ დაივიწყებ"
-    },
-    {
-      "id": "af-neg-10",
-      "type": "autofix",
-      "pattern": "არასდროს არ დაბრუნდე",
-      "replacement": "ნურასდროს ნუ დაბრუნდები"
-    },
-    {
-      "id": "af-neg-11",
-      "type": "autofix",
-      "pattern": "არსად არ წახვიდე",
-      "replacement": "ნურსად ნუ წახვალ"
-    },
-    {
       "id": "af-sup-01",
       "type": "autofix",
       "pattern": "იმისთვის, რომ გაიგოს",
@@ -3364,7 +3292,7 @@
       "id": "pb-prohibitive-inability",
       "type": "prompt_block",
       "pattern": "prohibitive_inability",
-      "replacement": "Commands require prohibitive pronouns with 'ნუ' ('ნურაფერს ნუ გააკეთებ', 'ნურასოდეს ნუ დაივიწყებ'). Inability requires 'ვერ' ('ვერავინ შეძლო')."
+      "replacement": "Distinguish inability (ვერ) from factual negation (არ). Commands allow არ + optative or ნუ + future. Preserve indirect speech."
     },
     {
       "id": "pb-purposive-supine",
@@ -9764,27 +9692,11 @@
       "severity": "warn"
     },
     {
-      "id": "item-954076697874",
-      "type": "autofix",
-      "pattern": "(?<![\\u10A0-\\u10FF])კარი\\s+თავისით\\s+გაიღო(?![ა-ჰ])",
-      "replacement": "კარი გაიღო",
-      "note": "Rule 77: Inchoative state change (door opened of itself -> კარი გაიღო)",
-      "created_at": "2026-09-23T20:37:55.361509+00:00"
-    },
-    {
       "id": "item-86273d932fb2",
       "type": "autofix",
       "pattern": "(?<![\\u10A0-\\u10FF])ფანჯარა\\s+გატყდა\\s+თვითონ(?![ა-ჰ])",
       "replacement": "ფანჯარა გატყდა",
       "note": "Rule 77: Inchoative state change (window broke itself -> ფანჯარა გატყდა)",
-      "created_at": "2026-09-23T20:37:55.361509+00:00"
-    },
-    {
-      "id": "item-1a4d24cb2974",
-      "type": "autofix",
-      "pattern": "(?<![\\u10A0-\\u10FF])ყინული\\s+გადნა\\s+თავისით(?![ა-ჰ])",
-      "replacement": "ყინული გადნა",
-      "note": "Rule 77: Inchoative state change (ice melted by itself -> ყინული გადნა)",
       "created_at": "2026-09-23T20:37:55.361509+00:00"
     },
     {
@@ -9804,17 +9716,9 @@
       "created_at": "2026-09-23T20:37:55.361509+00:00"
     },
     {
-      "id": "item-134129507e7e",
-      "type": "autofix",
-      "pattern": "(?<![\\u10A0-\\u10FF])ტოტი\\s+გატყდა\\s+თავისით(?![ა-ჰ])",
-      "replacement": "ტოტი გადატყდა",
-      "note": "Rule 77: Inchoative state change (branch broke itself -> ტოტი გადატყდა)",
-      "created_at": "2026-09-23T20:37:55.361509+00:00"
-    },
-    {
       "id": "item-86dd663a6ec4",
       "type": "qa_rule",
-      "pattern": "(?<![\\u10A0-\\u10FF])(?:კარი\\s+თავისით\\s+გაიღო|ფანჯარა\\s+გატყდა\\s+თვითონ|ყინული\\s+გადნა\\s+თავისით|წყალმა\\s+დაიხრჩო\\s+იგი)(?![ა-ჰ])",
+      "pattern": "(?<![\\u10A0-\\u10FF])(?:ფანჯარა\\s+გატყდა\\s+თვითონ|წყალმა\\s+დაიხრჩო\\s+იგი)(?![ა-ჰ])",
       "replacement": "Inchoative ergative calque: ambitransitive state change verbs must not use reflexive pronouns.",
       "note": "Rule 77 QA: Reflexive calque on inchoative verb detector",
       "created_at": "2026-09-23T20:37:55.361509+00:00",
@@ -12811,10 +12715,10 @@
       "note": "Iteration 3 pro-drop, synthetic copula & Zero to One / Nexus nonfiction precision"
     }
   ],
-  "updated_at": "2026-12-20T23:46:47.642381+00:00",
+  "updated_at": "2026-12-28T22:59:18.444249+00:00",
   "last_score": 100.0,
-  "last_evaluated_at": "2026-09-17T21:49:58.093333+00:00",
-  "benchmark_cases_count": 740,
+  "last_evaluated_at": "2026-12-28T22:59:18.444249+00:00",
+  "benchmark_cases_count": 1159,
   "benchmark_score": 100.0,
-  "benchmark_cases": 921
+  "benchmark_cases": 1159
 }

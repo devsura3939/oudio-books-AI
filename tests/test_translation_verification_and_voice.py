@@ -22,7 +22,7 @@ def test_diagnose_georgian_translation_catches_real_defects_and_scores_clean_hig
     src = "In 1999, Peter said he had two loyal dogs. Do not leave the big city because he loves it."
     glossary = {"Peter": "პიტერი"}
 
-    bad = "1998 წელს კაცმა თქვა, რომ მას აქვს ორი ძაღლები. არ წახვიდე დიდი ქალაქში because ის უყვარს и точка."
+    bad = "1998 წელს კაცმა თქვა, რომ მას აქვს ორი ძაღლები. არ წადი დიდი ქალაქში because ის უყვარს и точка."
     diag_bad = diagnose_georgian_translation(src, bad, glossary=glossary)
     assert diag_bad["needs_repair"] is True
     assert diag_bad["score"] < 40
