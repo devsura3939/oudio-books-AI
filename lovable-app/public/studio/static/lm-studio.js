@@ -4,6 +4,7 @@
     if (root) root.EngbotLmStudio = api.create({storage: root.localStorage, fetchImpl: root.fetch.bind(root), owner: () => root.getCurrentUserId?.(), document: root.document});
 })(typeof window === 'undefined' ? null : window, function() {
     'use strict';
+
     function endpoint(value) {
         const url = new URL(String(value).trim());
         const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
@@ -11,10 +12,12 @@
         url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/(?:v1(?:\/models|\/chat\/completions)?|api\/v[01]\/models)$/, '') + '/v1';
         return url.href.replace(/\/$/, '');
     }
+
     function modelList(data) {
         const rows = Array.isArray(data?.data) ? data.data : [];
         return [...new Set(rows.filter(row => row && typeof row.id === 'string' && !/embedding|rerank|whisper|tts/i.test(row.id)).map(row => row.id.trim()).filter(Boolean))];
     }
+
     function modelProfiles(data) {
         const profiles = {};
         for (const row of data?.models || []) {
@@ -29,9 +32,193 @@
         }
         return profiles;
     }
+
+    /**
+     * Strips hidden reasoning blocks (<think>...</think>, <thought>...</thought>,
+     * template-prefilled closing </think>, and unclosed trailing <think>...)
+     * so Qwen3 / DeepSeek-R1 / QwQ chain-of-thought never leaks into book text.
+     */
+    function stripThinking(raw) {
+        if (typeof raw !== 'string') return '';
+        let out = raw;
+        out = out.replace(/<(?:think|thought|reasoning)>[\s\S]*?<\/(?:think|thought|reasoning)>/gi, '');
+        if (/<\/(?:think|thought|reasoning)>/i.test(out)) {
+            out = out.replace(/^[\s\S]*?<\/(?:think|thought|reasoning)>/i, '');
+        }
+        out = out.replace(/<(?:think|thought|reasoning)>[\s\S]*$/i, '');
+        return out.trim();
+    }
+
+    /**
+     * Classifies a local LM Studio / OpenAI-compatible model ID into an optimal
+     * execution profile so 4B–8B, 12B–14B, and 24B–70B+ models each get tailored
+     * chunk sizes, generous non-aborting timeouts, strict concurrency=1 KV-cache
+     * serialization, and thinking suppression when needed.
+     */
+    function classifyLocalModelProfile(modelId) {
+        const rawId = String(modelId || '').trim();
+        const lower = rawId.toLowerCase();
+
+        let paramBillions = null;
+        // 1. MoE notation like mixtral-8x7b or 8x22b
+        const moeMatch = lower.match(/(?:^|[^a-z0-9])(\d+)\s*x\s*(\d+(?:\.\d+)?)\s*b(?![a-z0-9]|it)/i);
+        if (moeMatch) {
+            const total = Number(moeMatch[1]) * Number(moeMatch[2]);
+            if (Number.isFinite(total) && total > 0) paramBillions = total;
+        }
+        // 2. Explicit parameter count like 30b, 27b, 32b, 70b, 24b, 14b, 12b, 8b, 4b, 3.8b, 1.5b
+        //    Excludes active-param suffixes like a3b / a22b and quantizations like 4bit / 8bit.
+        if (paramBillions === null) {
+            const matches = [];
+            const re = /(?:^|[^a-z0-9])(\d+(?:\.\d+)?)\s*b(?![a-z0-9]|it)/gi;
+            let m;
+            while ((m = re.exec(lower)) !== null) {
+                const val = Number(m[1]);
+                if (Number.isFinite(val) && val > 0 && val <= 2000) matches.push(val);
+            }
+            if (matches.length) paramBillions = Math.max(...matches);
+        }
+
+        const isTranslationSpecialist = /(?:kona|translategemma|towerinstruct|tower[-_]?llm|alma[-_]?r?)/i.test(lower);
+        const reasoning = /(?:^|[-_/\s.:])(?:qwen\s*3(?:\.\d+)?|deepseek[-_\s]*r1|qwq|o1|o3|r1|thinking|reasoning|think)(?:$|[-_/\s.:])/i.test(lower)
+            && !/(?:no[-_]?think|non[-_]?thinking)/i.test(lower);
+
+        let tier = 'medium';
+        if (paramBillions !== null) {
+            if (paramBillions >= 24) tier = 'large';
+            else if (paramBillions >= 10) tier = 'medium';
+            else tier = 'small';
+        } else if (/(?:^|[-_/\s.:])(?:qwq|deepseek[-_\s]*r1|deepseek[-_\s]*v3|command[-_\s]*a|mistral[-_\s]*large)(?:$|[-_/\s.:])/i.test(lower)) {
+            tier = 'large';
+            paramBillions = 32;
+        } else if (/(?:^|[-_/\s.:])(?:phi[-_\s]*4|mistral[-_\s]*nemo)(?:$|[-_/\s.:])/i.test(lower)) {
+            tier = 'medium';
+            paramBillions = 14;
+        } else if (/(?:^|[-_/\s.:])(?:kona\s*2?|kona2|translategemma|mini|tiny|nano|small)(?:$|[-_/\s.:])/i.test(lower)) {
+            tier = 'small';
+            paramBillions = /kona/i.test(lower) ? 3.8 : 4;
+        }
+
+        if (tier === 'large') {
+            const maxChunkChars = (paramBillions !== null && paramBillions >= 65) ? 1750 : 1600;
+            return {
+                modelId: rawId,
+                tier: 'large',
+                paramBillions,
+                mode: 'direct_literary',
+                maxChunkChars,
+                timeoutMs: 180000,
+                idleTimeoutMs: 90000,
+                slowThresholdMs: 120000,
+                concurrency: 1,
+                fullChapterBrief: true,
+                useSmartProofread: true,
+                forSmallModel: false,
+                strictAcceptanceGate: false,
+                reasoning,
+                isTranslationSpecialist,
+                recommendedTemperature: 0.1,
+            };
+        }
+        if (tier === 'small') {
+            return {
+                modelId: rawId,
+                tier: 'small',
+                paramBillions,
+                mode: 'draft_anchored',
+                maxChunkChars: 750,
+                timeoutMs: 90000,
+                idleTimeoutMs: 45000,
+                slowThresholdMs: 55000,
+                concurrency: 1,
+                fullChapterBrief: false,
+                useSmartProofread: true,
+                forSmallModel: true,
+                strictAcceptanceGate: true,
+                reasoning,
+                isTranslationSpecialist,
+                recommendedTemperature: 0.08,
+            };
+        }
+        return {
+            modelId: rawId,
+            tier: 'medium',
+            paramBillions,
+            mode: 'direct_with_locks',
+            maxChunkChars: 1100,
+            timeoutMs: 120000,
+            idleTimeoutMs: 60000,
+            slowThresholdMs: 80000,
+            concurrency: 1,
+            fullChapterBrief: true,
+            useSmartProofread: true,
+            forSmallModel: false,
+            strictAcceptanceGate: false,
+            reasoning,
+            isTranslationSpecialist,
+            recommendedTemperature: 0.1,
+        };
+    }
+
     const estimateTokens = value => Math.ceil(new TextEncoder().encode(String(value || '')).length / 2);
-    function create({storage, fetchImpl, owner, document, now = Date.now, cloudTimeoutMs = 12000, requestTimeoutMs = 90000}) {
+
+    function abortError(reason) {
+        if (reason instanceof Error && reason.name === 'AbortError') return reason;
+        const err = new Error(typeof reason === 'string' && reason ? reason : 'The operation was aborted.');
+        err.name = 'AbortError';
+        return err;
+    }
+
+    function timeoutError(message) {
+        const err = new Error(message || 'LM Studio request timed out.');
+        err.name = 'TimeoutError';
+        err.isTimeout = true;
+        return err;
+    }
+
+    function sleepWithSignal(ms, signal) {
+        if (signal?.aborted) return Promise.reject(abortError(signal.reason));
+        const wait = Math.max(0, Number(ms) || 0);
+        if (!wait) return Promise.resolve();
+        return new Promise((resolve, reject) => {
+            let timer;
+            const onAbort = () => {
+                clearTimeout(timer);
+                reject(abortError(signal.reason));
+            };
+            if (signal) signal.addEventListener('abort', onAbort, {once: true});
+            timer = setTimeout(() => {
+                if (signal) signal.removeEventListener('abort', onAbort);
+                resolve();
+            }, wait);
+        });
+    }
+
+    function isTransientDisconnectError(err) {
+        const msg = String(err?.message || err || '');
+        if (/^Offline$/i.test(msg.trim()) || /Simulated network drop/i.test(msg)) return false;
+        return Boolean(
+            err?.isTimeout ||
+            err?.name === 'TimeoutError' ||
+            /ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|socket hang up|disconnect|fetch failed|timed out|timeout|network changed|aborted due to idle/i.test(msg)
+        );
+    }
+
+    function create({storage, fetchImpl, owner, document, now = Date.now, cloudTimeoutMs = 12000, requestTimeoutMs, retryBackoffMs = 400}) {
+        const hasExplicitTimeout = Number.isFinite(Number(requestTimeoutMs)) && Number(requestTimeoutMs) > 0;
+        const defaultRequestTimeoutMs = hasExplicitTimeout ? Number(requestTimeoutMs) : 90000;
         let detected = null, discovery = null, active = null, cooldown = null, runtimeProfile = null;
+        let queueTail = Promise.resolve();
+        let queueDepth = 0;
+        let queueBusy = false;
+        let generation = 0;
+        let consecutiveFailures = 0;
+        let totalSuccesses = 0;
+        let totalFailures = 0;
+        let lastErrorMessage = '';
+        const healthHistory = [];
+        const unsupportedTemplateModels = new Set();
+
         const field = id => document?.getElementById(id);
         const accountKey = () => owner() ? 'engbot_lm_studio:' + owner() : null;
         const status = text => { if (field('lmStudioStatus')) field('lmStudioStatus').textContent = text; };
@@ -50,6 +237,20 @@
             if (!models.length) { const option = document.createElement('option'); option.value = ''; option.textContent = 'Detect models to choose one'; select.appendChild(option); }
             select.value = models.includes(selected) ? selected : models[0] || '';
         }
+        function recordHealth(ok, durationMs, tokens = 0, errorMsg = '') {
+            const dur = Math.max(1, Number(durationMs) || 1);
+            healthHistory.push({ok: Boolean(ok), durationMs: dur, tokens: Math.max(0, Number(tokens) || 0), at: now()});
+            if (healthHistory.length > 12) healthHistory.shift();
+            if (ok) {
+                consecutiveFailures = 0;
+                totalSuccesses++;
+                lastErrorMessage = '';
+            } else {
+                consecutiveFailures++;
+                totalFailures++;
+                if (errorMsg) lastErrorMessage = String(errorMsg);
+            }
+        }
         function fillSettings() {
             discovery?.abort(); discovery = null; detected = null;
             const saved = settings();
@@ -65,23 +266,37 @@
             const account = accountKey(); if (!account) throw Error('Sign in before connecting LM Studio.');
             const normalized = endpoint(url); token = String(token).trim();
             discovery?.abort(); const controller = new AbortController(); discovery = controller; detected = null;
-            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+            let timer;
             try {
-                const response = await fetchImpl(normalized + '/models', {headers: headers(token, null), signal});
+                timer = setTimeout(() => controller.abort(timeoutError('LM Studio model discovery timed out.')), 10000);
+                const response = await fetchImpl(normalized + '/models', {headers: headers(token, null), signal: controller.signal});
                 if (!response.ok) throw Error(response.status === 401 || response.status === 403 ? 'LM Studio rejected the token. Check its authentication settings.' : 'LM Studio model discovery failed (HTTP ' + response.status + ').');
-                const models = modelList(await response.json()); signal.throwIfAborted();
+                const models = modelList(await response.json()); controller.signal.throwIfAborted();
                 if (account !== accountKey()) throw Error('Account changed. Detect models again.');
                 if (!models.length) throw Error('No text models found. Download or load a chat model in LM Studio.');
                 let profiles = {};
+                let nativeTimer;
                 try {
-                    const native = await fetchImpl(normalized.replace(/\/v1$/, '/api/v1/models'), {headers: headers(token, null), signal: AbortSignal.any([signal, AbortSignal.timeout(3000)])});
-                    if (native.ok) profiles = modelProfiles(await native.json());
+                    const nativeCtrl = new AbortController();
+                    const onDiscAbort = () => nativeCtrl.abort(controller.signal.reason);
+                    controller.signal.addEventListener('abort', onDiscAbort, {once: true});
+                    nativeTimer = setTimeout(() => nativeCtrl.abort(timeoutError()), 3000);
+                    try {
+                        const native = await fetchImpl(normalized.replace(/\/v1$/, '/api/v1/models'), {headers: headers(token, null), signal: nativeCtrl.signal});
+                        if (native.ok) profiles = modelProfiles(await native.json());
+                    } finally {
+                        clearTimeout(nativeTimer);
+                        controller.signal.removeEventListener('abort', onDiscAbort);
+                    }
                 } catch { /* OpenAI-compatible proxies may omit the native metadata API. */ }
-                signal.throwIfAborted();
+                controller.signal.throwIfAborted();
                 if (account !== accountKey()) throw Error('Account changed. Detect models again.');
                 detected = {account, url: normalized, token, models, profiles};
                 return models;
-            } finally { if (discovery === controller) discovery = null; }
+            } finally {
+                clearTimeout(timer);
+                if (discovery === controller) discovery = null;
+            }
         }
         async function detectFromUI() {
             const button = field('lmStudioDetect'); if (button) button.disabled = true;
@@ -103,7 +318,9 @@
             const catalog = detected?.account === account && detected.url === next.url && detected.token === next.token ? detected.models
                 : previous?.url === next.url && previous.token === next.token ? previous.models : null;
             if (!catalog?.includes(next.model)) throw Error('Detect models for this connection and choose a model before saving.');
+            generation++;
             active?.abort(); cooldown = null; runtimeProfile = null;
+            consecutiveFailures = 0; healthHistory.length = 0; lastErrorMessage = '';
             const profiles = detected?.account === account && detected.url === next.url && detected.token === next.token ? detected.profiles : previous?.profiles || {};
             storage.setItem(account, JSON.stringify({url: next.url, token: next.token, model: next.model, models: catalog, profiles, enabled: Boolean(next.enabled)}));
             status(next.enabled ? 'Saved. LM Studio (' + next.model + ') is active as primary engine for translation, repair, and assistance.' : 'Saved. Local model is disabled.');
@@ -115,97 +332,524 @@
             try { save({...input(), model: field('lmStudioModel').value, enabled: field('lmStudioEnabled').checked}); return true; }
             catch (error) { status(error.message); field('lmStudioDetect')?.focus(); return false; }
         }
-        function disconnect() { discovery?.abort(); active?.abort(); detected = null; cooldown = null; const key = accountKey(); if (key) storage.removeItem(key); fillSettings(); status('LM Studio disconnected.'); }
+        function disconnect() {
+            generation++;
+            discovery?.abort(); active?.abort(); detected = null; cooldown = null; runtimeProfile = null;
+            consecutiveFailures = 0; healthHistory.length = 0; lastErrorMessage = '';
+            const key = accountKey(); if (key) storage.removeItem(key);
+            fillSettings(); status('LM Studio disconnected.');
+        }
         const enabled = () => Boolean(settings()?.enabled && settings()?.model);
         function profile() {
             const saved = settings();
             return runtimeProfile?.account === accountKey() && runtimeProfile.model === saved?.model ? runtimeProfile.profile : saved?.profiles?.[saved?.model] || {context: 4096, loaded: false};
         }
+        function getModelProfile(overrideModelId) {
+            return classifyLocalModelProfile(overrideModelId !== undefined ? overrideModelId : (settings()?.model || ''));
+        }
         async function prepare(parent) {
             const saved = settings(), account = accountKey(); if (!saved?.enabled) return;
             runtimeProfile = {account, model:saved.model, profile:{context:4096,loaded:false}};
+            const ctrl = new AbortController();
+            let timer;
+            const onParent = () => ctrl.abort(parent.reason);
+            if (parent) {
+                if (parent.aborted) parent.throwIfAborted();
+                parent.addEventListener('abort', onParent, {once: true});
+            }
             try {
-                const response = await fetchImpl(endpoint(saved.url).replace(/\/v1$/, '/api/v1/models'), {headers: headers(saved.token, null), signal: AbortSignal.any([AbortSignal.timeout(3000), ...(parent ? [parent] : [])])});
+                timer = setTimeout(() => ctrl.abort(timeoutError()), 3000);
+                const response = await fetchImpl(endpoint(saved.url).replace(/\/v1$/, '/api/v1/models'), {headers: headers(saved.token, null), signal: ctrl.signal});
                 const profiles = response.ok ? modelProfiles(await response.json()) : {};
-                if (account === accountKey()) runtimeProfile = {account, model: saved.model, profile: profiles[saved.model] || {context:4096, loaded:false}};
+                if (account === accountKey()) runtimeProfile = {account, model: saved.model, profile: profiles[saved.model] || {context: 4096, loaded:false}};
             } catch { parent?.throwIfAborted(); }
+            finally {
+                clearTimeout(timer);
+                if (parent) parent.removeEventListener('abort', onParent);
+            }
         }
-        const available = () => enabled() && !active && !(cooldown?.account === accountKey() && cooldown.until > now());
-        async function text(prompt, {systemPrompt, temperature = 0.1, maxTokens = 4096, signal: parent, timeoutMs = requestTimeoutMs} = {}) {
-            parent?.throwIfAborted();
-            const saved = settings(), account = accountKey();
-            if (!saved?.enabled || active || (cooldown?.account === account && cooldown.until > now())) return null;
-            const inputTokens = estimateTokens(prompt) + estimateTokens(systemPrompt) + 128;
-            const outputTokens = Math.min(maxTokens, 8192, profile().context - inputTokens - 256);
-            if (outputTokens < Math.min(maxTokens, 256)) { status('Local model context is too small for this request. Preserving the accepted draft.'); return null; }
-            const controller = new AbortController(); active = controller;
-            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, requestTimeoutMs))), ...(parent ? [parent] : [])]);
-            status('Local AI (' + (saved.model || 'model') + ') is working…');
+        const available = () => enabled() && !(cooldown?.account === accountKey() && cooldown.until > now());
+
+        function getHealthMetrics() {
+            const saved = settings();
+            const modelId = saved?.model || '';
+            const modelProfile = classifyLocalModelProfile(modelId);
+            const runtime = profile();
+            const samples = healthHistory.slice();
+            const okSamples = samples.filter(s => s.ok);
+            const avgLatencyMs = okSamples.length
+                ? Math.round(okSamples.reduce((acc, s) => acc + s.durationMs, 0) / okSamples.length)
+                : 0;
+            const totalTokens = okSamples.reduce((acc, s) => acc + s.tokens, 0);
+            const totalSec = okSamples.reduce((acc, s) => acc + Math.max(0.05, s.durationMs / 1000), 0);
+            const tokensPerSec = totalSec > 0 && totalTokens > 0
+                ? Math.round((totalTokens / totalSec) * 10) / 10
+                : 0;
+            const inCooldown = Boolean(cooldown?.account === accountKey() && cooldown.until > now());
+            const slowThresholdMs = modelProfile.slowThresholdMs;
+            const isSlow = consecutiveFailures >= 3 || (okSamples.length >= 2 && avgLatencyMs > slowThresholdMs);
+            return {
+                enabled: enabled(),
+                available: available(),
+                healthy: enabled() && !inCooldown && consecutiveFailures < 3,
+                isSlow,
+                inCooldown,
+                cooldownRemainingMs: inCooldown ? Math.max(0, cooldown.until - now()) : 0,
+                busy: Boolean(active || queueDepth > 0),
+                queueDepth,
+                model: modelId,
+                modelProfile,
+                contextLength: runtime?.context || 4096,
+                loaded: Boolean(runtime?.loaded),
+                tokensPerSec,
+                rollingTokPerSec: tokensPerSec,
+                avgLatencyMs,
+                lastLatencyMs: samples.length ? samples[samples.length - 1].durationMs : 0,
+                consecutiveFailures,
+                totalSuccesses,
+                totalFailures,
+                sampleCount: samples.length,
+                slowThresholdMs,
+                lastError: lastErrorMessage,
+                chatTemplateKwargsDisabled: Boolean(saved?.model && unsupportedTemplateModels.has(`${saved.url}|${saved.model}`)),
+            };
+        }
+
+        function enqueueSerial(taskFn, parentSignal) {
+            parentSignal?.throwIfAborted();
+            const waitFor = queueBusy ? queueTail : null;
+            queueBusy = true;
+            queueDepth++;
+            let release;
+            const gate = new Promise(resolve => { release = resolve; });
+            const nextTail = waitFor ? waitFor.then(() => gate, () => gate) : gate;
+            queueTail = nextTail;
+            const finish = () => {
+                queueDepth = Math.max(0, queueDepth - 1);
+                if (queueTail === nextTail) queueBusy = false;
+                release();
+            };
+            if (!waitFor) {
+                try {
+                    return Promise.resolve(taskFn()).finally(finish);
+                } catch (err) {
+                    finish();
+                    return Promise.reject(err);
+                }
+            }
+            return (async () => {
+                try {
+                    if (parentSignal) {
+                        await new Promise((resolve, reject) => {
+                            if (parentSignal.aborted) { reject(abortError(parentSignal.reason)); return; }
+                            const onAbort = () => reject(abortError(parentSignal.reason));
+                            parentSignal.addEventListener('abort', onAbort, {once: true});
+                            waitFor.then(() => {
+                                parentSignal.removeEventListener('abort', onAbort);
+                                resolve();
+                            }, () => {
+                                parentSignal.removeEventListener('abort', onAbort);
+                                resolve();
+                            });
+                        });
+                    } else {
+                        await waitFor;
+                    }
+                    parentSignal?.throwIfAborted();
+                    return await taskFn();
+                } finally {
+                    finish();
+                }
+            })();
+        }
+
+        async function probeLiveness(saved, parentSignal) {
+            parentSignal?.throwIfAborted();
+            const ctrl = new AbortController();
+            let timer;
+            const onParent = () => ctrl.abort(parentSignal.reason);
+            if (parentSignal) parentSignal.addEventListener('abort', onParent, {once: true});
             try {
-                // Use the documented native control only when the model advertises it.
-                // Focused editing does not need an unbounded hidden reasoning preamble.
-                const native = profile().reasoning?.includes('off');
-                const url = native ? endpoint(saved.url).replace(/\/v1$/, '/api/v1/chat') : endpoint(saved.url) + '/chat/completions';
-                const payload = native
-                    ? {model:saved.model,input:prompt,system_prompt:systemPrompt || '',temperature,max_output_tokens:outputTokens,reasoning:'off',store:false,stream:false,integrations:[]}
-                    : {model:saved.model,messages:[...(systemPrompt ? [{role:'system',content:systemPrompt}] : []),{role:'user',content:prompt}],temperature,max_tokens:outputTokens,stream:false};
-                const bodyStr = JSON.stringify(payload);
-                const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(saved.url).hostname);
-                const reqHeaders = (!saved.token && !native && isLoopback)
-                    ? {'Content-Type': 'text/plain'}
-                    : headers(saved.token);
-                let response = await fetchImpl(url, {method:'POST',headers:reqHeaders,signal,body:bodyStr});
-                if (!response.ok && response.status === 415 && reqHeaders['Content-Type'] === 'text/plain') {
-                    response = await fetchImpl(url, {method:'POST',headers:headers(saved.token),signal,body:bodyStr});
-                }
-                if (!response.ok) throw Error('LM Studio unavailable (HTTP ' + response.status + ').');
-                const data = await response.json(); signal.throwIfAborted();
-                if (account !== accountKey()) return null;
-                if (native) {
-                    const output = data?.output, count = data?.stats?.total_output_tokens;
-                    if (!Array.isArray(output) || output.some(item => !['message','reasoning'].includes(item.type)) || !Number.isFinite(count) || count >= outputTokens) throw Error('LM Studio returned incomplete output.');
-                    const messages = output.filter(item => item.type === 'message');
-                    if (messages.length !== 1 || typeof messages[0].content !== 'string' || !messages[0].content.trim()) throw Error('LM Studio returned no complete translation.');
-                    status('Local AI (' + (saved.model || 'model') + ') responded.'); return messages[0].content.trim();
-                }
-                const choice = data?.choices?.[0];
-                const content = typeof choice?.message?.content === 'string' ? choice.message.content.trim() : '';
-                if (!content) throw Error('LM Studio returned empty output. Try a model with a larger context window.');
-                status('Local AI (' + (saved.model || 'model') + ') responded.'); return content;
-            } catch (error) {
-                parent?.throwIfAborted();
-                cooldown = {account, until: now() + 60000};
-                const isCors = /Failed to fetch|NetworkError|CORS|preflight/i.test(error.message || '');
-                status(isCors ? 'LM Studio connection failed. Verify LM Studio server is running on port 1234 with "Enable CORS" turned ON.' : (error.message || 'LM Studio is unavailable.'));
-                return null;
-            } finally { if (active === controller) active = null; }
+                timer = setTimeout(() => ctrl.abort(timeoutError('LM Studio liveness check timed out.')), 3000);
+                const res = await fetchImpl(endpoint(saved.url) + '/models', {headers: headers(saved.token, null), signal: ctrl.signal});
+                return Boolean(res && res.ok);
+            } catch {
+                parentSignal?.throwIfAborted();
+                return false;
+            } finally {
+                clearTimeout(timer);
+                if (parentSignal) parentSignal.removeEventListener('abort', onParent);
+            }
         }
+
+        async function readSseCompletion(response, controller, {idleTimeoutMs, onToken, parentSignal}) {
+            const reader = response.body && typeof response.body.getReader === 'function' ? response.body.getReader() : null;
+            if (!reader) {
+                const fallbackData = await response.json();
+                const choice = fallbackData?.choices?.[0];
+                return {
+                    rawContent: typeof choice?.message?.content === 'string' ? choice.message.content : '',
+                    finishReason: choice?.finish_reason || 'stop',
+                    tokens: Number(fallbackData?.usage?.completion_tokens) || 0,
+                };
+            }
+            const decoder = new TextDecoder();
+            let buffer = '';
+            let collected = '';
+            let finishReason = '';
+            let usageTokens = 0;
+            let tokenChunks = 0;
+            let idleTimer = null;
+            const armIdle = () => {
+                clearTimeout(idleTimer);
+                idleTimer = setTimeout(() => {
+                    controller.abort(timeoutError(`LM Studio stream stalled (no tokens for ${Math.round(idleTimeoutMs / 1000)}s).`));
+                }, Math.max(20, idleTimeoutMs));
+            };
+            armIdle();
+            try {
+                while (true) {
+                    const {done, value} = await reader.read();
+                    if (done) break;
+                    parentSignal?.throwIfAborted();
+                    if (value && value.byteLength > 0) {
+                        armIdle();
+                        buffer += decoder.decode(value, {stream: true});
+                        const lines = buffer.split(/\r?\n/);
+                        buffer = lines.pop() || '';
+                        for (const rawLine of lines) {
+                            const line = rawLine.trim();
+                            if (!line || line.startsWith(':')) continue;
+                            if (!line.startsWith('data:')) continue;
+                            const payloadStr = line.slice(5).trim();
+                            if (!payloadStr || payloadStr === '[DONE]') continue;
+                            try {
+                                const chunk = JSON.parse(payloadStr);
+                                const choice = chunk?.choices?.[0];
+                                const delta = choice?.delta?.content;
+                                if (typeof delta === 'string' && delta.length > 0) {
+                                    collected += delta;
+                                    tokenChunks++;
+                                    if (typeof onToken === 'function') {
+                                        try { onToken(delta, collected); } catch (_) {}
+                                    }
+                                }
+                                if (choice?.finish_reason) finishReason = choice.finish_reason;
+                                if (Number.isFinite(Number(chunk?.usage?.completion_tokens))) {
+                                    usageTokens = Number(chunk.usage.completion_tokens);
+                                }
+                            } catch { /* ignore malformed SSE keep-alive frame */ }
+                        }
+                    }
+                }
+                buffer += decoder.decode();
+                if (buffer.trim().startsWith('data:')) {
+                    const tailStr = buffer.trim().slice(5).trim();
+                    if (tailStr && tailStr !== '[DONE]') {
+                        try {
+                            const chunk = JSON.parse(tailStr);
+                            const delta = chunk?.choices?.[0]?.delta?.content;
+                            if (typeof delta === 'string') collected += delta;
+                            if (chunk?.choices?.[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason;
+                            if (Number.isFinite(Number(chunk?.usage?.completion_tokens))) usageTokens = Number(chunk.usage.completion_tokens);
+                        } catch {}
+                    }
+                }
+                return {
+                    rawContent: collected,
+                    finishReason: finishReason || 'stop',
+                    tokens: usageTokens || tokenChunks || estimateTokens(collected),
+                };
+            } finally {
+                clearTimeout(idleTimer);
+                try { await reader.cancel(); } catch (_) {}
+            }
+        }
+
+        async function text(prompt, {systemPrompt, temperature, maxTokens = 4096, signal: parent, timeoutMs, idleTimeoutMs, stream = false, onToken, retries = 0, rejectTruncated = false} = {}) {
+            parent?.throwIfAborted();
+            const myGen = generation;
+            const accountAtCall = accountKey();
+            const preSaved = settings();
+            if (!preSaved?.enabled || (cooldown?.account === accountAtCall && cooldown.until > now())) return null;
+
+            return enqueueSerial(async () => {
+                parent?.throwIfAborted();
+                if (myGen !== generation) return null;
+                const saved = settings(), account = accountKey();
+                if (!saved?.enabled || account !== accountAtCall || (cooldown?.account === account && cooldown.until > now())) return null;
+
+                const modelProfile = classifyLocalModelProfile(saved.model);
+                const effTemperature = typeof temperature === 'number' ? temperature : modelProfile.recommendedTemperature;
+                const inputTokens = estimateTokens(prompt) + estimateTokens(systemPrompt) + 128;
+                const outputTokens = Math.min(maxTokens, 8192, profile().context - inputTokens - 256);
+                if (outputTokens < Math.min(maxTokens, 256)) {
+                    status('Local model context is too small for this request. Preserving the accepted draft.');
+                    return null;
+                }
+
+                const effectiveTimeoutMs = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+                    ? Number(timeoutMs)
+                    : (hasExplicitTimeout ? defaultRequestTimeoutMs : modelProfile.timeoutMs);
+                const effectiveIdleTimeoutMs = Number.isFinite(Number(idleTimeoutMs)) && Number(idleTimeoutMs) > 0
+                    ? Number(idleTimeoutMs)
+                    : Math.min(effectiveTimeoutMs, modelProfile.idleTimeoutMs);
+                const streamHardCeilingMs = Math.max(effectiveTimeoutMs * 2, effectiveIdleTimeoutMs * 4, 300000);
+
+                const native = Boolean(!stream && profile().reasoning?.includes('off'));
+                const modelKey = `${saved.url}|${saved.model}`;
+                const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(saved.url).hostname);
+                const maxAttempts = 2; // Initial + at most 1 transient retry (never infinite!)
+
+                const startedAt = now();
+                status('Local AI (' + (saved.model || 'model') + ') is working…');
+
+                for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+                    parent?.throwIfAborted();
+                    const controller = new AbortController();
+                    active = controller;
+                    let hardTimer = null;
+                    const onParentAbort = () => controller.abort(parent.reason);
+                    if (parent) parent.addEventListener('abort', onParentAbort, {once: true});
+
+                    const armHardTimer = (ms) => {
+                        clearTimeout(hardTimer);
+                        hardTimer = setTimeout(() => {
+                            controller.abort(timeoutError(`LM Studio request timed out after ${Math.round(ms / 1000)}s.`));
+                        }, Math.max(1, ms));
+                    };
+
+                    let lastStatus = 0;
+                    try {
+                        // Bound initial response/TTFT by effectiveTimeoutMs; extend ceiling once SSE stream flows.
+                        armHardTimer(effectiveTimeoutMs);
+
+                        const buildAndSend = async (allowThinkingKwargs) => {
+                            const url = native
+                                ? endpoint(saved.url).replace(/\/v1$/, '/api/v1/chat')
+                                : endpoint(saved.url) + '/chat/completions';
+                            const sendThinkingKwargs = Boolean(!native && allowThinkingKwargs && modelProfile.reasoning && !unsupportedTemplateModels.has(modelKey));
+                            const payload = native
+                                ? {model: saved.model, input: prompt, system_prompt: systemPrompt || '', temperature: effTemperature, max_output_tokens: outputTokens, reasoning: 'off', store: false, stream: false, integrations: []}
+                                : {
+                                    model: saved.model,
+                                    messages: [...(systemPrompt ? [{role: 'system', content: systemPrompt}] : []), {role: 'user', content: prompt}],
+                                    temperature: effTemperature,
+                                    max_tokens: outputTokens,
+                                    stream: Boolean(stream),
+                                    ...(sendThinkingKwargs ? {chat_template_kwargs: {enable_thinking: false}} : {}),
+                                };
+                            const bodyStr = JSON.stringify(payload);
+                            const reqHeaders = (!saved.token && !native && isLoopback && !stream)
+                                ? {'Content-Type': 'text/plain'}
+                                : headers(saved.token);
+                            let response = await fetchImpl(url, {method: 'POST', headers: reqHeaders, signal: controller.signal, body: bodyStr});
+                            if (!response.ok && response.status === 415 && reqHeaders['Content-Type'] === 'text/plain') {
+                                response = await fetchImpl(url, {method: 'POST', headers: headers(saved.token), signal: controller.signal, body: bodyStr});
+                            }
+                            return {response, sentThinkingKwargs: sendThinkingKwargs};
+                        };
+
+                        let {response, sentThinkingKwargs} = await buildAndSend(true);
+
+                        // Older LM Studio / OpenAI-compatible builds may return 400/422 on chat_template_kwargs:
+                        // remember and retry once cleanly without it!
+                        if (!response.ok && (response.status === 400 || response.status === 422) && sentThinkingKwargs) {
+                            unsupportedTemplateModels.add(modelKey);
+                            ({response} = await buildAndSend(false));
+                        }
+
+                        lastStatus = response.status;
+                        if (!response.ok) {
+                            const err = Error('LM Studio unavailable (HTTP ' + response.status + ').');
+                            err.httpStatus = response.status;
+                            throw err;
+                        }
+
+                        let rawContent = '';
+                        let finishReason = 'stop';
+                        let outTokens = 0;
+
+                        if (native) {
+                            const data = await response.json();
+                            controller.signal.throwIfAborted();
+                            if (account !== accountKey() || myGen !== generation) return null;
+                            const output = data?.output, count = data?.stats?.total_output_tokens;
+                            if (!Array.isArray(output) || output.some(item => !['message', 'reasoning'].includes(item.type)) || !Number.isFinite(count) || count >= outputTokens) {
+                                throw Error('LM Studio returned incomplete output.');
+                            }
+                            const messages = output.filter(item => item.type === 'message');
+                            if (messages.length !== 1 || typeof messages[0].content !== 'string' || !messages[0].content.trim()) {
+                                throw Error('LM Studio returned no complete translation.');
+                            }
+                            rawContent = messages[0].content;
+                            outTokens = count;
+                        } else {
+                            const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+                            const isEventStream = Boolean(stream && (contentType.includes('text/event-stream') || (!contentType.includes('application/json') && response.body && typeof response.body.getReader === 'function')));
+                            if (isEventStream) {
+                                // Headers arrived: let active token flow continue past TTFT while idleTimeoutMs guards stalls.
+                                armHardTimer(streamHardCeilingMs);
+                                const streamed = await readSseCompletion(response, controller, {
+                                    idleTimeoutMs: effectiveIdleTimeoutMs,
+                                    onToken,
+                                    parentSignal: parent,
+                                });
+                                controller.signal.throwIfAborted();
+                                if (account !== accountKey() || myGen !== generation) return null;
+                                rawContent = streamed.rawContent;
+                                finishReason = streamed.finishReason;
+                                outTokens = streamed.tokens;
+                            } else {
+                                const data = await response.json();
+                                controller.signal.throwIfAborted();
+                                if (account !== accountKey() || myGen !== generation) return null;
+                                const choice = data?.choices?.[0];
+                                rawContent = typeof choice?.message?.content === 'string' ? choice.message.content : '';
+                                finishReason = choice?.finish_reason || 'stop';
+                                outTokens = Number(data?.usage?.completion_tokens) || estimateTokens(rawContent);
+                            }
+                        }
+
+                        const cleaned = stripThinking(rawContent);
+                        if (!cleaned) {
+                            throw Error('LM Studio returned empty output. Try a model with a larger context window.');
+                        }
+                        if (rejectTruncated && finishReason === 'length') {
+                            const truncErr = Error('LM Studio output truncated at max_tokens.');
+                            truncErr.truncated = true;
+                            throw truncErr;
+                        }
+
+                        const elapsedMs = Math.max(1, now() - startedAt);
+                        recordHealth(true, elapsedMs, outTokens || estimateTokens(cleaned));
+                        cooldown = null;
+                        status('Local AI (' + (saved.model || 'model') + ') responded.');
+                        return cleaned;
+                    } catch (error) {
+                        clearTimeout(hardTimer);
+                        if (parent) parent.removeEventListener('abort', onParentAbort);
+                        if (active === controller) active = null;
+
+                        parent?.throwIfAborted();
+                        if (account !== accountKey() || myGen !== generation) return null;
+
+                        const httpStatus = Number(error?.httpStatus || lastStatus || 0);
+                        const isRetryableHttp = [429, 502, 503, 504].includes(httpStatus);
+                        const isTimeout = Boolean(error?.isTimeout || error?.name === 'TimeoutError' || controller.signal.reason?.isTimeout || controller.signal.reason?.name === 'TimeoutError');
+                        const isTransientNet = isTransientDisconnectError(error) || (retries > 0 && !error?.truncated && httpStatus === 0);
+                        const shouldRetry = attempt < maxAttempts && (isRetryableHttp || isTimeout || isTransientNet);
+
+                        if (shouldRetry) {
+                            status(`Local AI transient hiccup (${httpStatus ? 'HTTP ' + httpStatus : (isTimeout ? 'timeout' : 'disconnect')}); checking liveness…`);
+                            await sleepWithSignal(retryBackoffMs * attempt, parent);
+                            const alive = await probeLiveness(saved, parent);
+                            if (alive) {
+                                status(`Local AI (${saved.model || 'model'}) alive — retrying (${attempt + 1}/${maxAttempts})…`);
+                                continue;
+                            }
+                            const downMsg = 'LM Studio server unreachable on /v1/models after transient disconnect. Verify LM Studio server is running and model is loaded.';
+                            recordHealth(false, Math.max(1, now() - startedAt), 0, downMsg);
+                            cooldown = {account, until: now() + 60000};
+                            status(downMsg);
+                            return null;
+                        }
+
+                        const errMsg = error?.message || 'LM Studio is unavailable.';
+                        recordHealth(false, Math.max(1, now() - startedAt), 0, errMsg);
+                        if (!error?.truncated) cooldown = {account, until: now() + 60000};
+                        const isCors = /Failed to fetch|NetworkError|CORS|preflight/i.test(errMsg);
+                        status(isCors
+                            ? 'LM Studio connection failed. Verify LM Studio server is running on port 1234 with "Enable CORS" turned ON.'
+                            : (attempt > 1 ? `LM Studio failed after ${attempt} attempts: ${errMsg}` : errMsg));
+                        return null;
+                    } finally {
+                        clearTimeout(hardTimer);
+                        if (parent) parent.removeEventListener('abort', onParentAbort);
+                        if (active === controller) active = null;
+                    }
+                }
+                return null;
+            }, parent);
+        }
+
         function resetCooldown() {
             cooldown = null;
+            consecutiveFailures = 0;
         }
+
         function abort() {
             if (active) {
-                try { active.abort(); } catch (_) {}
+                try { active.abort(abortError('LM Studio request cancelled.')); } catch (_) {}
                 active = null;
             }
         }
-        async function translateDirect(sourceText, targetLang = 'ka', { signal: parent, contextBefore = '', contextAfter = '', timeoutMs = 60000 } = {}) {
+
+        async function translateDirect(sourceText, targetLang = 'ka', {
+            signal: parent,
+            contextBefore = '',
+            contextAfter = '',
+            chapterBrief = '',
+            glossary = '',
+            packGuidance = '',
+            chunkHints = '',
+            timeoutMs,
+            idleTimeoutMs,
+            stream = false,
+            onToken,
+            rejectTruncated = false,
+        } = {}) {
             if (!sourceText || !sourceText.trim() || !enabled()) return null;
+            const saved = settings();
+            const modelProfile = classifyLocalModelProfile(saved?.model || '');
             const isKa = targetLang === 'ka';
             const langName = isKa ? 'Georgian' : 'English';
-            const sysMsg = isKa
-                ? 'You are an expert bilingual literary translator into Georgian. Translate the given text faithfully, preserving all proper names, numbers, dialogue, and natural literary tone. Output ONLY the direct Georgian translation, without preamble, explanations, markdown formatting, or JSON wrapper.'
-                : 'You are an expert bilingual literary translator into English. Translate the given text faithfully. Output ONLY the direct English translation, without preamble, explanations, markdown formatting, or JSON wrapper.';
+
+            // KV-cache-optimal layout: keep role + chapterBrief + glossary + packGuidance
+            // byte-identical in systemPrompt across every chunk of the chapter.
+            const sysParts = [
+                isKa
+                    ? 'You are an expert bilingual literary translator into Georgian. Translate the given text faithfully, preserving all proper names, numbers, dialogue, and natural literary tone. Output ONLY the direct Georgian translation, without preamble, explanations, markdown formatting, or JSON wrapper.'
+                    : 'You are an expert bilingual literary translator into English. Translate the given text faithfully. Output ONLY the direct English translation, without preamble, explanations, markdown formatting, or JSON wrapper.'
+            ];
+            if (chapterBrief && String(chapterBrief).trim()) {
+                const limit = modelProfile.fullChapterBrief ? 1400 : 500;
+                sysParts.push(String(chapterBrief).trim().slice(0, limit));
+            }
+            if (glossary && String(glossary).trim()) {
+                sysParts.push('[Book Glossary]\n' + String(glossary).trim().slice(0, 900) + '\n[/Book Glossary]');
+            }
+            if (packGuidance && String(packGuidance).trim()) {
+                sysParts.push('[Active Knowledge Pack Guidance]\n' + String(packGuidance).trim().slice(0, modelProfile.forSmallModel ? 800 : 1800) + '\n[/Active Knowledge Pack Guidance]');
+            }
+            const sysMsg = sysParts.join('\n\n');
+
+            // Dynamic per-chunk context stays strictly in the user message.
             let prompt = '';
-            if (contextBefore) prompt += `[Preceding Context]: ${contextBefore.slice(-250)}\n\n`;
+            if (contextBefore) prompt += `[Preceding Context]: ${String(contextBefore).slice(-320)}\n\n`;
+            if (chunkHints && String(chunkHints).trim()) prompt += `${String(chunkHints).trim()}\n\n`;
             prompt += `Text to translate into ${langName}:\n${sourceText.trim()}\n\nTranslation:`;
-            if (contextAfter) prompt += `\n\n[Following Context]: ${contextAfter.slice(0, 250)}`;
-            return await text(prompt, { systemPrompt: sysMsg, temperature: 0.1, maxTokens: Math.min(4096, Math.max(512, sourceText.length * 3)), signal: parent, timeoutMs });
+            if (contextAfter) prompt += `\n\n[Following Context]: ${String(contextAfter).slice(0, 250)}`;
+
+            return await text(prompt, {
+                systemPrompt: sysMsg,
+                temperature: modelProfile.recommendedTemperature,
+                maxTokens: Math.min(4096, Math.max(512, sourceText.length * 3)),
+                signal: parent,
+                timeoutMs: timeoutMs !== undefined ? timeoutMs : modelProfile.timeoutMs,
+                idleTimeoutMs: idleTimeoutMs !== undefined ? idleTimeoutMs : modelProfile.idleTimeoutMs,
+                stream,
+                onToken,
+                retries: 1,
+                rejectTruncated,
+            });
         }
+
         async function json(prompt, {parse, validateResponse = () => true, ...opts}) {
             const output = await text(prompt, opts); if (!output) return null;
             try { const parsed = parse(output); return parsed && validateResponse(parsed) ? parsed : null; } catch { return null; }
         }
+
         async function withFallback(cloud, prompt, opts) {
             if (!enabled()) return cloud(opts.signal);
             const controller = new AbortController();
@@ -221,6 +865,7 @@
             } finally { clearTimeout(timer); controller.abort(); }
             return json(prompt, opts);
         }
+
         async function withPrimary(cloud, prompt, opts) {
             if (!enabled()) return cloud(opts.signal);
             if (available()) {
@@ -233,7 +878,32 @@
             }
             return cloud(opts.signal);
         }
-        return {settings, enabled, available, profile, prepare, fillSettings, detect, detectFromUI, save, saveFromUI, disconnect, text, json, withFallback, withPrimary, resetCooldown, translateDirect, abort};
+
+        return {
+            settings,
+            enabled,
+            available,
+            profile,
+            getModelProfile,
+            classifyLocalModelProfile,
+            stripThinking,
+            getHealthMetrics,
+            prepare,
+            fillSettings,
+            detect,
+            detectFromUI,
+            save,
+            saveFromUI,
+            disconnect,
+            text,
+            json,
+            withFallback,
+            withPrimary,
+            resetCooldown,
+            translateDirect,
+            abort,
+        };
     }
-    return {create, endpoint, modelList, modelProfiles, estimateTokens};
+
+    return {create, endpoint, modelList, modelProfiles, estimateTokens, classifyLocalModelProfile, stripThinking};
 });

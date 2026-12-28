@@ -1423,16 +1423,91 @@
         return 'his';
     }
 
+    const _LOCAL_LLM_PREAMBLE_FILLER_RE = /^\s*(?:sure!?|certainly!?|of\s+course!?|here\s+you\s+go!?|okay!?|რა\s+თქმა\s+უნდა!?|სიამოვნებით!?)[ \t]*\n+/i;
+    const _LOCAL_LLM_EN_PREAMBLE_RE = /^\s*(?:#{1,4}[ \t]+)?(?:\*\*)?(?:(?:sure|certainly|of\s+course)[,!.]?\s+)?(?:here\s+is\s+(?:the\s+|your\s+)?|here['’]s\s+(?:the\s+|your\s+)?)?(?:(?:natural|literary|accurate|polished|corrected|revised|final|faithful|full|complete|direct)\s+){0,2}(?:(?:georgian|english|ka|en)\s+)?(?:translation|translated\s+text|rendering|version|output|result|answer)(?:\s+(?:into|in)\s+(?:georgian|english))?(?:\*\*)?\s*:\s*/i;
+    const _LOCAL_LLM_KA_PREAMBLE_RE = /^\s*(?:#{1,4}[ \t]+)?(?:\*\*)?(?:(?:რა\s+თქმა\s+უნდა|სიამოვნებით|მცოდნეო)[,!.]?\s+)?(?:აი,?\s+|აქ\s+არის\s+)?(?:(?:ლიტერატურული|ბუნებრივი|ზუსტი|გასწორებული|შესწორებული|საბოლოო)\s+)?(?:(?:ქართული|ინგლისური)\s+)?(?:თარგმანი|ტექსტი|ვერსია|შედეგი|პასუხი|მზადაა|გასწორებული|როგორ\s+ჟღერს)(?:\*\*)?\s*:\s*/i;
+    const _LOCAL_LLM_TRAILING_NOTE_RE = /\n[ \t]*(?:(?:---|___|\*\*\*)[ \t]*\n+)?[ \t]*(?:\*\*)?(?:translator['’]?s?\s+notes?|notes?|translation\s+notes?|explanation|commentary|comments?|remarks?|შენიშვნა|შენიშვნები|მთარგმნელის\s+შენიშვნა|განმარტება|კომენტარი)(?:\*\*)?\s*:[\s\S]*$/i;
+    const _LOCAL_LLM_TRAILING_SIGNOFF_RE = /\n[ \t]*(?:---|___|\*\*\*)[ \t]*\n[ \t]*(?:I\s+(?:have\s+)?(?:translated|preserved|kept|rendered)|Let\s+me\s+know|Hope\s+this\s+helps|Feel\s+free|თუ\s+გსურთ|იმედია)[\s\S]*$/i;
+    const _LOCAL_LLM_INLINE_NOTE_RE = /[ \t]+(?:\((?:(?:translator['’]?s?\s+)?note|შენიშვნა)\s*:[^)\n]{3,280}\)|\[(?:(?:translator['’]?s?\s+)?note|შენიშვნა)\s*:[^\]\n]{3,280}\])\s*$/i;
+
+    function sanitizeLocalLlmOutput(rawText, source = '', targetLang = 'en') {
+        if (!rawText || typeof rawText !== 'string') return '';
+        const src = String(source || '');
+        let out = rawText.replace(/\r\n?/g, '\n');
+
+        out = out.replace(/<(?:think|thinking|thought|reasoning)>[\s\S]*?<\/(?:think|thinking|thought|reasoning)>/gi, '');
+        out = out.replace(/^[\s\S]*?<\/(?:think|thinking|thought|reasoning)>\s*/i, '');
+        out = out.replace(/<(?:think|thinking|thought|reasoning)>[\s\S]*$/i, '');
+        out = out.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '');
+        out = out.replace(/<\/?(?:translation|output|result|translated_text|response|answer)>/gi, '');
+
+        out = out.trim();
+        if (!out) return '';
+
+        const wholeFence = out.match(/^```[a-zA-Z0-9_-]*[ \t]*\n?([\s\S]*?)\n?[ \t]*```$/);
+        if (wholeFence) {
+            out = wholeFence[1].trim();
+        } else {
+            out = out.replace(/^[ \t]*```[a-zA-Z0-9_-]*[ \t]*$/gm, '').trim();
+        }
+
+        for (let pass = 0; pass < 3; pass++) {
+            const before = out;
+            out = out.replace(_LOCAL_LLM_PREAMBLE_FILLER_RE, '');
+            out = out.replace(_LOCAL_LLM_EN_PREAMBLE_RE, '');
+            out = out.replace(_LOCAL_LLM_KA_PREAMBLE_RE, '');
+            out = out.replace(KA_TO_EN_PREAMBLE_RE, '');
+            const innerFence = out.match(/^```[a-zA-Z0-9_-]*[ \t]*\n?([\s\S]*?)\n?[ \t]*```$/);
+            if (innerFence) out = innerFence[1].trim();
+            out = out.trim();
+            if (out === before) break;
+        }
+
+        const srcHasNote = /\b(?:note|notes|translator['’]?s?\s+note|commentary)\s*:|შენიშვნა\s*:/i.test(src);
+        if (!srcHasNote) {
+            const noteMatch = out.match(_LOCAL_LLM_TRAILING_NOTE_RE);
+            if (noteMatch && out.slice(0, noteMatch.index).replace(/\s+/g, '').length >= 8) {
+                out = out.slice(0, noteMatch.index).trim();
+            }
+            const signoffMatch = out.match(_LOCAL_LLM_TRAILING_SIGNOFF_RE);
+            if (signoffMatch && out.slice(0, signoffMatch.index).replace(/\s+/g, '').length >= 8) {
+                out = out.slice(0, signoffMatch.index).trim();
+            }
+            const inlineMatch = out.match(_LOCAL_LLM_INLINE_NOTE_RE);
+            if (inlineMatch && out.slice(0, inlineMatch.index).replace(/\s+/g, '').length >= 8) {
+                out = out.slice(0, inlineMatch.index).trim();
+            }
+        }
+
+        const srcTrim = src.trim();
+        const srcQuoted = /^[„“"«']/.test(srcTrim);
+        if (!srcQuoted && out.length >= 6) {
+            if (out.startsWith('"') && out.endsWith('"') && out.indexOf('"', 1) === out.length - 1) {
+                out = out.slice(1, -1).trim();
+            } else if (out.startsWith('„') && out.endsWith('“') && out.indexOf('“', 1) === out.length - 1) {
+                out = out.slice(1, -1).trim();
+            }
+        }
+
+        const paragraphs = out
+            .split(/\n[ \t]*\n+/)
+            .map(para => para
+                .split('\n')
+                .map(line => line.replace(/[ \t]{2,}/g, ' ').trim())
+                .filter(Boolean)
+                .join('\n')
+            )
+            .filter(Boolean);
+
+        void targetLang;
+        return paragraphs.join('\n\n').trim();
+    }
+
     function cleanKaToEnTranslation(source, candidate) {
         if (!candidate || typeof candidate !== 'string') return '';
         const src = String(source || '');
-        let out = candidate.trim();
-
-        out = out.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-        out = out.replace(/<\/?think>/gi, '').trim();
-        out = out.replace(/^```[a-zA-Z0-9_-]*\s*/, '');
-        out = out.replace(/\s*```$/, '').trim();
-        out = out.replace(KA_TO_EN_PREAMBLE_RE, '').trim();
+        let out = sanitizeLocalLlmOutput(candidate, src, 'en');
+        if (!out) return '';
 
         for (const [kaStem, badRe, canonical] of KA_CANONICAL_TRANSLITERATIONS) {
             if (!src || src.includes(kaStem)) {
@@ -1503,8 +1578,13 @@
         }
 
         out = out.replace(/;\s+(She|He|They|Her|His|Their|It|We)\b/g, (_, p) => '; ' + p.toLowerCase());
-        out = out.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,;:!?])/g, '$1');
-        out = cleanEnglishOcr(out);
+        out = out.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([.,;:!?])/g, '$1');
+        // Clean each paragraph individually so cleanEnglishOcr never collapses intentional \n\n breaks
+        if (/\n\s*\n/.test(out)) {
+            out = out.split(/\n[ \t]*\n+/).map(p => cleanEnglishOcr(p)).filter(Boolean).join('\n\n');
+        } else {
+            out = cleanEnglishOcr(out);
+        }
         return out.trim();
     }
 
@@ -1517,6 +1597,7 @@
         isCleanEnglishHeading,
         scoreEnglishText,
         refineWithServerAi,
+        sanitizeLocalLlmOutput,
         diagnoseEnglishTranslation,
         cleanKaToEnTranslation,
         scoreEnglishFluency,

@@ -2,6 +2,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 import asyncio
 import binascii
+import concurrent.futures
 import hashlib
 import httpx
 import json
@@ -70,10 +71,14 @@ from app.runtime_guard import (
     OCR_CPU_BULKHEAD,
     FFMPEG_BULKHEAD,
     CLOUD_API_BULKHEAD,
+    TRANSLATE_BULKHEAD,
+    GEMINI_CIRCUIT_BREAKER,
+    GOOGLE_TRANSLATE_COOLDOWN,
     RATE_LIMITER,
     RUNTIME_METRICS,
     BoundedTTLCache,
     extract_client_ip,
+    get_google_translate_pacer_status,
     get_runtime_health,
     is_testing_env,
     redis_singleflight_or_run,
@@ -89,7 +94,73 @@ from contextlib import asynccontextmanager
 
 _OCR_BULKHEAD_WAIT_SEC = float(os.environ.get("ENGBOT_OCR_BULKHEAD_WAIT_SEC", "8.0"))
 _FFMPEG_BULKHEAD_WAIT_SEC = float(os.environ.get("ENGBOT_FFMPEG_BULKHEAD_WAIT_SEC", "6.0"))
+_TRANSLATE_BULKHEAD_WAIT_SEC = float(os.environ.get("ENGBOT_TRANSLATE_BULKHEAD_WAIT_SEC", "6.0"))
+_TRANSLATE_TIMEOUT_SEC = float(os.environ.get("ENGBOT_TRANSLATE_TIMEOUT_SEC", "95.0"))
+_GLOSSARY_TIMEOUT_SEC = float(os.environ.get("ENGBOT_GLOSSARY_TIMEOUT_SEC", "35.0"))
 _MAX_UPLOAD_BYTES = max(1, int(os.environ.get("ENGBOT_MAX_UPLOAD_MB", "100"))) * 1024 * 1024
+
+_TRANSLATE_EXECUTOR_LOCK = threading.Lock()
+_TRANSLATE_EXECUTOR: Optional[concurrent.futures.ThreadPoolExecutor] = None
+
+
+class _TranslateBulkheadBusyError(Exception):
+    """Raised when TRANSLATE_BULKHEAD remains saturated beyond wait_timeout."""
+
+
+def _get_translate_executor() -> concurrent.futures.ThreadPoolExecutor:
+    """Dedicated bounded executor so heavy big-book translations never starve default asyncio.to_thread reads."""
+    global _TRANSLATE_EXECUTOR
+    if _TRANSLATE_EXECUTOR is None:
+        with _TRANSLATE_EXECUTOR_LOCK:
+            if _TRANSLATE_EXECUTOR is None:
+                _TRANSLATE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=max(2, TRANSLATE_BULKHEAD.limit),
+                    thread_name_prefix="engbot-translate",
+                )
+    return _TRANSLATE_EXECUTOR
+
+
+def _close_translate_executor() -> None:
+    global _TRANSLATE_EXECUTOR
+    with _TRANSLATE_EXECUTOR_LOCK:
+        ex = _TRANSLATE_EXECUTOR
+        _TRANSLATE_EXECUTOR = None
+    if ex is not None:
+        try:
+            ex.shutdown(wait=False)
+        except Exception:
+            pass
+
+
+async def _run_in_translate_bulkhead(
+    fn,
+    *args,
+    wait_timeout: float,
+    exec_timeout: float,
+):
+    """Acquire TRANSLATE_BULKHEAD without blocking the event loop and execute with a hard timeout."""
+    deadline = time.monotonic() + max(0.05, float(wait_timeout))
+    acquired = TRANSLATE_BULKHEAD.try_acquire()
+    while not acquired and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+        acquired = TRANSLATE_BULKHEAD.try_acquire()
+    if not acquired:
+        TRANSLATE_BULKHEAD.record_rejected()
+        raise _TranslateBulkheadBusyError("Translation workers saturated")
+
+    def _wrapped():
+        try:
+            return fn(*args)
+        finally:
+            TRANSLATE_BULKHEAD.release()
+
+    loop = asyncio.get_running_loop()
+    try:
+        fut = loop.run_in_executor(_get_translate_executor(), _wrapped)
+    except Exception:
+        TRANSLATE_BULKHEAD.release()
+        raise
+    return await asyncio.wait_for(fut, timeout=max(0.1, float(exec_timeout)))
 _MAX_IMAGE_B64_BYTES = max(1, int(os.environ.get("ENGBOT_MAX_IMAGE_MB", "25"))) * 1024 * 1024
 _MAX_AUDIO_B64_BYTES = max(1, int(os.environ.get("ENGBOT_MAX_AUDIO_MB", "50"))) * 1024 * 1024
 _MAX_TTS_CHARS = int(os.environ.get("ENGBOT_MAX_TTS_CHARS", "20000"))
@@ -248,10 +319,11 @@ def _decode_base64_payload(
 def _enforce_rate_limit(req: Request, scope: str, capacity: float, refill_per_sec: float) -> None:
     allowed, retry_after = RATE_LIMITER.allow(scope, extract_client_ip(req), capacity, refill_per_sec)
     if not allowed:
+        retry_sec = int(max(1, math.ceil(retry_after)))
         raise HTTPException(
             status_code=429,
-            detail=f"Too many concurrent {scope} requests. Retry after {retry_after}s.",
-            headers={"Retry-After": str(int(max(1, round(retry_after))))},
+            detail=f"Too many concurrent {scope} requests. Retry after {retry_sec}s.",
+            headers={"Retry-After": str(retry_sec)},
         )
 
 
@@ -284,6 +356,7 @@ async def _lifespan(app_instance: FastAPI):
     finally:
         await stop_event_loop_monitor()
         await close_http_clients()
+        _close_translate_executor()
 
 app = FastAPI(
     title="PDF to High-Quality Audiobook Studio",
@@ -706,8 +779,50 @@ async def build_book_glossary_endpoint(req: Request):
                 return out
             return payload
 
-        result = await asyncio.to_thread(_compute_or_get_glossary)
-        return JSONResponse(result)
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(_compute_or_get_glossary),
+                timeout=_GLOSSARY_TIMEOUT_SEC,
+            )
+            return JSONResponse(result)
+        except asyncio.TimeoutError:
+            from app.translation_engine import extract_book_glossary_hint
+            hint = extract_book_glossary_hint(clipped_sample, max_terms=20)
+            fallback_payload: Dict[str, Any] = {
+                "title": title or "",
+                "target_lang": target_lang,
+                "tone": hint["tone"],
+                "terms": hint["terms"],
+                "mappings": {},
+                "engine": "deterministic_timeout_fallback",
+                "timed_out": True,
+            }
+            if clipped_chapter:
+                brief = build_chapter_context_brief(
+                    clipped_chapter,
+                    source_lang="en" if target_lang == "ka" else "ka",
+                    target_lang=target_lang,
+                    book_title=title,
+                    book_glossary=fallback_payload,
+                )
+                fallback_payload["chapter_context"] = {
+                    "pov_tense": brief["pov_tense"],
+                    "domain": brief["domain"],
+                    "register": brief["register"],
+                    "tv_guidance": brief["tv_guidance"],
+                    "allcaps_names": brief["allcaps_names"],
+                    "character_genders": brief.get("character_genders") or {},
+                    "polysemes": [
+                        {
+                            "lemma": p["lemma"],
+                            "ka": p["ka"],
+                            "contrast": p["contrast"]["ka"] if p.get("contrast") else None,
+                        }
+                        for p in brief["polysemes"]
+                    ],
+                    "brief_text": brief["brief_text"],
+                }
+            return JSONResponse(fallback_payload)
     except HTTPException:
         raise
     except Exception as e:
@@ -719,9 +834,27 @@ async def server_translate(req: Request):
     """
     Lightweight, high-speed server-side translation with per-request isolation,
     whole-chapter discourse context, rolling bilingual anchor, NLLB-200 + Kona2 hybrid
-    power-up routing, bounded LRU caching, and in-flight coalescing.
+    power-up routing, bounded LRU caching, in-flight coalescing, dedicated bulkhead
+    isolation (never starves book/health/TTS reads), and structured quota/retry metadata.
     """
-    _enforce_rate_limit(req, "translate", capacity=90.0, refill_per_sec=2.0)
+    from app.translation_engine import build_translation_engine_status
+
+    allowed, rl_retry_after = RATE_LIMITER.allow("translate", extract_client_ip(req), 90.0, 2.0)
+    if not allowed:
+        retry_sec = int(max(1, math.ceil(rl_retry_after)))
+        rl_status = build_translation_engine_status("rate_limited", success=False)
+        rl_status["retry_after_sec"] = retry_sec
+        return JSONResponse(
+            {
+                "detail": f"Too many concurrent translate requests. Retry after {retry_sec}s.",
+                "retry_after_sec": retry_sec,
+                "degraded_fallback": False,
+                "quota_exhausted_engines": rl_status["quota_exhausted_engines"],
+                "engine_status": rl_status,
+            },
+            status_code=429,
+            headers={"Retry-After": str(retry_sec)},
+        )
     try:
         body = await _read_json_dict(req)
         text = str(body.get("text") or "")
@@ -769,14 +902,79 @@ async def server_translate(req: Request):
             "hybrid_polish": bool(body.get("hybrid_polish", False)),
             "use_nllb_reference": bool(body.get("use_nllb_reference", False)),
         }
-        result = await asyncio.to_thread(
-            translate_text,
-            text,
-            source_lang=source_lang,
-            target_lang=target_lang,
-            api_key=api_key,
-            request_context=req_ctx,
-        )
+        try:
+            result = await _run_in_translate_bulkhead(
+                lambda: translate_text(
+                    text,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    api_key=api_key,
+                    request_context=req_ctx,
+                ),
+                wait_timeout=_TRANSLATE_BULKHEAD_WAIT_SEC,
+                exec_timeout=_TRANSLATE_TIMEOUT_SEC,
+            )
+        except _TranslateBulkheadBusyError:
+            busy_status = build_translation_engine_status(
+                "busy",
+                api_key=api_key,
+                gemini_model=gemini_model,
+                prefer_engine=str(prefer_engine or ""),
+                force_model=force_model,
+                success=False,
+            )
+            retry_sec = int(max(3, min(15, math.ceil(max(4.0, busy_status.get("google_cooldown_sec", 0.0))))))
+            busy_status["retry_after_sec"] = retry_sec
+            return JSONResponse(
+                {
+                    "detail": "Translation workers are temporarily busy. Please retry shortly.",
+                    "retry_after_sec": retry_sec,
+                    "degraded_fallback": False,
+                    "quota_exhausted_engines": busy_status["quota_exhausted_engines"],
+                    "engine_status": busy_status,
+                },
+                status_code=503,
+                headers={"Retry-After": str(retry_sec)},
+            )
+        except asyncio.TimeoutError:
+            to_status = build_translation_engine_status(
+                "timeout",
+                api_key=api_key,
+                gemini_model=gemini_model,
+                prefer_engine=str(prefer_engine or ""),
+                force_model=force_model,
+                success=False,
+            )
+            retry_sec = int(max(5, min(20, math.ceil(max(5.0, to_status.get("google_cooldown_sec", 0.0))))))
+            to_status["retry_after_sec"] = retry_sec
+            return JSONResponse(
+                {
+                    "detail": "Translation request timed out waiting on upstream engine. Please retry.",
+                    "retry_after_sec": retry_sec,
+                    "degraded_fallback": True,
+                    "quota_exhausted_engines": to_status["quota_exhausted_engines"],
+                    "engine_status": to_status,
+                },
+                status_code=503,
+                headers={"Retry-After": str(retry_sec)},
+            )
+
+        if isinstance(result, dict):
+            payload_out = dict(result)
+            if "engine_status" not in payload_out:
+                eng_status = build_translation_engine_status(
+                    str(payload_out.get("engine") or ""),
+                    api_key=api_key,
+                    gemini_model=gemini_model,
+                    prefer_engine=str(prefer_engine or ""),
+                    force_model=force_model,
+                    success=bool(payload_out.get("success", True)),
+                )
+                payload_out["engine_status"] = eng_status
+                payload_out.setdefault("degraded_fallback", eng_status["degraded_fallback"])
+                payload_out.setdefault("quota_exhausted_engines", eng_status["quota_exhausted_engines"])
+                payload_out.setdefault("retry_after_sec", eng_status["retry_after_sec"])
+            return JSONResponse(payload_out)
         return JSONResponse(result)
     except HTTPException:
         raise
@@ -788,7 +986,7 @@ async def server_translate(req: Request):
 @app.get("/api/ai/engines")
 async def get_ai_status():
     """Returns availability, installed/hot server Ollama models, NLLB-200 status, and structured AI engines list."""
-    from app.translation_engine import get_kona_circuit_status
+    from app.translation_engine import get_kona_circuit_status, get_gemini_circuit_status
     from app.ollama_client import (
         get_installed_ollama_models,
         get_loaded_ollama_models,
@@ -802,6 +1000,8 @@ async def get_ai_status():
 
     def _collect_ai_status():
         kc = get_kona_circuit_status()
+        gc = get_gemini_circuit_status(api_key=gemini_key, model="gemini-2.5-flash")
+        gp = get_google_translate_pacer_status()
         ns = get_nllb_status()
         inst: List[str] = []
         load: List[str] = []
@@ -813,9 +1013,9 @@ async def get_ai_status():
                 vis = select_local_model(vision=True) or ""
             except Exception:
                 pass
-        return kc, ns, inst, load, vis
+        return kc, gc, gp, ns, inst, load, vis
 
-    kona_circuit, nllb_status, installed_models, loaded_models, vision_model = await asyncio.to_thread(_collect_ai_status)
+    kona_circuit, gemini_circuit, google_pacer, nllb_status, installed_models, loaded_models, vision_model = await asyncio.to_thread(_collect_ai_status)
     translategemma_model = next((m for m in installed_models if is_translategemma_model(m)), "")
     loaded_set = set(loaded_models)
     engines_list: List[Dict[str, Any]] = [
@@ -862,6 +1062,8 @@ async def get_ai_status():
             "default": True,
             "available": True,
             "loaded": True,
+            "circuit_open": bool(gemini_circuit.get("open", False)),
+            "cooldown_remaining_sec": float(gemini_circuit.get("remaining_seconds", 0.0)),
         })
     return JSONResponse({
         "gemini_configured": bool(gemini_key),
@@ -882,6 +1084,8 @@ async def get_ai_status():
         "nllb_status": nllb_status,
         "engines": engines_list,
         "kona_circuit": kona_circuit,
+        "gemini_circuit": gemini_circuit,
+        "google_translate_pacer": google_pacer,
     })
 
 
@@ -912,6 +1116,7 @@ async def save_ai_key(req: Request):
             raise HTTPException(status_code=400, detail="Invalid API key format")
 
         os.environ["GEMINI_API_KEY"] = key
+        GEMINI_CIRCUIT_BREAKER.reset(api_key=key)
 
         def _persist_env_key() -> bool:
             env_paths = [
@@ -1144,83 +1349,96 @@ async def _run_server_llm_completion(
             print(f"[server_llm] Ollama ({model_name}) attempt note: {e}")
         return None, ""
 
-    # Tier 1: Gemini Frontier / Flash when API key is available
+    # Tier 1: Gemini Frontier / Flash when API key is available & circuit breaker is closed
     if api_key:
         gemini_model = (
             os.environ.get("GEMINI_FAST_MODEL", "gemini-2.5-flash")
             if task_tier in ("small", "fast")
             else os.environ.get("GEMINI_QUALITY_MODEL", "gemini-2.5-flash")
         )
-
-        def _run_genai_sdk():
-            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
-                if not acquired:
-                    return None
-                from google import genai
-                client = get_genai_client(genai, api_key, timeout_ms=22000)
-                if client is None:
-                    return None
-                config = {"temperature": temperature, "max_output_tokens": max_tokens}
-                if system_prompt:
-                    config["system_instruction"] = system_prompt
-                if json_mode:
-                    config["response_mime_type"] = "application/json"
-                if "2.5" in gemini_model and task_type in ("translate", "proofread", "recap", "glossary"):
-                    config["thinking_config"] = {"thinking_budget": 0}
-                try:
-                    resp = client.models.generate_content(
-                        model=gemini_model,
-                        contents=prompt,
-                        config=config,
-                    )
-                except Exception:
-                    if "thinking_config" in config:
-                        config.pop("thinking_config", None)
+        if not GEMINI_CIRCUIT_BREAKER.is_open(api_key, gemini_model):
+            def _run_genai_sdk():
+                with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                    if not acquired:
+                        return None
+                    from google import genai
+                    client = get_genai_client(genai, api_key, timeout_ms=22000)
+                    if client is None:
+                        return None
+                    config = {"temperature": temperature, "max_output_tokens": max_tokens}
+                    if system_prompt:
+                        config["system_instruction"] = system_prompt
+                    if json_mode:
+                        config["response_mime_type"] = "application/json"
+                    if "2.5" in gemini_model and task_type in ("translate", "proofread", "recap", "glossary"):
+                        config["thinking_config"] = {"thinking_budget": 0}
+                    try:
                         resp = client.models.generate_content(
                             model=gemini_model,
                             contents=prompt,
                             config=config,
                         )
-                    else:
-                        raise
-                return resp.text.strip() if resp and getattr(resp, "text", None) else None
+                    except Exception as sdk_inner_err:
+                        if GEMINI_CIRCUIT_BREAKER.record_failure(api_key, gemini_model, error=sdk_inner_err) is not None:
+                            return None
+                        if "thinking_config" in config:
+                            config.pop("thinking_config", None)
+                            resp = client.models.generate_content(
+                                model=gemini_model,
+                                contents=prompt,
+                                config=config,
+                            )
+                        else:
+                            raise
+                    return resp.text.strip() if resp and getattr(resp, "text", None) else None
 
-        try:
-            text_out = await asyncio.to_thread(_run_genai_sdk)
-            if text_out:
-                return text_out, gemini_model
-        except Exception as sdk_err:
-            print(f"[server_llm] Genai SDK attempt: {sdk_err}, trying REST fallback...")
+            try:
+                text_out = await asyncio.to_thread(_run_genai_sdk)
+                if text_out:
+                    return text_out, gemini_model
+            except Exception as sdk_err:
+                GEMINI_CIRCUIT_BREAKER.record_failure(api_key, gemini_model, error=sdk_err)
+                print(f"[server_llm] Genai SDK attempt: {sdk_err}, trying REST fallback...")
 
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
-            gen_cfg = {
-                "temperature": temperature,
-                "maxOutputTokens": max_tokens,
-            }
-            if json_mode:
-                gen_cfg["responseMimeType"] = "application/json"
-            if "2.5" in gemini_model and task_type in ("translate", "proofread", "recap", "glossary"):
-                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": gen_cfg,
-            }
-            if system_prompt:
-                payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-            resp = await get_async_http_client().post(url, json=payload, timeout=22.0)
-            if resp.status_code == 400 and "thinkingConfig" in gen_cfg:
-                gen_cfg.pop("thinkingConfig", None)
-                resp = await get_async_http_client().post(url, json=payload, timeout=22.0)
-            if resp.status_code == 200:
-                data = resp.json()
-                cands = data.get("candidates", [])
-                if cands and cands[0].get("content", {}).get("parts", []):
-                    cand_text = cands[0]["content"]["parts"][0].get("text", "").strip()
-                    if cand_text:
-                        return cand_text, gemini_model
-        except Exception as rest_err:
-            print(f"[server_llm] Gemini REST attempt failed: {rest_err}")
+            if not GEMINI_CIRCUIT_BREAKER.is_open(api_key, gemini_model):
+                try:
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
+                    gen_cfg = {
+                        "temperature": temperature,
+                        "maxOutputTokens": max_tokens,
+                    }
+                    if json_mode:
+                        gen_cfg["responseMimeType"] = "application/json"
+                    if "2.5" in gemini_model and task_type in ("translate", "proofread", "recap", "glossary"):
+                        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+                    payload = {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": gen_cfg,
+                    }
+                    if system_prompt:
+                        payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+                    resp = await get_async_http_client().post(url, json=payload, timeout=22.0)
+                    if resp.status_code == 400 and "thinkingConfig" in gen_cfg:
+                        gen_cfg.pop("thinkingConfig", None)
+                        resp = await get_async_http_client().post(url, json=payload, timeout=22.0)
+                    if resp.status_code in (429, 503):
+                        GEMINI_CIRCUIT_BREAKER.record_failure(
+                            api_key,
+                            gemini_model,
+                            status_code=resp.status_code,
+                            response_text=resp.text,
+                            retry_after=resp.headers.get("retry-after"),
+                        )
+                    elif resp.status_code == 200:
+                        data = resp.json()
+                        cands = data.get("candidates", [])
+                        if cands and cands[0].get("content", {}).get("parts", []):
+                            cand_text = cands[0]["content"]["parts"][0].get("text", "").strip()
+                            if cand_text:
+                                return cand_text, gemini_model
+                except Exception as rest_err:
+                    GEMINI_CIRCUIT_BREAKER.record_failure(api_key, gemini_model, error=rest_err)
+                    print(f"[server_llm] Gemini REST attempt failed: {rest_err}")
 
     # Tier 2: Local server-side Ollama LLM (zero-swap language-aware selection)
     primary_model = await asyncio.to_thread(_pick_server_llm_model, language, task_type, requested_model)

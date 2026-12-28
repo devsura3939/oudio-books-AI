@@ -62,6 +62,9 @@
   var saveQueue = Promise.resolve();
   var libraryChangeCallback = null;
   var channelGeneration = 0;
+  var bookRowIdCache = new Map();
+  var pendingChapterDeltas = new Map();
+  var lastOwnWriteAt = 0;
 
   var MANIFEST_PAGE_SIZE = 500;
   var CHAPTER_CONTENT_PAGE_SIZE = 15;
@@ -286,7 +289,8 @@
           if (val && val.length <= 8000) {
             try {
               var parsedJob = JSON.parse(val);
-              if (parsedJob && parsedJob.status === "running" && (!aggressive || val.length <= 1024)) {
+              var st = parsedJob && parsedJob.status;
+              if (parsedJob && (st === "running" || st === "paused" || st === "failed") && (!aggressive || val.length <= 1800)) {
                 keepJob = true;
               }
             } catch (_) {}
@@ -377,6 +381,8 @@
             if (event === "SIGNED_OUT") {
               unsubscribeLibraryChanges();
               userId = null;
+              bookRowIdCache.clear();
+              pendingChapterDeltas.clear();
               if (incrementalLibrary) incrementalLibrary.clear();
               return;
             }
@@ -384,6 +390,8 @@
               var nextUid = session.user.id;
               if (userId && userId !== nextUid) {
                 unsubscribeLibraryChanges();
+                bookRowIdCache.clear();
+                pendingChapterDeltas.clear();
                 if (incrementalLibrary) incrementalLibrary.clear();
               }
               userId = nextUid;
@@ -830,6 +838,8 @@
     }
     unsubscribeLibraryChanges();
     userId = null;
+    bookRowIdCache.clear();
+    pendingChapterDeltas.clear();
     revisionSupported = true;
     lastSyncError = null;
     lastSyncStatus = {
@@ -1044,36 +1054,40 @@
     });
   }
 
+  function singleChapterRowFrom(chapter, bookRowId, index) {
+    var extra = {};
+    Object.keys(chapter || {}).forEach(function (k) {
+      if (
+        ["id", "row_id", "title", "text", "text_ka", "word_count", "estimated_duration_sec", "status"].indexOf(
+          k,
+        ) === -1
+      ) {
+        extra[k] = chapter[k];
+      }
+    });
+    var rawTitle = (chapter && chapter.title) || "Chapter " + (index + 1);
+    var rawText = (chapter && chapter.text) || "";
+    var rawTextKa = (chapter && chapter.text_ka) || null;
+    return sanitizeForPostgres({
+      book_id: bookRowId,
+      user_id: userId,
+      chapter_index: index,
+      title: rawTitle,
+      text_content: rawText,
+      word_count: (chapter && chapter.word_count) || wordCount(rawText),
+      status: (chapter && chapter.status) || (rawTextKa ? 'done' : 'pending') || 'pending',
+      metadata: {
+        studio_id: (chapter && chapter.id !== undefined && chapter.id !== null) ? chapter.id : index + 1,
+        text_ka: rawTextKa,
+        estimated_duration_sec: (chapter && chapter.estimated_duration_sec) || null,
+        extra: extra,
+      },
+    });
+  }
+
   function chapterRowsFrom(book, bookRowId) {
     return (book.chapters || []).map(function (chapter, index) {
-      var extra = {};
-      Object.keys(chapter).forEach(function (k) {
-        if (
-          ["id", "row_id", "title", "text", "text_ka", "word_count", "estimated_duration_sec", "status"].indexOf(
-            k,
-          ) === -1
-        ) {
-          extra[k] = chapter[k];
-        }
-      });
-      var rawTitle = chapter.title || "Chapter " + (index + 1);
-      var rawText = chapter.text || "";
-      var rawTextKa = chapter.text_ka || null;
-      return sanitizeForPostgres({
-        book_id: bookRowId,
-        user_id: userId,
-        chapter_index: index,
-        title: rawTitle,
-        text_content: rawText,
-        word_count: chapter.word_count || wordCount(rawText),
-        status: chapter.status || (rawTextKa ? 'done' : 'pending') || 'pending',
-        metadata: {
-          studio_id: chapter.id ?? index + 1,
-          text_ka: rawTextKa,
-          estimated_duration_sec: chapter.estimated_duration_sec || null,
-          extra: extra,
-        },
-      });
+      return singleChapterRowFrom(chapter, bookRowId, index);
     });
   }
 
@@ -1557,6 +1571,8 @@
         for (var bi = 0; bi < upsertBatches.length; bi++) {
           await upsertChapterBatchAdaptive(upsertBatches[bi], checkOwner);
         }
+        lastOwnWriteAt = Date.now();
+        bookRowIdCache.set(ownerId + ':' + row.slug, bookRowId);
         checkOwner();
         if (!snapshot || previous.some(function(c){return c.chapter_index>=chapters.length;})) {
           await withAuthRetry(async function () {
@@ -1570,6 +1586,200 @@
     });
     saveQueue = run;
     return run;
+  }
+
+  /**
+   * O(1) single-chapter cloud delta saver for big-book translation:
+   * Upserts ONLY the single translated chapter row (+ optional lightweight book
+   * metadata update for translatedLangs/glossary), serialized cleanly on saveQueue
+   * with retry & non-blocking failure queueing. NEVER clones, diffs, or touches
+   * any of the other N-1 chapters and NEVER reads the full library manifest!
+   */
+  async function saveChapterDelta(book, chapter, chapterIndex, options) {
+    if (!isReady() || !book || !chapter) return { ok: false, skipped: true };
+    var opts = (options && typeof options === "object") ? options : {};
+    var ownerId = userId;
+    var bookSlug = String(book.id || book.slug || "");
+    var idx = Number.isInteger(chapterIndex) && chapterIndex >= 0
+      ? chapterIndex
+      : Math.max(0, (book.chapters || []).findIndex(function (c) { return c === chapter || String(c && c.id) === String(chapter.id); }));
+    var deltaKey = ownerId + ":" + bookSlug + ":" + idx;
+    var cacheKey = ownerId + ":" + bookSlug;
+    var frozenChapter = sanitizeForPostgres(structuredClone(chapter));
+    var translatedLangs = Array.isArray(book.translatedLangs) ? sanitizeForPostgres(book.translatedLangs.slice()) : null;
+    var bookGlossary = (Array.isArray(book.glossary) || (book.glossary && typeof book.glossary === "object"))
+      ? sanitizeForPostgres(book.glossary)
+      : null;
+    var syncMetadata = Boolean(opts.syncMetadata);
+    var nonBlocking = Boolean(opts.nonBlocking);
+    var knownRowId = isUuidString(book.row_id) ? book.row_id : (bookRowIdCache.get(cacheKey) || null);
+    var bookMetaSnapshot = null;
+
+    var run = saveQueue.catch(function () {}).then(async function () {
+      function checkOwner() { if (ownerId !== userId || !isReady()) throw new Error("Account changed during chapter delta save"); }
+      checkOwner();
+      var authCheck = await ensureFreshAuthSession(false);
+      if (authCheck.checked && !authCheck.ok) {
+        recordSyncError(authCheck.error, false, 0);
+        throw authCheck.error;
+      }
+
+      var bookRowId = knownRowId || bookRowIdCache.get(cacheKey) || null;
+      if (!bookRowId || syncMetadata) {
+        var found = await withAuthRetry(async function () {
+          var q = filterBookById(
+            client.from("books").select("id, metadata").eq("user_id", ownerId),
+            bookRowId || bookSlug
+          ).maybeSingle();
+          var res = await q;
+          if (res.error) throw res.error;
+          return res;
+        });
+        if (found && found.data) {
+          bookRowId = found.data.id;
+          bookMetaSnapshot = found.data.metadata || {};
+          bookRowIdCache.set(cacheKey, bookRowId);
+          if (!book.row_id) book.row_id = bookRowId;
+        }
+      }
+      if (!bookRowId) {
+        // Brand-new book not yet created in Supabase: insert only the book row once.
+        var newBookRow = sanitizeForPostgres(bookRowFrom(book));
+        try {
+          var ins = await withAuthRetry(async function () {
+            var res = await client.from("books").insert(newBookRow).select("id, metadata").single();
+            if (res.error) throw res.error;
+            return res;
+          });
+          bookRowId = ins.data.id;
+          bookMetaSnapshot = ins.data.metadata || newBookRow.metadata || {};
+        } catch (insErr) {
+          if (insErr && String(insErr.code || "") === "23505") {
+            var dup = await withAuthRetry(async function () {
+              var res = await client.from("books").select("id, metadata").eq("user_id", ownerId).eq("slug", bookSlug).maybeSingle();
+              if (res.error) throw res.error;
+              return res;
+            });
+            if (!dup.data) throw insErr;
+            bookRowId = dup.data.id;
+            bookMetaSnapshot = dup.data.metadata || {};
+          } else {
+            throw insErr;
+          }
+        }
+        bookRowIdCache.set(cacheKey, bookRowId);
+        if (!book.row_id) book.row_id = bookRowId;
+      }
+
+      checkOwner();
+      var chapterRow = singleChapterRowFrom(frozenChapter, bookRowId, idx);
+      var maxAttempts = opts.maxRetries !== undefined ? Math.max(1, Number(opts.maxRetries) + 1) : 2;
+      var lastErr = null;
+      for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        checkOwner();
+        try {
+          await upsertChapterBatchAdaptive([chapterRow], checkOwner);
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (isAuthError(err) || !isRetryableBatchError(err) || attempt + 1 >= maxAttempts) {
+            break;
+          }
+          await new Promise(function (r) { setTimeout(r, 350 * (attempt + 1)); });
+        }
+      }
+
+      if (lastErr) {
+        if (!isAuthError(lastErr)) {
+          pendingChapterDeltas.set(deltaKey, {
+            ownerId: ownerId,
+            bookSlug: bookSlug,
+            bookRowId: bookRowId,
+            chapter: frozenChapter,
+            chapterIndex: idx,
+            translatedLangs: translatedLangs,
+            glossary: bookGlossary,
+            queuedAt: Date.now(),
+          });
+          if (pendingChapterDeltas.size > 200) {
+            var oldestKey = pendingChapterDeltas.keys().next().value;
+            if (oldestKey) pendingChapterDeltas.delete(oldestKey);
+          }
+        }
+        if (nonBlocking && !isAuthError(lastErr)) {
+          console.warn("[LuminaStore] saveChapterDelta queued for retry (ch " + (idx + 1) + "):", lastErr && lastErr.message ? lastErr.message : lastErr);
+          return { ok: false, queued: true, chapterIndex: idx, error: lastErr };
+        }
+        throw lastErr;
+      }
+
+      pendingChapterDeltas.delete(deltaKey);
+      lastOwnWriteAt = Date.now();
+
+      if (syncMetadata) {
+        checkOwner();
+        var mergedMeta = sanitizeForPostgres(Object.assign({}, bookMetaSnapshot || {}));
+        if (translatedLangs) mergedMeta.translatedLangs = translatedLangs;
+        if (bookGlossary) mergedMeta.glossary = bookGlossary;
+        var nowIso = new Date().toISOString();
+        try {
+          await withAuthRetry(async function () {
+            var upd = await client
+              .from("books")
+              .update({ metadata: mergedMeta, updated_at: nowIso })
+              .eq("id", bookRowId)
+              .eq("user_id", ownerId);
+            if (upd.error) throw upd.error;
+            return upd;
+          });
+          lastOwnWriteAt = Date.now();
+        } catch (metaErr) {
+          if (isAuthError(metaErr) || !nonBlocking) throw metaErr;
+          console.warn("[LuminaStore] lightweight metadata sync deferred:", metaErr && metaErr.message ? metaErr.message : metaErr);
+        }
+      }
+
+      if (incrementalLibrary) incrementalLibrary.invalidate();
+      return { ok: true, bookRowId: bookRowId, chapterIndex: idx };
+    });
+
+    saveQueue = run.catch(function () {});
+    return run;
+  }
+
+  async function flushPendingChapterDeltas(bookIdFilter) {
+    if (!isReady() || pendingChapterDeltas.size === 0) return { flushed: 0, remaining: pendingChapterDeltas.size };
+    var entries = Array.from(pendingChapterDeltas.entries());
+    var flushed = 0;
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i][1];
+      if (!entry || entry.ownerId !== userId) continue;
+      if (bookIdFilter && String(entry.bookSlug) !== String(bookIdFilter)) continue;
+      try {
+        var res = await saveChapterDelta(
+          { id: entry.bookSlug, row_id: entry.bookRowId, translatedLangs: entry.translatedLangs, glossary: entry.glossary },
+          entry.chapter,
+          entry.chapterIndex,
+          { syncMetadata: false, nonBlocking: true, maxRetries: 1 }
+        );
+        if (res && res.ok) flushed++;
+      } catch (_) {}
+    }
+    return { flushed: flushed, remaining: pendingChapterDeltas.size };
+  }
+
+  function getPendingDeltaCount(bookIdFilter) {
+    if (!bookIdFilter) return pendingChapterDeltas.size;
+    var count = 0;
+    pendingChapterDeltas.forEach(function (entry) {
+      if (entry && String(entry.bookSlug) === String(bookIdFilter)) count++;
+    });
+    return count;
+  }
+
+  function getLastWriteAt() {
+    return lastOwnWriteAt;
   }
 
   var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1673,6 +1883,12 @@
       }
 
       // 2. Evict deleted book + chapters from both in-memory cache and EngbotLibraryRevisions IndexedDB
+      bookRowIdCache.delete(ownerId + ":" + sid);
+      pendingChapterDeltas.forEach(function (entry, k) {
+        if (entry && (String(entry.bookSlug) === sid || (rowId && String(entry.bookRowId) === String(rowId)))) {
+          pendingChapterDeltas.delete(k);
+        }
+      });
       if (incrementalLibrary) {
         if (typeof incrementalLibrary.evictBook === "function") {
           try { await incrementalLibrary.evictBook(sid, rowId); } catch (_) { incrementalLibrary.invalidate(); }
@@ -2096,6 +2312,10 @@
     fetchChaptersPaginated: fetchChaptersPaginated,
     fetchBookChapters: fetchBookChapters,
     saveBook: saveBook,
+    saveChapterDelta: saveChapterDelta,
+    flushPendingChapterDeltas: flushPendingChapterDeltas,
+    getPendingDeltaCount: getPendingDeltaCount,
+    getLastWriteAt: getLastWriteAt,
     deleteBook: deleteBook,
     updateProgress: updateProgress,
     syncBookBookmarks: syncBookBookmarks,

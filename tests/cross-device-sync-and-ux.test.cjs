@@ -541,8 +541,8 @@ test('7. Modal stacking z-index, topmost Escape dismissal, and sw.js r49 Supabas
     assert.match(kbSlice, /getTopActiveModal/);
     assert.match(kbSlice, /closeCatchMeUpRecap/);
 
-    // C. sw.js r49 never intercepts Supabase /rest/v1/, /auth/v1/, /storage/v1/, /realtime/v1/, /api/ and only caches text/html shell
-    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r49';/);
+    // C. sw.js r49+ never intercepts Supabase /rest/v1/, /auth/v1/, /storage/v1/, /realtime/v1/, /api/ and only caches text/html shell
+    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r(?:49|[5-9]\d)';/);
     const fetchListeners = [];
     const swCtx = vm.createContext({
         self: {
@@ -587,7 +587,7 @@ test('7. Modal stacking z-index, topmost Escape dismissal, and sw.js r49 Supabas
         'static/pwa-install.js',
     ]) {
         const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=49`), `${asset} must be bumped to release=49`);
+        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=(?:49|[5-9]\\d)`), `${asset} must be bumped to release>=49`);
     }
     assert.ok(indexHtml.includes('id="librarySyncBanner"'));
     assert.ok(indexHtml.includes('id="btnRetryLibrarySync"'));

@@ -888,6 +888,28 @@
         clockwork_craft: ['clockmaker', 'watchmaker', 'watch', 'clock', 'mainspring', 'spring', 'escapement', 'gear', 'gears', 'cog', 'pendulum', 'brass', 'workshop', 'workbench', 'lathe', 'plaque', 'engraved', 'lantern', 'parchment', 'wax'],
         military_conflict: ['army', 'regiment', 'soldier', 'soldiers', 'arms', 'weapon', 'weapons', 'rifle', 'cannon', 'musket', 'battle', 'siege', 'trench', 'commander', 'patrol', 'sentry', 'guard', 'guards', 'bayonet', 'fortress', 'garrison', 'antiwar'],
         domestic_drama: ['kitchen', 'parlor', 'parlour', 'hearth', 'supper', 'tea', 'bedroom', 'family', 'sister', 'brother', 'mother', 'father', 'husband', 'wife', 'wedding', 'neighbor', 'cottage', 'garden', 'doorway'],
+        technology_ai_business: [
+            'startup', 'startups', 'founder', 'founders', 'algorithm', 'algorithms', 'algorithmic', 'ai',
+            'automation', 'autonomous', 'neural', 'alignment', 'compute', 'silicon', 'platform', 'platforms',
+            'software', 'proprietary', 'scalability', 'scalable', 'innovation', 'innovator', 'entrepreneur',
+            'entrepreneurs', 'entrepreneurship', 'unicorn', 'moat', 'defensibility', 'distribution',
+            'exponential', 'superintelligence', 'transformer', 'power law', 'venture capital', 'feedback loop',
+            'feedback loops', 'network effect', 'network effects', 'creative monopoly', 'zero to one',
+            'artificial intelligence', 'machine learning', 'last mover', 'economies of scale',
+            'proprietary technology', 'silicon valley', 'product-market',
+        ],
+        history_information_networks: [
+            'bureaucracy', 'bureaucratic', 'bureaucracies', 'propaganda', 'censorship', 'inquisition',
+            'heresy', 'heretics', 'totalitarian', 'totalitarianism', 'populism', 'democracy', 'democratic',
+            'algorithm', 'algorithms', 'algorithmic', 'database', 'databases', 'surveillance',
+            'disinformation', 'misinformation', 'codex', 'scroll', 'scrolls', 'manuscript', 'manuscripts',
+            'canon', 'dogma', 'infallible', 'infallibility', 'mythology', 'intersubjective', 'telegraph',
+            'newspaper', 'newspapers', 'printing', 'pamphlet', 'pamphlets', 'self-correcting', 'autocracy',
+            'autocratic', 'dictatorship', 'gutenberg', 'information network', 'information networks',
+            'printing press', 'self-correcting mechanism', 'self-correcting mechanisms', 'witch hunt',
+            'witch hunts', 'fictional entity', 'fictional entities', 'feedback loop', 'feedback loops',
+            'mass media', 'social media', 'intersubjective reality', 'clay tablet', 'silicon curtain',
+        ],
     };
 
     const DOMAIN_REGISTER_MAP = {
@@ -897,12 +919,50 @@
         leadership_ethics_essay: 'philosophical_essay',
         satirical_scifi: 'satirical_scifi',
         financial_nonfiction: 'analytical_nonfiction',
+        technology_ai_business: 'analytical_tech_nonfiction',
+        history_information_networks: 'analytical_historical_nonfiction',
         medical_science: 'scientific_medical',
         historical_diplomatic: 'historical_diplomatic',
         clockwork_craft: 'literary_historical',
         military_conflict: 'dramatic_historical',
         domestic_drama: 'intimate_domestic_literary',
         literary_narrative: 'literary_narrative',
+    };
+
+    const NONFICTION_DOMAIN_GLOSSARY = {
+        technology_ai_business: {
+            'power law': 'ხარისხობრივი კანონი',
+            'venture capital': 'ვენჩურული კაპიტალი',
+            'feedback loop': 'უკუკავშირის მარყუჟი',
+            'startup': 'სტარტაპი',
+            'monopoly': 'მონოპოლია',
+            'creative monopoly': 'შემოქმედებითი მონოპოლია',
+            'founder': 'დამფუძნებელი',
+            'algorithm': 'ალგორითმი',
+            'alignment': 'თანხვედრა',
+            'network effect': 'ქსელური ეფექტი',
+            'economies of scale': 'მასშტაბის ეფექტი',
+            'proprietary technology': 'უნიკალური ტექნოლოგია',
+            'last-mover advantage': 'ბოლო სვლის უპირატესობა',
+            'artificial intelligence': 'ხელოვნური ინტელექტი',
+            'self-correcting': 'თვითკორექტირებადი',
+        },
+        history_information_networks: {
+            'information network': 'საინფორმაციო ქსელი',
+            'printing press': 'საბეჭდი დაზგა',
+            'self-correcting mechanism': 'თვითკორექტირებადი მექანიზმი',
+            'self-correcting': 'თვითკორექტირებადი',
+            'witch hunt': 'კუდიანებზე ნადირობა',
+            'fictional entity': 'ფიქციური სუბიექტი',
+            'feedback loop': 'უკუკავშირის მარყუჟი',
+            'bureaucracy': 'ბიუროკრატია',
+            'propaganda': 'პროპაგანდა',
+            'algorithm': 'ალგორითმი',
+            'disinformation': 'დეზინფორმაცია',
+            'intersubjective reality': 'ინტერსუბიექტური რეალობა',
+            'alignment': 'თანხვედრა',
+            'censorship': 'ცენზურა',
+        },
     };
 
     const NAME_STOPWORDS = new Set([
@@ -1041,7 +1101,12 @@
         for (const [domain, words] of Object.entries(DOMAIN_SIGNALS)) {
             let sc = 0;
             for (const w of words) {
-                if (counts[w]) sc += Math.min(4, counts[w]);
+                if (w.includes(' ')) {
+                    const hits = countMatches(combined, new RegExp(`\\b${escapeRegex(w)}\\b`, 'gi'));
+                    if (hits) sc += Math.min(6, hits * 3);
+                } else if (counts[w]) {
+                    sc += Math.min(4, counts[w]);
+                }
             }
             if (sc > 0) scores[domain] = sc;
         }
@@ -1327,6 +1392,10 @@
         if (srcLang === 'ka' && targetLang === 'en' && (brief.evidentialCues || brief.evidential_cues)) {
             lines.push('KA->EN Nuance: preserve Series III evidentials (თურმე => apparently/evidently/it turned out) and natural idiomatic English.');
         }
+        const domGlossaryHits = brief.domainGlossaryHits || brief.domain_glossary_hits || [];
+        if (domGlossaryHits.length && targetLang === 'ka' && NONFICTION_DOMAIN_GLOSSARY[domain]) {
+            lines.push('Domain Terms: ' + domGlossaryHits.slice(0, 10).map(([en, ka]) => `${en}=>${ka}`).join('; '));
+        }
         lines.push('[/Chapter Context Brief]');
         let rendered = lines.join('\n');
         if (rendered.length > maxChars) {
@@ -1334,6 +1403,79 @@
             rendered = rendered.slice(0, maxChars - endTag.length).replace(/[ ;,\n]+$/, '') + endTag;
         }
         return rendered;
+    }
+
+    const KA_GENDER_PATTERNS = [
+        // Female Georgian names & kinship/role terms -> she/her
+        ['ნინო', 'she/her', /(?<![\u10A0-\u10FF])ნინო(?:მ|ს|სი|სთან|სთვის|ზე|ც|ვ)?(?![ა-ჰ])/],
+        ['თამარი', 'she/her', /(?<![\u10A0-\u10FF])თამარ(?:ი|მა|ს|ის|თან|ისთვის|ზე|ც|ო)?(?![ა-ჰ])/],
+        ['მარიამი', 'she/her', /(?<![\u10A0-\u10FF])მარიამ(?:ი|მა|ს|ის|თან|ისთვის|ზე|ც)?(?![ა-ჰ])/],
+        ['ეკა', 'she/her', /(?<![\u10A0-\u10FF])ეკა(?:მ|ს|სი|სთან|სთვის|ზე|ც)?(?![ა-ჰ])/],
+        ['ეკატერინე', 'she/her', /(?<![\u10A0-\u10FF])ეკატერინე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ანა', 'she/her', /(?<![\u10A0-\u10FF])ანა(?:მ|ს|სი|სთან|სთვის|ზე|ც)?(?![ა-ჰ])/],
+        ['ქეთევანი', 'she/her', /(?<![\u10A0-\u10FF])ქეთევან(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['ქეთი', 'she/her', /(?<![\u10A0-\u10FF])ქეთი(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['მაია', 'she/her', /(?<![\u10A0-\u10FF])მაია(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ელენე', 'she/her', /(?<![\u10A0-\u10FF])ელენე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['სოფო', 'she/her', /(?<![\u10A0-\u10FF])სოფო(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['სოფიო', 'she/her', /(?<![\u10A0-\u10FF])სოფიო(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ნათია', 'she/her', /(?<![\u10A0-\u10FF])ნათია(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['მზია', 'she/her', /(?<![\u10A0-\u10FF])მზია(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['მანანა', 'she/her', /(?<![\u10A0-\u10FF])მანანა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ლალი', 'she/her', /(?<![\u10A0-\u10FF])ლალი(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ლია', 'she/her', /(?<![\u10A0-\u10FF])ლია(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ნაირა', 'she/her', /(?<![\u10A0-\u10FF])ნაირა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['სალომე', 'she/her', /(?<![\u10A0-\u10FF])სალომე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['თეა', 'she/her', /(?<![\u10A0-\u10FF])თეა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ხათუნა', 'she/her', /(?<![\u10A0-\u10FF])ხათუნა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['თინათინი', 'she/her', /(?<![\u10A0-\u10FF])თინათინ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['ნესტანი', 'she/her', /(?<![\u10A0-\u10FF])ნესტან(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['დედა', 'she/her', /(?<![\u10A0-\u10FF])დედ(?:ა|ამ|ას|ის|აჩემი|აჩემმა|აჩემს|ამისი|ამისმა|აშენი|ასთან|აც)(?![ა-ჰ])/],
+        ['ბებია', 'she/her', /(?<![\u10A0-\u10FF])ბები(?:ა|ამ|ას|ის|აჩემი|აჩემმა|აჩემს|ამისი|ასთან|აც)(?![ა-ჰ])/],
+        ['გოგონა', 'she/her', /(?<![\u10A0-\u10FF])გოგონ(?:ა|ამ|ას|ის|ასთან|აზე|აც)(?![ა-ჰ])/],
+        ['დედოფალი', 'she/her', /(?<![\u10A0-\u10FF])დედოფ(?:ალი|ალმა|ალს|ლის|ალთან|ალო)(?![ა-ჰ])/],
+        // Male Georgian names & kinship/role terms -> he/him
+        ['გიორგი', 'he/him', /(?<![\u10A0-\u10FF])გიორგი(?:მ|ს|სი|სთან|სთვის|ზე|ც)?(?![ა-ჰ])/],
+        ['დავითი', 'he/him', /(?<![\u10A0-\u10FF])დავით(?:ი|მა|ს|ის|თან|ისთვის|ზე|ც)?(?![ა-ჰ])/],
+        ['ირაკლი', 'he/him', /(?<![\u10A0-\u10FF])ირაკლი(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ლევანი', 'he/him', /(?<![\u10A0-\u10FF])ლევან(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['ნიკა', 'he/him', /(?<![\u10A0-\u10FF])ნიკა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ნიკოლოზი', 'he/him', /(?<![\u10A0-\u10FF])ნიკოლოზ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['ალექსანდრე', 'he/him', /(?<![\u10A0-\u10FF])ალექსანდრე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ლუკა', 'he/him', /(?<![\u10A0-\u10FF])ლუკა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ზურაბი', 'he/him', /(?<![\u10A0-\u10FF])ზურაბ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['თორნიკე', 'he/him', /(?<![\u10A0-\u10FF])თორნიკე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ვახტანგი', 'he/him', /(?<![\u10A0-\u10FF])ვახტანგ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['ბექა', 'he/him', /(?<![\u10A0-\u10FF])ბექა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['მიხეილი', 'he/him', /(?<![\u10A0-\u10FF])მიხეილ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['ილია', 'he/him', /(?<![\u10A0-\u10FF])ილია(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['შოთა', 'he/him', /(?<![\u10A0-\u10FF])შოთა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['აკაკი', 'he/him', /(?<![\u10A0-\u10FF])აკაკი(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ვაჟა', 'he/him', /(?<![\u10A0-\u10FF])ვაჟა(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ერეკლე', 'he/him', /(?<![\u10A0-\u10FF])ერეკლე(?:მ|ს|სი|სთან|ზე|ც)?(?![ა-ჰ])/],
+        ['ავთანდილი', 'he/him', /(?<![\u10A0-\u10FF])ავთანდილ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['ტარიელი', 'he/him', /(?<![\u10A0-\u10FF])ტარიელ(?:ი|მა|ს|ის|თან|ზე|ც)?(?![ა-ჰ])/],
+        ['მამა', 'he/him', /(?<![\u10A0-\u10FF])მამ(?:ა|ამ|ას|ის|აჩემი|აჩემმა|აჩემს|ამისი|ამისმა|აშენი|ასთან|აც)(?![ა-ჰ])/],
+        ['პაპა', 'he/him', /(?<![\u10A0-\u10FF])პაპ(?:ა|ამ|ას|ის|აჩემი|აჩემმა|აჩემს|ამისი|ასთან|აც)(?![ა-ჰ])/],
+        ['ბაბუა', 'he/him', /(?<![\u10A0-\u10FF])ბაბუ(?:ა|ამ|ას|ის|აჩემი|აჩემმა|აჩემს|ამისი|ასთან|აც)(?![ა-ჰ])/],
+        ['მეფე', 'he/him', /(?<![\u10A0-\u10FF])მეფე(?:მ|ს|სი|სთან|ო|ც)?(?![ა-ჰ])/],
+        ['ბიჭი', 'he/him', /(?<![\u10A0-\u10FF])ბიჭ(?:ი|მა|ს|ის|თან|ო|ც)(?![ა-ჰ])/],
+    ];
+
+    function detectGeorgianCharacterGenders(chapterText) {
+        const text = String(chapterText || '');
+        if (!text || !/[\u10A0-\u10FF]/.test(text)) return {};
+        const found = [];
+        for (const [label, pronoun, pat] of KA_GENDER_PATTERNS) {
+            const m = pat.exec(text);
+            if (m) found.push([m.index, label, pronoun]);
+        }
+        found.sort((a, b) => a[0] - b[0]);
+        const out = {};
+        for (const [, label, pronoun] of found.slice(0, 10)) {
+            if (!out[label]) out[label] = pronoun;
+        }
+        return out;
     }
 
     function buildChapterContextBrief(chapterText, sourceLangOrOpts = 'en', targetLang = 'ka', bookTitle = '', bookGlossary = null) {
@@ -1362,6 +1504,7 @@
                 domain: 'literary_narrative', secondaryDomain: '', register: 'literary_narrative',
                 characters: [], allcapsNames: [], allcaps_names: [], definiteEntities: [],
                 formalNames: [], intimateNames: [], tvGuidance: '', tv_guidance: '',
+                domainGlossaryHits: [], domain_glossary_hits: [],
                 polysemes: [], kaCanonicalNames: [], ka_canonical_names: [],
                 characterGenders: {}, character_genders: {},
                 briefText: '', brief_text: '',
@@ -1373,33 +1516,9 @@
         const charInfo = extractCharactersAndFormality(text, glossary);
         const polysemes = src === 'en' ? disambiguateChapterPolysemes(text, title) : [];
         const kaCanonicalNames = [];
-        const characterGenders = {};
+        let characterGenders = {};
         if (src === 'ka') {
-            const kaFemaleLex = [
-                ['ნინო', 'ნინო'], ['თამარ', 'თამარი'], ['მარიამ', 'მარიამი'], ['ეკა', 'ეკა'],
-                ['ანა', 'ანა'], ['ქეთევან', 'ქეთევანი'], ['მაია', 'მაია'], ['ელენე', 'ელენე'],
-                ['სოფო', 'სოფო'], ['სოფიო', 'სოფიო'], ['ნათია', 'ნათია'], ['მზია', 'მზია'],
-                ['მანანა', 'მანანა'], ['ლალი', 'ლალი'], ['ლია', 'ლია'], ['ნაირა', 'ნაირა'],
-                ['სალომე', 'სალომე'], ['თეა', 'თეა'], ['ხათუნა', 'ხათუნა'],
-                ['დედა', 'დედა'], ['ბებია', 'ბებია'], ['გოგონა', 'გოგონა'], ['დედოფალ', 'დედოფალი'],
-            ];
-            const kaMaleLex = [
-                ['გიორგი', 'გიორგი'], ['დავით', 'დავითი'], ['ირაკლი', 'ირაკლი'], ['ლევან', 'ლევანი'],
-                ['ნიკა', 'ნიკა'], ['ნიკოლოზ', 'ნიკოლოზი'], ['ალექსანდრე', 'ალექსანდრე'], ['ზურაბ', 'ზურაბი'],
-                ['თორნიკე', 'თორნიკე'], ['ვახტანგ', 'ვახტანგი'], ['ბექა', 'ბექა'], ['შოთა', 'შოთა'],
-                ['ილია', 'ილია'], ['აკაკი', 'აკაკი'], ['ვაჟა', 'ვაჟა'], ['ერეკლე', 'ერეკლე'],
-                ['მამა', 'მამა'], ['პაპა', 'პაპა'], ['ბაბუა', 'ბაბუა'], ['მეფე', 'მეფე'], ['ბიჭი', 'ბიჭი'],
-            ];
-            for (const [stem, label] of kaFemaleLex) {
-                if (new RegExp(`(?<![\\u10A0-\\u10FF])${escapeRegex(stem)}[ა-ჰ]*`).test(text)) {
-                    characterGenders[label] = 'she/her';
-                }
-            }
-            for (const [stem, label] of kaMaleLex) {
-                if (new RegExp(`(?<![\\u10A0-\\u10FF])${escapeRegex(stem)}[ა-ჰ]*`).test(text)) {
-                    if (!characterGenders[label]) characterGenders[label] = 'he/him';
-                }
-            }
+            characterGenders = detectGeorgianCharacterGenders(text);
             const kaEvidential = /(?<![\u10A0-\u10FF])(?:თურმე|ალბათ|როგორც\s+ჩანს|თითქოს)(?![ა-ჰ])/.test(text);
             const kaFirstP = (text.match(/(?<![\u10A0-\u10FF])(?:მე|ჩემი|ჩემს|ჩვენ|ჩვენი)(?![ა-ჰ])/g) || []).length;
             if (kaFirstP >= 2) {
@@ -1464,6 +1583,29 @@
             }
         }
 
+        const domainGlossaryHits = [];
+        if (src === 'en' && tgt === 'ka') {
+            const seenDomTerms = new Set();
+            for (const domKey of [domInfo.domain, domInfo.secondaryDomain]) {
+                const gMap = NONFICTION_DOMAIN_GLOSSARY[domKey];
+                if (!gMap) continue;
+                const entries = Object.entries(gMap).sort((a, b) => (b[0].length - a[0].length) || a[0].localeCompare(b[0]));
+                for (const [enT, kaT] of entries) {
+                    if (seenDomTerms.has(enT)) continue;
+                    let enPat;
+                    if (enT.endsWith('y') && enT.length >= 3 && !'aeiou'.includes(enT[enT.length - 2])) {
+                        enPat = new RegExp(`\\b${escapeRegex(enT.slice(0, -1))}(?:y|ies)\\b`, 'i');
+                    } else {
+                        enPat = new RegExp(`\\b${escapeRegex(enT)}(?:s|es)?\\b`, 'i');
+                    }
+                    if (enPat.test(text)) {
+                        domainGlossaryHits.push([enT, kaT]);
+                        seenDomTerms.add(enT);
+                    }
+                }
+            }
+        }
+
         const brief = {
             version: VERSION,
             sourceLang: src, source_lang: src,
@@ -1472,6 +1614,8 @@
             ...povInfo,
             ...domInfo,
             ...charInfo,
+            domainGlossaryHits,
+            domain_glossary_hits: domainGlossaryHits,
             polysemes,
             kaCanonicalNames,
             ka_canonical_names: kaCanonicalNames,
@@ -1735,18 +1879,32 @@
         let autoUnifiedCount = 0;
         const entityUsage = {};
 
-        // 1. Glossary term cohesion
-        const glossaryPairs = normalizeGlossaryPairs(bookGlossary);
-        for (const [enTerm, kaTerm] of glossaryPairs.slice(0, 20)) {
+        // 1. Book glossary & learned BookTranslationMemory entity consistency across all paragraphs
+        const glossaryPairs = normalizeGlossaryPairs(bookGlossary).sort((a, b) => (b[0].length - a[0].length) || a[0].localeCompare(b[0]));
+        for (const [enTerm, kaTerm] of glossaryPairs.slice(0, 24)) {
             const kaTokens = kaTerm.match(/[ა-ჰ]{3,}/g) || [];
             if (!kaTokens.length) continue;
             const kaStems = kaTokens.map(extractKaStem);
-            const enRe = new RegExp(`\\b${escapeRegex(enTerm)}\\b`, 'i');
+            const enRe = new RegExp(`\\b${escapeRegex(enTerm)}(?:s|'s|’s)?\\b`, 'i');
+            const isMultiKaEntity = (
+                kaStems.length === 2
+                && (
+                    decomposeCompoundEnTerm(enTerm) !== null
+                    || (enTerm.split(/\s+/).length === 2 && enTerm.split(/\s+/).every(p => /^[A-Z]/.test(p)))
+                )
+            );
             const usage = {};
             for (let idx = 0; idx < n; idx++) {
                 if (!enRe.test(srcParas[idx])) continue;
                 const cand = unified[idx];
-                if (kaStems.some(st => stemInText(st, cand))) {
+                const matched = isMultiKaEntity
+                    ? kaStems.every(st => stemInText(st, cand))
+                    : kaStems.some(st => stemInText(st, cand));
+                if (matched) {
+                    if (autoUnify && (isMultiKaEntity || decomposeCompoundEnTerm(enTerm) !== null)) {
+                        const uRes = unifyGeorgianEntityTerm(srcParas[idx], cand, enTerm, kaTerm);
+                        if (uRes.changed) { unified[idx] = uRes.text; autoUnifiedCount++; }
+                    }
                     usage[kaTerm] = (usage[kaTerm] || 0) + 1;
                 } else {
                     let autoFixed = false;
@@ -1756,6 +1914,9 @@
                     } else if (autoUnify && ['the speaker', 'speaker'].includes(enTerm.toLowerCase()) && kaTerm.includes('მომხსენებ') && !/\b(?:radio|audio|loudspeaker)\b/i.test(srcParas[idx])) {
                         const res = applySwapTable(cand, SAFE_SPEAKER_SWAPS);
                         if (res.changed) { unified[idx] = res.text; autoFixed = true; autoUnifiedCount++; }
+                    } else if (autoUnify) {
+                        const uRes = unifyGeorgianEntityTerm(srcParas[idx], cand, enTerm, kaTerm);
+                        if (uRes.changed) { unified[idx] = uRes.text; autoFixed = true; autoUnifiedCount++; }
                     }
                     issues.push({
                         paragraphIndex: idx, paragraph_index: idx,
@@ -1917,15 +2078,1326 @@
         };
     }
 
+    // ── Cross-Chapter Bilingual Entity & Compound-Term Lock Engine (Python parity) ──
+    const ENTITY_EXTRACT_STOPWORDS = new Set([
+        'the', 'this', 'that', 'these', 'those', 'there', 'their', 'they', 'them', 'then',
+        'when', 'where', 'what', 'which', 'while', 'with', 'without', 'within', 'would',
+        'could', 'should', 'about', 'above', 'after', 'again', 'against', 'almost', 'along',
+        'already', 'also', 'although', 'always', 'among', 'another', 'because', 'before',
+        'behind', 'below', 'between', 'beyond', 'chapter', 'section', 'part', 'book',
+        'prologue', 'epilogue', 'introduction', 'preface', 'foreword', 'conclusion', 'page',
+        'however', 'therefore', 'moreover', 'furthermore', 'meanwhile', 'instead', 'perhaps',
+        'every', 'everyone', 'everything', 'nothing', 'something', 'someone', 'anyone',
+        'first', 'second', 'third', 'many', 'most', 'much', 'more', 'some', 'such', 'only',
+        'other', 'others', 'even', 'still', 'never', 'ever', 'just', 'very', 'here', 'from',
+        'into', 'onto', 'over', 'under', 'through', 'during', 'until', 'since', 'though',
+        'once', 'later', 'soon', 'suddenly', 'finally', 'eventually', 'yet', 'but', 'and',
+        'for', 'nor', 'not', 'all', 'both', 'each', 'few', 'her', 'his', 'its', 'our',
+        'she', 'him', 'you', 'your', 'who', 'whom', 'whose', 'why', 'how', 'one', 'two',
+        'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'next', 'last',
+        'new', 'old', 'great', 'little', 'long', 'good', 'high', 'small', 'large', 'dark',
+        'light', 'cold', 'warm', 'deep', 'true', 'full', 'free', 'open', 'early', 'late',
+        'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+        'january', 'february', 'march', 'april', 'june', 'july', 'august', 'september',
+        'october', 'november', 'december', 'king', 'queen', 'lord', 'lady', 'master',
+        'captain', 'doctor', 'professor', 'father', 'mother', 'brother', 'sister',
+        'morning', 'evening', 'night', 'winter', 'spring', 'summer', 'autumn',
+    ]);
+
+    const KA_COMMON_NON_ENTITY_WORDS = new Set([
+        'და', 'რომ', 'არის', 'იყო', 'იყვნენ', 'მაგრამ', 'თუმცა', 'რადგან', 'ხოლო', 'როცა',
+        'როდესაც', 'სადაც', 'ვინც', 'რაც', 'რომელიც', 'რომელმაც', 'რომელსაც', 'მისი',
+        'თავისი', 'თავის', 'მათი', 'ჩემი', 'შენი', 'ჩვენი', 'თქვენი', 'ყველა', 'ყველას',
+        'ერთი', 'ორი', 'სამი', 'მეორე', 'პირველი', 'შემდეგ', 'ბოლოს', 'უკვე', 'ისევ',
+        'კვლავ', 'მხოლოდ', 'ძალიან', 'უფრო', 'სწორედ', 'თითქმის', 'ალბათ', 'თურმე',
+        'უთხრა', 'თქვა', 'ჰკითხა', 'უპასუხა', 'გაიგო', 'დაინახა', 'მიხვდა', 'ფიქრობდა',
+        'იცოდა', 'შეძლო', 'დაიწყო', 'გააგრძელა', 'წავიდა', 'მოვიდა', 'დაბრუნდა',
+        'შევიდა', 'გავიდა', 'დადგა', 'დაჯდა', 'იდგა', 'იჯდა', 'ჰქონდა', 'აქვს', 'ჰყავს',
+        'ჰყავდა', 'სურდა', 'უნდა', 'შეიძლება', 'ადამიანი', 'ხალხი', 'ქალაქი', 'სახლი',
+        'დრო', 'დღე', 'ღამე', 'დილით', 'საღამოს', 'წელი', 'გზა', 'ხელი', 'თვალი',
+        'გული', 'სული', 'სიტყვა', 'საქმე', 'წიგნი', 'სამყარო', 'ქვეყანა', 'ცხოვრება',
+    ]);
+
+    const EN_COMPOUND_PREFIX_KA_STEMS = {
+        glass: ['შუშ', 'მინ', 'ბროლ'],
+        crystal: ['ბროლ', 'კრისტალ', 'შუშ'],
+        star: ['ვარსკვლავ'],
+        sun: ['მზ'],
+        moon: ['მთვარ'],
+        shadow: ['ჩრდილ'],
+        night: ['ღამ'],
+        light: ['სინათლ', 'ნათელ', 'შუქ'],
+        dark: ['ბნელ', 'სიბნელ'],
+        fire: ['ცეცხლ'],
+        flame: ['ალ', 'ცეცხლ'],
+        frost: ['ყინულ', 'სუსხ', 'თრთვილ'],
+        ice: ['ყინულ'],
+        storm: ['ქარიშხალ', 'ქარიშხლ', 'შტორმ', 'გრიგალ'],
+        wind: ['ქარ'],
+        stone: ['ქვ'],
+        iron: ['რკინ'],
+        steel: ['ფოლად'],
+        silver: ['ვერცხლ'],
+        gold: ['ოქრო'],
+        golden: ['ოქრო'],
+        bronze: ['ბრინჯაო'],
+        copper: ['სპილენძ'],
+        brass: ['თითბრ', 'სპილენძ'],
+        blood: ['სისხლ'],
+        soul: ['სულ'],
+        spirit: ['სულ'],
+        dream: ['სიზმარ', 'სიზმრ', 'ოცნებ'],
+        mind: ['გონებ', 'აზრ'],
+        ash: ['ფერფლ'],
+        ashen: ['ფერფლ', 'ნაცრ'],
+        void: ['სიცარიელ'],
+        time: ['დრო'],
+        clock: ['საათ'],
+        clockwork: ['საათ', 'მექანიზმ'],
+        sky: ['ც', 'ზეც'],
+        sea: ['ზღვ'],
+        river: ['მდინარ'],
+        mountain: ['მთ'],
+        forest: ['ტყ'],
+        amber: ['ქარვ'],
+        crimson: ['ალისფერ', 'მეწამულ'],
+        obsidian: ['ობსიდიან'],
+        emerald: ['ზურმუხტ'],
+        sapphire: ['საფირონ'],
+        ruby: ['ლალ'],
+        silk: ['აბრეშუმ'],
+        velvet: ['ხავერდ'],
+        truth: ['ჭეშმარიტებ', 'სიმართლ'],
+        lore: ['ცოდნ', 'სიბრძნ', 'გადმოცემ'],
+        oath: ['ფიც'],
+        spell: ['შელოცვ', 'ჯადო'],
+        gate: ['კარიბჭ', 'ჭიშკარ'],
+        book: ['წიგნ'],
+        chronicle: ['ქრონიკ', 'მატიან'],
+    };
+
+    const EN_COMPOUND_HEAD_KA_STEMS = {
+        weaver: ['მქსოვ', 'ქსოვ', 'მეფეიქრ', 'ფეიქარ', 'ფეიქრ', 'მწარმოებ', 'ხელოსან', 'ხელოსნ', 'ოსტატ'],
+        keeper: ['მცველ', 'დამცველ', 'შემნახველ', 'მფარველ'],
+        maker: ['მკეთებელ', 'მწარმოებელ', 'ოსტატ', 'შემქმნელ', 'ხელოსან', 'ხელოსნ'],
+        smith: ['მჭედელ', 'მჭედლ'],
+        wright: ['ოსტატ', 'მშენებელ', 'ხელოსან', 'ხელოსნ'],
+        forge: ['სამჭედლო', 'ქურ', 'სახელოსნო'],
+        spire: ['შპილ', 'კოშკ', 'წვეტ'],
+        tower: ['კოშკ'],
+        citadel: ['ციტადელ', 'ციხესიმაგრ'],
+        gate: ['კარიბჭ', 'ჭიშკარ'],
+        bridge: ['ხიდ'],
+        crown: ['გვირგვინ'],
+        blade: ['მახვილ', 'ხმალ', 'ხმლ', 'პირ'],
+        sword: ['ხმალ', 'ხმლ', 'მახვილ'],
+        guild: ['გილდი', 'ამქარ', 'ამქრ'],
+        order: ['ორდენ'],
+        vale: ['ხეობ', 'ველ'],
+        valley: ['ხეობ', 'ველ'],
+        haven: ['ნავსაყუდელ', 'თავშესაფარ', 'თავშესაფრ'],
+        walker: ['მავალ', 'მსვლელ', 'მგზავრ'],
+        runner: ['მორბენალ', 'მსრბოლ'],
+        caller: ['მომხმობ', 'მხმობელ'],
+        singer: ['მომღერალ', 'მგალობელ'],
+        speaker: ['მომხსენებელ', 'მთქმელ', 'მქადაგებელ'],
+        binder: ['მკვრელ', 'შემკვრელ', 'ამკინძავ'],
+        breaker: ['გამტეხ', 'დამრღვევ', 'მმუსვრელ'],
+        seeker: ['მაძიებელ'],
+        hunter: ['მონადირ'],
+        guard: ['მცველ', 'გუშაგ'],
+        warden: ['მცველ', 'ზედამხედველ', 'გუშაგ'],
+        master: ['ოსტატ', 'მბრძანებელ', 'ბატონ'],
+        lord: ['მბრძანებელ', 'ბატონ', 'უფალ'],
+        heart: ['გულ'],
+        born: ['შობილ'],
+        bound: ['შეკრულ', 'მიჯაჭვულ'],
+        shaper: ['მძერწავ', 'შემქმნელ', 'ოსტატ'],
+        mender: ['შემკეთებელ', 'მკურნალ'],
+        crafter: ['ოსტატ', 'ხელოსან', 'ხელოსნ', 'შემქმნელ'],
+    };
+
+    const KA_CASE_SUFFIX_TAGS = [
+        ['ებისთვის', 'pl_for'], ['ებიდან', 'pl_from'], ['ებთან', 'pl_with'],
+        ['ებამდე', 'pl_to'], ['ებში', 'pl_in'], ['ებზე', 'pl_on'],
+        ['ებმა', 'pl_erg'], ['ებისა', 'pl_gen'], ['ების', 'pl_gen'],
+        ['ებითა', 'pl_ins'], ['ებით', 'pl_ins'], ['ებსა', 'pl_dat'],
+        ['ებს', 'pl_dat'], ['ები', 'pl_nom'], ['ისთვის', 'for'],
+        ['ისკენ', 'toward'], ['იდან', 'from'], ['სთვის', 'for'],
+        ['სთან', 'with'], ['ამდე', 'to'], ['დან', 'from'],
+        ['თან', 'with'], ['ში', 'in'], ['ზე', 'on'],
+        ['მა', 'erg'], ['ისა', 'gen'], ['ის', 'gen'],
+        ['ითა', 'ins'], ['ით', 'ins'], ['თი', 'ins'],
+        ['ად', 'adv'], ['სა', 'dat'], ['ს', 'dat'], ['ი', 'nom'],
+    ];
+
+    function stripKaCaseSuffix(word) {
+        const w = String(word || '').trim();
+        if (w.length < 3) return [w, 'nom'];
+        for (const [suf, tag] of KA_CASE_SUFFIX_TAGS) {
+            if (w.endsWith(suf) && w.length - suf.length >= 2) {
+                return [w.slice(0, -suf.length), tag];
+            }
+        }
+        if (w.endsWith('მ') && w.length >= 4 && 'აეოუ'.includes(w[w.length - 2])) {
+            return [w.slice(0, -1), 'erg'];
+        }
+        return [w, 'nom'];
+    }
+
+    function normalizeKaWordToNominative(word, enHint = '') {
+        const w = String(word || '').trim();
+        if (w.length < 3) return w;
+        // Guard foreign names whose stem naturally ends in -შ/-ზ/-სა (e.g. Kirsch -> კირში, Lisa -> ლისა)
+        // so nominative endings are never mistaken for locative '-ში'/'-ზე' or emphatic dative '-სა'.
+        if (enHint && w.length >= 4 && (w.endsWith('ში') || w.endsWith('ზე') || w.endsWith('სა'))) {
+            const [strippedStem] = stripKaCaseSuffix(w);
+            const nomStem = w.endsWith('ი') ? w.slice(0, -1) : w;
+            const enPhon = enTokenToKaPhonetic(enHint);
+            if (enPhon.length >= 2) {
+                const simNom = levenshteinSim(enPhon, foldKaPhonetic(nomStem));
+                const simStripped = levenshteinSim(enPhon, foldKaPhonetic(strippedStem));
+                if (simNom > simStripped) return w;
+            }
+        }
+        for (const suf of ['სთვის', 'სთან', 'დან', 'ში', 'ზე', 'თი', 'მ', 'ს']) {
+            if (w.endsWith(suf) && w.length - suf.length >= 3 && 'აეოუ'.includes(w[w.length - suf.length - 1])) {
+                return w.slice(0, -suf.length);
+            }
+        }
+        const [stem, tag] = stripKaCaseSuffix(w);
+        if (tag === 'nom') return w;
+        if (stem && 'აეოუ'.includes(stem[stem.length - 1])) return stem;
+        return stem ? (stem + 'ი') : w;
+    }
+
+    function inflectGeorgianLemma(canonicalLemma, caseTag) {
+        const clean = String(canonicalLemma || '').trim();
+        if (!clean) return '';
+        const parts = clean.split(/\s+/);
+        const prefix = parts.slice(0, -1).join(' ');
+        const last = parts[parts.length - 1];
+        const tag = caseTag || 'nom';
+        let inflected = last;
+
+        if (last.endsWith('ი') && last.length >= 3) {
+            const stem = last.slice(0, -1);
+            const table = {
+                nom: stem + 'ი', erg: stem + 'მა', dat: stem + 'ს', gen: stem + 'ის',
+                ins: stem + 'ით', adv: stem + 'ად', in: stem + 'ში', on: stem + 'ზე',
+                with: stem + 'თან', from: stem + 'იდან', for: stem + 'ისთვის',
+                toward: stem + 'ისკენ', to: stem + 'ამდე',
+                pl_nom: stem + 'ები', pl_erg: stem + 'ებმა', pl_dat: stem + 'ებს',
+                pl_gen: stem + 'ების', pl_ins: stem + 'ებით', pl_in: stem + 'ებში',
+                pl_on: stem + 'ებზე', pl_with: stem + 'ებთან', pl_from: stem + 'ებიდან',
+                pl_for: stem + 'ებისთვის', pl_to: stem + 'ებამდე',
+            };
+            inflected = table[tag] || last;
+        } else if (last.endsWith('ა') && last.length >= 3) {
+            const trunc = last.slice(0, -1);
+            const table = {
+                nom: last, erg: last + 'მ', dat: last + 'ს', gen: trunc + 'ის',
+                ins: trunc + 'ით', adv: last + 'დ', in: last + 'ში', on: last + 'ზე',
+                with: last + 'სთან', from: trunc + 'იდან', for: trunc + 'ისთვის',
+                toward: trunc + 'ისკენ', to: last + 'მდე',
+                pl_nom: trunc + 'ები', pl_erg: trunc + 'ებმა', pl_dat: trunc + 'ებს',
+                pl_gen: trunc + 'ების', pl_ins: trunc + 'ებით', pl_in: trunc + 'ებში',
+                pl_on: trunc + 'ებზე', pl_with: trunc + 'ებთან', pl_from: trunc + 'ებიდან',
+                pl_for: trunc + 'ებისთვის', pl_to: trunc + 'ებამდე',
+            };
+            inflected = table[tag] || last;
+        } else if (last && 'ეოუ'.includes(last[last.length - 1])) {
+            const table = {
+                nom: last, erg: last + 'მ', dat: last + 'ს', gen: last + 'ს',
+                ins: last + 'თი', adv: last + 'დ', in: last + 'ში', on: last + 'ზე',
+                with: last + 'სთან', from: last + 'დან', for: last + 'სთვის',
+                toward: last + 'სკენ', to: last + 'მდე',
+                pl_nom: last + 'ები', pl_erg: last + 'ებმა', pl_dat: last + 'ებს',
+                pl_gen: last + 'ების', pl_ins: last + 'ებით', pl_in: last + 'ებში',
+                pl_on: last + 'ებზე', pl_with: last + 'ებთან', pl_from: last + 'ებიდან',
+                pl_for: last + 'ებისთვის', pl_to: last + 'ებამდე',
+            };
+            inflected = table[tag] || last;
+        } else {
+            const stem = last;
+            const table = {
+                nom: stem, erg: stem + 'მა', dat: stem + 'ს', gen: stem + 'ის',
+                ins: stem + 'ით', adv: stem + 'ად', in: stem + 'ში', on: stem + 'ზე',
+                with: stem + 'თან', from: stem + 'იდან', for: stem + 'ისთვის',
+                toward: stem + 'ისკენ', to: stem + 'ამდე',
+                pl_nom: stem + 'ები', pl_erg: stem + 'ებმა', pl_dat: stem + 'ებს', pl_gen: stem + 'ების',
+            };
+            inflected = table[tag] || last;
+        }
+        return prefix ? `${prefix} ${inflected}`.trim() : inflected;
+    }
+
+    const KA_PHONETIC_FOLD_MAP = {
+        'ქ': 'კ', 'ყ': 'კ', 'ფ': 'პ', 'თ': 'ტ', 'ჭ': 'ჩ', 'წ': 'ც',
+        'ძ': 'ზ', 'ჟ': 'ჯ', 'ღ': 'გ', 'ხ': 'ჰ', 'უ': 'ვ',
+    };
+    const KA_VOWELS_SET = new Set(['ა', 'ე', 'ი', 'ო', 'უ']);
+
+    function foldKaPhonetic(str) {
+        let out = '';
+        for (const ch of String(str || '')) out += KA_PHONETIC_FOLD_MAP[ch] || ch;
+        return out;
+    }
+
+    function kaPhoneticNorm(word) {
+        const [stem] = stripKaCaseSuffix(word);
+        return foldKaPhonetic(stem);
+    }
+
+    function enTokenToKaPhonetic(token) {
+        let low = String(token || '').toLowerCase().replace(/[^a-z]/g, '');
+        if (!low) return '';
+        if (low.length >= 4 && low.endsWith('e') && !'aeiouy'.includes(low[low.length - 2])) {
+            low = low.slice(0, -1);
+        }
+        const digraphs = [
+            ['tch', 'ჩ'], ['sch', 'შ'], ['sh', 'შ'], ['ch', 'ჩ'], ['th', 'ტ'],
+            ['ph', 'პ'], ['wh', 'ვ'], ['ck', 'კ'], ['qu', 'კვ'], ['ae', 'ე'],
+            ['ai', 'ეი'], ['ay', 'ეი'], ['ei', 'ეი'], ['ee', 'ი'], ['oo', 'ვ'],
+            ['ea', 'ი'], ['ou', 'ავ'], ['ow', 'ოვ'], ['gh', ''], ['kn', 'ნ'], ['wr', 'რ'],
+        ];
+        const single = {
+            a: 'ა', b: 'ბ', c: 'კ', d: 'დ', e: 'ე', f: 'პ', g: 'გ',
+            h: 'ჰ', i: 'ი', j: 'ჯ', k: 'კ', l: 'ლ', m: 'მ', n: 'ნ',
+            o: 'ო', p: 'პ', q: 'კ', r: 'რ', s: 'ს', t: 'ტ', u: 'ვ',
+            v: 'ვ', w: 'ვ', x: 'კს', y: 'ი', z: 'ზ',
+        };
+        let res = '';
+        let i = 0;
+        while (i < low.length) {
+            let hit = false;
+            for (const [dg, rep] of digraphs) {
+                if (low.startsWith(dg, i)) {
+                    res += rep;
+                    i += dg.length;
+                    hit = true;
+                    break;
+                }
+            }
+            if (hit) continue;
+            const ch = low[i];
+            if (i + 1 < low.length && low[i + 1] === ch && !'aeiou'.includes(ch)) i++;
+            res += single[ch] || '';
+            i++;
+        }
+        return foldKaPhonetic(res);
+    }
+
+    function levenshteinSim(a, b) {
+        if (!a || !b) return 0;
+        if (a === b) return 1;
+        const la = a.length, lb = b.length;
+        let prev = Array.from({ length: lb + 1 }, (_, j) => j);
+        for (let i = 1; i <= la; i++) {
+            const cur = [i];
+            const ca = a[i - 1];
+            for (let j = 1; j <= lb; j++) {
+                const cost = ca === b[j - 1] ? 0 : 1;
+                cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+            }
+            prev = cur;
+        }
+        return Math.max(0, 1 - prev[lb] / Math.max(la, lb));
+    }
+
+    function phoneticSimilarityEnKa(enToken, kaWord) {
+        if (!enToken || !kaWord || KA_COMMON_NON_ENTITY_WORDS.has(kaWord)) return 0;
+        const a = enTokenToKaPhonetic(enToken);
+        const [strippedStem] = stripKaCaseSuffix(kaWord);
+        let b = foldKaPhonetic(strippedStem);
+        // Preserve stem-final შ/ზ on nominative foreign surnames (e.g. Kirsch -> კირში)
+        if (kaWord.endsWith('ი') && (kaWord.endsWith('ში') || kaWord.endsWith('ზე')) && kaWord.length >= 4) {
+            const nomCand = foldKaPhonetic(kaWord.slice(0, -1));
+            if (levenshteinSim(a, nomCand) > levenshteinSim(a, b)) b = nomCand;
+        }
+        if (a.length < 2 || b.length < 2) return 0;
+        let fullSim = levenshteinSim(a, b);
+        const ca = Array.from(a).filter(ch => !KA_VOWELS_SET.has(ch)).join('');
+        const cb = Array.from(b).filter(ch => !KA_VOWELS_SET.has(ch)).join('');
+        let consSim = (ca.length >= 2 && cb.length >= 2) ? levenshteinSim(ca, cb) : fullSim;
+        if (enToken.toLowerCase().includes('th') && b.startsWith('ს') && a.startsWith('ტ')) {
+            const altFull = levenshteinSim('ს' + a.slice(1), b);
+            const altCons = (ca.length >= 2 && cb.length >= 2) ? levenshteinSim('ს' + ca.slice(1), cb) : altFull;
+            fullSim = Math.max(fullSim, altFull * 0.96);
+            consSim = Math.max(consSim, altCons * 0.96);
+        }
+        return 0.55 * fullSim + 0.45 * consSim;
+    }
+
+    function decomposeCompoundEnTerm(term) {
+        const clean = String(term || '').trim().replace(/['’]s$/, '');
+        if (!clean) return null;
+        const parts = clean.split(/[\s-]+/).map(p => p.toLowerCase()).filter(Boolean);
+        if (parts.length === 2) {
+            const [p1, p2] = parts;
+            const p2Sing = (p2.endsWith('s') && p2.length > 4 && !EN_COMPOUND_HEAD_KA_STEMS[p2]) ? p2.slice(0, -1) : p2;
+            if (EN_COMPOUND_PREFIX_KA_STEMS[p1] && EN_COMPOUND_HEAD_KA_STEMS[p2Sing]) {
+                return [EN_COMPOUND_PREFIX_KA_STEMS[p1], EN_COMPOUND_HEAD_KA_STEMS[p2Sing]];
+            }
+            return null;
+        }
+        if (parts.length === 1) {
+            const w = parts[0];
+            const wSing = (w.endsWith('s') && w.length > 6) ? w.slice(0, -1) : w;
+            for (const [pref, prefStems] of Object.entries(EN_COMPOUND_PREFIX_KA_STEMS)) {
+                if (wSing.startsWith(pref) && wSing.length > pref.length + 2) {
+                    const rest = wSing.slice(pref.length);
+                    if (EN_COMPOUND_HEAD_KA_STEMS[rest]) {
+                        return [prefStems, EN_COMPOUND_HEAD_KA_STEMS[rest]];
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    function extractEnCompoundPrefixWord(term) {
+        const clean = String(term || '').trim().replace(/['’]s$/, '').toLowerCase();
+        const parts = clean.split(/[\s-]+/).filter(Boolean);
+        if (parts.length === 2 && EN_COMPOUND_PREFIX_KA_STEMS[parts[0]]) return parts[0];
+        if (parts.length === 1) {
+            const w = parts[0];
+            const wSing = (w.endsWith('s') && w.length > 6) ? w.slice(0, -1) : w;
+            for (const pref of Object.keys(EN_COMPOUND_PREFIX_KA_STEMS)) {
+                if (wSing.startsWith(pref) && wSing.length > pref.length + 2 && EN_COMPOUND_HEAD_KA_STEMS[wSing.slice(pref.length)]) {
+                    return pref;
+                }
+            }
+        }
+        return '';
+    }
+
+    function extractKaSpansForCompound(georgianText, prefStems, headStems) {
+        const matches = [];
+        const tokens = [];
+        for (const m of String(georgianText || '').matchAll(/[\u10A0-\u10FF]+/g)) {
+            tokens.push([m.index, m.index + m[0].length, m[0]]);
+        }
+        const used = new Set();
+        for (let i = 0; i < tokens.length - 1; i++) {
+            const [s1, e1, w1] = tokens[i];
+            const [s2, e2, w2] = tokens[i + 1];
+            const gap = georgianText.slice(e1, s2);
+            if (!/^\s+$/.test(gap)) continue;
+            if (prefStems.some(ps => w1.startsWith(ps)) && headStems.some(hs => w2.startsWith(hs))) {
+                matches.push([s1, e2, georgianText.slice(s1, e2), w2]);
+                used.add(i);
+                used.add(i + 1);
+            }
+        }
+        for (let i = 0; i < tokens.length; i++) {
+            if (used.has(i)) continue;
+            const [s1, e1, w1] = tokens[i];
+            if (w1.length < 7) continue;
+            if (prefStems.some(ps => w1.startsWith(ps)) && headStems.some(hs => w1.slice(2).includes(hs))) {
+                matches.push([s1, e1, w1, w1]);
+            }
+        }
+        return matches;
+    }
+
+    function extractBilingualEntityLocks(source, translated, srcLang = 'en', tgtLang = 'ka') {
+        if (!source || !translated) return {};
+        const sLang = String(srcLang || 'en').toLowerCase().slice(0, 2);
+        const tLang = String(tgtLang || 'ka').toLowerCase().slice(0, 2);
+        const srcStr = String(source);
+        const trStr = String(translated);
+        const locks = {};
+
+        if (sLang === 'en' && tLang === 'ka') {
+            const kaTokens = [];
+            for (const m of trStr.matchAll(/[\u10A0-\u10FF]+/g)) {
+                kaTokens.push([m.index, m.index + m[0].length, m[0]]);
+            }
+            if (!kaTokens.length) return {};
+
+            // A. Multi-word proper names (e.g. "Kaelen Thorne", "Robert Langdon", "Edmond Kirsch")
+            const seenMulti = [];
+            for (const m of srcStr.matchAll(/(?<![A-Za-z])([A-Z][a-z]{2,18}(?:\s+[A-Z][a-z]{2,18}){1,2})(?![A-Za-z])/g)) {
+                const phrase = m[1].replace(/\s+/g, ' ').trim();
+                const parts = phrase.split(' ');
+                if (ENTITY_EXTRACT_STOPWORDS.has(parts[0].toLowerCase()) || ENTITY_EXTRACT_STOPWORDS.has(parts[parts.length - 1].toLowerCase())) continue;
+                if (!seenMulti.includes(phrase)) seenMulti.push(phrase);
+            }
+
+            const lockedParts = new Set();
+            for (const phrase of seenMulti.slice(0, 12)) {
+                const comp = decomposeCompoundEnTerm(phrase);
+                if (comp) {
+                    const cHits = extractKaSpansForCompound(trStr, comp[0], comp[1]);
+                    if (cHits.length) {
+                        const [, , rawSpan, lastW] = cHits[0];
+                        const spanParts = rawSpan.split(/\s+/);
+                        const normLast = normalizeKaWordToNominative(lastW);
+                        locks[phrase] = spanParts.length > 1 ? `${spanParts.slice(0, -1).join(' ')} ${normLast}`.trim() : normLast;
+                        continue;
+                    }
+                }
+                const enParts = phrase.split(' ');
+                const k = enParts.length;
+                let bestScore = 0;
+                let bestSpan = null;
+                for (let i = 0; i <= kaTokens.length - k; i++) {
+                    let okGap = true;
+                    for (let j = 0; j < k - 1; j++) {
+                        if (!/^\s+$/.test(trStr.slice(kaTokens[i + j][1], kaTokens[i + j + 1][0]))) {
+                            okGap = false;
+                            break;
+                        }
+                    }
+                    if (!okGap) continue;
+                    const candWords = [];
+                    for (let j = 0; j < k; j++) candWords.push(kaTokens[i + j][2]);
+                    const sims = enParts.map((ep, j) => phoneticSimilarityEnKa(ep, candWords[j]));
+                    if (sims.every(sc => sc >= 0.56)) {
+                        const avgSc = sims.reduce((a, b) => a + b, 0) / k;
+                        if (avgSc >= 0.66 && avgSc > bestScore) {
+                            bestScore = avgSc;
+                            bestSpan = candWords;
+                        }
+                    }
+                }
+                if (bestSpan) {
+                    const normLast = normalizeKaWordToNominative(bestSpan[bestSpan.length - 1], enParts[enParts.length - 1]);
+                    locks[phrase] = [...bestSpan.slice(0, -1), normLast].join(' ');
+                    for (let j = 0; j < enParts.length; j++) {
+                        const ep = enParts[j];
+                        if (ep.length >= 4 && !ENTITY_EXTRACT_STOPWORDS.has(ep.toLowerCase()) && !locks[ep]) {
+                            locks[ep] = normalizeKaWordToNominative(bestSpan[j], ep);
+                            lockedParts.add(ep);
+                        }
+                    }
+                }
+            }
+
+            // B. Compound & unique capitalized single-word book terms (e.g. "Glassweaver")
+            const singleCandidates = [];
+            for (const m of srcStr.matchAll(/(?<![A-Za-z])([A-Z][a-z]{5,24})(?![A-Za-z])/g)) {
+                const tok = m[1];
+                const tokBase = (tok.endsWith('s') && decomposeCompoundEnTerm(tok.slice(0, -1))) ? tok.slice(0, -1) : tok;
+                if (ENTITY_EXTRACT_STOPWORDS.has(tokBase.toLowerCase()) || locks[tokBase]) continue;
+                if (decomposeCompoundEnTerm(tokBase) && !singleCandidates.includes(tokBase)) singleCandidates.push(tokBase);
+            }
+            for (const m of srcStr.matchAll(/(?<=[a-z,;:]\s)([A-Z][a-z]{3,20})(?![A-Za-z])/g)) {
+                const tok = m[1];
+                if (ENTITY_EXTRACT_STOPWORDS.has(tok.toLowerCase()) || locks[tok] || lockedParts.has(tok)) continue;
+                if (!singleCandidates.includes(tok)) singleCandidates.push(tok);
+            }
+
+            for (const tok of singleCandidates.slice(0, 16)) {
+                const comp = decomposeCompoundEnTerm(tok);
+                if (comp) {
+                    const cHits = extractKaSpansForCompound(trStr, comp[0], comp[1]);
+                    if (cHits.length) {
+                        const [, , rawSpan, lastW] = cHits[0];
+                        const spanParts = rawSpan.split(/\s+/);
+                        const normLast = normalizeKaWordToNominative(lastW);
+                        locks[tok] = spanParts.length > 1 ? `${spanParts.slice(0, -1).join(' ')} ${normLast}`.trim() : normLast;
+                        continue;
+                    }
+                }
+                let bestSc = 0;
+                let bestW = '';
+                for (const [, , kw] of kaTokens) {
+                    if (kw.length < 4) continue;
+                    const sc = phoneticSimilarityEnKa(tok, kw);
+                    if (sc >= 0.72 && sc > bestSc) {
+                        bestSc = sc;
+                        bestW = kw;
+                    }
+                }
+                if (bestW) locks[tok] = normalizeKaWordToNominative(bestW, tok);
+            }
+        } else if (sLang === 'ka' && tLang === 'en') {
+            const kaWords = (srcStr.match(/[\u10A0-\u10FF]{4,}/g) || []).filter(w => !KA_COMMON_NON_ENTITY_WORDS.has(w));
+            const enNames = [];
+            for (const m of trStr.matchAll(/(?<=[a-z,;:]\s)([A-Z][a-z]{3,20})(?![A-Za-z])/g)) {
+                const enTok = m[1];
+                if (!ENTITY_EXTRACT_STOPWORDS.has(enTok.toLowerCase()) && !enNames.includes(enTok)) enNames.push(enTok);
+            }
+            for (const enTok of enNames.slice(0, 10)) {
+                let bestSc = 0;
+                let bestKa = '';
+                for (const kw of kaWords) {
+                    const sc = phoneticSimilarityEnKa(enTok, kw);
+                    if (sc >= 0.74 && sc > bestSc) {
+                        bestSc = sc;
+                        bestKa = kw;
+                    }
+                }
+                if (bestKa) locks[normalizeKaWordToNominative(bestKa)] = enTok;
+            }
+        }
+
+        return locks;
+    }
+
+    const KA_LITERAL_NOUN_SOURCE_GUARDS = {
+        'მტვერ': /\b(?:dust|powder|ash|ashes|soot)\b/i,
+        'ფანჯარ': /\bwindows?\b/i,
+        'ფანჯრ': /\bwindows?\b/i,
+        'ბოთლ': /\bbottles?\b/i,
+        'ჭიქ': /\b(?:cups?|mugs?|goblets?|tumblers?)\b/i,
+        'კარ': /\b(?:doors?|gates?)\b/i,
+        'კედელ': /\bwalls?\b/i,
+        'კედლ': /\bwalls?\b/i,
+        'იატაკ': /\bfloors?\b/i,
+        'სახურავ': /\broofs?\b/i,
+        'ნამსხვრევ': /\b(?:shards?|splinters?|fragments?|pieces?)\b/i,
+        'პრიზმ': /\bprisms?\b/i,
+        'ლინზ': /\blens(?:es)?\b/i,
+        'სარკ': /\bmirrors?\b/i,
+        'თას': /\b(?:chalices?|bowls?|cups?)\b/i,
+        'თაღ': /\barch(?:es)?\b/i,
+        'ხიდ': /\bbridges?\b/i,
+        'კოშკ': /\btowers?\b/i,
+        'დარბაზ': /\bhalls?\b/i,
+        'სასახლ': /\bpalaces?\b/i,
+        'თვალ': /\beyes?\b/i,
+        'ქალაქ': /\bcit(?:y|ies)\b/i,
+        'სახლ': /\bhouses?\b/i,
+    };
+
+    const KA_POSTPOSITION_OR_VERB_STOP = new Set([
+        'ქვეშ', 'ზემოთ', 'ქვემოთ', 'შემდეგ', 'გარეშე', 'მიუხედავად', 'შორის', 'გარშემო',
+        'მიღმა', 'წინ', 'უკან', 'გასწვრივ', 'მსგავსად', 'ნაცვლად', 'გამო', 'მიერ', 'მიმართ',
+        'იყო', 'არის', 'იქნება', 'გახდა', 'ჩანდა', 'ეკიდა', 'იდგა', 'დევს', 'აქვს', 'ჰქონდა',
+    ]);
+
+    function unifyGeorgianEntityTerm(sourceText, georgianText, enTerm, canonicalKa) {
+        const src = String(sourceText || '');
+        const ka = String(georgianText || '');
+        const enClean = String(enTerm || '').trim();
+        const kaClean = String(canonicalKa || '').trim();
+        if (!src || !ka || enClean.length < 3 || kaClean.length < 3) return { text: ka, changed: false };
+
+        if (!new RegExp(`\\b${escapeRegex(enClean)}(?:s|'s|’s)?\\b`, 'i').test(src)) {
+            return { text: ka, changed: false };
+        }
+
+        const kaCanonWords = kaClean.match(/[\u10A0-\u10FF]+/g) || [];
+        if (!kaCanonWords.length) return { text: ka, changed: false };
+        const canonStems = kaCanonWords.map(extractKaStem);
+
+        let out = ka;
+        let changed = false;
+
+        // Pass 1: Untransliterated raw Latin leak (optionally with hyphenated Georgian case suffix)
+        const latinRe = new RegExp(
+            `(?<![A-Za-z])${escapeRegex(enClean)}(s)?(?:-(ებისთვის|ებიდან|ებთან|ებში|ებზე|ებმა|ების|ებით|ებს|ები|ისთვის|ისკენ|იდან|ამდე|თან|ში|ზე|მა|ის|ით|ად|ს))?(?![A-Za-zა-ჰ])`,
+            'gi'
+        );
+        const afterLatin = out.replace(latinRe, (_, isPl, hsuf) => {
+            let ctag = isPl ? 'pl_nom' : 'nom';
+            if (hsuf) [, ctag] = stripKaCaseSuffix('ქქქ' + hsuf);
+            return inflectGeorgianLemma(kaClean, ctag);
+        });
+        if (afterLatin !== out) { out = afterLatin; changed = true; }
+
+        // Pass 2: Compound literary term drift (e.g. Glassweaver: მინის მქსოველს -> შუშის მქსოველს)
+        const comp = decomposeCompoundEnTerm(enClean);
+        if (comp) {
+            const cHits = extractKaSpansForCompound(out, comp[0], comp[1]);
+            for (let idx = cHits.length - 1; idx >= 0; idx--) {
+                const [start, end, rawSpan, lastW] = cHits[idx];
+                const spanWords = rawSpan.split(/\s+/);
+                if (spanWords.length === kaCanonWords.length && spanWords.every((sw, j) => sw.startsWith(canonStems[j]))) {
+                    continue;
+                }
+                const [, ctag] = stripKaCaseSuffix(lastW);
+                const repl = inflectGeorgianLemma(kaClean, ctag);
+                if (repl && repl !== rawSpan) {
+                    out = out.slice(0, start) + repl + out.slice(end);
+                    changed = true;
+                }
+            }
+
+            // Pass 2b: Modifier-anchored compound hallucination recovery (e.g. შუშის მტვერი -> შუშის ქსოვა)
+            if (!canonStems.every(cs => stemInText(cs, out))) {
+                const enPrefWord = extractEnCompoundPrefixWord(enClean);
+                const standalonePrefInSrc = Boolean(enPrefWord && new RegExp(`\\b${escapeRegex(enPrefWord)}s?\\b`, 'i').test(src));
+                if (!standalonePrefInSrc) {
+                    const tokens = [];
+                    for (const m of out.matchAll(/[\u10A0-\u10FF]+/g)) tokens.push([m.index, m.index + m[0].length, m[0]]);
+                    const modRepls = [];
+                    for (let idxT = 0; idxT < tokens.length - 1; idxT++) {
+                        const [s1, e1, w1] = tokens[idxT];
+                        const [s2, e2, w2] = tokens[idxT + 1];
+                        if (!/^\s+$/.test(out.slice(e1, s2))) continue;
+                        if (!comp[0].some(ps => w1.startsWith(ps))) continue;
+                        if (w2.length < 4 || KA_COMMON_NON_ENTITY_WORDS.has(w2) || KA_POSTPOSITION_OR_VERB_STOP.has(w2)) continue;
+                        if (/(?:ობდა|ავდა|ებდა|ოდა|ავს|ებს|დეს|ნენ|ოდნენ)$/.test(w2)) continue;
+                        let guarded = false;
+                        for (const [gStem, gRe] of Object.entries(KA_LITERAL_NOUN_SOURCE_GUARDS)) {
+                            if (w2.startsWith(gStem) && gRe.test(src)) { guarded = true; break; }
+                        }
+                        if (guarded) continue;
+                        const [, ctag] = stripKaCaseSuffix(w2);
+                        const repl = inflectGeorgianLemma(kaClean, ctag);
+                        if (repl && repl !== out.slice(s1, e2)) modRepls.push([s1, e2, repl]);
+                    }
+                    for (let r = modRepls.length - 1; r >= 0; r--) {
+                        const [s, e, repl] = modRepls[r];
+                        out = out.slice(0, s) + repl + out.slice(e);
+                        changed = true;
+                    }
+                }
+            }
+
+            // Pass 2c: Phonetic transliteration drift of compound term (e.g. გლასვივერს -> შუშის მქსოველს)
+            if (!canonStems.some(cs => stemInText(cs, out))) {
+                const tokMatches = Array.from(out.matchAll(/[\u10A0-\u10FF]{5,}/g));
+                for (let idx = tokMatches.length - 1; idx >= 0; idx--) {
+                    const mTok = tokMatches[idx];
+                    const w = mTok[0];
+                    if (phoneticSimilarityEnKa(enClean, w) >= 0.72) {
+                        const [, ctag] = stripKaCaseSuffix(w);
+                        const repl = inflectGeorgianLemma(kaClean, ctag);
+                        if (repl && repl !== w) {
+                            out = out.slice(0, mTok.index) + repl + out.slice(mTok.index + w.length);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            return { text: out, changed };
+        }
+
+        // Pass 3: Multi-word proper name phonetic drift (e.g. Kaelen Thorne: კაელენ სორნმა -> კელენ თორნმა)
+        const enParts = enClean.split(/\s+/);
+        if (enParts.length >= 2 && enParts.every(p => /^[A-Z]/.test(p))) {
+            const k = enParts.length;
+            const kaToks = [];
+            for (const m of out.matchAll(/[\u10A0-\u10FF]+/g)) kaToks.push([m.index, m.index + m[0].length, m[0]]);
+            const repls = [];
+            let i = 0;
+            while (i <= kaToks.length - k) {
+                let okGap = true;
+                for (let j = 0; j < k - 1; j++) {
+                    if (!/^\s+$/.test(out.slice(kaToks[i + j][1], kaToks[i + j + 1][0]))) { okGap = false; break; }
+                }
+                if (!okGap) { i++; continue; }
+                const candWords = [];
+                for (let j = 0; j < k; j++) candWords.push(kaToks[i + j][2]);
+                if (candWords.length === kaCanonWords.length && candWords.every((cw, j) => cw.startsWith(canonStems[j]))) {
+                    i += k;
+                    continue;
+                }
+                const sims = enParts.map((ep, j) => phoneticSimilarityEnKa(ep, candWords[j]));
+                if (sims.every(sc => sc >= 0.54) && (sims.reduce((a, b) => a + b, 0) / k) >= 0.65) {
+                    let [, ctag] = stripKaCaseSuffix(candWords[k - 1]);
+                    if ((ctag === 'in' || ctag === 'on') && (kaClean.endsWith('ში') || kaClean.endsWith('ზე'))) {
+                        ctag = 'nom';
+                    }
+                    const repl = inflectGeorgianLemma(kaClean, ctag);
+                    const spanStart = kaToks[i][0], spanEnd = kaToks[i + k - 1][1];
+                    if (repl && repl !== out.slice(spanStart, spanEnd)) repls.push([spanStart, spanEnd, repl]);
+                    i += k;
+                    continue;
+                }
+                i++;
+            }
+            for (let r = repls.length - 1; r >= 0; r--) {
+                const [s, e, repl] = repls[r];
+                out = out.slice(0, s) + repl + out.slice(e);
+                changed = true;
+            }
+            return { text: out, changed };
+        }
+
+        // Pass 4: Single-word proper name phonetic drift (e.g. Kaelen: კაელენმა -> კელენმა)
+        if (
+            enParts.length === 1
+            && enClean.length >= 4
+            && /^[A-Z]/.test(enClean)
+            && !ENTITY_EXTRACT_STOPWORDS.has(enClean.toLowerCase())
+            && kaCanonWords.length === 1
+        ) {
+            const canonStem = canonStems[0];
+            const tokMatches = Array.from(out.matchAll(/[\u10A0-\u10FF]{4,}/g));
+            for (let idx = tokMatches.length - 1; idx >= 0; idx--) {
+                const mTok = tokMatches[idx];
+                const w = mTok[0];
+                if (w.startsWith(canonStem) || KA_COMMON_NON_ENTITY_WORDS.has(w)) continue;
+                if (phoneticSimilarityEnKa(enClean, w) >= 0.72) {
+                    const [, ctag] = stripKaCaseSuffix(w);
+                    const repl = inflectGeorgianLemma(kaClean, ctag);
+                    if (repl && repl !== w) {
+                        out = out.slice(0, mTok.index) + repl + out.slice(mTok.index + w.length);
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        return { text: out, changed };
+    }
+
+    // ── Source-Triggered Per-Chunk Micro-Hints ([Chunk Locks], <0.3ms) ──
+    const KA_PARONYM_CHUNK_RULES = [
+        [/(?<![\u10A0-\u10FF])კედ(?:არ|რ(?:ის|ი|მა|ს|ით|ებ[ა-ჰ]*|ში|ზე|თან|იდან)?)(?![ა-ჰ])/, null, 'კედარი/კედრის = cedar tree (NOT wall/fortress)'],
+        [/(?<![\u10A0-\u10FF])მეფ(?:ე|ეს|ემ|ის|ეთ|ებ[ა-ჰ]*)(?![ა-ჰ])/, /(?<![\u10A0-\u10FF])(?:თამარ|დავით|ერეკლ|გიორგ)/, 'მეფე/მეფეს = the king (keep generic; do NOT invent a specific monarch name unless named in source)'],
+        [/(?<![\u10A0-\u10FF])ტყვ(?:ე|ედ|ეს|ემ|ის|ეობ[ა-ჰ]*|ებ[ა-ჰ]*)(?![ა-ჰ])/, null, 'ტყვე = captive/prisoner (NOT forest/ტყე)'],
+        [/(?<![\u10A0-\u10FF])მთავარ(?:ი|მა|ს|ის|ით|ებ[ა-ჰ]*)?(?![ა-ჰ])/, null, 'მთავარი = main/chief/prince (NOT moon/მთვარე)'],
+        [/(?<![\u10A0-\u10FF])ბრალ(?:ი|მა|ს|ის|ით|დებ[ა-ჰ]*)(?![ა-ჰ])/, null, 'ბრალი = guilt/blame (NOT blind/ბრმა)'],
+        [/(?<![\u10A0-\u10FF])მსახურ(?:ი|მა|ს|ის|ად|ებ[ა-ჰ]*)(?![ა-ჰ])/, null, 'მსახური = servant/attendant (NOT job/employment)'],
+        [/(?<![\u10A0-\u10FF])წყ(?:ალ(?:ი|მა|ს|ში|ზე|თან)?|ლ(?:ის|ით|იდან|ებ[ა-ჰ]*))(?![ა-ჰ])/, null, 'წყალი/წყლის = water (NOT year/წელი)'],
+        [/(?<![\u10A0-\u10FF])ხევ(?:ი|მა|ს|ის|ში|ით)(?![ა-ჰ])/, /(?<![\u10A0-\u10FF])ხელ(?:ი|მა|ს|ის|ში|ით|ებ)/, 'ხევი = gorge/ravine (NOT hand/ხელი)'],
+        [/(?<![\u10A0-\u10FF])ციხ(?:ე|ემ|ეს|ის|ეში|ეებ)(?![ა-ჰ])/, /წიგნ/, 'ციხე = fortress/prison (NOT book/წიგნი)'],
+        [/(?<![\u10A0-\u10FF])ბაღ(?:ი|მა|ს|ის|ში|ებ)(?![ა-ჰ])/, /(?<![\u10A0-\u10FF])ბარ(?:ი|ში|ის|ს|იდან)(?![ა-ჰ])/, 'ბაღი = garden/orchard (NOT bar/tavern/lowland)'],
+        [/(?<![\u10A0-\u10FF])ბარ(?:ი|ში|ის|ს|იდან)(?![ა-ჰ])/, /(?<![\u10A0-\u10FF])ბაღ(?:ი|მა|ს|ის|ში|ებ)(?![ა-ჰ])/, 'ბარი = lowland/plain/bar (NOT garden/orchard)'],
+        [/(?<![\u10A0-\u10FF])გუნდ(?:ი|მა|ს|ის|ში|ებ)(?![ა-ჰ])/, /(?<![\u10A0-\u10FF])გულ(?:ი|მა|ს|ის|ით|ში)(?![ა-ჰ])/, 'გუნდი = team/choir/squad (NOT heart/გული)'],
+    ];
+
+    const KA_CONTEXTUAL_PARONYM_CHUNK_RULES = [
+        [/(?<![\u10A0-\u10FF])ხელ(?:ი|მა|ს|ის|ით|ში|ებ)(?![ა-ჰ])/, /ხევ|მთ|მდინარ|კლდ/, /(?<![\u10A0-\u10FF])ხევ(?:ი|მა|ს|ის|ში|ით|ებ)/, 'ხელი = hand/arm (NOT gorge/ravine)'],
+        [/(?<![\u10A0-\u10FF])წიგნ(?:ი|მა|ს|ის|ში|ებ)(?![ა-ჰ])/, /ციხ|კოშკ|გალავან|მეფ|ომ|ჯარ/, /(?<![\u10A0-\u10FF])ციხ(?:ე|ემ|ეს|ის|ეში|ეებ)/, 'წიგნი = book (NOT fortress/prison)'],
+        [/(?<![\u10A0-\u10FF])გულ(?:ი|მა|ს|ის|ით|ში)(?![ა-ჰ])/, /გუნდ|სიმღერ|მგალობელ|მოთამაშ/, /(?<![\u10A0-\u10FF])გუნდ(?:ი|მა|ს|ის|ში|ებ)/, 'გული = heart (NOT choir/team)'],
+    ];
+
+    const KA_IDIOM_AND_CULTURE_CHUNK_RULES = [
+        [/(?<![\u10A0-\u10FF])სულ(?:ი|ს)\s+(?:მოითქვ|ითქვამ)/, 'სული მოითქვა = caught his/her breath (NOT calm down)'],
+        [/(?<![\u10A0-\u10FF])ენით\s+დაკოდილ/, 'ენით დაკოდილი = wounded by harsh words'],
+        [/(?<![\u10A0-\u10FF])ხელ(?:ი|ს)\s+ჩაიქნი/, 'ხელი ჩაიქნია = gave up'],
+        [/(?<![\u10A0-\u10FF])ფეხ(?:ი|ს)\s+(?:აუწყ|უწყობ)/, 'ფეხი აუწყო = kept pace with'],
+        [/(?<![\u10A0-\u10FF])გულთან\s+ახლოს\s+მიიტან/, 'გულთან ახლოს მიიტანა = took deeply to heart'],
+        [/(?<![\u10A0-\u10FF])დილაუთენია(?![ა-ჰ])/, "დილაუთენია = at dawn (adverb, NOT a person's name)"],
+        [/(?<![\u10A0-\u10FF])ნეტავ(?![ა-ჰ])/, 'ნეტავ = if only / I wish (preserve exact verb person/number)'],
+        [/(?<![\u10A0-\u10FF])თურმე(?![ა-ჰ])/, 'თურმე = apparently / evidently / it turned out'],
+        [/(?<![\u10A0-\u10FF])ბებია/, 'ბებია = grandmother (NOT aunt)'],
+        [/(?<![\u10A0-\u10FF])სვეტიცხოვ/, 'სვეტიცხოველი = Svetitskhoveli'],
+        [/(?<![\u10A0-\u10FF])მცხეთ/, 'მცხეთა = Mtskheta'],
+        [/(?<![\u10A0-\u10FF])სვანეთ/, 'სვანეთი = Svaneti'],
+        [/(?<![\u10A0-\u10FF])ვაჟა-ფშაველ/, 'ვაჟა-ფშაველა = Vazha-Pshavela'],
+        [/(?<![\u10A0-\u10FF])რუსთაველ/, 'შოთა რუსთაველი = Shota Rustaveli'],
+        [/(?<![\u10A0-\u10FF])ვეფხისტყაოს/, "ვეფხისტყაოსანი = The Knight in the Panther's Skin"],
+        [/(?<![\u10A0-\u10FF])დავით\s+აღმაშენებ/, 'დავით აღმაშენებელი = David the Builder'],
+        [/(?<![\u10A0-\u10FF])თამარ\s+მეფ|მეფე\s+თამარ/, 'თამარ მეფე = Queen Tamar'],
+        [/(?<![\u10A0-\u10FF])გელათ/, 'გელათი = Gelati'],
+        [/(?<![\u10A0-\u10FF])ვარძი/, 'ვარძია = Vardzia'],
+        [/(?<![\u10A0-\u10FF])გული\s+დასწყდ/, 'გული დასწყდა = felt disappointed/heartbroken'],
+        [/(?<![\u10A0-\u10FF])თვალი\s+გაუსწორ/, 'თვალი გაუსწორა = faced squarely / looked straight in the eye'],
+        [/(?<![\u10A0-\u10FF])ფეხი\s+აითრი/, "ფეხი აითრია = dragged one's feet / hesitated"],
+        [/(?<![\u10A0-\u10FF])კბილი\s+დაადგ/, "კბილი დაადგა = set one's sights on"],
+        [/(?<![\u10A0-\u10FF])თავი\s+შეიკავ/, 'თავი შეიკავა = held back / refrained'],
+        [/(?<![\u10A0-\u10FF])ყურადღება\s+არ\s+მიაქცი/, 'ყურადღება არ მიაქცია = paid no attention'],
+        [/(?<![\u10A0-\u10FF])ენა\s+ჩაუვარდ/, 'ენა ჩაუვარდა = was left speechless'],
+        [/(?<![\u10A0-\u10FF])გულზე\s+მოეშვ/, 'გულზე მოეშვა = felt a wave of relief'],
+        [/(?<![\u10A0-\u10FF])ხელცარიელ/, 'ხელცარიელი = empty-handed'],
+        [/(?<![\u10A0-\u10FF])უკან\s+არ\s+დაიხი/, 'უკან არ დაიხია = did not back down'],
+        [/(?<![\u10A0-\u10FF])თავი\s+მოაბ/, 'თავი მოაბა = managed to finish / pulled together'],
+        [/(?<![\u10A0-\u10FF])შუბლი\s+შეიკრ/, "შუბლი შეიკრა = furrowed one's brow / frowned"],
+        [/(?<![\u10A0-\u10FF])მხრები\s+აიჩეჩ/, 'მხრები აიჩეჩა = shrugged'],
+        [/(?<![\u10A0-\u10FF])ცაზე\s+ფრინავ/, 'ცაზე ფრინავდა = was over the moon'],
+        [/(?<![\u10A0-\u10FF])ქვა\s+ქვაზე\s+არ\s+დატოვ/, 'ქვა ქვაზე არ დატოვა = left no stone unturned'],
+        [/(?<![\u10A0-\u10FF])თვალი\s+მოჰკრ/, 'თვალი მოჰკრა = caught sight of'],
+        [/(?<![\u10A0-\u10FF])ყური\s+მოჰკრ/, 'ყური მოჰკრა = overheard'],
+        [/(?<![\u10A0-\u10FF])გული\s+შეეკუმშ/, "გული შეეკუმშა = one's heart sank"],
+        [/(?<![\u10A0-\u10FF])ხმა\s+ჩაუწყდ/, "ხმა ჩაუწყდა = one's voice broke"],
+    ];
+
+    const EN_TO_KA_CHUNK_RULES = [
+        [/\bmenial\s+chores?\b/i, 'menial chores = შავ სამუშაოს'],
+        [/\buphill\s+(?:fight|battle|struggle)\b/i, 'uphill fight = მძიმე ბრძოლა'],
+        [/\b(?:by\s+)?listening\s+first\b/i, 'listening first = უპირველესად მოსმენით'],
+        [/\bservant-?leaders?\b/i, 'servant-leader = მსახური-ლიდერი'],
+        [/\bnon-?servants?\b/i, 'non-servant = არამსახური'],
+        [/\bmust\s+disappear\b/i, 'must disappear = უნდა გავქრე/გაქრეს (optative after უნდა)'],
+        [/\bpower\s+law\b/i, 'power law = ხარისხობრივი კანონი (NOT ძალაუფლების კანონი)'],
+        [/\bfeedback\s+loops?\b/i, 'feedback loop = უკუკავშირის მარყუჟი'],
+        [/\bventure\s+capital\b/i, 'venture capital = ვენჩურული კაპიტალი'],
+        [/\bself-?correcting\b/i, 'self-correcting = თვითკორექტირებადი'],
+        [/\bprinting\s+press(?:es)?\b/i, 'printing press = საბეჭდი დაზგა'],
+        [/\bwitch\s+hunts?\b/i, 'witch hunt = კუდიანებზე ნადირობა'],
+        [/\binformation\s+networks?\b/i, 'information network = საინფორმაციო ქსელი'],
+        [/\bfictional\s+entit(?:y|ies)\b/i, 'fictional entity = ფიქციური სუბიექტი'],
+        [/\beconomies\s+of\s+scale\b/i, 'economies of scale = მასშტაბის ეფექტი'],
+        [/\bnetwork\s+effects?\b/i, 'network effect = ქსელური ეფექტი'],
+        [/\bcreative\s+monopol(?:y|ies)\b/i, 'creative monopoly = შემოქმედებითი მონოპოლია'],
+        [/\bproprietary\s+technology\b/i, 'proprietary technology = უნიკალური ტექნოლოგია'],
+        [/\bartificial\s+intelligence\b/i, 'artificial intelligence = ხელოვნური ინტელექტი'],
+    ];
+
+    function buildChunkTargetedHints(source, srcLang = 'en', tgtLang = 'ka', opts = {}) {
+        const src = String(source || '').trim();
+        if (!src) return '';
+        const sLang = String(srcLang || 'en').trim().toLowerCase().slice(0, 2);
+        const tLang = String(tgtLang || 'ka').trim().toLowerCase().slice(0, 2);
+        const options = (opts && typeof opts === 'object') ? opts : {};
+        const chapterBrief = options.chapterBrief || options.chapterContext || options.chapter_context || null;
+        const bookGlossary = options.bookGlossary || options.book_glossary || null;
+        const entityLocks = options.entityLocks || options.entity_locks || null;
+        const bookMemoryInst = options.bookMemory || options.book_memory || null;
+        const bookId = options.bookId || options.book_id || '';
+        const maxHints = Math.max(1, Number(options.maxHints || options.max_hints) || 8);
+        const maxChars = Math.max(120, Number(options.maxChars || options.max_chars) || (maxHints > 8 ? maxHints * 68 : 480));
+
+        const locks = [];
+        const seenKeys = new Set();
+
+        function addLock(key, hintText) {
+            const kNorm = String(key || '').toLowerCase().trim();
+            if (!hintText || !kNorm || seenKeys.has(kNorm) || locks.length >= maxHints) return;
+            seenKeys.add(kNorm);
+            locks.push(hintText);
+        }
+
+        if (sLang === 'ka' && tLang === 'en') {
+            for (const [pat, exclPat, hint] of KA_PARONYM_CHUNK_RULES) {
+                if (pat.test(src) && (!exclPat || !exclPat.test(src))) {
+                    const headKey = hint.split('=')[0].split('/')[0].trim();
+                    addLock(headKey, hint);
+                }
+            }
+            for (const [pat, reqCtx, guardPat, hint] of KA_CONTEXTUAL_PARONYM_CHUNK_RULES) {
+                if (pat.test(src) && reqCtx.test(src) && (!guardPat || !guardPat.test(src))) {
+                    const headKey = hint.split('=')[0].split('/')[0].trim();
+                    addLock(headKey, hint);
+                }
+            }
+            for (const [pat, hint] of KA_IDIOM_AND_CULTURE_CHUNK_RULES) {
+                if (pat.test(src)) {
+                    addLock(hint.split('=')[0], hint);
+                }
+            }
+        } else if (sLang === 'en' && tLang === 'ka') {
+            for (const [pat, hint] of EN_TO_KA_CHUNK_RULES) {
+                if (pat.test(src)) {
+                    addLock(hint.split('=')[0], hint);
+                }
+            }
+        }
+
+        // Active cross-chapter entity locks (explicit map and/or BookTranslationMemory instance)
+        const mergedLocks = Object.create(null);
+        if (bookMemoryInst && typeof bookMemoryInst.getEntityLocks === 'function' && bookId) {
+            Object.assign(mergedLocks, bookMemoryInst.getEntityLocks(String(bookId), sLang, tLang));
+        }
+        if (entityLocks && typeof entityLocks === 'object') {
+            for (const [k, v] of Object.entries(entityLocks)) {
+                if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim()) {
+                    mergedLocks[k.trim()] = v.trim();
+                }
+            }
+        }
+        const lockEntries = Object.entries(mergedLocks).sort((a, b) => (b[0].length - a[0].length) || a[0].localeCompare(b[0]));
+        for (const [srcTerm, tgtTerm] of lockEntries) {
+            if (sLang === 'en') {
+                if (new RegExp(`\\b${escapeRegex(srcTerm)}(?:s|'s|’s)?\\b`, 'i').test(src)) {
+                    addLock(srcTerm, `${srcTerm} => ${tgtTerm}`);
+                }
+            } else {
+                const stem = extractKaStem(srcTerm);
+                if (stem && new RegExp(`(?<![\\u10A0-\\u10FF])${escapeRegex(stem)}`).test(src)) {
+                    addLock(srcTerm, `${srcTerm} => ${tgtTerm}`);
+                }
+            }
+        }
+
+        // Active bookGlossary terms literally appearing in `source`
+        if (bookGlossary) {
+            const gPairs = normalizeGlossaryPairs(bookGlossary).sort((a, b) => (b[0].length - a[0].length) || a[0].localeCompare(b[0]));
+            for (const [enTerm, kaTerm] of gPairs) {
+                if (sLang === 'en' && tLang === 'ka') {
+                    if (new RegExp(`\\b${escapeRegex(enTerm)}(?:s|'s|’s)?\\b`, 'i').test(src)) {
+                        addLock(enTerm, `${enTerm} => ${kaTerm}`);
+                    }
+                } else if (sLang === 'ka' && tLang === 'en') {
+                    const kaToks = kaTerm.match(/[ა-ჰ]{3,}/g) || [];
+                    if (kaToks.some(t => src.includes(extractKaStem(t)))) {
+                        addLock(kaTerm, `${kaTerm} => ${enTerm}`);
+                    }
+                }
+            }
+        }
+
+        // Active chapterBrief locked polysemes & nonfiction domain glossary terms literally appearing in `source`
+        if (sLang === 'en' && tLang === 'ka' && chapterBrief && typeof chapterBrief === 'object') {
+            const domHits = chapterBrief.domainGlossaryHits || chapterBrief.domain_glossary_hits || [];
+            for (const pair of domHits.slice(0, 8)) {
+                if (!Array.isArray(pair) || pair.length < 2) continue;
+                const [enT, kaT] = pair;
+                if (enT && kaT && new RegExp(`\\b${escapeRegex(enT)}(?:s|es)?\\b`, 'i').test(src)) {
+                    addLock(enT, `${enT} => ${kaT}`);
+                }
+            }
+            for (const poly of (chapterBrief.polysemes || []).slice(0, 8)) {
+                if (!poly || !poly.lemma || !poly.ka) continue;
+                const lemma = String(poly.lemma).trim();
+                const kaVal = String(poly.ka).trim();
+                if (lemma && kaVal && new RegExp(`\\b${escapeRegex(lemma)}(?:s|es)?\\b`, 'i').test(src)) {
+                    addLock(lemma, `${lemma} => ${kaVal}`);
+                }
+            }
+        }
+
+        // KA -> EN character gender locks from source text (deduplicated against paronyms like მეფე)
+        if (sLang === 'ka' && tLang === 'en') {
+            const genders = detectGeorgianCharacterGenders(src);
+            for (const [name, pron] of Object.entries(genders)) {
+                if (locks.length >= maxHints) break;
+                addLock(name, `${name} => ${pron}`);
+            }
+        }
+
+        if (!locks.length) return '';
+        const header = '[Chunk Locks — apply ONLY to matching terms in this chunk]: ';
+        const outParts = [];
+        let total = header.length;
+        for (const item of locks) {
+            const addLen = item.length + (outParts.length ? 2 : 0);
+            if (total + addLen > maxChars) break;
+            outParts.push(item);
+            total += addLen;
+        }
+        return outParts.length ? (header + outParts.join('; ')) : '';
+    }
+
+    // ── Cross-Chapter Browser BookTranslationMemory (LRU, Zero-Backend) ──
+    class BookTranslationMemory {
+        constructor(maxBooksOrOpts = 64, extraOpts = {}) {
+            let maxBooks = 64, maxAnchorsPerBook = 40, maxLocksPerBook = 48;
+            if (maxBooksOrOpts && typeof maxBooksOrOpts === 'object') {
+                maxBooks = maxBooksOrOpts.maxBooks || maxBooksOrOpts.max_books || 64;
+                maxAnchorsPerBook = maxBooksOrOpts.maxAnchorsPerBook || maxBooksOrOpts.max_anchors_per_book || 40;
+                maxLocksPerBook = maxBooksOrOpts.maxLocksPerBook || maxBooksOrOpts.max_locks_per_book || 48;
+            } else {
+                maxBooks = Number(maxBooksOrOpts) || 64;
+                if (extraOpts && typeof extraOpts === 'object') {
+                    maxAnchorsPerBook = extraOpts.maxAnchorsPerBook || extraOpts.max_anchors_per_book || 40;
+                    maxLocksPerBook = extraOpts.maxLocksPerBook || extraOpts.max_locks_per_book || 48;
+                }
+            }
+            this.maxBooks = Math.max(1, Number(maxBooks) || 64);
+            this.maxAnchorsPerBook = Math.max(1, Number(maxAnchorsPerBook) || 40);
+            this.maxLocksPerBook = Math.max(4, Number(maxLocksPerBook) || 48);
+            this._books = new Map();       // bookId -> Array<anchor>
+            this._entityLocks = new Map(); // bookId -> Map<dirKey, Object<srcTerm, tgtTerm>>
+        }
+
+        static extractTerms(text) {
+            const clean = String(text || '').trim();
+            const proper = new Set(clean.match(/(?<![A-Za-z])[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?/g) || []);
+            const kaTokens = clean.match(/[\u10A0-\u10FF]{4,}/g) || [];
+            const enTokens = (clean.match(/[A-Za-z]{4,}/g) || []).map(w => w.toLowerCase());
+            return { proper, terms: new Set([...kaTokens, ...enTokens]) };
+        }
+
+        _touchBook(bid) {
+            if (this._books.has(bid)) {
+                const val = this._books.get(bid);
+                this._books.delete(bid);
+                this._books.set(bid, val);
+            }
+            if (this._entityLocks.has(bid)) {
+                const lVal = this._entityLocks.get(bid);
+                this._entityLocks.delete(bid);
+                this._entityLocks.set(bid, lVal);
+            }
+        }
+
+        _evictIfNeeded() {
+            while (this._books.size > this.maxBooks) {
+                const oldest = this._books.keys().next().value;
+                this._books.delete(oldest);
+                this._entityLocks.delete(oldest);
+            }
+            while (this._entityLocks.size > this.maxBooks) {
+                const oldest = this._entityLocks.keys().next().value;
+                this._entityLocks.delete(oldest);
+                this._books.delete(oldest);
+            }
+        }
+
+        record(bookId, sourceText, translatedText, optsOrSrcLang = 'en', tgtLang = 'ka', qaScore = 100) {
+            let sLang = 'en', tLang = 'ka', score = 100;
+            if (optsOrSrcLang && typeof optsOrSrcLang === 'object') {
+                sLang = String(optsOrSrcLang.sourceLang || optsOrSrcLang.source_lang || 'en').toLowerCase().slice(0, 2);
+                tLang = String(optsOrSrcLang.targetLang || optsOrSrcLang.target_lang || 'ka').toLowerCase().slice(0, 2);
+                score = optsOrSrcLang.qaScore !== undefined ? Number(optsOrSrcLang.qaScore) : (optsOrSrcLang.qa_score !== undefined ? Number(optsOrSrcLang.qa_score) : 100);
+            } else {
+                sLang = String(optsOrSrcLang || 'en').toLowerCase().slice(0, 2);
+                tLang = String(tgtLang || 'ka').toLowerCase().slice(0, 2);
+                score = Number(qaScore);
+            }
+            const bid = String(bookId || '').trim();
+            const srcClean = String(sourceText || '').replace(/\s+/g, ' ').trim();
+            const tgtClean = String(translatedText || '').replace(/\s+/g, ' ').trim();
+            if (!bid || !srcClean || !tgtClean || !(score >= 95)) return false;
+            if (srcClean.length < 12 || tgtClean.length < 8) return false;
+
+            const { proper, terms } = BookTranslationMemory.extractTerms(srcClean);
+            const learnedLocks = extractBilingualEntityLocks(srcClean, tgtClean, sLang, tLang);
+            const entry = {
+                sourceLang: sLang, source_lang: sLang,
+                targetLang: tLang, target_lang: tLang,
+                src: srcClean.slice(0, 140),
+                tgt: tgtClean.slice(0, 160),
+                proper,
+                terms,
+                qaScore: Math.round(score), qa_score: Math.round(score),
+                ts: Date.now(),
+            };
+
+            let anchors = this._books.get(bid);
+            if (!anchors) {
+                anchors = [];
+                this._books.set(bid, anchors);
+            } else {
+                this._touchBook(bid);
+            }
+            const deduped = anchors.filter(a => a.src !== entry.src);
+            deduped.push(entry);
+            if (deduped.length > this.maxAnchorsPerBook) {
+                deduped.splice(0, deduped.length - this.maxAnchorsPerBook);
+            }
+            this._books.set(bid, deduped);
+
+            const learnedKeys = Object.keys(learnedLocks);
+            if (learnedKeys.length) {
+                let dirMap = this._entityLocks.get(bid);
+                if (!dirMap) {
+                    dirMap = new Map();
+                    this._entityLocks.set(bid, dirMap);
+                }
+                const dirKey = `${sLang}->${tLang}`;
+                let pairLocks = dirMap.get(dirKey);
+                if (!pairLocks) {
+                    pairLocks = Object.create(null);
+                    dirMap.set(dirKey, pairLocks);
+                }
+                // First-write-wins: Chapter 1 canonical spelling stays locked across Chapters 2..118
+                for (const srcTerm of learnedKeys) {
+                    if (!(srcTerm in pairLocks) && Object.keys(pairLocks).length < this.maxLocksPerBook) {
+                        pairLocks[srcTerm] = learnedLocks[srcTerm];
+                    }
+                }
+            }
+            this._evictIfNeeded();
+            return true;
+        }
+
+        recordChapterAnchor(bookId, sourceText, translatedText, optsOrSrcLang = 'en', tgtLang = 'ka', qaScore = 100) {
+            return this.record(bookId, sourceText, translatedText, optsOrSrcLang, tgtLang, qaScore);
+        }
+
+        setEntityLock(bookId, srcTerm, tgtTerm, { sourceLang = 'en', targetLang = 'ka', force = false } = {}) {
+            const bid = String(bookId || '').trim();
+            const k = String(srcTerm || '').trim();
+            const v = String(tgtTerm || '').trim();
+            if (!bid || k.length < 2 || v.length < 2) return false;
+            const dirKey = `${String(sourceLang).toLowerCase().slice(0, 2)}->${String(targetLang).toLowerCase().slice(0, 2)}`;
+            let dirMap = this._entityLocks.get(bid);
+            if (!dirMap) { dirMap = new Map(); this._entityLocks.set(bid, dirMap); }
+            let pairLocks = dirMap.get(dirKey);
+            if (!pairLocks) { pairLocks = Object.create(null); dirMap.set(dirKey, pairLocks); }
+            if (!force && (k in pairLocks)) return false;
+            if (!(k in pairLocks) && Object.keys(pairLocks).length >= this.maxLocksPerBook) return false;
+            pairLocks[k] = v;
+            this._evictIfNeeded();
+            return true;
+        }
+
+        getEntityLocks(bookId, sourceLang = 'en', targetLang = 'ka') {
+            const bid = String(bookId || '').trim();
+            if (!bid) return {};
+            const dirMap = this._entityLocks.get(bid);
+            if (!dirMap) return {};
+            this._touchBook(bid);
+            const dirKey = `${String(sourceLang || 'en').toLowerCase().slice(0, 2)}->${String(targetLang || 'ka').toLowerCase().slice(0, 2)}`;
+            const pairLocks = dirMap.get(dirKey);
+            return pairLocks ? { ...pairLocks } : {};
+        }
+
+        getAnchors(bookId, sourceLang = null, targetLang = null) {
+            const bid = String(bookId || '').trim();
+            if (!bid) return [];
+            const anchors = this._books.get(bid);
+            if (!anchors) return [];
+            this._touchBook(bid);
+            const sFilter = sourceLang ? String(sourceLang).toLowerCase().slice(0, 2) : null;
+            const tFilter = targetLang ? String(targetLang).toLowerCase().slice(0, 2) : null;
+            return anchors
+                .filter(a => (!sFilter || a.sourceLang === sFilter) && (!tFilter || a.targetLang === tFilter))
+                .map(a => ({ ...a }));
+        }
+
+        unifyText(bookId, sourceText, translatedText, sourceLang = 'en', targetLang = 'ka') {
+            const sLang = String(sourceLang || 'en').toLowerCase().slice(0, 2);
+            const tLang = String(targetLang || 'ka').toLowerCase().slice(0, 2);
+            let out = String(translatedText || '');
+            if (sLang !== 'en' || tLang !== 'ka' || !out || !sourceText) {
+                return { text: out, changed: false, appliedTerms: [] };
+            }
+            const locks = this.getEntityLocks(bookId, sLang, tLang);
+            const sorted = Object.entries(locks).sort((a, b) => (b[0].length - a[0].length) || a[0].localeCompare(b[0]));
+            const appliedTerms = [];
+            for (const [enTerm, kaTerm] of sorted) {
+                const res = unifyGeorgianEntityTerm(sourceText, out, enTerm, kaTerm);
+                if (res.changed) {
+                    out = res.text;
+                    appliedTerms.push(enTerm);
+                }
+            }
+            return { text: out, changed: appliedTerms.length > 0, appliedTerms };
+        }
+
+        retrieve(bookId, queryText, sourceLang = 'en', targetLang = 'ka', maxAnchors = 3) {
+            const bid = String(bookId || '').trim();
+            if (!bid || !queryText || maxAnchors <= 0) return [];
+            const anchors = this._books.get(bid);
+            if (!anchors || !anchors.length) return [];
+            this._touchBook(bid);
+            const sLang = String(sourceLang || 'en').toLowerCase().slice(0, 2);
+            const tLang = String(targetLang || 'ka').toLowerCase().slice(0, 2);
+            const qClean = String(queryText).replace(/\s+/g, ' ').trim();
+            const { proper: qProper, terms: qTerms } = BookTranslationMemory.extractTerms(qClean);
+
+            const scored = [];
+            for (let idx = 0; idx < anchors.length; idx++) {
+                const item = anchors[idx];
+                if (item.sourceLang !== sLang || item.targetLang !== tLang) continue;
+                if (item.src === qClean.slice(0, 140)) continue;
+                let properOverlap = 0;
+                for (const p of qProper) if (item.proper && item.proper.has(p)) properOverlap++;
+                let termOverlap = 0;
+                for (const t of qTerms) if (item.terms && item.terms.has(t)) termOverlap++;
+                const sc = properOverlap * 4 + termOverlap;
+                if (sc > 0) scored.push([sc, idx, item]);
+            }
+            if (scored.length) {
+                scored.sort((a, b) => (b[0] - a[0]) || (b[1] - a[1]));
+                return scored.slice(0, maxAnchors).map(t => ({ ...t[2] }));
+            }
+            const sameDir = anchors.slice().reverse().filter(a => a.sourceLang === sLang && a.targetLang === tLang && a.src !== qClean.slice(0, 140));
+            const entityRecent = sameDir.filter(a => a.proper && a.proper.size > 0);
+            if (entityRecent.length) return [{ ...entityRecent[0] }];
+            return sameDir.length ? [{ ...sameDir[0] }] : [];
+        }
+
+        formatPromptHint(bookId, queryText, sourceLang = 'en', targetLang = 'ka', maxAnchors = 3) {
+            const hits = this.retrieve(bookId, queryText, sourceLang, targetLang, maxAnchors);
+            if (!hits.length) return '';
+            const lines = ['[Book Translation Memory — prior verified chapter anchors (keep entities/terms consistent)]:'];
+            for (const h of hits) lines.push(`• "${h.src}" -> "${h.tgt}"`);
+            return lines.join('\n');
+        }
+
+        exportBook(bookId) {
+            const bid = String(bookId || '').trim();
+            if (!bid) return null;
+            const anchors = (this._books.get(bid) || []).map(a => ({
+                sourceLang: a.sourceLang, targetLang: a.targetLang,
+                src: a.src, tgt: a.tgt,
+                proper: Array.from(a.proper || []),
+                terms: Array.from(a.terms || []),
+                qaScore: a.qaScore, ts: a.ts,
+            }));
+            const entityLocks = {};
+            const dirMap = this._entityLocks.get(bid);
+            if (dirMap) {
+                for (const [dirKey, pairLocks] of dirMap.entries()) {
+                    if (pairLocks && Object.keys(pairLocks).length) entityLocks[dirKey] = { ...pairLocks };
+                }
+            }
+            return { bookId: bid, anchors, entityLocks };
+        }
+
+        importBook(bookId, snapshot) {
+            const bid = String(bookId || snapshot?.bookId || '').trim();
+            if (!bid || !snapshot || typeof snapshot !== 'object') return false;
+            if (Array.isArray(snapshot.anchors)) {
+                const decoded = snapshot.anchors
+                    .filter(a => a && a.src && a.tgt)
+                    .slice(-this.maxAnchorsPerBook)
+                    .map(a => ({
+                        sourceLang: String(a.sourceLang || a.source_lang || 'en').toLowerCase().slice(0, 2),
+                        source_lang: String(a.sourceLang || a.source_lang || 'en').toLowerCase().slice(0, 2),
+                        targetLang: String(a.targetLang || a.target_lang || 'ka').toLowerCase().slice(0, 2),
+                        target_lang: String(a.targetLang || a.target_lang || 'ka').toLowerCase().slice(0, 2),
+                        src: String(a.src).slice(0, 140),
+                        tgt: String(a.tgt).slice(0, 160),
+                        proper: new Set(Array.isArray(a.proper) ? a.proper : []),
+                        terms: new Set(Array.isArray(a.terms) ? a.terms : []),
+                        qaScore: Number(a.qaScore || a.qa_score || 100),
+                        qa_score: Number(a.qaScore || a.qa_score || 100),
+                        ts: Number(a.ts || Date.now()),
+                    }));
+                this._books.set(bid, decoded);
+            }
+            const rawLocks = snapshot.entityLocks || snapshot.entity_locks;
+            if (rawLocks && typeof rawLocks === 'object') {
+                const dirMap = new Map();
+                for (const [dirKey, termMap] of Object.entries(rawLocks)) {
+                    if (!dirKey.includes('->') || !termMap || typeof termMap !== 'object') continue;
+                    const cleanMap = Object.create(null);
+                    for (const [k, v] of Object.entries(termMap)) {
+                        if (typeof k === 'string' && typeof v === 'string' && Object.keys(cleanMap).length < this.maxLocksPerBook) {
+                            cleanMap[k] = v;
+                        }
+                    }
+                    dirMap.set(dirKey, cleanMap);
+                }
+                this._entityLocks.set(bid, dirMap);
+            }
+            this._evictIfNeeded();
+            return true;
+        }
+
+        clear(bookId = null) {
+            if (bookId === null || bookId === undefined) {
+                this._books.clear();
+                this._entityLocks.clear();
+            } else {
+                const bid = String(bookId).trim();
+                this._books.delete(bid);
+                this._entityLocks.delete(bid);
+            }
+        }
+
+        stats() {
+            let totalAnchors = 0;
+            for (const arr of this._books.values()) totalAnchors += arr.length;
+            let totalEntityLocks = 0;
+            for (const dirMap of this._entityLocks.values()) {
+                for (const pairLocks of dirMap.values()) totalEntityLocks += Object.keys(pairLocks).length;
+            }
+            return {
+                books: Math.max(this._books.size, this._entityLocks.size),
+                totalAnchors, total_anchors: totalAnchors,
+                totalEntityLocks, total_entity_locks: totalEntityLocks,
+            };
+        }
+    }
+
+    function createBookTranslationMemory(maxBooks = 64, opts = {}) {
+        return new BookTranslationMemory(maxBooks, opts);
+    }
+
+    const defaultBookMemory = createBookTranslationMemory(64);
+
     return {
         VERSION,
         POLYSEME_LEXICON,
+        NONFICTION_DOMAIN_GLOSSARY,
         detectPovAndTense,
         detectDomainAndRegister,
         extractCharactersAndFormality,
         disambiguateChapterPolysemes,
+        detectGeorgianCharacterGenders,
         formatChapterContextBrief,
         buildChapterContextBrief,
+        buildChunkTargetedHints,
+        extractBilingualEntityLocks,
+        unifyGeorgianEntityTerm,
+        BookTranslationMemory,
+        createBookTranslationMemory,
+        bookMemory: defaultBookMemory,
         RollingDiscourseMemory,
         createRollingDiscourseMemory,
         splitChapterBriefAndAnchor,

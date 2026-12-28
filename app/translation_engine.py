@@ -2,6 +2,7 @@
 import os
 import re
 import json
+import random
 import time
 import threading
 import concurrent.futures
@@ -26,8 +27,13 @@ from app.runtime_guard import (
     LOCAL_LLM_BULKHEAD,
     CLOUD_API_BULKHEAD,
     TRANSLATION_CACHE,
+    GEMINI_CIRCUIT_BREAKER,
+    GOOGLE_TRANSLATE_COOLDOWN,
+    acquire_google_translate_pace_slot,
+    get_google_translate_pacer_status,
     is_testing_env,
 )
+import app.runtime_guard as _rg_mod
 
 _ORIG_GET_REDIS_CLIENT = get_redis_client
 _ORIG_HTTPX_GET = httpx.get
@@ -2186,6 +2192,280 @@ def get_kona_circuit_status():
     }
 
 
+def get_gemini_circuit_status(api_key: Optional[str] = None, model: Optional[str] = None) -> Dict[str, Any]:
+    """Returns live status of the per-(key,model) Gemini quota/503 circuit breaker."""
+    key = api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
+    norm_m = normalize_gemini_model(model)
+    if key:
+        return GEMINI_CIRCUIT_BREAKER.status(api_key=key, model=norm_m)
+    return {
+        "open": False,
+        "active": False,
+        "model": norm_m,
+        "key_fingerprint": None,
+        "reason": None,
+        "status_code": None,
+        "remaining_seconds": 0.0,
+        "open_until": 0.0,
+        "trip_count": 0,
+        "backend": "redis" if _rg_mod.get_redis_client() is not None else "memory",
+    }
+
+
+def reset_gemini_circuit(api_key: Optional[str] = None, model: Optional[str] = None) -> Dict[str, Any]:
+    """Resets Gemini quota/503 circuit breaker state (scoped to key/model when supplied)."""
+    GEMINI_CIRCUIT_BREAKER.reset(api_key=api_key, model=normalize_gemini_model(model) if model else None)
+    return {"status": "ok", "gemini_circuit": GEMINI_CIRCUIT_BREAKER.summary()}
+
+
+def _is_google_rate_limit_error(err: Any) -> bool:
+    low = str(err or "").lower()
+    return (
+        "429" in low
+        or "too many requests" in low
+        or "toomanyrequests" in low
+        or "5 requests per second" in low
+        or "rate limit" in low
+        or "captcha" in low
+    )
+
+
+_GOOGLE_FALLBACK_EXEC_LOCK = threading.Lock()
+_GOOGLE_FALLBACK_EXECUTOR: Optional[concurrent.futures.ThreadPoolExecutor] = None
+
+
+def _get_google_fallback_executor() -> concurrent.futures.ThreadPoolExecutor:
+    global _GOOGLE_FALLBACK_EXECUTOR
+    if _GOOGLE_FALLBACK_EXECUTOR is None:
+        with _GOOGLE_FALLBACK_EXEC_LOCK:
+            if _GOOGLE_FALLBACK_EXECUTOR is None:
+                _GOOGLE_FALLBACK_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=4, thread_name_prefix="google-tr"
+                )
+    return _GOOGLE_FALLBACK_EXECUTOR
+
+
+def _run_google_translator_chunk(tr: Any, chunk_text: str, timeout_sec: float = 8.0) -> Optional[str]:
+    """Execute deep_translator.GoogleTranslator.translate with a hard timeout so sockets cannot wedge."""
+    if _rg_mod.is_testing_env():
+        return tr.translate(chunk_text)
+    fut = _get_google_fallback_executor().submit(tr.translate, chunk_text)
+    return fut.result(timeout=max(1.0, float(timeout_sec)))
+
+
+def translate_with_google(
+    text: str,
+    source_lang: str,
+    target_lang: str,
+    *,
+    enforce_pacer: bool = False,
+    sleep_fn: Optional[Any] = None,
+) -> Tuple[Optional[str], str]:
+    """
+    Paced, 429-resilient Google Translate helper (Tier 1 direct REST -> Tier 2 deep-translator):
+    - Acquires a cross-worker pace slot (<= 3.5 req/sec globally via Redis or local lock).
+    - On 429 / 'too many requests', opens a jittered 4-8s GOOGLE_TRANSLATE_COOLDOWN across
+      all workers, backs off briefly, and retries ONCE cleanly before falling back so
+      118-chapter big books never trigger cascading 429 storms.
+    Returns `(translated_text, engine_name)` or `(None, "")`.
+    """
+    if not text or not text.strip():
+        return None, ""
+
+    should_enforce_cooldown = bool(
+        enforce_pacer
+        or (not _rg_mod.is_testing_env())
+        or os.environ.get("ENGBOT_FORCE_GOOGLE_PACER") == "1"
+    )
+    if should_enforce_cooldown and GOOGLE_TRANSLATE_COOLDOWN.is_open():
+        return None, ""
+
+    def _backoff_sleep(prod_sec: float) -> None:
+        if sleep_fn is not None:
+            sleep_fn(prod_sec)
+        elif _rg_mod.is_testing_env() and not enforce_pacer:
+            time.sleep(0.01)
+        else:
+            time.sleep(prod_sec)
+
+    # Tier 1: Direct Google Neural REST endpoint (pooled httpx connection, hard 5s timeout)
+    tier1_rate_limited = False
+    try:
+        from urllib.parse import quote
+        url = f"https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl={source_lang}&tl={target_lang}&dt=t&q={quote(text)}"
+        ok_slot, _ = acquire_google_translate_pace_slot(force=enforce_pacer, sleep_fn=sleep_fn)
+        if not ok_slot:
+            return None, ""
+        resp = _http_get(url, timeout=5.0)
+        if resp.status_code == 429:
+            tier1_rate_limited = True
+            GOOGLE_TRANSLATE_COOLDOWN.trip(reason="google_tier1_429")
+            _backoff_sleep(random.uniform(1.2, 2.2))
+            ok_retry, _ = acquire_google_translate_pace_slot(
+                force=enforce_pacer, ignore_cooldown=True, sleep_fn=sleep_fn
+            )
+            if ok_retry:
+                resp = _http_get(url, timeout=5.0)
+            if resp.status_code == 429:
+                GOOGLE_TRANSLATE_COOLDOWN.trip(reason="google_tier1_429_retry")
+                return None, ""
+        if resp.status_code == 200:
+            data = resp.json()
+            if data and data[0] and isinstance(data[0], list):
+                candidate = "".join([item[0] for item in data[0] if item and item[0]])
+                if candidate and target_lang == "ka":
+                    candidate = synthesize_georgian_morphology(candidate)
+                    candidate = clean_georgian_morphology(candidate)
+                if candidate and translation_is_valid(text, candidate, target_lang):
+                    if tier1_rate_limited:
+                        GOOGLE_TRANSLATE_COOLDOWN.record_success()
+                    return candidate, "server_neural_google"
+    except Exception as e:
+        if _is_google_rate_limit_error(e):
+            tier1_rate_limited = True
+            GOOGLE_TRANSLATE_COOLDOWN.trip(reason="google_tier1_exc_429")
+        print(f"[translation_engine] Tier 1 direct translation failed: {e}")
+
+    # Tier 2: deep-translator GoogleTranslator fallback (skipped if Tier 1 just tripped 429)
+    if not tier1_rate_limited and GoogleTranslator is not None:
+        if should_enforce_cooldown and GOOGLE_TRANSLATE_COOLDOWN.is_open():
+            return None, ""
+        for _attempt in range(2):
+            try:
+                ok_slot, _ = acquire_google_translate_pace_slot(
+                    force=enforce_pacer,
+                    ignore_cooldown=(_attempt > 0),
+                    sleep_fn=sleep_fn,
+                )
+                if not ok_slot:
+                    break
+                tr = GoogleTranslator(source=source_lang, target=target_lang)
+                if len(text) <= 4500:
+                    candidate = _run_google_translator_chunk(tr, text, timeout_sec=8.0)
+                else:
+                    sentences = re.split(r'(?<=[.!?…])\s+', text)
+                    sub_chunks = []
+                    cur = ""
+                    for s in sentences:
+                        if len(cur) + len(s) + 1 < 4000:
+                            cur = (cur + " " + s).strip()
+                        else:
+                            sub_chunks.append(cur)
+                            cur = s
+                    if cur:
+                        sub_chunks.append(cur)
+                    translated_parts = []
+                    for sc_idx, sc in enumerate(sub_chunks):
+                        if not sc:
+                            continue
+                        if sc_idx > 0:
+                            ok_sub, _ = acquire_google_translate_pace_slot(
+                                force=enforce_pacer,
+                                ignore_cooldown=(_attempt > 0),
+                                sleep_fn=sleep_fn,
+                            )
+                            if not ok_sub:
+                                raise TimeoutError("Google Translate pacer wait exceeded")
+                        translated_parts.append(_run_google_translator_chunk(tr, sc, timeout_sec=8.0) or "")
+                    candidate = " ".join(p_part for p_part in translated_parts if p_part)
+                if candidate and target_lang == "ka":
+                    candidate = synthesize_georgian_morphology(candidate)
+                    candidate = clean_georgian_morphology(candidate)
+                if candidate and translation_is_valid(text, candidate, target_lang):
+                    if _attempt > 0:
+                        GOOGLE_TRANSLATE_COOLDOWN.record_success()
+                    return candidate, "deep_translator_google"
+                break
+            except Exception as e:
+                if _is_google_rate_limit_error(e):
+                    GOOGLE_TRANSLATE_COOLDOWN.trip(
+                        reason="google_tier2_429" if _attempt == 0 else "google_tier2_429_retry"
+                    )
+                    if _attempt == 0:
+                        _backoff_sleep(random.uniform(1.2, 2.2))
+                        continue
+                    print(f"[translation_engine] Tier 2 GoogleTranslator failed: {e}")
+                    break
+                if _attempt == 0 and "timeout" in str(e).lower():
+                    _backoff_sleep(0.65)
+                    continue
+                print(f"[translation_engine] Tier 2 GoogleTranslator failed: {e}")
+                break
+
+    return None, ""
+
+
+def is_degraded_fallback_engine(
+    eng_name: str,
+    prefer_engine: str = "",
+    force_model: Optional[str] = None,
+) -> bool:
+    """
+    Return True if `eng_name` is a degraded fallback engine that must NOT be persisted
+    into long-lived in-memory or Redis translation caches (e.g., transient Google 429
+    falling back to nllb-200-600m / mymemory / libretranslate / offline_rule).
+    """
+    base = str(eng_name or "").split("+")[0].strip().lower()
+    if not base:
+        return False
+    pref_low = (prefer_engine or "").strip().lower()
+    fm_low = (force_model or "").strip().lower()
+    explicit_nllb_or_offline = (
+        pref_low in ("nllb", "nllb-200", "nllb-200-600m", "nllb_200", "server_nllb", "offline", "offline_rule")
+        or fm_low.startswith("nllb")
+    )
+    degraded_bases = {
+        "nllb-200-600m", "nllb", "nllb-200", "server_nllb",
+        "opus-en-ka", "offline_rule", "offline", "mymemory", "libretranslate",
+    }
+    if base in degraded_bases and not explicit_nllb_or_offline:
+        return True
+    if pref_low == "google" and not (base.startswith("server_neural_google") or base.startswith("google")):
+        return True
+    return False
+
+
+def build_translation_engine_status(
+    engine_used: str,
+    *,
+    api_key: Optional[str] = None,
+    gemini_model: Optional[str] = None,
+    prefer_engine: str = "",
+    force_model: Optional[str] = None,
+    success: bool = True,
+) -> Dict[str, Any]:
+    """Build structured retry & fallback status metadata for big-book frontend pacing."""
+    norm_model = normalize_gemini_model(gemini_model)
+    gemini_cd = GEMINI_CIRCUIT_BREAKER.remaining_seconds(api_key, norm_model) if api_key else 0.0
+    google_cd = GOOGLE_TRANSLATE_COOLDOWN.remaining_seconds()
+    exhausted: List[str] = []
+    if gemini_cd > 0.0:
+        exhausted.append("gemini")
+    if google_cd > 0.0:
+        exhausted.append("google")
+    base_eng = str(engine_used or "").split("+")[0].strip().lower()
+    cache_degraded = is_degraded_fallback_engine(engine_used, prefer_engine=prefer_engine, force_model=force_model)
+    gemini_fell_back = bool(
+        api_key
+        and gemini_cd > 0.0
+        and not base_eng.startswith("gemini-")
+        and base_eng not in ("hybrid_nllb_gemini", "identity", "none", "roman_heading_preserved", "active_pack_glossary")
+    )
+    degraded = bool(cache_degraded or gemini_fell_back or (not success))
+    retry_after = 0.0
+    if google_cd > 0.0 and (cache_degraded or not success):
+        retry_after = round(google_cd, 1)
+    elif not success and gemini_cd > 0.0:
+        retry_after = round(min(gemini_cd, 60.0), 1)
+    return {
+        "degraded_fallback": degraded,
+        "gemini_cooldown_sec": round(gemini_cd, 1),
+        "google_cooldown_sec": round(google_cd, 1),
+        "quota_exhausted_engines": exhausted,
+        "retry_after_sec": retry_after,
+    }
+
+
 _LITERARY_KA_SYSTEM_PROMPT = (
     "You are an elite literary translator (English -> Georgian) at a respected Georgian publishing house. "
     "Translate into natural, authentic, publication-grade literary Georgian (ქართული სამწერლო ენა) crafted for both reading and audiobook narration.\n"
@@ -3392,6 +3672,8 @@ def translate_with_gemini(
     if not text or not text.strip() or not api_key:
         return None
     effective_model = normalize_gemini_model(gemini_model)
+    if GEMINI_CIRCUIT_BREAKER.is_open(api_key, effective_model):
+        return None
     full_sys_inst = (
         _LITERARY_KA_SYSTEM_PROMPT
         if target_lang == "ka"
@@ -3453,7 +3735,14 @@ def translate_with_gemini(
                         contents=user_content,
                         config=gen_cfg,
                     )
-                except Exception:
+                except Exception as sdk_inner_err:
+                    tripped = GEMINI_CIRCUIT_BREAKER.record_failure(api_key, effective_model, error=sdk_inner_err)
+                    if tripped is not None:
+                        print(
+                            f"[translation_engine] Gemini circuit opened ({tripped['reason']}, "
+                            f"{tripped['cooldown_sec']}s) for {effective_model}"
+                        )
+                        return None
                     gen_cfg.pop("thinking_config", None)
                     resp = client.models.generate_content(
                         model=effective_model,
@@ -3469,10 +3758,17 @@ def translate_with_gemini(
                 if cand and translation_is_valid(text, cand, target_lang):
                     return cand
     except Exception as e:
+        tripped = GEMINI_CIRCUIT_BREAKER.record_failure(api_key, effective_model, error=e)
+        if tripped is not None:
+            print(
+                f"[translation_engine] Gemini circuit opened ({tripped['reason']}, "
+                f"{tripped['cooldown_sec']}s) for {effective_model}"
+            )
+            return None
         print(f"[translation_engine] Gemini direct translation skipped: {e}")
 
     # HTTP REST Fallback if SDK failed, timed out, or genai is None
-    if api_key:
+    if api_key and not GEMINI_CIRCUIT_BREAKER.is_open(api_key, effective_model):
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{effective_model}:generateContent?key={api_key}"
             payload = {
@@ -3488,6 +3784,21 @@ def translate_with_gemini(
                 if resp.status_code == 400 and "thinkingConfig" in payload["generationConfig"]:
                     payload["generationConfig"].pop("thinkingConfig", None)
                     resp = _http_post(url, json=payload, timeout=18.0)
+            if resp.status_code in (429, 503):
+                hdrs = getattr(resp, "headers", None) or {}
+                tripped = GEMINI_CIRCUIT_BREAKER.record_failure(
+                    api_key,
+                    effective_model,
+                    status_code=resp.status_code,
+                    response_text=getattr(resp, "text", "") or "",
+                    retry_after=hdrs.get("retry-after") or hdrs.get("Retry-After"),
+                )
+                if tripped is not None:
+                    print(
+                        f"[translation_engine] Gemini REST circuit opened ({tripped['reason']}, "
+                        f"{tripped['cooldown_sec']}s) for {effective_model}"
+                    )
+                return None
             if resp.status_code == 200:
                 data = resp.json()
                 cands = data.get("candidates", [])
@@ -3498,6 +3809,7 @@ def translate_with_gemini(
                     if c_text and translation_is_valid(text, c_text, target_lang):
                         return c_text
         except Exception as rest_err:
+            GEMINI_CIRCUIT_BREAKER.record_failure(api_key, effective_model, error=rest_err)
             print(f"[translation_engine] Gemini direct REST translation skipped: {rest_err}")
     return None
 
@@ -3946,8 +4258,8 @@ def audit_with_final_checker(
         except Exception as e:
             print(f"[translation_engine] External checker audit skipped: {e}")
 
-    # 2. Gemini API Checker (SDK -> REST fallback)
-    if api_key:
+    # 2. Gemini API Checker (SDK -> REST fallback, guarded by per-(key,model) circuit breaker)
+    if api_key and not GEMINI_CIRCUIT_BREAKER.is_open(api_key, effective_gemini_model):
         if genai is not None:
             try:
                 with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
@@ -3962,25 +4274,43 @@ def audit_with_final_checker(
                         if candidate and translation_is_valid(source_text, candidate, tgt):
                             return candidate
             except Exception as e:
-                print(f"[translation_engine] Gemini SDK checker audit skipped: {e}")
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{effective_gemini_model}:generateContent?key={api_key}"
-            payload = {
-                "contents": [{"parts": [{"text": user_msg}]}],
-                "systemInstruction": {"parts": [{"text": sys_msg}]},
-                "generationConfig": {"temperature": 0.1, "maxOutputTokens": 8192},
-            }
-            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
-                if acquired:
-                    resp = _http_post(url, json=payload, timeout=18.0)
-                    if resp.status_code == 200:
-                        cands = resp.json().get("candidates", [])
-                        if cands and cands[0].get("content", {}).get("parts", []):
-                            candidate = _strip_translation_wrappers(cands[0]["content"]["parts"][0].get("text", ""))
-                            if candidate and translation_is_valid(source_text, candidate, tgt):
-                                return candidate
-        except Exception as e_rest:
-            print(f"[translation_engine] Gemini REST checker audit skipped: {e_rest}")
+                tripped = GEMINI_CIRCUIT_BREAKER.record_failure(api_key, effective_gemini_model, error=e)
+                if tripped is not None:
+                    print(
+                        f"[translation_engine] Gemini checker circuit opened ({tripped['reason']}, "
+                        f"{tripped['cooldown_sec']}s) for {effective_gemini_model}"
+                    )
+                else:
+                    print(f"[translation_engine] Gemini SDK checker audit skipped: {e}")
+        if not GEMINI_CIRCUIT_BREAKER.is_open(api_key, effective_gemini_model):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{effective_gemini_model}:generateContent?key={api_key}"
+                payload = {
+                    "contents": [{"parts": [{"text": user_msg}]}],
+                    "systemInstruction": {"parts": [{"text": sys_msg}]},
+                    "generationConfig": {"temperature": 0.1, "maxOutputTokens": 8192},
+                }
+                with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+                    if acquired:
+                        resp = _http_post(url, json=payload, timeout=18.0)
+                        if resp.status_code in (429, 503):
+                            hdrs = getattr(resp, "headers", None) or {}
+                            GEMINI_CIRCUIT_BREAKER.record_failure(
+                                api_key,
+                                effective_gemini_model,
+                                status_code=resp.status_code,
+                                response_text=getattr(resp, "text", "") or "",
+                                retry_after=hdrs.get("retry-after") or hdrs.get("Retry-After"),
+                            )
+                        elif resp.status_code == 200:
+                            cands = resp.json().get("candidates", [])
+                            if cands and cands[0].get("content", {}).get("parts", []):
+                                candidate = _strip_translation_wrappers(cands[0]["content"]["parts"][0].get("text", ""))
+                                if candidate and translation_is_valid(source_text, candidate, tgt):
+                                    return candidate
+            except Exception as e_rest:
+                GEMINI_CIRCUIT_BREAKER.record_failure(api_key, effective_gemini_model, error=e_rest)
+                print(f"[translation_engine] Gemini REST checker audit skipped: {e_rest}")
 
     # 3. Server-side Ollama Proofreader (Kona2 for EN->KA, qwen3.5:4b for KA->EN)
     if allow_ollama_repair and httpx.post is _ORIG_HTTPX_POST and not is_testing_env():
@@ -4183,9 +4513,17 @@ def build_book_glossary(
     engine = "deterministic"
 
     key = api_key or os.environ.get("GEMINI_API_KEY")
-    if key and terms and not is_testing_env() and target_lang == "ka" and genai is not None and types is not None:
+    if (
+        key
+        and terms
+        and not is_testing_env()
+        and target_lang == "ka"
+        and genai is not None
+        and types is not None
+        and not GEMINI_CIRCUIT_BREAKER.is_open(key, "gemini-2.5-flash")
+    ):
         try:
-            client = get_genai_client(genai, key)
+            client = get_genai_client(genai, key, timeout_ms=12000)
             prompt = (
                 f"Book title: {title or 'Untitled'}\n"
                 f"Target language: Georgian (ka)\n"
@@ -4193,7 +4531,7 @@ def build_book_glossary(
                 "Return ONLY a compact JSON object mapping each source term to its natural, "
                 "standard Georgian literary spelling/transliteration (no prose, no markdown fences)."
             )
-            with CLOUD_API_BULKHEAD.acquire(timeout=15.0) as acquired:
+            with CLOUD_API_BULKHEAD.acquire(timeout=12.0) as acquired:
                 if acquired:
                     resp = client.models.generate_content(
                         model="gemini-2.5-flash",
@@ -4208,6 +4546,7 @@ def build_book_glossary(
                         if mappings:
                             engine = "gemini-2.5-flash"
         except Exception as e:
+            GEMINI_CIRCUIT_BREAKER.record_failure(key, "gemini-2.5-flash", error=e)
             print(f"[translation_engine] Glossary AI enrichment fallback: {e}")
 
     # Server-side Ollama glossary fallback when Gemini key isn't present (so server-only users still get consistent names)
@@ -5356,6 +5695,7 @@ def _translate_text_impl(
     # Smart Short-Paragraph Coalescing: group short dialogue/narrative paragraphs into
     # coherent batches so Kona2/Gemini process multiple short paragraphs in ONE KV-cached pass.
     # Preserves 100% exact paragraph boundaries (falls back per-paragraph if count drifts).
+    effective_gemini_ready = bool(correction_key) and not GEMINI_CIRCUIT_BREAKER.is_open(correction_key, gemini_model_cfg)
     coalesced_mode = False
     para_batches: List[List[str]] = []
     if (
@@ -5364,7 +5704,7 @@ def _translate_text_impl(
         and httpx.post is _ORIG_HTTPX_POST
         and not req_ctx.get("_no_coalesce")
     ):
-        batch_cap = 2600 if correction_key else 450
+        batch_cap = 2600 if effective_gemini_ready else 450
         candidate_batches = _coalesce_short_paragraphs(paragraphs, max_chars=batch_cap, max_paras=5)
         if len(candidate_batches) < len(paragraphs):
             coalesced_mode = True
@@ -5676,65 +6016,12 @@ def _translate_text_impl(
                 p_trans = nllb_fb
                 engine = "nllb-200-600m"
 
-        # Tier 1: Direct Google Neural translation fallback (0.1s ultra-fast, pooled connection + 2-step exponential 429 retry)
+        # Tier 1 & Tier 2: Distributed-paced Google Translate with 429 cooldown & single clean retry
         if not p_trans:
-            try:
-                from urllib.parse import quote
-                url = f"https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl={src}&tl={tgt}&dt=t&q={quote(p)}"
-                resp = _http_get(url, timeout=5.0)
-                if resp.status_code == 429:
-                    time.sleep(0.01 if is_testing_env() else 0.35)
-                    resp = _http_get(url, timeout=5.0)
-                if resp.status_code == 429:
-                    time.sleep(0.02 if is_testing_env() else 0.90)
-                    resp = _http_get(url, timeout=5.0)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    if data and data[0] and isinstance(data[0], list):
-                        candidate = "".join([item[0] for item in data[0] if item and item[0]])
-                        if candidate and tgt == "ka":
-                            candidate = synthesize_georgian_morphology(candidate)
-                            candidate = clean_georgian_morphology(candidate)
-                        if candidate and translation_is_valid(p, candidate, tgt):
-                            p_trans = candidate
-                            engine = "server_neural_google"
-            except Exception as e:
-                print(f"[translation_engine] Tier 1 direct translation failed: {e}")
-
-        # Tier 2: deep-translator GoogleTranslator fallback (with 1 polite backoff retry on 429/transient failure)
-        if not p_trans and GoogleTranslator is not None:
-            for _attempt in range(2):
-                try:
-                    tr = GoogleTranslator(source=src, target=tgt)
-                    if len(p) <= 4500:
-                        candidate = tr.translate(p)
-                    else:
-                        sentences = re.split(r'(?<=[.!?…])\s+', p)
-                        sub_chunks = []
-                        cur = ""
-                        for s in sentences:
-                            if len(cur) + len(s) + 1 < 4000:
-                                cur = (cur + " " + s).strip()
-                            else:
-                                sub_chunks.append(cur)
-                                cur = s
-                        if cur:
-                            sub_chunks.append(cur)
-                        candidate = " ".join([tr.translate(sc) for sc in sub_chunks if sc])
-                    if candidate and tgt == "ka":
-                        candidate = synthesize_georgian_morphology(candidate)
-                        candidate = clean_georgian_morphology(candidate)
-                    if candidate and translation_is_valid(p, candidate, tgt):
-                        p_trans = candidate
-                        engine = "deep_translator_google"
-                        break
-                    break
-                except Exception as e:
-                    if _attempt == 0 and ("429" in str(e) or "Too Many" in str(e) or "timeout" in str(e).lower()):
-                        time.sleep(0.01 if is_testing_env() else 0.65)
-                        continue
-                    print(f"[translation_engine] Tier 2 GoogleTranslator failed: {e}")
-                    break
+            g_trans, g_eng = translate_with_google(p, src, tgt)
+            if g_trans:
+                p_trans = g_trans
+                engine = g_eng
 
         # Tier 2.5: Meta NLLB-200-600M offline neural fallback (ahead of legacy Marian opus-en-ka)
         if not p_trans:
@@ -5812,7 +6099,8 @@ def _translate_text_impl(
 
             is_raw_mt = engine in ("server_neural_google", "deep_translator_google", "opus-en-ka")
             want_tg_polish = prefer_engine == "translategemma_hybrid" and _is_tg_model(engine)
-            has_verifier = bool(checker_url_cfg or correction_key)
+            gemini_verifier_ok = bool(correction_key) and not GEMINI_CIRCUIT_BREAKER.is_open(correction_key, gemini_model_cfg)
+            has_verifier = bool(checker_url_cfg or gemini_verifier_ok)
             needs_fluency_ape = bool(orig_fluency["score"] < 88 and has_verifier)
             can_ollama_repair = (
                 not force_google
@@ -5828,7 +6116,7 @@ def _translate_text_impl(
                 or needs_fluency_ape
                 or (want_tg_polish and (has_verifier or can_ollama_repair))
                 or (checker_url_cfg and (effective_tier == "big" or is_raw_mt))
-                or (correction_key and not force_server and not force_google and not force_nllb and is_raw_mt)
+                or (gemini_verifier_ok and not force_server and not force_google and not force_nllb and is_raw_mt)
                 or (is_raw_mt and can_ollama_repair)
             )
             if should_audit:
@@ -5895,7 +6183,8 @@ def _translate_text_impl(
             chunk_qa["issues_remaining"] = len(en_diag["issues"])
             chunk_qa["fluency_score"] = en_fluency["score"]
 
-            has_en_verifier = bool(checker_url_cfg or correction_key)
+            gemini_en_verifier_ok = bool(correction_key) and not GEMINI_CIRCUIT_BREAKER.is_open(correction_key, gemini_model_cfg)
+            has_en_verifier = bool(checker_url_cfg or gemini_en_verifier_ok)
             can_en_ollama_repair = (
                 not force_google
                 and not force_nllb
@@ -5977,29 +6266,7 @@ def _translate_text_impl(
         return p_trans, engine, chunk_qa
 
     def _is_degraded_fallback_engine(eng_name: str) -> bool:
-        """
-        Return True if `eng_name` is a degraded fallback engine that must NOT be persisted
-        into long-lived in-memory or Redis translation caches (e.g., transient Google 429
-        falling back to nllb-200-600m / mymemory / libretranslate / offline_rule).
-        """
-        base = str(eng_name or "").split("+")[0].strip().lower()
-        if not base:
-            return False
-        pref_low = (prefer_engine or "").strip().lower()
-        fm_low = (force_model or "").strip().lower()
-        explicit_nllb_or_offline = (
-            pref_low in ("nllb", "nllb-200", "nllb-200-600m", "nllb_200", "server_nllb", "offline", "offline_rule")
-            or fm_low.startswith("nllb")
-        )
-        degraded_bases = {
-            "nllb-200-600m", "nllb", "nllb-200", "server_nllb",
-            "opus-en-ka", "offline_rule", "offline", "mymemory", "libretranslate",
-        }
-        if base in degraded_bases and not explicit_nllb_or_offline:
-            return True
-        if pref_low == "google" and not (base.startswith("server_neural_google") or base.startswith("google")):
-            return True
-        return False
+        return is_degraded_fallback_engine(eng_name, prefer_engine=prefer_engine, force_model=force_model)
 
     def _translate_single_chunk(chunk_index: int, p: str):
         if use_server_cache and not checker_url_cfg:
@@ -6093,7 +6360,7 @@ def _translate_text_impl(
             "hybrid", "hybrid_nllb_kona", "nllb_hybrid", "nllb+kona", "nllb+kona2",
             "translategemma", "translategemma:4b", "translategemma_hybrid",
         )
-        and (bool(correction_key) or not get_kona_circuit_status()["active"])
+        and (effective_gemini_ready or not get_kona_circuit_status()["active"])
     )
     if can_parallelize:
         max_workers = min(3, len(chunks))
@@ -6126,12 +6393,24 @@ def _translate_text_impl(
         # draft or the original source as a completed translation.
         if not p_trans:
             suggestion = translate_offline_en_to_ka(p) if tgt == "ka" else ""
+            fail_status = build_translation_engine_status(
+                "unavailable",
+                api_key=correction_key,
+                gemini_model=gemini_model_cfg,
+                prefer_engine=prefer_engine,
+                force_model=force_model,
+                success=False,
+            )
             return {
                 "translated": "", "engine": "unavailable", "success": False,
                 "error": "No provider returned a complete translation in the requested language.",
                 "failed_chunk": chunk_index, "total_chunks": len(chunks),
                 "accepted_chunks": translated_paras,
                 "suggestion": suggestion if suggestion != p else "", "needs_review": True,
+                "engine_status": fail_status,
+                "degraded_fallback": fail_status["degraded_fallback"],
+                "quota_exhausted_engines": fail_status["quota_exhausted_engines"],
+                "retry_after_sec": fail_status["retry_after_sec"],
             }
 
         # Target-only grammar rules cannot resolve the source's meaning. Preserve
@@ -6139,9 +6418,21 @@ def _translate_text_impl(
         p_trans = p_trans.replace("\r\n", "\n").strip()
 
         if not translation_is_valid(p, p_trans, tgt):
+            fail_status = build_translation_engine_status(
+                engine_used,
+                api_key=correction_key,
+                gemini_model=gemini_model_cfg,
+                prefer_engine=prefer_engine,
+                force_model=force_model,
+                success=False,
+            )
             return {"translated": "", "engine": engine_used, "success": False,
                     "error": "Post-edit validation failed", "failed_chunk": chunk_index,
-                    "accepted_chunks": translated_paras, "needs_review": True}
+                    "accepted_chunks": translated_paras, "needs_review": True,
+                    "engine_status": fail_status,
+                    "degraded_fallback": fail_status["degraded_fallback"],
+                    "quota_exhausted_engines": fail_status["quota_exhausted_engines"],
+                    "retry_after_sec": fail_status["retry_after_sec"]}
         translated_paras.append(p_trans)
 
     translated_paragraphs = []
@@ -6214,6 +6505,14 @@ def _translate_text_impl(
     else:
         final_fluency_score = score_english_fluency(text, final_translated)["score"]
 
+    eng_status = build_translation_engine_status(
+        engine_used,
+        api_key=correction_key,
+        gemini_model=gemini_model_cfg,
+        prefer_engine=prefer_engine,
+        force_model=force_model,
+        success=True,
+    )
     result_payload: Dict[str, Any] = {
         "translated": final_translated,
         "engine": engine_used,
@@ -6225,6 +6524,10 @@ def _translate_text_impl(
         "fluency_score": final_fluency_score,
         "qa_issues_remaining": qa_issues_total,
         "chapter_context_used": bool(chapter_brief_text),
+        "engine_status": eng_status,
+        "degraded_fallback": eng_status["degraded_fallback"],
+        "quota_exhausted_engines": eng_status["quota_exhausted_engines"],
+        "retry_after_sec": eng_status["retry_after_sec"],
     }
     if cohesion_summary is not None:
         result_payload["cohesion_audit"] = cohesion_summary

@@ -12,13 +12,16 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import os
+import random
+import re
 import threading
 import time
 import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
-from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -168,6 +171,28 @@ class _Bulkhead:
                 self.active = max(0, self.active - 1)
             self._sem.release()
 
+    def try_acquire(self) -> bool:
+        """Non-blocking single-slot acquire for async bulkhead loops (must pair with release())."""
+        if not self._sem.acquire(blocking=False):
+            return False
+        with self._lock:
+            self.active += 1
+            self.acquired_total += 1
+            if self.active > self.peak:
+                self.peak = self.active
+        return True
+
+    def release(self) -> None:
+        """Release a slot acquired via try_acquire()."""
+        with self._lock:
+            self.active = max(0, self.active - 1)
+        self._sem.release()
+
+    def record_rejected(self) -> None:
+        """Record a fast-fail rejection when an async bulkhead wait times out."""
+        with self._lock:
+            self.rejected_total += 1
+
     def is_saturated(self) -> bool:
         with self._lock:
             return self.active >= self.limit
@@ -190,6 +215,7 @@ LOCAL_LLM_BULKHEAD = _Bulkhead("local_llm", _env_int("ENGBOT_MAX_LOCAL_LLM", 1, 
 OCR_CPU_BULKHEAD = _Bulkhead("ocr_cpu", _env_int("ENGBOT_MAX_OCR_CONCURRENCY", min(3, max(2, _CPU_COUNT // 2)), 1, 16))
 FFMPEG_BULKHEAD = _Bulkhead("ffmpeg", _env_int("ENGBOT_MAX_FFMPEG_CONCURRENCY", min(4, max(2, _CPU_COUNT)), 1, 16))
 CLOUD_API_BULKHEAD = _Bulkhead("cloud_api", _env_int("ENGBOT_MAX_CLOUD_CONCURRENCY", 10, 2, 64))
+TRANSLATE_BULKHEAD = _Bulkhead("translate", _env_int("ENGBOT_MAX_TRANSLATE_CONCURRENCY", 4, 1, 32))
 
 # ── Optional Shared Redis Backing (Cross-Worker Priority Queue & Shared Cache) ──
 _REDIS_LOCK = threading.Lock()
@@ -1259,6 +1285,703 @@ async def stop_event_loop_monitor() -> None:
             pass
 
 
+# ── Per-Key / Per-Model Gemini Quota & 503 Circuit Breaker ───────────────────
+_RETRY_DELAY_HMS_RE = re.compile(
+    r"(?:retryDelay|retry_delay|retry\s+in)[\"'\s:=]*\{?\s*(?:seconds\s*:\s*)?"
+    r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(\d+(?:\.\d+)?)s?\b",
+    re.IGNORECASE,
+)
+_RETRY_AFTER_TEXT_RE = re.compile(r"retry[-_\s]after[\"'\s:=]+(\d+(?:\.\d+)?)", re.IGNORECASE)
+
+
+def parse_retry_delay_seconds(text: str = "", retry_after_header: Optional[str] = None) -> Optional[float]:
+    """Extract numeric retry delay in seconds from Retry-After header or Gemini error payload."""
+    if retry_after_header is not None:
+        raw_hdr = str(retry_after_header).strip()
+        if raw_hdr:
+            try:
+                val = float(raw_hdr)
+                if math.isfinite(val) and val > 0:
+                    return val
+            except ValueError:
+                pass
+    if not text:
+        return None
+    m = _RETRY_DELAY_HMS_RE.search(text)
+    if m:
+        try:
+            hours = float(m.group(1) or 0.0)
+            mins = float(m.group(2) or 0.0)
+            secs = float(m.group(3) or 0.0)
+            total = hours * 3600.0 + mins * 60.0 + secs
+            if math.isfinite(total) and total > 0:
+                return total
+        except ValueError:
+            pass
+    m2 = _RETRY_AFTER_TEXT_RE.search(text)
+    if m2:
+        try:
+            val = float(m2.group(1))
+            if math.isfinite(val) and val > 0:
+                return val
+        except ValueError:
+            pass
+    return None
+
+
+def classify_gemini_failure(
+    error: Any = None,
+    *,
+    status_code: Optional[int] = None,
+    response_text: str = "",
+    retry_after: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Classify Gemini API errors into circuit-breaker cooldown policies:
+    - 429 RESOURCE_EXHAUSTED daily quota (`PerDay` / `retryDelay >= 300s`):
+      open for `min(retry_delay, 3600s)` (or 1800s default when retryDelay omitted).
+    - 429 RPM burst (`retryDelay < 300s`):
+      open for `clamp(retry_delay, 15s, 90s)` (or 30s default when retryDelay omitted).
+    - 503 UNAVAILABLE (high demand / overloaded):
+      open brief circuit for `20s`.
+    Returns None for non-quota / non-503 errors (e.g., 400 config errors).
+    """
+    code = status_code
+    resp_obj = getattr(error, "response", None) if error is not None else None
+    if code is None and error is not None:
+        for attr in ("status_code", "code"):
+            cand = getattr(error, attr, None)
+            if isinstance(cand, int):
+                code = cand
+                break
+        if code is None and resp_obj is not None:
+            cand = getattr(resp_obj, "status_code", None)
+            if isinstance(cand, int):
+                code = cand
+
+    hdr_retry_after = retry_after
+    if hdr_retry_after is None and resp_obj is not None:
+        hdrs = getattr(resp_obj, "headers", None)
+        if hdrs is not None and hasattr(hdrs, "get"):
+            hdr_retry_after = hdrs.get("retry-after") or hdrs.get("Retry-After")
+
+    parts = [str(error or ""), str(response_text or "")]
+    if resp_obj is not None:
+        try:
+            r_txt = getattr(resp_obj, "text", "")
+            if isinstance(r_txt, str) and r_txt:
+                parts.append(r_txt)
+        except Exception:
+            pass
+    combined = " ".join(p for p in parts if p)
+    low = combined.lower()
+
+    is_429 = (
+        code == 429
+        or "resource_exhausted" in low
+        or "quota exceeded" in low
+        or "rate_limit_exceeded" in low
+        or "too many requests" in low
+        or "generaterequestsperday" in low
+        or "generaterequestsperminute" in low
+        or bool(re.search(r"\b429\b", combined))
+    )
+    if is_429:
+        retry_delay = parse_retry_delay_seconds(combined, retry_after_header=hdr_retry_after)
+        is_daily = (
+            any(tok in low for tok in ("perday", "per_day", "rpd", "daily", "generaterequestsperday"))
+            or (retry_delay is not None and retry_delay >= 300.0)
+        )
+        if is_daily:
+            if retry_delay is not None and retry_delay >= 300.0:
+                cooldown = min(retry_delay, 3600.0)
+            else:
+                cooldown = 1800.0
+            return {
+                "status_code": 429,
+                "reason": "daily_quota_429",
+                "cooldown_sec": round(cooldown, 1),
+                "retry_delay_sec": round(retry_delay, 1) if retry_delay is not None else None,
+                "is_daily": True,
+            }
+        if retry_delay is not None:
+            cooldown = max(15.0, min(90.0, retry_delay))
+        else:
+            cooldown = 30.0
+        return {
+            "status_code": 429,
+            "reason": "rpm_quota_429",
+            "cooldown_sec": round(cooldown, 1),
+            "retry_delay_sec": round(retry_delay, 1) if retry_delay is not None else None,
+            "is_daily": False,
+        }
+
+    is_503 = (
+        code == 503
+        or "unavailable" in low
+        or "high demand" in low
+        or "service unavailable" in low
+        or "overloaded" in low
+        or bool(re.search(r"\b503\b", combined))
+    )
+    if is_503:
+        return {
+            "status_code": 503,
+            "reason": "service_unavailable_503",
+            "cooldown_sec": 20.0,
+            "retry_delay_sec": 20.0,
+            "is_daily": False,
+        }
+
+    return None
+
+
+class GeminiCircuitBreaker:
+    """
+    Thread-safe, Redis-backed (with bounded LRU in-memory fallback) circuit breaker keyed by
+    `(hashed_api_key, model)` so a daily-quota-exhausted or 503 Gemini key immediately skips
+    straight to the next healthy engine in <1ms across all Uvicorn workers.
+    """
+
+    def __init__(self, max_entries: int = 128, redis_client: Any = None):
+        self._max_entries = max(16, int(max_entries))
+        self._explicit_redis = redis_client
+        self._lock = threading.Lock()
+        self._entries: "OrderedDict[Tuple[str, str], Dict[str, Any]]" = OrderedDict()
+        self._trips_total = 0
+
+    @staticmethod
+    def _hash_key(api_key: str) -> str:
+        return hashlib.sha256(str(api_key or "").encode("utf-8")).hexdigest()[:16]
+
+    @staticmethod
+    def _norm_model(model: Optional[str]) -> str:
+        return str(model or "gemini-2.5-flash").strip().lower() or "gemini-2.5-flash"
+
+    @staticmethod
+    def _redis_key(key_hash: str, model: str) -> str:
+        return f"engbot:cb:gemini:{key_hash}:{model}"
+
+    def _get_redis(self) -> Any:
+        if self._explicit_redis is not None:
+            return self._explicit_redis
+        return get_redis_client()
+
+    def trip(
+        self,
+        api_key: str,
+        model: Optional[str],
+        *,
+        cooldown_sec: float,
+        reason: str = "quota_429",
+        status_code: int = 429,
+        retry_delay_sec: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        if not api_key:
+            return {}
+        k_hash = self._hash_key(api_key)
+        norm_m = self._norm_model(model)
+        now = time.time()
+        cd = max(1.0, float(cooldown_sec))
+        open_until = now + cd
+        bkey = (k_hash, norm_m)
+        with self._lock:
+            prev = self._entries.get(bkey)
+            prev_trips = int(prev.get("trip_count", 0)) if prev else 0
+            entry = {
+                "key_hash": k_hash,
+                "model": norm_m,
+                "open_until": max(open_until, float(prev.get("open_until", 0.0)) if prev else 0.0),
+                "opened_at": now,
+                "cooldown_sec": round(cd, 1),
+                "reason": str(reason),
+                "status_code": int(status_code),
+                "retry_delay_sec": retry_delay_sec,
+                "trip_count": prev_trips + 1,
+            }
+            self._entries[bkey] = entry
+            self._entries.move_to_end(bkey)
+            self._trips_total += 1
+            while len(self._entries) > self._max_entries:
+                self._entries.popitem(last=False)
+            snap = dict(entry)
+
+        r = self._get_redis()
+        if r is not None:
+            try:
+                ttl = max(5, int(math.ceil(snap["open_until"] - now)) + 5)
+                r.setex(self._redis_key(k_hash, norm_m), ttl, json.dumps(snap, ensure_ascii=False))
+            except Exception:
+                _inc_redis_stat("errors")
+        return snap
+
+    def record_failure(
+        self,
+        api_key: str,
+        model: Optional[str],
+        error: Any = None,
+        *,
+        status_code: Optional[int] = None,
+        response_text: str = "",
+        retry_after: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        if not api_key:
+            return None
+        info = classify_gemini_failure(
+            error=error,
+            status_code=status_code,
+            response_text=response_text,
+            retry_after=retry_after,
+        )
+        if info is None:
+            return None
+        return self.trip(
+            api_key,
+            model,
+            cooldown_sec=info["cooldown_sec"],
+            reason=info["reason"],
+            status_code=info["status_code"],
+            retry_delay_sec=info["retry_delay_sec"],
+        )
+
+    def get_state(self, api_key: str, model: Optional[str]) -> Optional[Dict[str, Any]]:
+        if not api_key:
+            return None
+        k_hash = self._hash_key(api_key)
+        norm_m = self._norm_model(model)
+        bkey = (k_hash, norm_m)
+        now = time.time()
+        with self._lock:
+            entry = self._entries.get(bkey)
+            if entry is not None:
+                if float(entry.get("open_until", 0.0)) > now:
+                    self._entries.move_to_end(bkey)
+                    snap = dict(entry)
+                    snap["remaining_seconds"] = round(max(0.0, float(snap["open_until"]) - now), 1)
+                    return snap
+                self._entries.pop(bkey, None)
+
+        r = self._get_redis()
+        if r is not None:
+            try:
+                raw = r.get(self._redis_key(k_hash, norm_m))
+                if raw:
+                    parsed = json.loads(raw) if isinstance(raw, str) else None
+                    if isinstance(parsed, dict) and float(parsed.get("open_until", 0.0)) > now:
+                        with self._lock:
+                            self._entries[bkey] = parsed
+                            self._entries.move_to_end(bkey)
+                            while len(self._entries) > self._max_entries:
+                                self._entries.popitem(last=False)
+                        snap = dict(parsed)
+                        snap["remaining_seconds"] = round(max(0.0, float(snap["open_until"]) - now), 1)
+                        return snap
+            except Exception:
+                _inc_redis_stat("errors")
+        return None
+
+    def is_open(self, api_key: str, model: Optional[str]) -> bool:
+        return self.get_state(api_key, model) is not None
+
+    def remaining_seconds(self, api_key: str, model: Optional[str]) -> float:
+        state = self.get_state(api_key, model)
+        if not state:
+            return 0.0
+        return float(state.get("remaining_seconds", 0.0))
+
+    def reset(self, api_key: Optional[str] = None, model: Optional[str] = None) -> None:
+        r = self._get_redis()
+        keys_to_delete: List[str] = []
+        with self._lock:
+            if api_key is None and model is None:
+                for k_hash, m_name in list(self._entries.keys()):
+                    keys_to_delete.append(self._redis_key(k_hash, m_name))
+                self._entries.clear()
+            elif api_key is not None and model is not None:
+                k_hash = self._hash_key(api_key)
+                norm_m = self._norm_model(model)
+                self._entries.pop((k_hash, norm_m), None)
+                keys_to_delete.append(self._redis_key(k_hash, norm_m))
+            elif api_key is not None:
+                k_hash = self._hash_key(api_key)
+                for bk in [k for k in self._entries.keys() if k[0] == k_hash]:
+                    self._entries.pop(bk, None)
+                    keys_to_delete.append(self._redis_key(bk[0], bk[1]))
+            else:
+                norm_m = self._norm_model(model)
+                for bk in [k for k in self._entries.keys() if k[1] == norm_m]:
+                    self._entries.pop(bk, None)
+                    keys_to_delete.append(self._redis_key(bk[0], bk[1]))
+        if r is not None:
+            for rkey in keys_to_delete:
+                try:
+                    r.delete(rkey)
+                except Exception:
+                    _inc_redis_stat("errors")
+
+    def status(self, api_key: Optional[str] = None, model: Optional[str] = None) -> Dict[str, Any]:
+        norm_m = self._norm_model(model)
+        if api_key:
+            state = self.get_state(api_key, norm_m)
+            k_hash = self._hash_key(api_key)
+            if state:
+                return {
+                    "open": True,
+                    "active": False,
+                    "model": norm_m,
+                    "key_fingerprint": k_hash[:8],
+                    "reason": state.get("reason"),
+                    "status_code": state.get("status_code"),
+                    "remaining_seconds": state.get("remaining_seconds", 0.0),
+                    "open_until": state.get("open_until", 0.0),
+                    "trip_count": int(state.get("trip_count", 0)),
+                    "backend": "redis" if self._get_redis() is not None else "memory",
+                }
+            return {
+                "open": False,
+                "active": True,
+                "model": norm_m,
+                "key_fingerprint": k_hash[:8],
+                "reason": None,
+                "status_code": None,
+                "remaining_seconds": 0.0,
+                "open_until": 0.0,
+                "trip_count": 0,
+                "backend": "redis" if self._get_redis() is not None else "memory",
+            }
+        return self.summary()
+
+    def summary(self) -> Dict[str, Any]:
+        now = time.time()
+        open_circuits: List[Dict[str, Any]] = []
+        with self._lock:
+            expired = [bk for bk, ent in self._entries.items() if float(ent.get("open_until", 0.0)) <= now]
+            for bk in expired:
+                self._entries.pop(bk, None)
+            for (k_hash, m_name), ent in self._entries.items():
+                open_circuits.append({
+                    "key_fingerprint": k_hash[:8],
+                    "model": m_name,
+                    "reason": ent.get("reason"),
+                    "status_code": ent.get("status_code"),
+                    "remaining_seconds": round(max(0.0, float(ent["open_until"]) - now), 1),
+                    "trip_count": int(ent.get("trip_count", 0)),
+                })
+            trips_total = self._trips_total
+        return {
+            "open": len(open_circuits) > 0,
+            "open_count": len(open_circuits),
+            "trips_total": trips_total,
+            "backend": "redis" if self._get_redis() is not None else "memory",
+            "circuits": open_circuits,
+        }
+
+
+GEMINI_CIRCUIT_BREAKER = GeminiCircuitBreaker()
+
+
+# ── Distributed Google Translate Pacer (<= 3.5 req/sec) & 429 Cooldown ───────
+_GOOGLE_PACE_REDIS_KEY = "engbot:pace:google_translate"
+_GOOGLE_COOLDOWN_REDIS_KEY = "engbot:cb:google_translate:cooldown"
+
+_REDIS_PACE_SLOT_LUA = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local floor_ts = tonumber(ARGV[2])
+local interval = tonumber(ARGV[3])
+local max_wait = tonumber(ARGV[4])
+local ttl = tonumber(ARGV[5])
+local next_ts = tonumber(redis.call('GET', key) or '0')
+if not next_ts or next_ts < floor_ts then
+    next_ts = floor_ts
+end
+local wait_s = next_ts - now
+if wait_s < 0 then
+    wait_s = 0
+end
+if wait_s > max_wait then
+    return {0, tostring(wait_s)}
+end
+redis.call('SET', key, tostring(next_ts + interval), 'EX', ttl)
+return {1, tostring(wait_s)}
+"""
+
+_GOOGLE_PACE_LOCK = threading.Lock()
+_GOOGLE_NEXT_SLOT_TS: float = 0.0
+_GOOGLE_PACE_STATS: Dict[str, int] = {
+    "slots_acquired": 0,
+    "slots_rejected": 0,
+    "redis_slots": 0,
+    "memory_slots": 0,
+}
+
+
+def _get_google_max_rps(override: Optional[float] = None) -> float:
+    if override is not None:
+        val = float(override)
+    else:
+        try:
+            val = float(os.environ.get("ENGBOT_GOOGLE_TRANSLATE_MAX_RPS", "3.5"))
+        except Exception:
+            val = 3.5
+    return max(0.5, min(4.5, val))
+
+
+class GoogleTranslateCooldown:
+    """
+    Thread-safe, Redis-backed 429 cooldown tracker for Google Translate so a 429 burst
+    on one Uvicorn worker opens a jittered 4–8s cooldown across ALL 4 workers immediately.
+    """
+
+    def __init__(self, redis_client: Any = None):
+        self._explicit_redis = redis_client
+        self._lock = threading.Lock()
+        self._open_until: float = 0.0
+        self._reason: Optional[str] = None
+        self._trips_total: int = 0
+        self._consecutive_429: int = 0
+
+    def _get_redis(self, redis_client: Any = None) -> Any:
+        if redis_client is not None:
+            return redis_client
+        if self._explicit_redis is not None:
+            return self._explicit_redis
+        return get_redis_client()
+
+    def trip(
+        self,
+        cooldown_sec: Optional[float] = None,
+        reason: str = "google_429",
+        *,
+        redis_client: Any = None,
+    ) -> float:
+        global _GOOGLE_NEXT_SLOT_TS
+        cd = round(random.uniform(4.0, 8.0), 2) if cooldown_sec is None else max(0.05, min(60.0, float(cooldown_sec)))
+        now = time.time()
+        target_until = now + cd
+        with self._lock:
+            self._open_until = max(self._open_until, target_until)
+            self._reason = str(reason)
+            self._trips_total += 1
+            self._consecutive_429 += 1
+            effective_until = self._open_until
+            payload = {
+                "open_until": effective_until,
+                "reason": self._reason,
+                "consecutive_429": self._consecutive_429,
+                "cooldown_sec": round(cd, 2),
+            }
+
+        with _GOOGLE_PACE_LOCK:
+            if effective_until > _GOOGLE_NEXT_SLOT_TS:
+                _GOOGLE_NEXT_SLOT_TS = effective_until
+
+        r = self._get_redis(redis_client)
+        if r is not None:
+            try:
+                ttl = max(5, int(math.ceil(effective_until - now)) + 5)
+                r.setex(_GOOGLE_COOLDOWN_REDIS_KEY, ttl, json.dumps(payload, ensure_ascii=False))
+            except Exception:
+                _inc_redis_stat("errors")
+        return cd
+
+    def open_until(self, *, redis_client: Any = None) -> float:
+        now = time.time()
+        with self._lock:
+            local_until = self._open_until if self._open_until > now else 0.0
+        if local_until > now:
+            return local_until
+
+        r = self._get_redis(redis_client)
+        if r is not None:
+            try:
+                raw = r.get(_GOOGLE_COOLDOWN_REDIS_KEY)
+                if raw:
+                    parsed = json.loads(raw) if isinstance(raw, str) else None
+                    if isinstance(parsed, dict):
+                        rem_until = float(parsed.get("open_until", 0.0))
+                        if rem_until > now:
+                            with self._lock:
+                                self._open_until = max(self._open_until, rem_until)
+                                self._reason = parsed.get("reason") or self._reason
+                            return rem_until
+            except Exception:
+                _inc_redis_stat("errors")
+        return 0.0
+
+    def is_open(self, *, redis_client: Any = None) -> bool:
+        return self.open_until(redis_client=redis_client) > time.time()
+
+    def remaining_seconds(self, *, redis_client: Any = None) -> float:
+        until = self.open_until(redis_client=redis_client)
+        if until <= 0.0:
+            return 0.0
+        return round(max(0.0, until - time.time()), 2)
+
+    def record_success(self, *, redis_client: Any = None) -> None:
+        self.reset(redis_client=redis_client)
+
+    def reset(self, *, redis_client: Any = None) -> None:
+        global _GOOGLE_NEXT_SLOT_TS
+        now = time.time()
+        with self._lock:
+            was_open = self._open_until > now
+            self._open_until = 0.0
+            self._reason = None
+            self._consecutive_429 = 0
+        if was_open:
+            with _GOOGLE_PACE_LOCK:
+                if _GOOGLE_NEXT_SLOT_TS > now:
+                    _GOOGLE_NEXT_SLOT_TS = now
+        r = self._get_redis(redis_client)
+        if r is not None:
+            try:
+                r.delete(_GOOGLE_COOLDOWN_REDIS_KEY)
+                if was_open:
+                    r.delete(_GOOGLE_PACE_REDIS_KEY)
+            except Exception:
+                _inc_redis_stat("errors")
+
+    def status(self, *, redis_client: Any = None) -> Dict[str, Any]:
+        rem = self.remaining_seconds(redis_client=redis_client)
+        with self._lock:
+            return {
+                "open": rem > 0.0,
+                "remaining_seconds": rem,
+                "reason": self._reason if rem > 0.0 else None,
+                "trips_total": self._trips_total,
+                "consecutive_429": self._consecutive_429 if rem > 0.0 else 0,
+            }
+
+
+GOOGLE_TRANSLATE_COOLDOWN = GoogleTranslateCooldown()
+
+
+def acquire_google_translate_pace_slot(
+    *,
+    max_rps: Optional[float] = None,
+    max_wait: float = 8.0,
+    force: bool = False,
+    ignore_cooldown: bool = False,
+    sleep_fn: Optional[Callable[[float], None]] = None,
+    redis_client: Any = None,
+) -> Tuple[bool, float]:
+    """
+    Cross-worker Google Translate rate pacer enforcing <= 3.5 req/sec globally across all
+    4 Uvicorn workers (safely below Google's 5 req/sec hard cap):
+    - Uses atomic Redis Lua timestamp slot when Redis is connected.
+    - Falls back cleanly to a process-local lock when Redis is absent or fails.
+    - Skipped in TESTING=1 unless `force=True` or `ENGBOT_FORCE_GOOGLE_PACER=1`.
+    Returns `(acquired, waited_seconds)`.
+    """
+    global _GOOGLE_NEXT_SLOT_TS
+    if not force and is_testing_env() and os.environ.get("ENGBOT_FORCE_GOOGLE_PACER") != "1":
+        return True, 0.0
+
+    rps = _get_google_max_rps(max_rps)
+    interval = 1.0 / rps
+    cap_wait = max(0.05, float(max_wait))
+    now = time.time()
+    r = redis_client if redis_client is not None else get_redis_client()
+    cooldown_until = 0.0 if ignore_cooldown else GOOGLE_TRANSLATE_COOLDOWN.open_until(redis_client=r)
+    floor_ts = max(now, cooldown_until)
+
+    wait_s: Optional[float] = None
+    allowed: Optional[bool] = None
+
+    if r is not None:
+        ttl = max(15, int(math.ceil(cap_wait + interval)) + 15)
+        if hasattr(r, "eval"):
+            try:
+                res = r.eval(_REDIS_PACE_SLOT_LUA, 1, _GOOGLE_PACE_REDIS_KEY, now, floor_ts, interval, cap_wait, ttl)
+                if isinstance(res, (list, tuple)) and len(res) >= 2:
+                    allowed = bool(int(res[0]))
+                    wait_s = max(0.0, float(res[1]))
+                    with _GOOGLE_PACE_LOCK:
+                        if allowed:
+                            _GOOGLE_PACE_STATS["slots_acquired"] += 1
+                            _GOOGLE_PACE_STATS["redis_slots"] += 1
+                        else:
+                            _GOOGLE_PACE_STATS["slots_rejected"] += 1
+            except (AttributeError, NotImplementedError):
+                pass
+            except Exception:
+                _inc_redis_stat("errors")
+
+        if allowed is None:
+            # Pure-Python Redis fallback for lightweight mocks without Lua eval
+            try:
+                with _GOOGLE_PACE_LOCK:
+                    raw_next = r.get(_GOOGLE_PACE_REDIS_KEY)
+                    next_ts = float(raw_next) if raw_next is not None else 0.0
+                    slot_ts = max(floor_ts, next_ts)
+                    calc_wait = max(0.0, slot_ts - now)
+                    if calc_wait > cap_wait:
+                        allowed = False
+                        wait_s = calc_wait
+                        _GOOGLE_PACE_STATS["slots_rejected"] += 1
+                    else:
+                        r.set(_GOOGLE_PACE_REDIS_KEY, str(slot_ts + interval), ex=ttl)
+                        allowed = True
+                        wait_s = calc_wait
+                        _GOOGLE_PACE_STATS["slots_acquired"] += 1
+                        _GOOGLE_PACE_STATS["redis_slots"] += 1
+            except Exception:
+                _inc_redis_stat("errors")
+                allowed = None
+
+    if allowed is None:
+        with _GOOGLE_PACE_LOCK:
+            slot_ts = max(floor_ts, _GOOGLE_NEXT_SLOT_TS)
+            calc_wait = max(0.0, slot_ts - now)
+            if calc_wait > cap_wait:
+                allowed = False
+                wait_s = calc_wait
+                _GOOGLE_PACE_STATS["slots_rejected"] += 1
+            else:
+                _GOOGLE_NEXT_SLOT_TS = slot_ts + interval
+                allowed = True
+                wait_s = calc_wait
+                _GOOGLE_PACE_STATS["slots_acquired"] += 1
+                _GOOGLE_PACE_STATS["memory_slots"] += 1
+
+    waited = round(float(wait_s or 0.0), 4)
+    if not allowed:
+        return False, waited
+    if waited > 0.0:
+        (sleep_fn or time.sleep)(waited)
+    return True, waited
+
+
+def reset_google_translate_pacer(*, redis_client: Any = None) -> None:
+    """Reset Google Translate pacer slot & cooldown state (useful in tests/admin resets)."""
+    global _GOOGLE_NEXT_SLOT_TS
+    with _GOOGLE_PACE_LOCK:
+        _GOOGLE_NEXT_SLOT_TS = 0.0
+        for k in _GOOGLE_PACE_STATS:
+            _GOOGLE_PACE_STATS[k] = 0
+    GOOGLE_TRANSLATE_COOLDOWN.reset(redis_client=redis_client)
+    r = redis_client if redis_client is not None else get_redis_client()
+    if r is not None:
+        try:
+            r.delete(_GOOGLE_PACE_REDIS_KEY)
+        except Exception:
+            _inc_redis_stat("errors")
+
+
+def get_google_translate_pacer_status() -> Dict[str, Any]:
+    rps = _get_google_max_rps()
+    with _GOOGLE_PACE_LOCK:
+        stats_snap = dict(_GOOGLE_PACE_STATS)
+    return {
+        "max_rps": rps,
+        "min_interval_ms": round(1000.0 / rps, 1),
+        "backend": "redis" if get_redis_client() is not None else "memory",
+        **stats_snap,
+        "cooldown": GOOGLE_TRANSLATE_COOLDOWN.status(),
+    }
+
+
 def extract_client_ip(request: Any) -> str:
     """Extract client IP safely from X-Forwarded-For / X-Real-IP / client.host."""
     try:
@@ -1299,6 +2022,11 @@ def get_runtime_health() -> Dict[str, Any]:
             "ocr_cpu": OCR_CPU_BULKHEAD.stats(),
             "ffmpeg": FFMPEG_BULKHEAD.stats(),
             "cloud_api": CLOUD_API_BULKHEAD.stats(),
+            "translate": TRANSLATE_BULKHEAD.stats(),
+        },
+        "circuit_breakers": {
+            "gemini": GEMINI_CIRCUIT_BREAKER.summary(),
+            "google_translate": get_google_translate_pacer_status(),
         },
         "translation_cache": caches_map["translation"],
         "caches": caches_map,

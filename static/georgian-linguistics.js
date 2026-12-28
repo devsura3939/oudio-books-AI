@@ -11474,15 +11474,101 @@ const KA_VALID_REDUPLICATIONS = new Set([
 ]);
 const KA_ADJACENT_DUP_RE = /(?<![\u10A0-\u10FF-])([ა-ჰ]{3,})[ \t]+\1(?![\u10A0-\u10FF-])/g;
 
+const _LOCAL_LLM_PREAMBLE_FILLER_RE = /^\s*(?:sure!?|certainly!?|of\s+course!?|here\s+you\s+go!?|okay!?|რა\s+თქმა\s+უნდა!?|სიამოვნებით!?)[ \t]*\n+/i;
+const _LOCAL_LLM_EN_PREAMBLE_RE = /^\s*(?:#{1,4}[ \t]+)?(?:\*\*)?(?:(?:sure|certainly|of\s+course)[,!.]?\s+)?(?:here\s+is\s+(?:the\s+|your\s+)?|here['’]s\s+(?:the\s+|your\s+)?)?(?:(?:natural|literary|accurate|polished|corrected|revised|final|faithful|full|complete|direct)\s+){0,2}(?:(?:georgian|english|ka|en)\s+)?(?:translation|translated\s+text|rendering|version|output|result|answer)(?:\s+(?:into|in)\s+(?:georgian|english))?(?:\*\*)?\s*:\s*/i;
+const _LOCAL_LLM_KA_PREAMBLE_RE = /^\s*(?:#{1,4}[ \t]+)?(?:\*\*)?(?:(?:რა\s+თქმა\s+უნდა|სიამოვნებით|მცოდნეო)[,!.]?\s+)?(?:აი,?\s+|აქ\s+არის\s+)?(?:(?:ლიტერატურული|ბუნებრივი|ზუსტი|გასწორებული|შესწორებული|საბოლოო)\s+)?(?:(?:ქართული|ინგლისური)\s+)?(?:თარგმანი|ტექსტი|ვერსია|შედეგი|პასუხი|მზადაა|გასწორებული|როგორ\s+ჟღერს)(?:\*\*)?\s*:\s*/i;
+const _LOCAL_LLM_TRAILING_NOTE_RE = /\n[ \t]*(?:(?:---|___|\*\*\*)[ \t]*\n+)?[ \t]*(?:\*\*)?(?:translator['’]?s?\s+notes?|notes?|translation\s+notes?|explanation|commentary|comments?|remarks?|შენიშვნა|შენიშვნები|მთარგმნელის\s+შენიშვნა|განმარტება|კომენტარი)(?:\*\*)?\s*:[\s\S]*$/i;
+const _LOCAL_LLM_TRAILING_SIGNOFF_RE = /\n[ \t]*(?:---|___|\*\*\*)[ \t]*\n[ \t]*(?:I\s+(?:have\s+)?(?:translated|preserved|kept|rendered)|Let\s+me\s+know|Hope\s+this\s+helps|Feel\s+free|თუ\s+გსურთ|იმედია)[\s\S]*$/i;
+const _LOCAL_LLM_INLINE_NOTE_RE = /[ \t]+(?:\((?:(?:translator['’]?s?\s+)?note|შენიშვნა)\s*:[^)\n]{3,280}\)|\[(?:(?:translator['’]?s?\s+)?note|შენიშვნა)\s*:[^\]\n]{3,280}\])\s*$/i;
+
+/**
+ * Sanitize raw output from local LM Studio models (4B to 30B+, including Qwen3 / DeepSeek-R1
+ * reasoning models): strips `<think>...</think>` blocks (including unclosed/orphan tags),
+ * markdown code fences, chatbot preambles (EN + KA), and trailing translator notes while
+ * strictly preserving exact paragraph breaks (`\n\n`).
+ */
+function sanitizeLocalLlmOutput(rawText, source = '', targetLang = 'ka') {
+    if (!rawText || typeof rawText !== 'string') return '';
+    const src = String(source || '');
+    let out = rawText.replace(/\r\n?/g, '\n');
+
+    // 1. Strip reasoning/thinking blocks (closed, orphan-closing, and unclosed trailing)
+    out = out.replace(/<(?:think|thinking|thought|reasoning)>[\s\S]*?<\/(?:think|thinking|thought|reasoning)>/gi, '');
+    out = out.replace(/^[\s\S]*?<\/(?:think|thinking|thought|reasoning)>\s*/i, '');
+    out = out.replace(/<(?:think|thinking|thought|reasoning)>[\s\S]*$/i, '');
+    out = out.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '');
+    out = out.replace(/<\/?(?:translation|output|result|translated_text|response|answer)>/gi, '');
+
+    out = out.trim();
+    if (!out) return '';
+
+    // 2. Strip markdown code fences without flattening paragraphs
+    const wholeFence = out.match(/^```[a-zA-Z0-9_-]*[ \t]*\n?([\s\S]*?)\n?[ \t]*```$/);
+    if (wholeFence) {
+        out = wholeFence[1].trim();
+    } else {
+        out = out.replace(/^[ \t]*```[a-zA-Z0-9_-]*[ \t]*$/gm, '').trim();
+    }
+
+    // 3. Strip chatbot preambles (up to 3 chained lines, EN + KA)
+    for (let pass = 0; pass < 3; pass++) {
+        const before = out;
+        out = out.replace(_LOCAL_LLM_PREAMBLE_FILLER_RE, '');
+        out = out.replace(_LOCAL_LLM_EN_PREAMBLE_RE, '');
+        out = out.replace(_LOCAL_LLM_KA_PREAMBLE_RE, '');
+        out = out.replace(_KA_PREAMBLE_LEAK_RE, '');
+        // Re-check if preamble preceded a fenced code block
+        const innerFence = out.match(/^```[a-zA-Z0-9_-]*[ \t]*\n?([\s\S]*?)\n?[ \t]*```$/);
+        if (innerFence) out = innerFence[1].trim();
+        out = out.trim();
+        if (out === before) break;
+    }
+
+    // 4. Strip trailing translator notes / meta sign-offs (strictly guarded against source notes)
+    const srcHasNote = /\b(?:note|notes|translator['’]?s?\s+note|commentary)\s*:|შენიშვნა\s*:/i.test(src);
+    if (!srcHasNote) {
+        const noteMatch = out.match(_LOCAL_LLM_TRAILING_NOTE_RE);
+        if (noteMatch && out.slice(0, noteMatch.index).replace(/\s+/g, '').length >= 8) {
+            out = out.slice(0, noteMatch.index).trim();
+        }
+        const signoffMatch = out.match(_LOCAL_LLM_TRAILING_SIGNOFF_RE);
+        if (signoffMatch && out.slice(0, signoffMatch.index).replace(/\s+/g, '').length >= 8) {
+            out = out.slice(0, signoffMatch.index).trim();
+        }
+        const inlineMatch = out.match(_LOCAL_LLM_INLINE_NOTE_RE);
+        if (inlineMatch && out.slice(0, inlineMatch.index).replace(/\s+/g, '').length >= 8) {
+            out = out.slice(0, inlineMatch.index).trim();
+        }
+    }
+
+    // 5. Unwrap spurious single outer quote pair when source itself was NOT quoted
+    const srcTrim = src.trim();
+    const srcQuoted = /^[„“"«']/.test(srcTrim);
+    if (!srcQuoted && out.length >= 6) {
+        if (out.startsWith('"') && out.endsWith('"') && out.indexOf('"', 1) === out.length - 1) {
+            out = out.slice(1, -1).trim();
+        } else if (out.startsWith('„') && out.endsWith('“') && out.indexOf('“', 1) === out.length - 1) {
+            out = out.slice(1, -1).trim();
+        }
+    }
+
+    // 6. Preserve exact paragraph structure (\n\n) while tidying horizontal whitespace per line
+    const paragraphs = out
+        .split(/\n[ \t]*\n+/)
+        .map(para => para
+            .split('\n')
+            .map(line => line.replace(/[ \t]{2,}/g, ' ').trim())
+            .filter(Boolean)
+            .join('\n')
+        )
+        .filter(Boolean);
+
+    void targetLang;
+    return paragraphs.join('\n\n').trim();
+}
+
 function stripTranslationWrappers(text) {
-    if (!text || typeof text !== 'string') return '';
-    let out = text.trim();
-    out = out.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-    out = out.replace(/<\/?think>/gi, '').trim();
-    out = out.replace(/^```[a-zA-Z0-9_-]*\s*/, '');
-    out = out.replace(/\s*```$/, '').trim();
-    out = out.replace(_KA_PREAMBLE_LEAK_RE, '').trim();
-    return out;
+    return sanitizeLocalLlmOutput(text, '', 'ka');
 }
 
 function dedupeAdjacentGeorgianWords(text) {
@@ -12039,7 +12125,7 @@ function _transliterateEnNameToKa(token, isSurname = false) {
     return res;
 }
 
-function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
+function repairSourceAlignedGeorgian(source, candidate, chapterContext = null, entityLocks = null) {
     if (!source || !candidate) return candidate || '';
     const srcStr = String(source);
     const srcLow = srcStr.toLowerCase();
@@ -12223,6 +12309,8 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
         [/\banti-?war\b/, /(?!)^/, /(?<![\u10A0-\u10FF])ომისწინა(?![ა-ჰ])/g, 'ანტისაომარი'],
         [/\bglancing\b/, /(?!)^/, /(?<![\u10A0-\u10FF])თვალწარმტაცად(?![ა-ჰ])/g, 'გაკვრით'],
         [/\bglancing\b/, /(?!)^/, /(?<![\u10A0-\u10FF])თვალწარმტაც(?:ი|მა|ს)?(?![ა-ჰ])/g, 'ზერელე'],
+        [/\bglancing\b/, /\b(?:dazzling|blinding|brilliant)\b/, /(?<![\u10A0-\u10FF])თვალისმომჭრელად(?![ა-ჰ])/g, 'გაკვრით'],
+        [/\bglancing\b/, /\b(?:dazzling|blinding|brilliant)\b/, /(?<![\u10A0-\u10FF])თვალისმომჭრელ(?:ი|მა|ს|ის)?(?![ა-ჰ])/g, 'ზერელე'],
         [/\bcoy(?:ly)?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])თავხედ(?:ურად|ად)(?![ა-ჰ])/g, 'მორცხვად'],
         [/\bcoy(?:ly)?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])თავხედ(ი|მა|ს)?(?![ა-ჰ])/g, 'მორცხვ$1'],
         [/\bpreservatives?\b/, /(?!)^/, /(?<![\u10A0-\u10FF])პრეზერვატივ([ა-ჰ]*)/g, 'კონსერვანტ$1'],
@@ -12334,8 +12422,11 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
     if (/\bcauses?\s+(?:one|him|her|them|us|people|a\s+person|someone)\s+to\b/.test(srcLow)) {
         out = out.replace(/(?<![\u10A0-\u10FF])იწვევს,\s*რომ(?![ა-ჰ])/g, 'განაპირობებს იმას, რომ');
     }
-    if (/\buphill\s+fight\b|\buphill\s+battle\b/.test(srcLow)) {
+    if (/\buphill\s+fight\b|\buphill\s+battle\b|\buphill\s+struggle\b/.test(srcLow)) {
         out = out.replace(/(?<![\u10A0-\u10FF])აღმართულ(?:ი|მა|ს|ის)?\s+ბრძოლ(ა|ას|ის|ით|აში)?(?![ა-ჰ])/g, (_, suf = 'ა') => `მძიმე ბრძოლ${suf}`);
+    }
+    if (/\bsuggest(?:s|ed|ing)?\s+how\b/.test(srcLow)) {
+        out = out.replace(/(?<![\u10A0-\u10FF])შემოთავაზებული\s+როგორ(?![ა-ჰ])/g, 'გვიჩვენებს, თუ როგორ');
     }
     if (/\bnon-?servants?\b/.test(srcLow)) {
         out = out.replace(/(?<![\u10A0-\u10FF])არამოსამსახურ(ეებ[ა-ჰ]*|ისთვის|იდან|ემ|ეს|ის|ით|ე)(?![ა-ჰ])/g, (_, suf) => {
@@ -12348,11 +12439,11 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
         chapterContext && typeof chapterContext === 'object' && Array.isArray(chapterContext.polysemes)
         && chapterContext.polysemes.some(p => p && String(p.lemma || '').toLowerCase() === 'party' && (p.senseId === 'traveling_group' || p.sense_id === 'traveling_group' || p.senseId === 'group_party' || String(p.ka || '').includes('ჯგუფ')))
     );
-    const partyPhraseGroup = /\b(?:accompan(?:y|ies|ied|ying)\s+the\s+party|one\s+of\s+the\s+party|members?\s+of\s+the\s+party|search\s+party|expedition\s+party|traveling\s+party|travelling\s+party)\b/.test(srcLow);
-    if ((partyLockedGroup || partyPhraseGroup) && /\bpart(?:y|ies)\b/.test(srcLow) && !/\b(?:birthday|wedding|dinner\s+party|cocktail|political\s+party|election|parliament|vote|ballot|festiv)\b/.test(srcLow)) {
-        const wvMap = { ა: 'ჯგუფი', ამ: 'ჯგუფმა', ას: 'ჯგუფს', ის: 'ჯგუფის', აში: 'ჯგუფში', აზე: 'ჯგუფზე', ით: 'ჯგუფით', იდან: 'ჯგუფიდან', ისთვის: 'ჯგუფისთვის' };
-        out = out.replace(/(?<![\u10A0-\u10FF])წვეულებ(ისთვის|იდან|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])/g, (_, suf) => wvMap[suf] || 'ჯგუფი');
+    const partyPhraseGroup = /\b(?:accompan(?:y|ies|ied|ying)\s+the\s+party|one\s+of\s+the\s+party|members?\s+of\s+the\s+party|(?:search|expedition|travel(?:l)?ing|hunting|scouting|wandering)\s+part(?:y|ies)|other\s+parties(?:\s+of\b)?|parties\s+of\s+the\s+(?:league|order|expedition|journey|pilgrims?|hosts?)|(?:the\s+)?part(?:y|ies)\s+(?:disbanded|marched|set\s+out|travel(?:l)?ed|journeyed|lost|camped|wandered|crossed))\b/.test(srcLow);
+    if ((partyLockedGroup || partyPhraseGroup) && /\bpart(?:y|ies)\b/.test(srcLow) && !/\b(?:birthday|wedding|dinner\s+party|garden\s+party|cocktail|political|election|elections|parliament|vote|ballot|festiv|democratic|republican|communist|labou?r|conservative|contract|plaintiff|defendant)\b/.test(srcLow)) {
         out = out.replace(/(?<![\u10A0-\u10FF])ერთ-ერთი\s+პარტი(ა|ის|ას)?(?![ა-ჰ])/g, 'ჯგუფის ერთ-ერთი წევრი');
+        const wvMap = { ა: 'ჯგუფი', ამ: 'ჯგუფმა', ას: 'ჯგუფს', ის: 'ჯგუფის', აში: 'ჯგუფში', აზე: 'ჯგუფზე', ით: 'ჯგუფით', იდან: 'ჯგუფიდან', ისთვის: 'ჯგუფისთვის', ამდე: 'ჯგუფამდე' };
+        out = out.replace(/(?<![\u10A0-\u10FF])(?:წვეულებ|პარტი)(ებ[ა-ჰ]*|ისთვის|იდან|ამდე|აში|აზე|ამ|ას|ის|ით|ა)(?![ა-ჰ])/g, (_, suf) => suf.startsWith('ებ') ? ('ჯგუფ' + suf) : (wvMap[suf] || 'ჯგუფი'));
     }
 
     // 3b. Colloquial English idioms -> natural Georgian deterministic repairs
@@ -12545,12 +12636,65 @@ function repairSourceAlignedGeorgian(source, candidate, chapterContext = null) {
         }
     }
 
+    // 6. Cross-Chapter Entity & Compound-Term Lock Enforcement (from BookTranslationMemory / glossary)
+    const mergedEntityLocks = Object.create(null);
+    if (chapterContext && typeof chapterContext === 'object') {
+        const ctxLocks = chapterContext.entityLocks || chapterContext.entity_locks;
+        if (ctxLocks && typeof ctxLocks === 'object') {
+            for (const [k, v] of Object.entries(ctxLocks)) {
+                if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim()) {
+                    mergedEntityLocks[k.trim()] = v.trim();
+                }
+            }
+        }
+        const ctxGloss = chapterContext.glossary;
+        if (ctxGloss && typeof ctxGloss === 'object') {
+            const gMap = (ctxGloss.mappings && typeof ctxGloss.mappings === 'object') ? ctxGloss.mappings : ctxGloss;
+            for (const [k, v] of Object.entries(gMap)) {
+                if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim() && !['title', 'tone', 'engine', 'target_lang'].includes(k)) {
+                    mergedEntityLocks[k.trim()] = v.trim();
+                }
+            }
+        }
+    }
+    if (entityLocks && typeof entityLocks === 'object') {
+        for (const [k, v] of Object.entries(entityLocks)) {
+            if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim()) {
+                mergedEntityLocks[k.trim()] = v.trim();
+            }
+        }
+    }
+    const lockKeys = Object.keys(mergedEntityLocks);
+    if (lockKeys.length) {
+        let unifyFn = (typeof globalThis !== 'undefined' && globalThis.EngbotChapterContext && typeof globalThis.EngbotChapterContext.unifyGeorgianEntityTerm === 'function')
+            ? globalThis.EngbotChapterContext.unifyGeorgianEntityTerm
+            : (typeof window !== 'undefined' && window.EngbotChapterContext && typeof window.EngbotChapterContext.unifyGeorgianEntityTerm === 'function'
+                ? window.EngbotChapterContext.unifyGeorgianEntityTerm
+                : null);
+        if (!unifyFn && typeof require === 'function') {
+            try { unifyFn = require('./chapter-context.js').unifyGeorgianEntityTerm; } catch (_) {}
+        }
+        if (typeof unifyFn === 'function') {
+            lockKeys.sort((a, b) => (b.length - a.length) || a.localeCompare(b));
+            for (const enTerm of lockKeys) {
+                const res = unifyFn(srcStr, out, enTerm, mergedEntityLocks[enTerm]);
+                if (res && typeof res.text === 'string') out = res.text;
+            }
+        }
+    }
+
     return out;
 }
 
 function scoreGeorgianFluency(source, candidate, chapterContext = null) {
-    const src = String(source || '').trim();
-    const cand = String(candidate || '').trim();
+    let src, cand;
+    if (candidate === undefined) {
+        src = '';
+        cand = String(source || '').trim();
+    } else {
+        src = String(source || '').trim();
+        cand = String(candidate || '').trim();
+    }
     if (!cand) {
         return {
             score: 0,
@@ -12644,6 +12788,11 @@ function scoreGeorgianFluency(source, candidate, chapterContext = null) {
     let entity_drift_count = 0;
     if (/(?<![\u10A0-\u10FF])უილიამ\s+უილიამს[ა-ჰ]*(?![ა-ჰ])/.test(cand)) {
         entity_drift_count++;
+    }
+    if (src && /\bwythe\b/i.test(src) && !/\bwilliams\b/i.test(src)) {
+        if (/(?<![\u10A0-\u10FF])უილიამს/.test(cand) || !/(?<![\u10A0-\u10FF])უაით/.test(cand)) {
+            entity_drift_count++;
+        }
     }
     const dupWordMatch = cand.match(/(?<![\u10A0-\u10FF])([ა-ჰ]{4,})\s+\1(?![ა-ჰ])/g) || [];
     if (dupWordMatch.length) {
@@ -12766,27 +12915,19 @@ function elevateGeorgianNativeStyle(text, source = '') {
 
     // 3. Singular human nominative ', რომელიც ' -> ', ვინც ' (never touching oblique რომელსაც/რომელმაც/რომლის/რომელშიც)
     out = out.replace(
-        /(?<![ა-ჰ])(ადამიანი|კაცი|ქალი|ბავშვი|მსახური|ლიდერი|მეგობარი|მწერალი|ავტორი|მასწავლებელი|მეფე|მთხრობელი|პიროვნება),\s*რომელიც(?=\s+[ა-ჰ])/g,
+        /(?<![ა-ჰ])(ადამიანი|კაცი|ქალი|ბავშვი|მსახური|მსახურად|ლიდერი|ლიდერად|მეგობარი|მწერალი|ავტორი|მასწავლებელი|მეფე|მთხრობელი|პიროვნება|ხელმძღვანელი|მოსწავლე)\s*,\s*რომელიც(?=\s+[ა-ჰ])/g,
         '$1, ვინც'
     );
 
     // 4. Animate possession აქვს -> ჰყავს / ჰქონდა -> ჰყავდა
     out = out.replace(
-        /(?<![ა-ჰ])(შვილი|შვილები|ძმა|მამა|დედა|მეგობარი|მეგობრები|მეუღლე|ცოლი|ქმარი|მასწავლებელი|მოსწავლე|ექიმი|ძაღლი|კატა|ცხენი)\s+აქვს(?![ა-ჰ])/g,
-        '$1 ჰყავს'
-    );
-    out = out.replace(
-        /(?<![ა-ჰ])(შვილი|შვილები|ძმა|მამა|დედა|მეგობარი|მეგობრები|მეუღლე|ცოლი|ქმარი|მასწავლებელი|მოსწავლე|ექიმი|ძაღლი|კატა|ცხენი)\s+ჰქონდა(?![ა-ჰ])/g,
-        '$1 ჰყავდა'
+        /(?<![ა-ჰ])(შვილი|შვილები|ძმა|მამა|დედა|მეგობარი|მეგობრები|მეუღლე|ცოლი|ქმარი|მასწავლებელი|მოსწავლე|ექიმი|ძაღლი|კატა|ცხენი|ვაჟი|ქალიშვილი)\s+(არ\s+)?(აქვს|ჰქონდა)(?![ა-ჰ])/g,
+        (_, noun, neg = '', verb) => `${noun} ${neg}${verb === 'აქვს' ? 'ჰყავს' : 'ჰყავდა'}`
     );
     // Safe guard for 'და' (sister vs conjunction 'and'): require preceding numeral/possessive/kinship modifier
     out = out.replace(
-        /(?<![ა-ჰ])((?:ერთი|ორი|სამი|ოთხი|ხუთი|უფროსი|უმცროსი|მისი|ჩემი|შენი|თავისი|საკუთარი|რამდენიმე)\s+და)\s+აქვს(?![ა-ჰ])/g,
-        '$1 ჰყავს'
-    );
-    out = out.replace(
-        /(?<![ა-ჰ])((?:ერთი|ორი|სამი|ოთხი|ხუთი|უფროსი|უმცროსი|მისი|ჩემი|შენი|თავისი|საკუთარი|რამდენიმე)\s+და)\s+ჰქონდა(?![ა-ჰ])/g,
-        '$1 ჰყავდა'
+        /(?<![ა-ჰ])((?:ერთი|ორი|სამი|ოთხი|ხუთი|უფროსი|უმცროსი|მისი|ჩემი|შენი|თავისი|საკუთარი|ბევრი|რამდენიმე|პატარა|ძმა\s+და)\s+და)\s+(არ\s+)?(აქვს|ჰქონდა)(?![ა-ჰ])/g,
+        (_, noun, neg = '', verb) => `${noun} ${neg}${verb === 'აქვს' ? 'ჰყავს' : 'ჰყავდა'}`
     );
 
     // 5. Real-book Hesse / Vonnegut / Greenleaf / Zero to One / Nexus grammar polish
@@ -12925,7 +13066,8 @@ function elevateGeorgianNativeStyle(text, source = '') {
     });
 
     if (src && /\bmenial\s+chores?\b/i.test(src) && !/\b(?:evil|bad\s+deeds|wicked)\b/i.test(src)) {
-        out = out.replace(/(?<![ა-ჰ])(?:შავ|ცუდ)\s+საქმეებს(?![ა-ჰ])/g, 'შავ სამუშაოს');
+        const menialMap = { ს: 'შავ სამუშაოს', ი: 'შავი სამუშაო', ის: 'შავი სამუშაოს', ით: 'შავი სამუშაოთი', მა: 'შავმა სამუშაომ', '': 'შავ სამუშაოს' };
+        out = out.replace(/(?<![ა-ჰ])(?:შავ|ცუდ)(?:ი)?\s+საქმეებ(ს|ი|ის|ით|მა)?(?![ა-ჰ])/g, (_, suf = '') => menialMap[suf] || 'შავ სამუშაოს');
     }
     if (src && /\bsuggest(?:s|ed|ing)?\b/i.test(src) && !/\b(?:assum(?:e|es|ed|ing)|guess(?:es|ed|ing)?|suppos(?:e|es|ed|ing))\b/i.test(src)) {
         out = out.replace(/(?<![\u10A0-\u10FF])რაც\s+ვარაუდობს(?![ა-ჰ])/g, 'რაც იმაზე მიუთითებს');
@@ -12935,9 +13077,12 @@ function elevateGeorgianNativeStyle(text, source = '') {
     // Clean any accidental double spaces introduced around commas
     out = out.replace(/,\s*,/g, ',').replace(/[ \t]{2,}/g, ' ');
 
-    // Safety invariant: never mutate digits or truncate output
+    // Safety invariant: never mutate digits, quotation-mark counts, or truncate output
     const newDigits = (out.match(/\d+(?:[.,]\d+)*/g) || []).join('|');
     if (newDigits !== origDigits || !out.trim()) return orig;
+    for (const qch of ['„', '“', '"', '«', '»']) {
+        if (orig.split(qch).length !== out.split(qch).length) return orig;
+    }
     return out;
 }
 
@@ -12947,6 +13092,7 @@ if (typeof window !== 'undefined') {
     window.elevateGeorgianNativeStyle = elevateGeorgianNativeStyle;
     window.KA_NATIVE_FLUENCY_LITERARY_CRAFT = KA_NATIVE_FLUENCY_LITERARY_CRAFT;
     window.repairSourceAlignedGeorgian = repairSourceAlignedGeorgian;
+    window.sanitizeLocalLlmOutput = sanitizeLocalLlmOutput;
     window.stripTranslationWrappers = stripTranslationWrappers;
     window.dedupeAdjacentGeorgianWords = dedupeAdjacentGeorgianWords;
     window.translateOfflineEnToKa = translateOfflineEnToKa;
@@ -13075,6 +13221,7 @@ if (typeof module !== 'undefined' && module.exports) {
         scoreGeorgianFluency,
         elevateGeorgianNativeStyle,
         repairSourceAlignedGeorgian,
+        sanitizeLocalLlmOutput,
         stripTranslationWrappers,
         dedupeAdjacentGeorgianWords,
         correctGeorgianMorphology,
