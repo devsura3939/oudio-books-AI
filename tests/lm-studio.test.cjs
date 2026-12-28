@@ -39,6 +39,30 @@ test('Discovery fails clearly for rejected auth and missing text models',async()
     await assert.rejects(fixture(async()=>new Response('',{status:401})).client.detect('http://localhost:1234','wrong'),/rejected the token/);
     await assert.rejects(fixture(async()=>new Response('{"data":[]}')).client.detect('http://localhost:1234'),/No text models/);
 });
+test('Discovery includes an unloaded downloaded model and can resume after it is loaded under an alias', async () => {
+    const model = 'gallery/muse-glimmer-1.5';
+    let loaded = false, inferredModel;
+    const {client} = fixture(async (url, options) => {
+        if (url.endsWith('/api/v1/models')) return Response.json({models: [
+            {key: 'local-model', type: 'llm'},
+            {key: model, type: 'llm', display_name: 'Muse Glimmer 1.5', loaded_instances: loaded ? [{id: 'muse-local', config: {context_length: 8192}}] : []},
+            {key: 'other', type: 'decision'},
+            {key: 'vector', type: 'embedding'},
+        ]});
+        if (url.endsWith('/v1/models')) return Response.json({data: [{id: 'local-model'}, ...(loaded ? [{id: 'muse-local'}] : [])]});
+        inferredModel = JSON.parse(options.body).model;
+        return response('ქართული ტექსტი');
+    });
+    assert.deepEqual(await client.detect('http://localhost:1234'), ['local-model', model]);
+    client.save({url: 'http://localhost:1234', model, enabled: true});
+    assert.equal(client.settings().labels[model], 'Muse Glimmer 1.5 (downloaded)');
+    assert.match(await client.checkConnection(), /downloaded.*Just-In-Time/);
+    loaded = true;
+    assert.equal(await client.checkConnection(), '');
+    assert.equal(client.profile().context, 8192);
+    assert.equal(await client.translateDirect('The text.'), 'ქართული ტექსტი');
+    assert.equal(inferredModel, 'muse-local');
+});
 test('Resume preflight checks the selected model without sending a translation', async () => {
     let state = 'ready';
     const {client} = fixture(async url => {
@@ -128,8 +152,28 @@ test('Native output at its token limit cannot be accepted as complete',async()=>
         if(url.endsWith('/models'))return models();
         return new Response(JSON.stringify({output:[{type:'message',content:'{"translation":"cut"}'}],stats:{total_output_tokens:JSON.parse(opts.body).max_output_tokens}}));
     });await connect(f.client);assert.equal(await f.client.json('source',{parse:JSON.parse}),null);
+    assert.equal(f.client.getHealthMetrics().lastErrorKind, 'output_limit');
+    assert.equal(f.client.available(), true, 'Content failures must leave the engine available for a shorter request');
 });
 
+test('Incomplete native metadata falls back to compatible chat without saving the native output', async () => {
+    let nativeCalls = 0, compatibleCalls = 0;
+    const {client} = fixture(async url => {
+        if (url.endsWith('/api/v1/models')) return Response.json({models: [{key: 'local-model', capabilities: {reasoning: {allowed_options: ['off']}}}]});
+        if (url.endsWith('/v1/models')) return models();
+        if (url.endsWith('/api/v1/chat')) {
+            nativeCalls++;
+            return Response.json({output: [{type: 'message', content: 'შეწყვეტილი'}]});
+        }
+        compatibleCalls++;
+        return response('სრული ქართული თარგმანი.');
+    });
+    await connect(client);
+    assert.equal(await client.translateDirect('A complete sentence.'), 'სრული ქართული თარგმანი.');
+    assert.equal(await client.translateDirect('Another complete sentence.'), 'სრული ქართული თარგმანი.');
+    assert.equal(nativeCalls, 1);
+    assert.equal(compatibleCalls, 2);
+});
 test('withPrimary executes local model first; cloud is called only if local fails',async()=>{
     let localCalls=0, cloudCalls=0;
     const {client}=fixture(async(url)=>{

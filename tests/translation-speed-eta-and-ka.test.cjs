@@ -78,11 +78,11 @@ test('createTranslationTimeTracker accurately tracks elapsed time, character-wei
         now: () => fakeNow,
     });
 
-    // Before first chunk finishes: ETA says Calculating…
+    // Waiting for the first timed segment has an explicit status.
     const s0 = tracker.snapshot();
     assert.equal(s0.elapsedText, '00:00');
     assert.equal(s0.etaMs, null);
-    assert.equal(s0.etaText, 'Calculating…');
+    assert.equal(s0.etaText, 'Waiting for a segment');
 
     // First chunk: 1000 chars took 10s (10 ms/char -> remaining 9000 chars = ~90s = ~1m 30s left)
     tracker.startUnit(1000);

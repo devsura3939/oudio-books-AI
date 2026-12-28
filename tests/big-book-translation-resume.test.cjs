@@ -417,6 +417,7 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
 
     function buildRunnerContext(bookRef, translateFn, {connectionIssue = '', local = true} = {}) {
         const serverOption = { hidden: true };
+        const stopReason = { hidden: true, textContent: '' };
         const segmentDeadlines = [];
         const ctx = vm.createContext({
             EngbotCore: core,
@@ -436,6 +437,7 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
                 wbChapterLabel: { textContent: '' },
                 wbLiveGeorgian: { textContent: '' },
                 wbSentenceCounter: { textContent: '' },
+                wbEtaRemaining: { textContent: '' },
                 wbCharCounter: { textContent: '' },
             },
             window: {
@@ -502,7 +504,7 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
             showToast() {},
             renderChaptersList() {},
             renderDigitalShelf() {},
-            document: { getElementById: id => id === 'wbServerResumeOption' ? serverOption : null },
+            document: { getElementById: id => ({wbServerResumeOption: serverOption, wbStopReason: stopReason})[id] || null },
             getAllBooks: async () => [bookRef],
             translateChunkSmart: local ? undefined : translateFn,
             translateChunkLocal: local ? undefined : translateFn,
@@ -517,6 +519,7 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
         vm.runInContext(section(appJs, 'async function saveTranslatedBookEdition(', 'window.saveTranslatedBookEdition'), ctx);
         vm.runInContext(section(appJs, 'const headingTranslations =', '// When a book is translated,'), ctx);
         ctx.serverOption = serverOption;
+        ctx.stopReason = stopReason;
         ctx.segmentDeadlines = segmentDeadlines;
         return ctx;
     }
@@ -559,7 +562,9 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
     await disconnected.startWholeBookTranslation(true);
     assert.equal(disconnectedCalls, 0);
     assert.equal(disconnected.serverOption.hidden, false);
-    assert.match(disconnected.DOM.wbLiveGeorgian.textContent, /Could not reach.*1 saved segment in this chapter/);
+    assert.equal(disconnected.DOM.wbEtaRemaining.textContent, 'Paused');
+    assert.equal(disconnected.stopReason.hidden, false);
+    assert.match(disconnected.stopReason.textContent, /Could not reach.*\n8 of 20 chapters saved · 1 of \d+ segments saved on this device/);
     const afterDisconnect = await sharedStore.loadCheckpoint('lumina_tjob_user-origin_origin-20');
     assert.deepEqual(afterDisconnect.partialChapterChunks, cpMid.partialChapterChunks);
 
@@ -879,8 +884,8 @@ test('4. Consecutive chapter failures gracefully auto-pause at threshold (3) wit
     assert.equal(ctx.DOM.wbProgressPct.textContent, '100%');
 });
 
-test('5. Release bump: index.html assets bumped to release=54, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r54, and boot purge preserves paused checkpoints', () => {
-    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r54';/);
+test('5. Release bump: index.html assets bumped to release=55, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r55, and boot purge preserves paused checkpoints', () => {
+    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r55';/);
 
     for (const asset of [
         'static/lm-studio.js',
@@ -896,7 +901,7 @@ test('5. Release bump: index.html assets bumped to release=54, sw.js CACHE_VERSI
         'static/app.js',
     ]) {
         const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=54`), `${asset} must be bumped to release=54 in index.html`);
+        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=55`), `${asset} must be bumped to release=55 in index.html`);
     }
 
     assert.match(indexHtml, /jp\.status === 'running' \|\| jp\.status === 'paused' \|\| jp\.status === 'failed'/, 'index.html boot purge must preserve compact paused/failed translation pointers');

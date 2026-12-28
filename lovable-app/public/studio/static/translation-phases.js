@@ -599,6 +599,7 @@
         localMode = '',
         modelProfile = null,
         getModelProfile = null,
+        localOutputIssue = () => '',
         bisectThresholdChars = 1000,
         kvCacheLayout = true,
         ensembleMode = false,
@@ -657,6 +658,8 @@
                 allowBackendFallback: callAllowFallback,
                 modelProfile: callModelProfile,
                 _allowBisect = true,
+                _deadline,
+                _recoveryPart,
             } = callOpts || {};
 
             signal?.throwIfAborted();
@@ -675,7 +678,8 @@
 
             const difficult = risk(source, complexity), began = now();
             if (difficult) state.difficultSegments++;
-            const remaining = () => Math.max(0, effectivePhaseTimeoutMs - (now() - began));
+            const deadline = _deadline ?? began + effectivePhaseTimeoutMs;
+            const remaining = () => Math.max(0, deadline - now());
 
             let baseline = null, candidate = null, localCandidate = false, issues = [], uncertainty = false, cloudUsed = false;
             const data = () => ({source, draft: candidate, baseline, target, before, after, glossary, chapterBrief, issues});
@@ -702,7 +706,7 @@
 
             async function runLocal(stage) {
                 if ((!localAvailable() && !isLocalOnly) || remaining() < 1000) return null;
-                onStage('LM Studio · ' + stage);
+                onStage(`LM Studio · ${_recoveryPart ? `Part ${_recoveryPart} · ` : ''}${stage}`);
                 state.localCalls++;
                 const useKv = Boolean(kvCacheLayout && (isPreferLocal || chapterBrief || chapterContextObj || packGuidance || chunkHints || activeModelProfile));
                 let prompt;
@@ -764,14 +768,20 @@
             }
 
             async function tryAutoBisect() {
-                if (!_allowBisect || String(source || '').trim().length <= bisectThresholdChars) return null;
+                const issue = localOutputIssue();
+                const compactRetry = ['output_limit', 'context_window', 'invalid_output'].includes(issue);
+                if (!_allowBisect || !localAvailable() || (!compactRetry && String(source || '').trim().length <= bisectThresholdChars)) return null;
                 const split = bisectChunk(source);
                 if (!split) return null;
-                onStage('LM Studio · Auto-splitting oversized segment');
+                onStage('LM Studio · Retrying in smaller parts');
+                const recoveryOpts = {
+                    ...callOpts, _allowBisect: false, _deadline: deadline,
+                    ...(compactRetry ? {chapterBrief: chapterBrief.slice(0, 600), packGuidance: '', chunkHints: ''} : {}),
+                };
                 const leftOut = await translate(split.left, target, {
-                    ...callOpts,
+                    ...recoveryOpts,
                     after: split.right.slice(0, 220),
-                    _allowBisect: false,
+                    _recoveryPart: '1 of 2',
                 });
                 signal?.throwIfAborted();
                 if (!leftOut) return null;
@@ -779,9 +789,9 @@
                 const tgtLbl = String(target || 'ka').toUpperCase();
                 const rightAnchor = `[Previous ${srcLbl} -> ${tgtLbl} Anchor]\n${srcLbl}: ${split.left.slice(-220)}\n${tgtLbl}: ${leftOut.slice(-260)}`;
                 const rightOut = await translate(split.right, target, {
-                    ...callOpts,
+                    ...recoveryOpts,
                     before: rightAnchor,
-                    _allowBisect: false,
+                    _recoveryPart: '2 of 2',
                 });
                 signal?.throwIfAborted();
                 if (!rightOut) return null;
@@ -802,14 +812,13 @@
                     localCandidate = true;
                     uncertainty = drafted.uncertain === true;
                 } else {
-                    // Auto-bisect oversized (>1000 char) chunks on truncation/timeout/validation failure ONCE
                     const recovered = await tryAutoBisect();
                     if (recovered) return recovered;
                 }
 
                 // Zero backend leak guard: never hit Oracle /api/server-translate or cloud unless explicitly allowed!
                 if (!candidate && !backendFallbackOk) {
-                    onStage('LM Studio unavailable · accepted work retained');
+                    onStage('LM Studio · No complete segment received');
                     return null;
                 }
 

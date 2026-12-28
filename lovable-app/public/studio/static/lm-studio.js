@@ -20,8 +20,7 @@
 
     function modelProfiles(data) {
         const profiles = {};
-        for (const row of data?.models || []) {
-            if (row.type === 'embedding') continue;
+        for (const row of textModels(data)) {
             const reasoning = row.capabilities?.reasoning?.allowed_options || [];
             for (const instance of row.loaded_instances || []) {
                 const context = Number(instance.config?.context_length);
@@ -31,6 +30,10 @@
             if (row.key && !profiles[row.key]) profiles[row.key] = {context: 4096, loaded: false, reasoning};
         }
         return profiles;
+    }
+
+    function textModels(data) {
+        return Array.isArray(data?.models) ? data.models.filter(row => row && (!row.type || row.type === 'llm')) : [];
     }
 
     /**
@@ -215,8 +218,10 @@
         let totalSuccesses = 0;
         let totalFailures = 0;
         let lastErrorMessage = '';
+        let lastErrorKind = '';
         const healthHistory = [];
         const unsupportedTemplateModels = new Set();
+        const unsupportedNativeModels = new Set();
 
         const field = id => document?.getElementById(id);
         const accountKey = () => owner() ? 'engbot_lm_studio:' + owner() : null;
@@ -229,14 +234,14 @@
             };
         }
         function input() { return {url: endpoint(field('lmStudioUrl').value), token: field('lmStudioToken').value.trim()}; }
-        function options(models, selected) {
+        function options(models, selected, labels = {}) {
             const select = field('lmStudioModel'); if (!select) return;
             select.replaceChildren();
-            for (const id of models) { const option = document.createElement('option'); option.value = id; option.textContent = id; select.appendChild(option); }
+            for (const id of models) { const option = document.createElement('option'); option.value = id; option.textContent = labels[id] || id; select.appendChild(option); }
             if (!models.length) { const option = document.createElement('option'); option.value = ''; option.textContent = 'Detect models to choose one'; select.appendChild(option); }
             select.value = models.includes(selected) ? selected : models[0] || '';
         }
-        function recordHealth(ok, durationMs, tokens = 0, errorMsg = '') {
+        function recordHealth(ok, durationMs, tokens = 0, errorMsg = '', errorKind = '') {
             const dur = Math.max(1, Number(durationMs) || 1);
             healthHistory.push({ok: Boolean(ok), durationMs: dur, tokens: Math.max(0, Number(tokens) || 0), at: now()});
             if (healthHistory.length > 12) healthHistory.shift();
@@ -244,10 +249,12 @@
                 consecutiveFailures = 0;
                 totalSuccesses++;
                 lastErrorMessage = '';
+                lastErrorKind = '';
             } else {
-                consecutiveFailures++;
+                if (errorKind === 'timeout' || errorKind === 'connection') consecutiveFailures++;
                 totalFailures++;
                 if (errorMsg) lastErrorMessage = String(errorMsg);
+                lastErrorKind = errorKind;
             }
         }
         function fillSettings() {
@@ -258,9 +265,37 @@
             field('lmStudioToken').value = saved?.token || ''; field('lmStudioToken').type = 'password';
             const eye = field('lmStudioTokenToggle'); if (eye) { eye.setAttribute('aria-label', 'Show LM Studio token'); eye.querySelector('span').textContent = 'visibility'; }
             field('lmStudioEnabled').checked = Boolean(saved?.enabled);
-            options(saved?.models || (saved?.model ? [saved.model] : []), saved?.model);
+            options(saved?.models || (saved?.model ? [saved.model] : []), saved?.model, saved?.labels);
             status(saved ? 'Saved on this device. ' + (saved.enabled ? 'Primary local engine active (' + (saved.model || 'model selected') + ').' : 'Local engine disabled.') : 'Start LM Studio’s server and enable CORS, then detect models.');
         }
+
+        async function readCatalog(url, token, signal) {
+            const get = async path => {
+                const response = await fetchImpl(path, {headers: headers(token, null), signal, cache: 'no-store'});
+                return {status: response.status, body: response.ok ? await response.json() : null};
+            };
+            const [compatible, native] = await Promise.allSettled([
+                get(url + '/models'),
+                get(url.replace(/\/v1$/, '/api/v1/models')),
+            ]);
+            const compat = compatible.value?.body;
+            const inventory = native.value?.body;
+            const rows = textModels(inventory);
+            const compatibleIds = modelList(compat);
+            const models = new Set(compatibleIds);
+            const labels = Object.create(null);
+            for (const row of rows) {
+                if (typeof row.key !== 'string' || !row.key.trim()) continue;
+                models.add(row.key);
+                const suffix = compatibleIds.includes(row.key) || row.loaded_instances?.length ? '' : ' (downloaded)';
+                labels[row.key] = (row.display_name || row.key) + suffix;
+            }
+            const httpStatus = [compatible.value?.status, native.value?.status].find(code => code === 401 || code === 403)
+                || compatible.value?.status || native.value?.status;
+            return {models: [...models], labels, profiles: modelProfiles(inventory), rows, compatibleIds,
+                hasCompatibleList: Array.isArray(compat?.data), hasInventory: Array.isArray(inventory?.models), httpStatus};
+        }
+
         async function detect(url, token = '') {
             const account = accountKey(); if (!account) throw Error('Sign in before connecting LM Studio.');
             const normalized = endpoint(url); token = String(token).trim();
@@ -268,30 +303,17 @@
             let timer;
             try {
                 timer = setTimeout(() => controller.abort(timeoutError('LM Studio model discovery timed out.')), 10000);
-                const response = await fetchImpl(normalized + '/models', {headers: headers(token, null), signal: controller.signal});
-                if (!response.ok) throw Error(response.status === 401 || response.status === 403 ? 'LM Studio rejected the token. Check its authentication settings.' : 'LM Studio model discovery failed (HTTP ' + response.status + ').');
-                const models = modelList(await response.json()); controller.signal.throwIfAborted();
+                const catalog = await readCatalog(normalized, token, controller.signal);
+                if (!catalog.hasCompatibleList && !catalog.hasInventory) {
+                    controller.signal.throwIfAborted();
+                    if ([401, 403].includes(catalog.httpStatus)) throw Error('LM Studio rejected the token. Check its authentication settings.');
+                    throw Error(catalog.httpStatus >= 400 ? 'LM Studio model discovery failed (HTTP ' + catalog.httpStatus + ').' : 'The browser could not read the LM Studio model list.');
+                }
                 if (account !== accountKey()) throw Error('Account changed. Detect models again.');
-                if (!models.length) throw Error('No text models found. Download or load a chat model in LM Studio.');
-                let profiles = {};
-                let nativeTimer;
-                try {
-                    const nativeCtrl = new AbortController();
-                    const onDiscAbort = () => nativeCtrl.abort(controller.signal.reason);
-                    controller.signal.addEventListener('abort', onDiscAbort, {once: true});
-                    nativeTimer = setTimeout(() => nativeCtrl.abort(timeoutError()), 3000);
-                    try {
-                        const native = await fetchImpl(normalized.replace(/\/v1$/, '/api/v1/models'), {headers: headers(token, null), signal: nativeCtrl.signal});
-                        if (native.ok) profiles = modelProfiles(await native.json());
-                    } finally {
-                        clearTimeout(nativeTimer);
-                        controller.signal.removeEventListener('abort', onDiscAbort);
-                    }
-                } catch { /* OpenAI-compatible proxies may omit the native metadata API. */ }
-                controller.signal.throwIfAborted();
-                if (account !== accountKey()) throw Error('Account changed. Detect models again.');
-                detected = {account, url: normalized, token, models, profiles};
-                return models;
+                if (discovery !== controller) throw abortError('Model discovery was replaced.');
+                if (!catalog.models.length) throw Error('No text models found. Download or load a chat model in LM Studio.');
+                detected = {account, url: normalized, token, ...catalog};
+                return catalog.models;
             } finally {
                 clearTimeout(timer);
                 if (discovery === controller) discovery = null;
@@ -305,8 +327,9 @@
                 const models = await detect(draft.url, draft.token);
                 // Ignore a result if the user changed the endpoint or token in flight.
                 const current = input(); if (current.url !== draft.url || current.token !== draft.token) { detected = null; status('Connection changed. Detect models again.'); return; }
-                options(models, selected); field('lmStudioEnabled').checked = true;
-                status(models.length + ' text model(s) found. Choose one and save.');
+                options(models, selected, detected?.labels); field('lmStudioEnabled').checked = true;
+                const hint = detected?.hasInventory ? ' Choose one and save. A downloaded model may need to be loaded in LM Studio.' : ' This server only supplied its inference list. Load a missing model in LM Studio and detect again.';
+                status(models.length + ' text model(s) found.' + hint);
             } catch (error) { status(error.message + ' Ensure the server is running, CORS is enabled, and browser local-network access is allowed.'); }
             finally { if (button) button.disabled = false; }
         }
@@ -319,9 +342,10 @@
             if (!catalog?.includes(next.model)) throw Error('Detect models for this connection and choose a model before saving.');
             generation++;
             active?.abort(); cooldown = null; runtimeProfile = null;
-            consecutiveFailures = 0; healthHistory.length = 0; lastErrorMessage = '';
+            consecutiveFailures = 0; healthHistory.length = 0; lastErrorMessage = ''; lastErrorKind = '';
             const profiles = detected?.account === account && detected.url === next.url && detected.token === next.token ? detected.profiles : previous?.profiles || {};
-            storage.setItem(account, JSON.stringify({url: next.url, token: next.token, model: next.model, models: catalog, profiles, enabled: Boolean(next.enabled)}));
+            const labels = detected?.account === account && detected.url === next.url && detected.token === next.token ? detected.labels : previous?.labels;
+            storage.setItem(account, JSON.stringify({url: next.url, token: next.token, model: next.model, models: catalog, profiles, labels, enabled: Boolean(next.enabled)}));
             status(next.enabled ? 'Saved. LM Studio (' + next.model + ') is active as primary engine for translation, repair, and assistance.' : 'Saved. Local model is disabled.');
         }
         function saveFromUI() {
@@ -334,7 +358,7 @@
         function disconnect() {
             generation++;
             discovery?.abort(); active?.abort(); detected = null; cooldown = null; runtimeProfile = null;
-            consecutiveFailures = 0; healthHistory.length = 0; lastErrorMessage = '';
+            consecutiveFailures = 0; healthHistory.length = 0; lastErrorMessage = ''; lastErrorKind = '';
             const key = accountKey(); if (key) storage.removeItem(key);
             fillSettings(); status('LM Studio disconnected.');
         }
@@ -410,6 +434,7 @@
                 sampleCount: samples.length,
                 slowThresholdMs,
                 lastError: lastErrorMessage,
+                lastErrorKind,
                 chatTemplateKwargsDisabled: Boolean(saved?.model && unsupportedTemplateModels.has(`${saved.url}|${saved.model}`)),
             };
         }
@@ -461,7 +486,7 @@
             })();
         }
 
-        async function probeLiveness(saved, parentSignal, verifyModel = false) {
+        async function probeLiveness(saved, parentSignal) {
             parentSignal?.throwIfAborted();
             const ctrl = new AbortController();
             let timer;
@@ -470,7 +495,6 @@
             try {
                 timer = setTimeout(() => ctrl.abort(timeoutError('LM Studio liveness check timed out.')), 3000);
                 const res = await fetchImpl(endpoint(saved.url) + '/models', {headers: headers(saved.token, null), signal: ctrl.signal});
-                if (verifyModel && res?.ok) return modelList(await res.json()).includes(saved.model);
                 return Boolean(res && res.ok);
             } catch {
                 parentSignal?.throwIfAborted();
@@ -482,12 +506,25 @@
         }
 
         async function checkConnection(signal) {
-            const saved = settings();
+            const saved = settings(), account = accountKey();
             if (!saved?.enabled || !saved.model) {
                 return 'Connect and select an LM Studio model in Settings on this device.';
             }
-            if (await probeLiveness(saved, signal, true)) return '';
-            return 'Could not reach the selected LM Studio model. Start the LM Studio server, load the selected model, enable CORS, and allow local-network access in this browser.';
+            const deadline = AbortSignal.timeout(5000);
+            const catalog = await readCatalog(saved.url, saved.token, signal ? AbortSignal.any([signal, deadline]) : deadline);
+            signal?.throwIfAborted();
+            if (account !== accountKey()) throw Error('Account changed while checking LM Studio.');
+            const loadedIds = catalog.rows.find(row => row.key === saved.model)?.loaded_instances?.map(instance => instance.id) || [];
+            const id = catalog.compatibleIds.includes(saved.model) || catalog.profiles[saved.model]?.loaded
+                ? saved.model : loadedIds.find(instance => catalog.compatibleIds.includes(instance) || catalog.profiles[instance]?.loaded);
+            if (id) {
+                runtimeProfile = {account, model: saved.model, requestModel: id, profile: catalog.profiles[id] || {context: 4096, loaded: false}};
+                return '';
+            }
+            if ([401, 403].includes(catalog.httpStatus)) return 'LM Studio rejected the API token. Check Settings before retrying.';
+            if (catalog.models.includes(saved.model)) return 'The selected model is downloaded. Load it in LM Studio or enable Just-In-Time loading, then retry.';
+            if (catalog.hasCompatibleList || catalog.hasInventory) return 'Could not reach the selected LM Studio model. Detect models again and select an available model.';
+            return 'Could not reach LM Studio. Start its local server, enable CORS, and allow local-network access in this browser.';
         }
 
         async function readSseCompletion(response, controller, {idleTimeoutMs, onToken, parentSignal}) {
@@ -592,7 +629,9 @@
                 const inputTokens = estimateTokens(prompt) + estimateTokens(systemPrompt) + 128;
                 const outputTokens = Math.min(maxTokens, 8192, profile().context - inputTokens - 256);
                 if (outputTokens < Math.min(maxTokens, 256)) {
-                    status('Local model context is too small for this request. Preserving the accepted draft.');
+                    const message = 'The segment is too large for the local model’s current context window.';
+                    recordHealth(false, 1, 0, message, 'context_window');
+                    status(message);
                     return null;
                 }
 
@@ -604,8 +643,10 @@
                     : Math.min(effectiveTimeoutMs, modelProfile.idleTimeoutMs);
                 const streamHardCeilingMs = Math.max(effectiveTimeoutMs * 2, effectiveIdleTimeoutMs * 4, 300000);
 
-                const native = Boolean(!stream && profile().reasoning?.includes('off'));
                 const modelKey = `${saved.url}|${saved.model}`;
+                const requestModel = runtimeProfile?.account === account && runtimeProfile.model === saved.model
+                    ? runtimeProfile.requestModel || saved.model : saved.model;
+                let native = Boolean(!stream && profile().reasoning?.includes('off') && !unsupportedNativeModels.has(modelKey));
                 const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(saved.url).hostname);
                 const maxAttempts = 2; // Initial + at most 1 transient retry (never infinite!)
 
@@ -638,9 +679,9 @@
                                 : endpoint(saved.url) + '/chat/completions';
                             const sendThinkingKwargs = Boolean(!native && allowThinkingKwargs && modelProfile.reasoning && !unsupportedTemplateModels.has(modelKey));
                             const payload = native
-                                ? {model: saved.model, input: prompt, system_prompt: systemPrompt || '', temperature: effTemperature, max_output_tokens: outputTokens, reasoning: 'off', store: false, stream: false, integrations: []}
+                                ? {model: requestModel, input: prompt, system_prompt: systemPrompt || '', temperature: effTemperature, max_output_tokens: outputTokens, reasoning: 'off', store: false, stream: false, integrations: []}
                                 : {
-                                    model: saved.model,
+                                    model: requestModel,
                                     messages: [...(systemPrompt ? [{role: 'system', content: systemPrompt}] : []), {role: 'user', content: prompt}],
                                     temperature: effTemperature,
                                     max_tokens: outputTokens,
@@ -659,6 +700,17 @@
                         };
 
                         let {response, sentThinkingKwargs} = await buildAndSend(true);
+                        let nativeData;
+                        if (native && response.ok) {
+                            nativeData = await response.json().catch(() => null);
+                            controller.signal.throwIfAborted();
+                        }
+                        if (native && ([404, 405, 415, 501].includes(response.status) ||
+                            (response.ok && (!Array.isArray(nativeData?.output) || !Number.isFinite(nativeData?.stats?.total_output_tokens))))) {
+                            unsupportedNativeModels.add(modelKey);
+                            native = false;
+                            ({response, sentThinkingKwargs} = await buildAndSend(true));
+                        }
 
                         // Older LM Studio / OpenAI-compatible builds may return 400/422 on chat_template_kwargs:
                         // remember and retry once cleanly without it!
@@ -679,16 +731,18 @@
                         let outTokens = 0;
 
                         if (native) {
-                            const data = await response.json();
                             controller.signal.throwIfAborted();
                             if (account !== accountKey() || myGen !== generation) return null;
-                            const output = data?.output, count = data?.stats?.total_output_tokens;
-                            if (!Array.isArray(output) || output.some(item => !['message', 'reasoning'].includes(item.type)) || !Number.isFinite(count) || count >= outputTokens) {
-                                throw Error('LM Studio returned incomplete output.');
+                            const output = nativeData.output, count = nativeData.stats.total_output_tokens;
+                            if (count >= outputTokens) {
+                                throw Object.assign(Error(`LM Studio reached its ${outputTokens}-token output limit before finishing the translation.`), {outputKind: 'output_limit'});
+                            }
+                            if (output.some(item => !['message', 'reasoning'].includes(item?.type))) {
+                                throw Object.assign(Error('LM Studio returned a tool response instead of a complete translation.'), {outputKind: 'invalid_output'});
                             }
                             const messages = output.filter(item => item.type === 'message');
                             if (messages.length !== 1 || typeof messages[0].content !== 'string' || !messages[0].content.trim()) {
-                                throw Error('LM Studio returned no complete translation.');
+                                throw Object.assign(Error('LM Studio returned no complete text message.'), {outputKind: 'invalid_output'});
                             }
                             rawContent = messages[0].content;
                             outTokens = count;
@@ -719,14 +773,12 @@
                             }
                         }
 
-                        const cleaned = stripThinking(rawContent);
-                        if (!cleaned) {
-                            throw Error('LM Studio returned empty output. Try a model with a larger context window.');
-                        }
                         if (rejectTruncated && finishReason === 'length') {
-                            const truncErr = Error('LM Studio output truncated at max_tokens.');
-                            truncErr.truncated = true;
-                            throw truncErr;
+                            throw Object.assign(Error(`LM Studio reached its ${outputTokens}-token output limit before finishing the translation.`), {outputKind: 'output_limit'});
+                        }
+                        const cleaned = stripThinking(rawContent);
+                        if (!cleaned || (rejectTruncated && finishReason !== 'stop')) {
+                            throw Object.assign(Error('LM Studio stopped without returning a complete text response.'), {outputKind: 'invalid_output'});
                         }
 
                         const elapsedMs = Math.max(1, now() - startedAt);
@@ -745,7 +797,7 @@
                         const httpStatus = Number(error?.httpStatus || lastStatus || 0);
                         const isRetryableHttp = [429, 502, 503, 504].includes(httpStatus);
                         const isTimeout = Boolean(error?.isTimeout || error?.name === 'TimeoutError' || controller.signal.reason?.isTimeout || controller.signal.reason?.name === 'TimeoutError');
-                        const isTransientNet = isTransientDisconnectError(error) || (retries > 0 && !error?.truncated && httpStatus === 0);
+                        const isTransientNet = isTransientDisconnectError(error) || (retries > 0 && !error?.outputKind && httpStatus === 0);
                         const shouldRetry = attempt < maxAttempts && (isRetryableHttp || isTimeout || isTransientNet);
 
                         if (shouldRetry) {
@@ -757,15 +809,15 @@
                                 continue;
                             }
                             const downMsg = 'LM Studio server unreachable on /v1/models after transient disconnect. Verify LM Studio server is running and model is loaded.';
-                            recordHealth(false, Math.max(1, now() - startedAt), 0, downMsg);
+                            recordHealth(false, Math.max(1, now() - startedAt), 0, downMsg, 'connection');
                             cooldown = {account, until: now() + 60000};
                             status(downMsg);
                             return null;
                         }
 
-                        const errMsg = error?.message || 'LM Studio is unavailable.';
-                        recordHealth(false, Math.max(1, now() - startedAt), 0, errMsg);
-                        if (!error?.truncated) cooldown = {account, until: now() + 60000};
+                        const errMsg = isTimeout ? 'LM Studio timed out before completing the response.' : (error?.message || 'LM Studio is unavailable.');
+                        recordHealth(false, Math.max(1, now() - startedAt), 0, errMsg, error?.outputKind || (isTimeout ? 'timeout' : 'connection'));
+                        if (!error?.outputKind) cooldown = {account, until: now() + 60000};
                         const isCors = /Failed to fetch|NetworkError|CORS|preflight/i.test(errMsg);
                         status(isCors
                             ? 'LM Studio connection failed. Verify LM Studio server is running on port 1234 with "Enable CORS" turned ON.'
@@ -784,6 +836,8 @@
         function resetCooldown() {
             cooldown = null;
             consecutiveFailures = 0;
+            lastErrorMessage = '';
+            lastErrorKind = '';
         }
 
         function abort() {
@@ -805,7 +859,7 @@
             idleTimeoutMs,
             stream = false,
             onToken,
-            rejectTruncated = false,
+            rejectTruncated = true,
         } = {}) {
             if (!sourceText || !sourceText.trim() || !enabled()) return null;
             const saved = settings();
@@ -855,7 +909,13 @@
 
         async function json(prompt, {parse, validateResponse = () => true, ...opts}) {
             const output = await text(prompt, opts); if (!output) return null;
-            try { const parsed = parse(output); return parsed && validateResponse(parsed) ? parsed : null; } catch { return null; }
+            try {
+                const parsed = parse(output);
+                if (parsed && validateResponse(parsed)) return parsed;
+            } catch (_) {}
+            lastErrorMessage = 'LM Studio returned text that could not pass the requested output and source checks.';
+            lastErrorKind = 'invalid_output';
+            return null;
         }
 
         async function withFallback(cloud, prompt, opts) {

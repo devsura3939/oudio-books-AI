@@ -12409,8 +12409,6 @@ function setTranslationStage(stage) {
         display = '✨ Dual-AI Ensemble (Kona 3.8B + LM Studio)';
     } else if (/gemini/i.test(stage)) {
         display = '✨ Frontier AI (Gemini 2.5 Flash)';
-    } else if (/lm studio/i.test(stage)) {
-        display = '💻 Local Model (LM Studio)';
     } else if (/kona/i.test(stage)) {
         display = '⚡ Native Server AI (Kona 3.8B)';
     } else if (/server ai/i.test(stage)) {
@@ -12855,7 +12853,7 @@ function createTranslationTimeTracker({
         const elapsedText = formatElapsedClock(elapsedMs);
         const etaText = finished
             ? 'Done'
-            : (etaMs === null ? 'Calculating…' : `~${formatTranslationDuration(etaMs)} left`);
+            : (etaMs === null ? 'Waiting for a segment' : `~${formatTranslationDuration(etaMs)} left`);
         const miniEtaText = finished
             ? 'Done'
             : (etaMs === null ? elapsedText : `~${formatTranslationDuration(etaMs, { compact: true })} left`);
@@ -13546,6 +13544,7 @@ function getPhaseTranslator() {
             kvCacheLayout: true,
             modelProfile: modelProfile,
             getModelProfile: () => (typeof getLocalLmStudioModelProfile === 'function' ? getLocalLmStudioModelProfile() : modelProfile),
+            localOutputIssue: () => window.EngbotLmStudio?.getHealthMetrics?.().lastErrorKind || '',
             ensembleMode: !isLmOnly && isEnsemble && (hasLocal || hasRealCloud),
             aiFirst: aiFirst,
             localPrimary: (isLmPrimary || isEnsemble) && hasLocal,
@@ -14237,6 +14236,7 @@ async function resumeTranslationJobIfAny() {
             }
             startWholeBookTranslation(true);
         } else if (job.status === 'paused' || job.status === 'failed') {
+            if (job.lastError && typeof showWholeBookStop === 'function') showWholeBookStop(job.lastError, job);
             if (typeof showToast === 'function') {
                 showToast(`Translation of “${book.title}” paused at Ch. ${chapNum}/${totalChaps} — Click Resume to continue.`, 'info');
             }
@@ -14369,6 +14369,20 @@ function savedTranslationLayout(checkpoint, source, sourceHash, targetLang, engi
     }
 }
 
+function showWholeBookStop(message, job = null) {
+    const reason = document.getElementById('wbStopReason');
+    if (reason) {
+        const completed = job?.completedCount ?? job?.completedChapterIds?.length;
+        const accepted = job?.currentChapterChunksDone;
+        const counts = [];
+        if (Number.isInteger(completed) && job.totalChapters) counts.push(`${completed} of ${job.totalChapters} chapters saved`);
+        if (Number.isInteger(accepted) && job.currentChapterTotalChunks) counts.push(`${accepted} of ${job.currentChapterTotalChunks} segments saved on this device`);
+        reason.textContent = [String(message || 'Translation stopped.'), counts.join(' · ')].filter(Boolean).join('\n');
+        reason.hidden = false;
+    }
+    if (typeof DOM !== 'undefined' && DOM.wbEtaRemaining) DOM.wbEtaRemaining.textContent = 'Paused';
+}
+
 async function startWholeBookTranslation(resume = false, forceFromScratch = false) {
     if (isTranslatingWholeBook) { restoreTranslationPanel(); return; }
     const lockScope = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null);
@@ -14380,7 +14394,9 @@ async function startWholeBookTranslation(resume = false, forceFromScratch = fals
         const owner = getCurrentUserId();
         const key = tjobKey(book.id);
         const showBusy = () => {
-            if (typeof showToast === 'function') showToast('Translation is already running in another tab or device.', 'info');
+            const message = 'Translation is already running in another tab or device.';
+            if (typeof showWholeBookStop === 'function') showWholeBookStop(message);
+            if (typeof showToast === 'function') showToast(message, 'info');
         };
         const run = (lock) => {
             if (!lock) return showBusy();
@@ -14407,7 +14423,9 @@ async function startWholeBookTranslation(resume = false, forceFromScratch = fals
         }
         return await run({});
     } catch (error) {
-        if (typeof showToast === 'function') showToast(error.message || 'Unable to start translation safely', 'error');
+        const message = error?.message || 'Unable to start translation safely. Try opening the book again.';
+        if (typeof showWholeBookStop === 'function') showWholeBookStop(message);
+        if (typeof showToast === 'function') showToast(message, 'error');
         else throw error;
     } finally {
         if (lockScope) lockScope._isAcquiringTranslationLock = false;
@@ -14432,6 +14450,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
     checkOwner();
     if (currentBook !== targetBook) return;
     const localPrimary = typeof isLmStudioSelectedAsPrimary === 'function' && isLmStudioSelectedAsPrimary();
+    const stopReason = document.getElementById('wbStopReason');
+    if (stopReason) stopReason.hidden = true;
     const serverResume = document.getElementById('wbServerResumeOption');
     if (serverResume) {
         serverResume.hidden = true;
@@ -14530,7 +14550,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
     if (DOM.wbProgressPct) DOM.wbProgressPct.textContent = '0%';
     if (DOM.wbProgressBar) DOM.wbProgressBar.style.width = '0%';
     if (DOM.wbElapsedTime) DOM.wbElapsedTime.textContent = '00:00';
-    if (DOM.wbEtaRemaining) DOM.wbEtaRemaining.textContent = 'Calculating…';
+    if (DOM.wbEtaRemaining) DOM.wbEtaRemaining.textContent = 'Waiting for a segment';
     if (DOM.wbSpeedRate) DOM.wbSpeedRate.textContent = '—';
     const retryButton = document.getElementById('wbRetryButton');
     if (retryButton) { retryButton.hidden = true; retryButton.onclick = async () => {
@@ -14654,7 +14674,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 const connectionIssue = await window.EngbotLmStudio.checkConnection(runSignal);
                 if (connectionIssue) throw new Error(connectionIssue);
             }
-            await window.EngbotLmStudio?.prepare(runSignal);
+            if (!localPrimary || !window.EngbotLmStudio?.checkConnection) await window.EngbotLmStudio?.prepare(runSignal);
             checkOwner();
         }
 
@@ -15479,11 +15499,11 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 if (!assessment.ok) {
                     inFlightChunks.clear();
                     const lmHealth = isLmOnly ? window.EngbotLmStudio?.getHealthMetrics?.() : null;
-                    const detail = lmHealth?.inCooldown && lmHealth.lastError
+                    const detail = lmHealth?.lastError
                         ? lmHealth.lastError
                         : lastTranslationFailure || window.EngbotProviders?.getFailure()?.message || 'The result failed translation quality checks.';
                     throw Object.assign(new Error(`Chapter ${index + 1}, segment ${i + 1}. ${detail}`), {
-                        lmStudioUnavailable: Boolean(lmHealth?.inCooldown),
+                        localRecoveryExhausted: Boolean(lmHealth?.inCooldown || ['output_limit', 'context_window', 'invalid_output'].includes(lmHealth?.lastErrorKind)),
                     });
                 }
                 checkpoint.outputs[i] = output;
@@ -15692,7 +15712,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 await lock.check?.();
                 await saveTranslationJob(job, key);
 
-                if (!chapErr?.lmStudioUnavailable && job.consecutiveErrors < MAX_CONSECUTIVE_TRANSLATION_ERRORS) {
+                if (!chapErr?.localRecoveryExhausted && job.consecutiveErrors < MAX_CONSECUTIVE_TRANSLATION_ERRORS) {
                     const baseBackoff = (typeof window !== 'undefined' && typeof window.__ENGBOT_RETRY_BACKOFF_MS === 'number')
                         ? Math.max(0, window.__ENGBOT_RETRY_BACKOFF_MS)
                         : 1500;
@@ -15721,6 +15741,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 }
                 job.status = 'paused';
                 job.error = errMsg;
+                if (typeof stopTranslationTimeTicker === 'function') stopTranslationTimeTicker();
+                showWholeBookStop(errMsg, job);
                 await lock.check?.();
                 await saveTranslationJob(job, key);
                 if (usingCloud && window.LuminaStore?.flushPendingChapterDeltas) {
@@ -15732,10 +15754,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 const pauseTitle = `Paused at Ch. ${index + 1}/${job.totalChapters} — Click Resume to continue`;
                 translationFailure('Paused', errMsg);
                 if (DOM.wbChapterLabel) DOM.wbChapterLabel.textContent = pauseTitle;
-                if (DOM.wbLiveGeorgian) {
-                    DOM.wbLiveGeorgian.classList?.remove('line-clamp-2');
-                    DOM.wbLiveGeorgian.textContent = `${errMsg} Saved ${job.currentChapterChunksDone} of ${job.currentChapterTotalChunks} segments in this chapter on this device.`;
-                }
+                if (DOM.wbLiveGeorgian) DOM.wbLiveGeorgian.textContent = 'Translation paused';
                 if (serverResume && isLmOnly) serverResume.hidden = false;
                 const retryBtn = document.getElementById('wbRetryButton');
                 if (retryBtn) retryBtn.hidden = false;
@@ -15800,6 +15819,10 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
         if (typeof renderAdminTranslationTelemetry === 'function') renderAdminTranslationTelemetry(job, targetBook);
         showToast(`${targetName} edition saved${doneElapsedStr ? ` in ${doneElapsedStr}` : ''}.`, 'success');
     } catch (error) {
+        if (!cancelTranslationFlag) {
+            if (typeof stopTranslationTimeTicker === 'function') stopTranslationTimeTicker();
+            showWholeBookStop(error.message, job);
+        }
         if (job) {
             if (typeof activeTranslationTimeTracker !== 'undefined' && activeTranslationTimeTracker && job.telemetry) {
                 job.telemetry.elapsedActiveMs = activeTranslationTimeTracker.snapshot().elapsedMs;
@@ -15814,11 +15837,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
         if (cancelTranslationFlag) return;
         translationFailure('Paused', error.message);
         if (DOM.wbChapterLabel) DOM.wbChapterLabel.textContent = `Paused at Chapter ${(job?.chapterIdx || 0) + 1}`;
-        if (DOM.wbLiveGeorgian) {
-            DOM.wbLiveGeorgian.classList?.remove('line-clamp-2');
-            const savedSegments = job?.currentChapterChunksDone || 0;
-            DOM.wbLiveGeorgian.textContent = `${error.message} This device has ${savedSegments} saved ${savedSegments === 1 ? 'segment' : 'segments'} in this chapter.`;
-        }
+        if (DOM.wbLiveGeorgian) DOM.wbLiveGeorgian.textContent = 'Translation paused';
         if (serverResume && localPrimary) serverResume.hidden = false;
         const retryButton = document.getElementById('wbRetryButton');
         if (retryButton) retryButton.hidden = false;

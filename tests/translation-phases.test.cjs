@@ -94,6 +94,26 @@ test('Phase budget prevents an unlimited repair loop',async()=>{
 test('No usable engine never returns fabricated completion',async()=>{
     const {engine}=setup({machine:async()=>null,local:async()=>null,cloud:async()=>null});assert.equal(await engine.translate(source,'ka'),null);
 });
+test('A token-limited local segment is retried in smaller parts without cloud calls', async () => {
+    const text = 'Maya opened the narrow window so the fresh air could come in.\n\nShe put her blue notebook on the dusty table near the quiet garden.';
+    const translations = [
+        'მაიამ ვიწრო ფანჯარა გააღო, რომ სუფთა ჰაერი შემოსულიყო.',
+        'მან ლურჯი რვეული მტვრიან მაგიდაზე დადო, წყნარ ბაღთან ახლოს.',
+    ];
+    let calls = 0;
+    const {engine} = setup({
+        localOnly: true,
+        machine: async () => assert.fail('Local mode must not call the server'),
+        cloud: async () => assert.fail('Local mode must not call cloud'),
+        localOutputIssue: () => 'output_limit',
+        local: async () => {
+            const attempt = calls++;
+            return attempt ? {translation: translations[attempt - 1]} : null;
+        },
+    });
+    assert.equal(await engine.translate(text, 'ka'), translations.join('\n\n'));
+    assert.equal(calls, 3);
+});
 test('Prompts preserve full source and draft while bounding reference context',()=>{
     const prompt=phases.promptFor('edit',{source,draft:baseline,target:'ka',before:'b'.repeat(10000),after:'a'.repeat(10000),glossary:'g'.repeat(10000)});
     assert.ok(prompt.includes(source));assert.ok(prompt.includes(baseline));assert.ok(prompt.length<3000);
