@@ -47,7 +47,6 @@ from app.translation_engine import (
 )
 
 REPO_DIR = Path(__file__).resolve().parent.parent
-NODE_BIN = Path(r"C:\Users\Anania Light Laptop\Downloads\Blue Ocean\.tools\node\node.exe")
 
 
 # ---------------------------------------------------------------------------
@@ -398,7 +397,6 @@ def test_ka_to_en_expanded_idioms_paronyms_and_chunk_locks():
 
 
 def test_python_and_js_linguistics_iter3_parity():
-    assert NODE_BIN.exists(), f"Node binary not found at {NODE_BIN}"
     script = r"""
     const assert = require('node:assert/strict');
     const ka = require('./static/georgian-linguistics.js');
@@ -449,7 +447,7 @@ def test_python_and_js_linguistics_iter3_parity():
     console.log('JS_PARITY_OK');
     """
     proc = subprocess.run(
-        [str(NODE_BIN), "-e", script],
+        ["node", "-e", script],
         cwd=str(REPO_DIR),
         capture_output=True,
         text=True,
@@ -657,7 +655,7 @@ def test_iter31_p1_ka_to_en_male_prodrop_word_boundary_and_live_google_idioms():
     assert.equal(en.scoreEnglishFluency(src, cleaned).score, 100);
     console.log('JS_31_EN_OK');
     """
-    proc = subprocess.run([str(NODE_BIN), "-e", script], cwd=str(REPO_DIR), capture_output=True, text=True, check=False)
+    proc = subprocess.run(["node", "-e", script], cwd=str(REPO_DIR), capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"JS EN 3.1 parity failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
     assert "JS_31_EN_OK" in proc.stdout
 
@@ -740,6 +738,6 @@ def test_iter31_p2_en_ka_3_fluency_copula_before_da_clause_antithesis_and_nonfic
     assert.ok(nex.includes('საბეჭდმა დაზგამ'), nex);
     console.log('JS_31_KA_OK');
     """
-    proc = subprocess.run([str(NODE_BIN), "-e", script], cwd=str(REPO_DIR), capture_output=True, text=True, check=False)
+    proc = subprocess.run(["node", "-e", script], cwd=str(REPO_DIR), capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"JS KA 3.1 parity failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
     assert "JS_31_KA_OK" in proc.stdout
