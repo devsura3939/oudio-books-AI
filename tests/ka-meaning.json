@@ -196,5 +196,167 @@
       "She saw the editor from the bank. The loan was refused.",
       "bank"
     ]
+  ],
+  "additional_contexts": [
+    [
+      "The boat was moored against the bank.",
+      "bank",
+      "ნაპირი"
+    ],
+    [
+      "The bank demanded the mortgage papers.",
+      "bank",
+      "ბანკი"
+    ],
+    [
+      "She heard a sound on the opposite bank.",
+      "bank",
+      "ნაპირი"
+    ],
+    [
+      "The clerk at the bank opened my account.",
+      "bank",
+      "ბანკი"
+    ],
+    [
+      "You need a comma in that sentence.",
+      "sentence",
+      "წინადადება"
+    ],
+    [
+      "The sentence shocked everyone in the courtroom.",
+      "sentence",
+      "განაჩენი"
+    ],
+    [
+      "Her final sentence spanned a whole page.",
+      "sentence",
+      "წინადადება"
+    ],
+    [
+      "He spent his sentence in prison.",
+      "sentence",
+      "განაჩენი"
+    ],
+    [
+      "A gene inside the cell controls division.",
+      "cell",
+      "უჯრედი"
+    ],
+    [
+      "The warden opened the cell at dawn.",
+      "cell",
+      "საკანი"
+    ],
+    [
+      "The surgeon examined the cell under glass.",
+      "cell",
+      "უჯრედი"
+    ],
+    [
+      "The cell was empty when the guard came.",
+      "cell",
+      "საკანი"
+    ],
+    [
+      "The letter arrived in a yellow envelope.",
+      "letter",
+      "წერილი"
+    ],
+    [
+      "Write the first letter in uppercase.",
+      "letter",
+      "ასო"
+    ],
+    [
+      "The letter still bore a wax seal.",
+      "letter",
+      "წერილი"
+    ],
+    [
+      "The last letter of our alphabet was missing.",
+      "letter",
+      "ასო"
+    ],
+    [
+      "A draft came in through a crack in the window.",
+      "draft",
+      "ორპირი"
+    ],
+    [
+      "A draft of the treaty was ready.",
+      "draft",
+      "მონახაზი"
+    ],
+    [
+      "I felt a draft near the chimney.",
+      "draft",
+      "ორპირი"
+    ],
+    [
+      "He sent a draft of his essay.",
+      "draft",
+      "მონახაზი"
+    ],
+    [
+      "Interest on the loan has doubled.",
+      "interest",
+      "პროცენტი"
+    ],
+    [
+      "Her interest in politics grew.",
+      "interest",
+      "ინტერესი"
+    ],
+    [
+      "The interest on our savings fell.",
+      "interest",
+      "პროცენტი"
+    ],
+    [
+      "My daughter developed an interest in science.",
+      "interest",
+      "ინტერესი"
+    ],
+    [
+      "The press reported news of his arrest.",
+      "press",
+      "პრესა"
+    ],
+    [
+      "The press ran out of ink.",
+      "press",
+      "საბეჭდი დაზგა"
+    ],
+    [
+      "The journalists questioned him at a press conference.",
+      "press",
+      "პრესა"
+    ],
+    [
+      "The school purchased a printing press.",
+      "press",
+      "საბეჭდი დაზგა"
+    ],
+    [
+      "He heard her voice from far away.",
+      "voice",
+      "ხმა"
+    ],
+    [
+      "Write it in the active voice.",
+      "voice",
+      "გვარი"
+    ],
+    [
+      "A trembling voice asked for water.",
+      "voice",
+      "ხმა"
+    ],
+    [
+      "The passive voice can conceal the agent.",
+      "voice",
+      "გვარი"
+    ]
   ]
 }

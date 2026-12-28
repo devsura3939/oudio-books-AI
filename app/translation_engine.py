@@ -3939,6 +3939,46 @@ def translate_with_local_llm(
     return None
 
 
+_APPROVAL_SUBJECTS = {
+    "bank": ("ბანკი", "ბანკმა"), "committee": ("კომიტეტი", "კომიტეტმა"),
+    "parliament": ("პარლამენტი", "პარლამენტმა"), "council": ("საბჭო", "საბჭომ"),
+    "commission": ("კომისია", "კომისიამ"), "government": ("მთავრობა", "მთავრობამ"),
+}
+
+
+def _repair_kona_clauses(source: str, candidate: str) -> str:
+    """Correct observed Kona errors only when aligned clauses resolve the grammar."""
+    if not re.search(r"\b(?:approved|want|lost consciousness|fainted)\b", source, re.I):
+        return candidate
+    # Keep original separators and decline edits across unequal sentence counts.
+    parts = re.split(r"(?<=[.!?])(\s+)", candidate)
+    english = re.split(r"(?<=[.!?])\s+", source.strip())
+    if len(parts) != 2 * len(english) - 1:
+        return candidate
+    for i, raw in enumerate(english):
+        src = raw.lower()
+        out = parts[i * 2]
+        approval = re.match(r"^(?:the |a )?([a-z]+) approved\b", src)
+        if approval and approval[1] in _APPROVAL_SUBJECTS:
+            nom, erg = _APPROVAL_SUBJECTS[approval[1]]
+            # Only the overt subject of the active aorist takes the ergative.
+            if re.match(rf"^{nom} (?:[ა-ჰ]+ ){{0,2}}დაამტკიცა(?![ა-ჰ])", out):
+                out = erg + out[len(nom):]
+        # Objectless "leave" means depart. Do not touch "leave the room",
+        # "leave it here", or unrelated uses of the transitive verb დატოვება.
+        if re.fullmatch(r"(?:i|we) want you (?:not )?to (?:leave|go)[.!]?", src):
+            out = re.sub(
+                r"^((?:(?:მე|ჩვენ) )?(?:მინდა|გვინდა),? (?:რომ )?(?:არ )?)დატოვო(თ?)(?=[.!]?$)",
+                r"\1წახვიდე\2", out,
+            )
+        # Recover a dropped finite predicate, preserving the original time phrase.
+        if re.fullmatch(r"(?:after [^,.!?]+, )?(?:he|she) (?:lost consciousness|fainted)[.!]?", src):
+            out = re.sub(r"^გონების დაკარგვა ([ა-ჰ ]+ შემდეგ)([.!]?)$", r"\1 გონება დაკარგა\2", out)
+            out = re.sub(r"^გონების დაკარგვა([.!]?)$", r"გონება დაკარგა\1", out)
+        parts[i * 2] = out
+    return "".join(parts)
+
+
 def translate_with_kona(
     text: str,
     source_lang: str,
@@ -4032,14 +4072,11 @@ def translate_with_kona(
         elif target_lang == "ka":
             # Keep the reusable prefix small. Supply examples only for the actual source.
             sys_msg = (
-                "Translate English to natural literary Georgian. Output only the translation. "
-                "Preserve every sentence, paragraph break, name, number (digits), negation and speaker. "
-                "Transliterate names. Do not add quotes or explanations. Inflect glossary terms in context. "
-                "Local word senses take precedence over chapter defaults.\n"
-                "Transitive aorist: მან დაწერა; motion: ის წავიდა; experiencer: მას უყვარს. "
-                "Use უნდა + optative, სამი წიგნი, animate ჰყავს vs inanimate აქვს. "
-                "თავისი for the subject's own, მისი for another person's. Distinguish არ, inability ვერ, "
-                "commands ნუ წახვალ / არ წახვიდე and indirect speech. Use idiomatic Georgian."
+                "You are an expert English-to-Georgian literary translator. Translate EVERY sentence and paragraph break faithfully into natural Georgian (ქართული სამწერლო ენა). Output ONLY the translation. Never repeat the English or add headings, notes or examples.\n"
+                "Keep names, digits, negation, tense and person. Inflect terms in context. Transitive aorist: მან დაწერა; motion: ის წავიდა; experiencer: მას უყვარს. Use თავისი only for the subject's own. Preserve commands, wishes and indirect speech.\n"
+                "Examples:\n"
+                "\"The scientist opened the old notebook and smiled. He has two loyal dogs.\" → \"მეცნიერმა ძველი რვეული გადაშალა და გაიღიმა. მას ორი ერთგული ძაღლი ჰყავს.\"\n"
+                "\"I want you to stay. She couldn't speak.\" → \"მინდა, რომ დარჩე. ის ვერ ლაპარაკობდა.\""
             )
             if resolved_pack_guidance:
                 sys_msg = sys_msg + "\n" + resolved_pack_guidance
@@ -4059,7 +4096,11 @@ def translate_with_kona(
                     f"[NLLB-200 Semantic Reference — verify exact meaning/numbers, elevate into natural literary Georgian obeying Chapter Context Brief]:\n{reference_draft}"
                 )
             if effective_chunk_hints:
-                user_parts.append(effective_chunk_hints)
+                # Small Kona models may copy the input when given long imperative lock labels.
+                user_parts.append(effective_chunk_hints.replace(
+                    "[Chunk Locks — apply ONLY to matching terms in this chunk]: ",
+                    "Vocabulary (inflect as needed): ", 1,
+                ))
             user_parts.append(f"Translate to Georgian (preserve blank lines):\n{text}")
             messages = [
                 {"role": "system", "content": sys_msg},
@@ -4097,9 +4138,12 @@ def translate_with_kona(
             if not cand_clean:
                 return None
             if target_lang == "ka":
+                if re.match(r"^პრობლემა:\s*\n", cand_clean) and not re.match(r"^problem\s*:", text.strip(), re.I):
+                    cand_clean = cand_clean.split("\n", 1)[1].strip()
                 if _is_chatbot_meta_leak(cand_clean, text):
                     return None
                 cand_clean = clean_georgian_morphology(cand_clean)
+                cand_clean = _repair_kona_clauses(text, cand_clean)
                 if prev_ka_anchor and _overlaps_prev_ka(cand_clean, prev_ka_anchor, text, prev_en_cue):
                     return None
             if translation_is_valid(text, cand_clean, target_lang):
@@ -4123,7 +4167,7 @@ def translate_with_kona(
                 language=target_lang,
                 task_type="translate",
                 priority="express" if force else "bulk",
-                temperature=0.1,
+                temperature=0.0 if target_lang == "ka" else 0.1,
                 max_tokens=max_pred,
                 num_ctx=DEFAULT_OLLAMA_NUM_CTX,
                 think=False,

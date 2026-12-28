@@ -47,3 +47,56 @@ def test_ka_sense_precedence():
     assert "საფინანსო დაწესებულება" in explicit and "ბანკი" not in explicit
     assert not build_chunk_targeted_hints("The bank made a loan. He sat on the bank of a river.", "en", "ka", brief)
     assert "გონება დაკარგა" in build_chunk_targeted_hints("She lost consciousness.", "en", "ka")
+
+
+def test_kona_aligned_grammar():
+    from app.translation_engine import _repair_kona_clauses
+
+    for source, draft, expected in [
+        ("The bank approved the loan.", "ბანკი სესხი დაამტკიცა.", "ბანკმა სესხი დაამტკიცა."),
+        ("The committee approved it.", "კომიტეტი დაამტკიცა.", "კომიტეტმა დაამტკიცა."),
+        ("I want you not to leave.", "მე მინდა, რომ არ დატოვო.", "მე მინდა, რომ არ წახვიდე."),
+        ("We want you to go.", "გვინდა, რომ დატოვოთ.", "გვინდა, რომ წახვიდეთ."),
+        ("After the fall, he fainted.", "გონების დაკარგვა დაცემის შემდეგ.", "დაცემის შემდეგ გონება დაკარგა."),
+        ("She lost consciousness.", "გონების დაკარგვა.", "გონება დაკარგა."),
+    ]:
+        assert _repair_kona_clauses(source, draft) == expected
+        assert _repair_kona_clauses(source, expected) == expected
+    for source, draft in [
+        ("I want you to leave the bag.", "მინდა, რომ ჩანთა დატოვო."),
+        ("The minister approved the bank.", "ბანკი მინისტრმა დაამტკიცა."),
+        ("He approved the committee.", "კომიტეტი დაამტკიცა."),
+        ("Loss of consciousness after a fall.", "გონების დაკარგვა დაცემის შემდეგ."),
+        ("He fainted. She left.", "გონების დაკარგვა."),
+    ]:
+        assert _repair_kona_clauses(source, draft) == draft
+
+
+def test_kona_local_model_messages(monkeypatch):
+    from app import ollama_client
+    from app.translation_engine import translate_with_kona
+
+    def fake_chat(messages, **kwargs):
+        assert kwargs["temperature"] == 0
+        assert "Vocabulary (inflect as needed)" in messages[1]["content"]
+        assert messages[1]["content"].endswith("The bank approved the loan.")
+        return "პრობლემა:\n\nბანკი სესხი დაამტკიცა.", "kona2-small-3.8B"
+
+    monkeypatch.setattr(ollama_client, "ollama_chat", fake_chat)
+    out = translate_with_kona("The bank approved the loan.", "en", "ka", force=True, model_override="kona2-small-3.8B")
+    assert out == "ბანკმა სესხი დაამტკიცა."
+
+
+def test_word_sense_coverage_against_chapter_baseline():
+    from app.chapter_context import disambiguate_chapter_polysemes
+
+    original = 0
+    tuned = 0
+    for source, word, gold in CASES["additional_contexts"]:
+        prior = {row["lemma"]: row["ka"] for row in disambiguate_chapter_polysemes(source)}
+        original += prior.get(word) == gold
+        meaning = local_senses(source)[word]
+        assert meaning in {"", gold}, source
+        tuned += meaning == gold
+    assert tuned >= 29
+    assert tuned >= original
