@@ -399,7 +399,7 @@ test('2. EngbotJobStore compact checkpoints stay < 1 KB in localStorage, detect 
     assert.equal(found[0].canResume, true);
 });
 
-test('2b. Full crash & reload resume on a 20-chapter book NEVER re-translates Chapters 1..8 or Chapter 9 Chunk 1 and keeps localStorage tiny', async () => {
+test('2b. A disconnected LM Studio run preserves the r52 checkpoint through reload and a switch to Server AI', async () => {
     const ls = makeStorage();
     const sharedStore = jobStoreMod.create({ indexedDBImpl: null, storage: ls });
 
@@ -414,7 +414,8 @@ test('2b. Full crash & reload resume on a 20-chapter book NEVER re-translates Ch
     const deltaSavedChapters = [];
     const translatedCallsByChapter = new Map();
 
-    function buildRunnerContext(bookRef, translateFn) {
+    function buildRunnerContext(bookRef, translateFn, {connectionIssue = '', local = true} = {}) {
+        const serverOption = { hidden: true };
         const ctx = vm.createContext({
             EngbotCore: core,
             console: { log() {}, warn() {}, error() {}, info() {} },
@@ -436,6 +437,13 @@ test('2b. Full crash & reload resume on a 20-chapter book NEVER re-translates Ch
                 EngbotUI: { displayTitle: t => t },
                 EngbotJobStore: sharedStore,
                 __ENGBOT_RETRY_BACKOFF_MS: 0,
+                EngbotLmStudio: {
+                    enabled: () => true,
+                    available: () => !connectionIssue && local,
+                    settings: () => ({ model: 'qwen3-27b' }),
+                    checkConnection: async () => connectionIssue,
+                    async prepare() {},
+                },
                 LuminaStore: {
                     saveChapterDelta: async (_b, _c, idx) => { deltaSavedChapters.push(idx); return { ok: true }; },
                     flushPendingChapterDeltas: async () => ({ flushed: 0, remaining: 0 }),
@@ -454,6 +462,15 @@ test('2b. Full crash & reload resume on a 20-chapter book NEVER re-translates Ch
             customProviderModel: '',
             usingCloud: true,
             detectTextLang: core.detectLanguage,
+            isLmStudioSelectedAsPrimary: () => local,
+            getLocalLmStudioModelProfile: () => ({ tier: 'large' }),
+            getOptimalTranslationPipelineProfile: () => ({
+                engineClass: local ? 'local' : 'server_kona',
+                chunkCharLimit: local ? 1800 : 1050,
+                maxSentences: local ? 16 : 12,
+                concurrency: 1,
+                localOnly: local,
+            }),
             assessTranslation: core.assessTranslation,
             translationMachine: () => ({ translate: async (s) => `თავი ${s.replace(/\D+/g, '') || '1'}`, clear() {}, unpause() {}, resetCooldowns() {} }),
             saveTranslatedChapterDelta: async (_b, _c, idx) => { deltaSavedChapters.push(idx); return { ok: true, mode: 'delta' }; },
@@ -471,7 +488,7 @@ test('2b. Full crash & reload resume on a 20-chapter book NEVER re-translates Ch
             showToast() {},
             renderChaptersList() {},
             renderDigitalShelf() {},
-            document: { getElementById: () => null },
+            document: { getElementById: id => id === 'wbServerResumeOption' ? serverOption : null },
             getAllBooks: async () => [bookRef],
             translateChunkAI: translateFn,
         });
@@ -483,6 +500,7 @@ test('2b. Full crash & reload resume on a 20-chapter book NEVER re-translates Ch
         vm.runInContext(section(appJs, 'async function startWholeBookTranslation(', '// ══════════════════════════════════════════════════════════════════════════\n// ██ LOCK-SCREEN'), ctx);
         vm.runInContext(section(appJs, 'async function saveTranslatedBookEdition(', 'window.saveTranslatedBookEdition'), ctx);
         vm.runInContext(section(appJs, 'const headingTranslations =', '// When a book is translated,'), ctx);
+        ctx.serverOption = serverOption;
         return ctx;
     }
 
@@ -513,21 +531,39 @@ test('2b. Full crash & reload resume on a 20-chapter book NEVER re-translates Ch
     assert.equal(cpMid.completedChapterIds.length, 8);
     assert.equal(cpMid.currentChapterChunksDone, 1, 'Chunk 1 of Chapter 9 preserved in checkpoint');
 
-    // Run 2 (Simulated Fresh Page Load): resume from exact Chapter 9 Chunk 2 -> ZERO re-translations of Ch 1..8!
+    cpMid.engineMode = 'lm_studio';
+    delete cpMid.chapters['9'].segmentLayout;
+    await sharedStore.saveCheckpoint('lumina_tjob_user-origin_origin-20', cpMid, {activeChapterKey: '9'});
+
+    let disconnectedCalls = 0;
+    const disconnected = buildRunnerContext(book, async () => { disconnectedCalls++; return null; }, {
+        connectionIssue: 'Could not reach the selected LM Studio model.',
+    });
+    await disconnected.startWholeBookTranslation(true);
+    assert.equal(disconnectedCalls, 0);
+    assert.equal(disconnected.serverOption.hidden, false);
+    assert.match(disconnected.DOM.wbLiveGeorgian.textContent, /Could not reach.*1 saved segment in this chapter/);
+    const afterDisconnect = await sharedStore.loadCheckpoint('lumina_tjob_user-origin_origin-20');
+    assert.deepEqual(afterDisconnect.partialChapterChunks, cpMid.partialChapterChunks);
+
+    // Fresh page with Server AI and different chunk limits still uses chapter 9's saved layout.
     const run2CallsByChapter = new Map();
+    let firstTranslatedSource = null;
     const ctx2 = buildRunnerContext(book, async (text) => {
+        firstTranslatedSource ??= text;
         const m = text.match(/Chapter (\d+)/);
         const chNum = m ? Number(m[1]) : 0;
         run2CallsByChapter.set(chNum, (run2CallsByChapter.get(chNum) || 0) + 1);
         return `თავი ${chNum} ქართული ლიტერატურული წინადადება ედმონდ კირშისა და რობერტ ლენგდონის შესახებ. `.repeat(Math.ceil(text.length / 75));
-    });
+    }, {local: false});
 
     await ctx2.startWholeBookTranslation(true);
     for (let ch = 1; ch <= 8; ch++) {
         assert.equal(run2CallsByChapter.get(ch) || 0, 0, `Chapter ${ch} MUST NOT be re-translated on resume`);
     }
-    const ch9TotalChunks = ctx2.buildTranslationChunks(book.chapters[8].text, 1800, 16, false).chunks.length;
-    assert.equal(run2CallsByChapter.get(9), ch9TotalChunks - 1, 'Chapter 9 must resume from Chunk 2 without re-translating Chunk 1');
+    const savedChunks = ctx2.buildTranslationChunks(book.chapters[8].text, 1800, 16, true).chunks;
+    assert.equal(firstTranslatedSource, savedChunks[1]);
+    assert.equal(run2CallsByChapter.get(9), savedChunks.length - 1, 'Chapter 9 must resume from Chunk 2 without re-translating Chunk 1');
     assert.equal(book.chapters.every(c => c.text_ka && c.text_ka.length > 50), true, 'All 20 chapters completed');
     assert.equal(await sharedStore.loadCheckpoint('lumina_tjob_user-origin_origin-20'), null, 'Checkpoint cleaned up after 100% completion');
 });
@@ -824,8 +860,8 @@ test('4. Consecutive chapter failures gracefully auto-pause at threshold (3) wit
     assert.equal(ctx.DOM.wbProgressPct.textContent, '100%');
 });
 
-test('5. Release bump: index.html assets bumped to release=52, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r52, and boot purge preserves paused checkpoints', () => {
-    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r52';/);
+test('5. Release bump: index.html assets bumped to release=53, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r53, and boot purge preserves paused checkpoints', () => {
+    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r53';/);
 
     for (const asset of [
         'static/lm-studio.js',
@@ -841,7 +877,7 @@ test('5. Release bump: index.html assets bumped to release=52, sw.js CACHE_VERSI
         'static/app.js',
     ]) {
         const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=52`), `${asset} must be bumped to release=52 in index.html`);
+        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=53`), `${asset} must be bumped to release=53 in index.html`);
     }
 
     assert.match(indexHtml, /jp\.status === 'running' \|\| jp\.status === 'paused' \|\| jp\.status === 'failed'/, 'index.html boot purge must preserve compact paused/failed translation pointers');

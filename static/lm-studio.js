@@ -461,7 +461,7 @@
             })();
         }
 
-        async function probeLiveness(saved, parentSignal) {
+        async function probeLiveness(saved, parentSignal, verifyModel = false) {
             parentSignal?.throwIfAborted();
             const ctrl = new AbortController();
             let timer;
@@ -470,6 +470,7 @@
             try {
                 timer = setTimeout(() => ctrl.abort(timeoutError('LM Studio liveness check timed out.')), 3000);
                 const res = await fetchImpl(endpoint(saved.url) + '/models', {headers: headers(saved.token, null), signal: ctrl.signal});
+                if (verifyModel && res?.ok) return modelList(await res.json()).includes(saved.model);
                 return Boolean(res && res.ok);
             } catch {
                 parentSignal?.throwIfAborted();
@@ -478,6 +479,15 @@
                 clearTimeout(timer);
                 if (parentSignal) parentSignal.removeEventListener('abort', onParent);
             }
+        }
+
+        async function checkConnection(signal) {
+            const saved = settings();
+            if (!saved?.enabled || !saved.model) {
+                return 'Connect and select an LM Studio model in Settings on this device.';
+            }
+            if (await probeLiveness(saved, signal, true)) return '';
+            return 'Could not reach the selected LM Studio model. Start the LM Studio server, load the selected model, enable CORS, and allow local-network access in this browser.';
         }
 
         async function readSseCompletion(response, controller, {idleTimeoutMs, onToken, parentSignal}) {
@@ -886,6 +896,7 @@
             classifyLocalModelProfile,
             stripThinking,
             getHealthMetrics,
+            checkConnection,
             prepare,
             fillSettings,
             detect,

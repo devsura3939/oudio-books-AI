@@ -39,6 +39,24 @@ test('Discovery fails clearly for rejected auth and missing text models',async()
     await assert.rejects(fixture(async()=>new Response('',{status:401})).client.detect('http://localhost:1234','wrong'),/rejected the token/);
     await assert.rejects(fixture(async()=>new Response('{"data":[]}')).client.detect('http://localhost:1234'),/No text models/);
 });
+test('Resume preflight checks the selected model without sending a translation', async () => {
+    let state = 'ready';
+    const {client} = fixture(async url => {
+        assert.ok(url.endsWith('/models'));
+        if (state === 'offline') throw new TypeError('Failed to fetch');
+        if (state === 'different') return Response.json({data: [{id: 'another-model'}]});
+        return models();
+    });
+    assert.match(await client.checkConnection(), /Connect and select/);
+    await connect(client);
+    assert.equal(await client.checkConnection(), '');
+    state = 'different';
+    assert.match(await client.checkConnection(), /Could not reach the selected LM Studio model/);
+    state = 'offline';
+    assert.match(await client.checkConnection(), /local-network access/);
+    state = 'ready';
+    assert.equal(await client.checkConnection(), '');
+});
 test('Cloud success avoids local inference; failure calls the saved model without a paid key',async()=>{
     let calls=0;
     const {client}=fixture(async(url,init)=>{
