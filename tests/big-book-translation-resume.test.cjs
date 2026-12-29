@@ -538,7 +538,8 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
                 return null;
             }
         }
-        return `თავი ${chNum} ქართული ლიტერატურული წინადადება ედმონდ კირშისა და რობერტ ლენგდონის შესახებ. `.repeat(Math.ceil(text.length / 75));
+        return text.split(/\n\s*\n/).map(para => (para.match(/\d+/g) || [])
+            .map(n => 'თავი ' + n + ' ქართული წინადადება რომანის პერსონაჟების შესახებ.').join(' ')).join('\n\n');
     });
 
     await ctx1.startWholeBookTranslation();
@@ -567,6 +568,38 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
     assert.match(disconnected.stopReason.textContent, /Could not reach.*\n8 of 20 chapters saved · 1 of \d+ segments saved on this device/);
     const afterDisconnect = await sharedStore.loadCheckpoint('lumina_tjob_user-origin_origin-20');
     assert.deepEqual(afterDisconnect.partialChapterChunks, cpMid.partialChapterChunks);
+
+    // Successful HTTP responses can still fail validation. A subsequent empty result
+    // and a cooldown reset must not erase the original reason or restart the chapter.
+    const updates = [];
+    let cloudCalls = 0, directCalls = 0;
+    const rejected = buildRunnerContext(book, async () => { cloudCalls++; return null; });
+    rejected.translateChunkSmart = async (src, lang, prev, next, brief, reject) => {
+        reject('draft', 'invalid_json', 50);
+        return null;
+    };
+    rejected.window.LuminaStore.createJob = async () => ({id:'job', update: async (...args) => { updates.push(args); return true; }});
+    rejected.window.EngbotLmStudio.translateDirect = async (src, lang, opts) => {
+        directCalls++;
+        if (directCalls >= 3) return null;
+        return 'ეს არის ქართული წინადადება რომანის პერსონაჟების შესახებ. '.repeat(Math.ceil(src.length / 55));
+    };
+    await rejected.startWholeBookTranslation(true);
+    const stopped = await sharedStore.loadCheckpoint('lumina_tjob_user-origin_origin-20');
+    assert.equal(stopped.status, 'paused', rejected.stopReason.textContent);
+    assert.deepEqual(stopped.partialChapterChunks, cpMid.partialChapterChunks);
+    assert.equal(cloudCalls, 0);
+    assert.equal(directCalls, 3);
+    assert.match(rejected.stopReason.textContent, /Chapter 9, segment 2.*number_mismatch/);
+    const report = updates.at(-1)[4];
+    assert.equal(updates.at(-1)[2], 'failed');
+    assert.equal(report.saved, 1);
+    assert.equal(report.events[0].stage, 'preflight');
+    assert.equal(report.events[1].code, 'invalid_json');
+    assert.ok(report.events.some(e => e.code === 'number_mismatch' && e.stage === 'sentence' && e.part === 1));
+    assert.equal(report.events.at(-1).code, 'empty_output');
+    assert.doesNotMatch(JSON.stringify(report), /Kirsch|წინადადება|Bilbao/);
+    assert.equal(JSON.stringify(report.events), JSON.stringify(stopped.translationDiagnostics));
 
     // Fresh page with Server AI and different chunk limits still uses chapter 9's saved layout.
     const run2CallsByChapter = new Map();
@@ -884,8 +917,8 @@ test('4. Consecutive chapter failures gracefully auto-pause at threshold (3) wit
     assert.equal(ctx.DOM.wbProgressPct.textContent, '100%');
 });
 
-test('5. Release bump: index.html assets bumped to release=56, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r56, and boot purge preserves paused checkpoints', () => {
-    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r56';/);
+test('5. Release bump: index.html assets bumped to release=57, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r57, and boot purge preserves paused checkpoints', () => {
+    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r57';/);
 
     for (const asset of [
         'static/lm-studio.js',
@@ -901,8 +934,53 @@ test('5. Release bump: index.html assets bumped to release=56, sw.js CACHE_VERSI
         'static/app.js',
     ]) {
         const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=56`), `${asset} must be bumped to release=56 in index.html`);
+        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=57`), `${asset} must be bumped to release=57 in index.html`);
     }
 
     assert.match(indexHtml, /jp\.status === 'running' \|\| jp\.status === 'paused' \|\| jp\.status === 'failed'/, 'index.html boot purge must preserve compact paused/failed translation pointers');
+});
+
+test('Failed attempts stay bounded, render safely and only export controlled fields', async () => {
+    const details = {hidden:true}, log = {}, reason = {};
+    const ctx = vm.createContext({EngbotCore:core, document:{getElementById: id => ({wbDiagnostics:details,wbDiagnosticsLog:log,wbStopReason:reason})[id]}});
+    vm.runInContext(section(appJs, 'function buildTranslationChunks(', 'async function startWholeBookTranslation('), ctx);
+    const job = {};
+    const trace = ctx.segmentDiagnostics(job, 48, 15, 310, true);
+    for (let i=0; i<30; i++) trace.reject('private-text','secret-key', 'unlogged response');
+    trace.reject('direct', 'wrong_script_ratio', 'Álvaro?');
+    trace.reject('retry', 'empty_output');
+    assert.equal(trace.last.code,'wrong_script_ratio');
+    job.translationDiagnostics[0].private = 'secret-key';
+    const report = ctx.translationReport(job);
+    assert.equal(report.events.length,24);
+    assert.doesNotMatch(JSON.stringify(report), /private|secret|unlogged|Álvaro/);
+    ctx.showWholeBookStop('Paused',job);
+    await ctx.reportTranslationStop({update:async()=>false},job,47,'Paused');
+    assert.match(reason.textContent,/did not confirm receipt/);
+    assert.equal(details.hidden,false);
+    assert.match(log.textContent,/Ch. 48, segment 15/);
+    assert.match(log.textContent,/wrong_script_ratio/);
+    const units = ctx.translationRecoveryUnits('“Álvaro?” she asked. He looked up.\n\n“Who?” he replied.');
+    assert.equal(units.length,3);
+    assert.equal(units[0].text,'“Álvaro?” she asked.');
+    assert.equal(units[2].separator,'\n\n');
+    assert.equal(units[2].text,'“Who?” he replied.');
+});
+
+test('The job writer sends diagnostics to the owner-scoped error column only when supplied',async()=>{
+    let owner = 'one', payload, filter;
+    const query = {select(){return this;},eq(k,v){filter[k]=v;return this;},
+        maybeSingle: async()=>({data:{id:1,book_id:1}}),update(p){payload=p;filter={};return this;}};
+    filter = {};
+    const ctx=vm.createContext({client:{from:()=>query},userId:owner,isReady:()=>true,filterBookById:q=>q});
+    vm.runInContext(section(supabaseStoreJs,'async function createJob(', '  /**'),ctx);
+    const job=await ctx.createJob(1,'parse',118,'Running','current');
+    const report={version:1,events:[{code:'wrong_script_ratio'}]};
+    assert.ok(await job.update(47,118,'failed','Paused',report));
+    assert.deepEqual(JSON.parse(payload.error),report);
+    assert.deepEqual(filter,{id:'current',user_id:'one'});
+    await job.update(47,118,'running','Running');
+    assert.equal('error' in payload,false);
+    ctx.userId='two';
+    assert.equal(await job.update(47,118,'failed','Paused',report),false);
 });

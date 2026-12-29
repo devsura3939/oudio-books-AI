@@ -2339,7 +2339,7 @@
       }
       return {
         id: jobId,
-        async update(progress, totalCount, status, msg) {
+        async update(progress, totalCount, status, msg, diagnostics) {
           if (!isReady() || owner !== userId) return false;
           const now = new Date().toISOString();
           try {
@@ -2348,6 +2348,7 @@
               total: totalCount || total,
               status: status === "error" ? "failed" : (status || "running"),
               message: msg,
+              ...(diagnostics !== undefined ? {error: diagnostics ? JSON.stringify(diagnostics) : null} : {}),
               updated_at: now,
               finished_at: (status === "done" || status === "failed") ? now : null,
             }).eq("id", jobId).eq("user_id", owner);

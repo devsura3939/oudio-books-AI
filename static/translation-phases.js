@@ -564,14 +564,14 @@
         return out;
     }
 
-    async function bounded(fn, parent, milliseconds) {
+    async function bounded(fn, parent, milliseconds, onFailure) {
         parent?.throwIfAborted();
         const own = new AbortController(), signal = parent ? AbortSignal.any([parent, own.signal]) : own.signal;
         let timer, abort;
         try {
             const result = await Promise.race([
-                Promise.resolve().then(() => {signal.throwIfAborted();return fn(signal);}).catch(() => null),
-                new Promise(resolve => {timer = setTimeout(() => {own.abort();resolve(null);}, milliseconds);}),
+                Promise.resolve().then(() => {signal.throwIfAborted();return fn(signal);}).catch(() => { if (!signal.aborted) onFailure?.('request_error'); return null; }),
+                new Promise(resolve => {timer = setTimeout(() => {onFailure?.('timeout');own.abort();resolve(null);}, milliseconds);}),
                 new Promise(resolve => {abort = () => resolve(null); signal.addEventListener('abort',abort,{once:true});}),
             ]);
             parent?.throwIfAborted(); return result;
@@ -663,6 +663,7 @@
                 _allowBisect = true,
                 _deadline,
                 _recoveryPart,
+                onReject,
             } = callOpts || {};
 
             signal?.throwIfAborted();
@@ -687,9 +688,13 @@
             let baseline = null, candidate = null, localCandidate = false, issues = [], uncertainty = false, cloudUsed = false;
             const data = () => ({source, draft: candidate, baseline, target, before, after, glossary, chapterBrief, issues});
 
-            const valid = value => {
+            const valid = (value, reject) => {
+                const hasParagraphs = value && Object.hasOwn(value, 'paragraphs');
                 value = normalizeOutput(source, value);
-                if (!value || typeof value.translation !== 'string') return false;
+                if (!value || typeof value.translation !== 'string') {
+                    reject?.(hasParagraphs ? 'paragraph_mismatch' : 'invalid_output');
+                    return false;
+                }
                 let text = value.translation;
                 const engine = ruleEngine || (typeof globalThis !== 'undefined' && globalThis.applyKaRuleEngine) || (typeof root !== 'undefined' && root?.applyKaRuleEngine) || null;
                 if ((!target || target === 'ka' || String(target).startsWith('ka-')) && typeof engine === 'function') {
@@ -701,10 +706,13 @@
                         }
                     } catch (_) {}
                 }
-                if (!assess(source, text, target).ok) return false;
-                if (detectScriptOrRepetitionLeak(source, text, target)) return false;
-                // Requests explicitly retain digits. Extra or missing numeric facts trigger repair, not acceptance.
-                return numbersSig(source) === numbersSig(text) && paragraphCount(source) === paragraphCount(text);
+                const check = assess(source, text, target);
+                const reason = (!check.ok && (check.reason || 'quality_check')) ||
+                    detectScriptOrRepetitionLeak(source, text, target) ||
+                    (numbersSig(source) !== numbersSig(text) && 'number_mismatch') ||
+                    (paragraphCount(source) !== paragraphCount(text) && 'paragraph_mismatch');
+                if (reason) reject?.(reason, text);
+                return !reason;
             };
 
             async function runLocal(stage) {
@@ -740,6 +748,11 @@
                     prompt = promptFor(stage, data());
                 }
                 const stageTimeout = stage === 'review' ? Math.min(60000, effectiveLocalTimeoutMs) : effectiveLocalTimeoutMs;
+                let rejected = false;
+                const reject = (code, text) => {
+                    rejected = true;
+                    onReject?.(_recoveryPart ? 'split' : stage, code, typeof text === 'string' ? text.length : text, source.length, _recoveryPart ? parseInt(_recoveryPart, 10) : 0);
+                };
                 const result = await bounded(
                     s => local(prompt, {
                         signal: s,
@@ -749,11 +762,15 @@
                         timeoutMs: Math.min(stageTimeout, remaining()),
                         modelProfile: activeModelProfile,
                         rejectTruncated: stage !== 'review',
-                        validateResponse: stage === 'review' ? r => reviewResult(r, source) !== null : valid,
+                        onInvalidJson: size => reject('invalid_json', size),
+                        validateResponse: stage === 'review' ? r => reviewResult(r, source) !== null : r => valid(r, reject),
                     }),
                     signal,
-                    Math.min(stageTimeout, remaining())
+                    Math.min(stageTimeout, remaining()),
+                    reject
                 );
+                if (!result && !rejected) reject(localOutputIssue() || 'empty_output');
+                if (result && stage !== 'review' && !normalizeOutput(source, result)) reject('invalid_output');
                 return stage === 'review' ? result : normalizeOutput(source, result);
             }
 
@@ -765,7 +782,7 @@
                 if ((!allowSecondPass && cloudUsed) || !cloudAvailable() || now() < cloudUntil || optionalBudgetSpent || remaining() < 1000) return null;
                 cloudUsed = true; state.cloudCalls++; state.reservedCloudTokens += reserved;
                 onStage('Cloud AI · ' + stage);
-                const result = normalizeOutput(source, await bounded(s => cloud(prompt, {signal: s, temperature: 0.1, maxTokens: outputBudget, retries: 0, validateResponse: valid, systemPrompt: 'You are a source-faithful bilingual literary editor. Return only the requested JSON.'}), signal, Math.min(baseline ? cloudTimeoutMs : recoveryTimeoutMs, remaining())));
+                const result = normalizeOutput(source, await bounded(s => cloud(prompt, {signal: s, temperature: 0.1, maxTokens: outputBudget, retries: 0, validateResponse: r => valid(r, (code, text) => onReject?.('cloud', code, text?.length, source.length)), systemPrompt: 'You are a source-faithful bilingual literary editor. Return only the requested JSON.'}), signal, Math.min(baseline ? cloudTimeoutMs : recoveryTimeoutMs, remaining())));
                 if (!valid(result)) { cloudUntil = now() + (ensembleMode || aiFirst || maxCloudCalls > 100 ? 2000 : 60000); return null; }
                 return result;
             }
@@ -944,13 +961,13 @@
             }
             if (!candidate) {
                 onStage('Machine translation');
-                baseline = await machine(source, target, signal, { before, after, glossary, chapterBrief });
+                baseline = await machine(source, target, signal, { before, after, glossary, chapterBrief, onReject });
                 signal?.throwIfAborted();
                 if (!assess(source, baseline, target).ok) baseline = null;
                 candidate = baseline;
             } else if (mode === 'quality' && (localCandidate || uncertainty) && (difficult || uncertainty)) {
                 try {
-                    const m = await machine(source, target, signal, { before, after, glossary, chapterBrief });
+                    const m = await machine(source, target, signal, { before, after, glossary, chapterBrief, onReject });
                     if (assess(source, m, target).ok) baseline = m;
                 } catch (_) {}
             }

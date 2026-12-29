@@ -816,7 +816,7 @@
                         }
 
                         const errMsg = isTimeout ? 'LM Studio timed out before completing the response.' : (error?.message || 'LM Studio is unavailable.');
-                        recordHealth(false, Math.max(1, now() - startedAt), 0, errMsg, error?.outputKind || (isTimeout ? 'timeout' : 'connection'));
+                        recordHealth(false, Math.max(1, now() - startedAt), 0, errMsg, error?.outputKind || (isTimeout ? 'timeout' : httpStatus >= 400 ? 'http_' + httpStatus : 'connection'));
                         if (!error?.outputKind) cooldown = {account, until: now() + 60000};
                         const isCors = /Failed to fetch|NetworkError|CORS|preflight/i.test(errMsg);
                         status(isCors
@@ -860,6 +860,7 @@
             stream = false,
             onToken,
             rejectTruncated = true,
+            repairReason = '',
         } = {}) {
             if (!sourceText || !sourceText.trim() || !enabled()) return null;
             const saved = settings();
@@ -884,6 +885,12 @@
             if (packGuidance && String(packGuidance).trim()) {
                 sysParts.push('[Active Knowledge Pack Guidance]\n' + String(packGuidance).trim().slice(0, modelProfile.forSmallModel ? 800 : 1800) + '\n[/Active Knowledge Pack Guidance]');
             }
+            if (repairReason) {
+                sysParts.push('Translate every sentence once. Keep all digits unchanged and preserve blank paragraph breaks. Translate only the marked source, never its context.');
+                if (isKa) sysParts.push('Use Georgian script for personal names, including short quoted questions. Keep the speaker and the question intact. Preserve URLs and email addresses verbatim.');
+                if (repairReason === 'check_negation') sysParts.push('Keep the negative meaning of the original verb.');
+                if (/loop|repetition/.test(repairReason)) sysParts.push('Stop at the end of the source. Do not repeat the last phrase.');
+            }
             const sysMsg = sysParts.join('\n\n');
 
             // Dynamic per-chunk context stays strictly in the user message.
@@ -907,12 +914,12 @@
             });
         }
 
-        async function json(prompt, {parse, validateResponse = () => true, ...opts}) {
+        async function json(prompt, {parse, onInvalidJson, validateResponse = () => true, ...opts}) {
             const output = await text(prompt, opts); if (!output) return null;
-            try {
-                const parsed = parse(output);
-                if (parsed && validateResponse(parsed)) return parsed;
-            } catch (_) {}
+            let parsed;
+            try { parsed = parse(output); } catch (_) {}
+            if (!parsed) onInvalidJson?.(output.length);
+            else if (validateResponse(parsed)) return parsed;
             lastErrorMessage = 'LM Studio returned text that could not pass the requested output and source checks.';
             lastErrorKind = 'invalid_output';
             return null;

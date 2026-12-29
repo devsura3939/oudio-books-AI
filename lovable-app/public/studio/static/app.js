@@ -13482,7 +13482,7 @@ function getPhaseTranslator() {
                         throw err;
                     }
                 }
-                return deterministicTranslateChunk(source, target, meta?.before || '', meta?.after || '', meta?.chapterBrief || '');
+                return deterministicTranslateChunk(source, target, meta?.before || '', meta?.after || '', meta?.chapterBrief || '', meta?.onReject);
             },
             local: async (prompt, options) => {
                 const t0 = Date.now();
@@ -13650,7 +13650,7 @@ function finishMachineTranslation(source, output, targetLang) {
     }
     return assessTranslation(source, refined, targetLang).ok ? refined : assessTranslation(source, output, targetLang).ok ? output : null;
 }
-async function translateChunkLocal(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '') {
+async function translateChunkLocal(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '', onReject) {
     const signal = translationRequestController?.signal;
     const bookRef = activeTranslationBook || currentBook;
     const effectiveBrief = String(chapterBrief || (typeof activeChapterContextBrief !== 'undefined' ? activeChapterContextBrief : '') || '').trim();
@@ -13731,6 +13731,16 @@ async function translateChunkLocal(clean, targetLang, contextBefore = '', contex
     if (!translated) {
         recordEngineUse('failed');
         const failures = translationMachine().failures?.() || [];
+        if (onReject) for (const {provider, reason} of failures) {
+            const http = /^(?:HTTP|service status) ([45]\d\d)$/.exec(reason);
+            const code = http ? 'http_' + http[1] :
+                /rate limited|quota/.test(reason) ? 'quota' :
+                /network error/.test(reason) ? 'network_timeout' :
+                /incomplete source/.test(reason) ? 'coverage' :
+                /unavailable/.test(reason) ? 'unavailable' :
+                /^quality check: /.test(reason) ? reason.slice(15) : 'invalid_output';
+            onReject('neural', code, 0, clean.length, 0, provider);
+        }
         const labels = {google:'Google Translate',mymemory:'MyMemory',server:'Translation server',offline:'Local model'};
         lastTranslationFailure = failures.map(item => `${labels[item.provider] || item.provider}: ${item.reason}`).join('; ') || 'No translation engine returned an acceptable result.';
     }
@@ -13740,8 +13750,8 @@ async function translateChunkLocal(clean, targetLang, contextBefore = '', contex
 // The local tier is the source of truth for bulk work. It may use the small
 // server translator or Google/MyMemory,
 // but it always returns before an optional provider correction is considered.
-async function deterministicTranslateChunk(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '') {
-    const local = await translateChunkLocal(clean, targetLang, contextBefore, contextAfter, chapterBrief);
+async function deterministicTranslateChunk(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '', onReject) {
+    const local = await translateChunkLocal(clean, targetLang, contextBefore, contextAfter, chapterBrief, onReject);
     if (local && assessTranslation(clean, local, targetLang).ok) return local;
 
     return null;
@@ -13910,7 +13920,7 @@ window.isComplexOrHighValueSegment = isComplexOrHighValueSegment;
 // accepted baseline. Tier A is an optional correction pass for difficult
 // chunks; provider failure, quota exhaustion, malformed review, or timeout
 // simply leaves the baseline in place and never pauses the book.
-async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', contextAfter = '', chapterBrief = '') {
+async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', contextAfter = '', chapterBrief = '', onReject) {
     if (!text || !text.trim()) return '';
     const clean = text.trim();
     // Preserve standalone Roman numeral headings ("I", "II", "III", "IV") verbatim so "I" is never mistranslated as "მე"
@@ -13972,14 +13982,19 @@ async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', 
             packGuidance,
             entityLocks,
             modelProfile,
+            onReject,
             preferLocal: lmPrimary,
             localOnly: lmPrimary,
             allowBackendFallback: !lmPrimary,
             signal:translationRequestController?.signal,
         });
-        if (translated && assessTranslation(clean, translated, targetLang).ok) {
-            return translated;
+        if (translated) {
+            const checked = assessTranslation(clean, translated, targetLang);
+            if (checked.ok) return translated;
+            onReject?.('pipeline', checked.reason, translated);
         }
+        // Whole-book retries already run the direct route with the failed check as guidance.
+        if (lmPrimary && onReject) return null;
         // Direct LM Studio emergency fallback if phase pipeline returned null
         if (window.EngbotLmStudio?.available() && !isLocalSlow()) {
             try {
@@ -14129,6 +14144,7 @@ async function saveTranslationJob(job, activeChapterKey = null) {
                 totalChapters: job.totalChapters || 0,
                 completedCount: Array.isArray(job.completedChapterIds) ? job.completedChapterIds.length : 0,
                 currentChapterChunksDone: job.currentChapterChunksDone || 0,
+                currentChapterTotalChunks: job.currentChapterTotalChunks || 0,
                 lastError: job.lastError ? String(job.lastError).slice(0, 180) : null,
                 consecutiveErrors: job.consecutiveErrors || 0,
                 heartbeatAt: now,
@@ -14213,6 +14229,7 @@ window.getTranslationJobProgress = () => {
         chapterIndex: job.chapterIndex || job.chapterIdx || 0,
         totalChapters: job.totalChapters || 0,
         currentChapterChunksDone: job.currentChapterChunksDone || 0,
+        currentChapterTotalChunks: job.currentChapterTotalChunks || 0,
         lastError: job.lastError || null,
         isStaleLock: Boolean(job.isStaleLock),
     } : null;
@@ -14236,7 +14253,12 @@ async function resumeTranslationJobIfAny() {
             }
             startWholeBookTranslation(true);
         } else if (job.status === 'paused' || job.status === 'failed') {
-            if (job.lastError && typeof showWholeBookStop === 'function') showWholeBookStop(job.lastError, job);
+            if (job.lastError && typeof showWholeBookStop === 'function') {
+                const checkpoint = await loadTranslationJob(job.bookId).catch(() => null);
+                if (!isTranslatingWholeBook && currentBook?.id === book.id) {
+                    showWholeBookStop(checkpoint?.lastError || job.lastError, checkpoint || job);
+                }
+            }
             if (typeof showToast === 'function') {
                 showToast(`Translation of “${book.title}” paused at Ch. ${chapNum}/${totalChaps} — Click Resume to continue.`, 'info');
             }
@@ -14369,7 +14391,121 @@ function savedTranslationLayout(checkpoint, source, sourceHash, targetLang, engi
     }
 }
 
+// Only fixed reason/stage codes and counters may leave the device. Never store prompts,
+// model responses, exception messages or account details in the attempt log.
+const translationReasons = {
+    empty_output: 'No translation was returned.',
+    invalid_output: 'The response did not contain a usable translation.',
+    invalid_json: 'The model did not return readable JSON.',
+    paragraph_mismatch: 'The model omitted, merged or reordered paragraphs.',
+    number_mismatch: 'The translation changed, added or omitted digits.',
+    year_mismatch: 'A year changed in the translation.',
+    check_negation: 'The translation appears to have lost a negation.',
+    wrong_script_ratio: 'Too little of the response was in the target script.',
+    identical_to_source: 'The model repeated the source instead of translating it.',
+    untranslated_english_leak: 'English prose remained untranslated.',
+    transliterated_english: 'English words were spelled phonetically instead of translated.',
+    extreme_length_ratio: 'The response was unusually short or long for this segment.',
+    missing_text: 'The response was missing the translated text.',
+    model_markup_leak: 'The response included model instructions or formatting.',
+    repeated_word_loop: 'The model repeated the same word in a loop.',
+    repetition_loop: 'The response contained a repetition loop.',
+    output_limit: 'The model reached its output token limit before finishing.',
+    context_window: 'The prompt exceeded the model context window.',
+    connection: 'Could not connect to the model. Check that its server is running.',
+    timeout: 'The model did not finish before the request timed out.',
+    watchdog_timeout: 'The segment exceeded its processing time limit.',
+    request_error: 'The translation request raised an error.',
+    network_timeout: 'The server was unreachable or timed out.',
+    quota: 'The provider reported a quota or rate limit.',
+    coverage: 'The provider did not translate the full source.',
+    incomplete: 'The provider returned an incomplete response.',
+    unavailable: 'The requested model was unavailable.',
+    access_denied: 'Check the LM Studio authentication settings.',
+    quality_check: 'The response failed a translation check.',
+};
+const translationChecks = new Set(('foreign_script_leak archaic_georgian_gibberish mixed_script_word_glitch chatbot_meta_preamble model_preamble_leak unprompted_numbered_meta_list inflected_latin_leak cyrillic_leak latin_leak georgian_leak ergative_intransitive_discord nominative_aorist_transitive_discord raw_machine_calque somatic_idiom_calque animacy_possession_discord unnatural_idiom_calque discourse_and_speech_calque auditory_posture_motion_calque weather_resultative_cognitive_calque sensory_transit_dialogue_temporal_calque environmental_ergative_deictic_calque').split(' '));
+function describeTranslationReason(code) {
+    if (code === 'http_401' || code === 'http_403') return 'Access denied. Check the model server credentials (' + code.slice(5) + ').';
+    if (code === 'http_429') return 'The server rate limit was reached (429).';
+    if (/^http_[45]\d\d$/.test(code)) return 'The model server returned HTTP ' + code.slice(5) + '.';
+    if (translationChecks.has(code)) return 'Failed language check — ' + code.replaceAll('_', ' ') + '.';
+    return translationReasons[code] || translationReasons.quality_check;
+}
+function safeTranslationEvent(e) {
+    const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
+    return {
+        at: Math.min(count(e.at), 8640000000000000), elapsedMs: count(e.elapsedMs), chapter: count(e.chapter), segment: count(e.segment),
+        stage: ['preflight','draft','review','repair','edit','proofread','split','pipeline','direct','sentence','join','retry','cloud','neural'].includes(e.stage) ? e.stage : 'pipeline',
+        engine: ['lm_studio','cloud','neural','server','google','mymemory','offline'].includes(e.engine) ? e.engine : 'pipeline',
+        code: typeof e.code === 'string' && (Object.hasOwn(translationReasons, e.code) || translationChecks.has(e.code) || /^http_[45]\d\d$/.test(e.code)) ? e.code : 'quality_check',
+        inputChars: count(e.inputChars), outputChars: count(e.outputChars), part: count(e.part),
+    };
+}
+function translationReport(job) {
+    const events = job?.translationDiagnostics;
+    if (!Array.isArray(events) || !events.length) return null;
+    return { version: 1, saved: Number(job.currentChapterChunksDone) || 0, total: Number(job.currentChapterTotalChunks) || 0,
+        events: events.slice(-24).filter(Boolean).map(safeTranslationEvent) };
+}
+function segmentDiagnostics(job, chapter, segment, inputChars, localOnly) {
+    const start = Date.now();
+    let last;
+    function reject(stage, code, output, size = inputChars, part = 0, provider) {
+        const at = Date.now();
+        const engine = stage === 'cloud' || stage === 'neural' ? stage :
+            (localOnly || ['draft','review','repair','edit','proofread','split','direct','retry'].includes(stage) ? 'lm_studio' : 'pipeline');
+        const event = safeTranslationEvent({at, elapsedMs: at - start, chapter, segment, stage, code, engine: provider || engine, part,
+            inputChars: size, outputChars: typeof output === 'string' ? output.length : output});
+        if (!last || !['empty_output','invalid_output','quality_check'].includes(event.code)) last = event;
+        const events = job.translationDiagnostics ||= [];
+        events.push(event);
+        if (events.length > 24) events.splice(0, events.length - 24);
+    }
+    return {reject, get last() { return last; }};
+}
+async function reportTranslationStop(cloudJob, job, progress, message) {
+    const report = translationReport(job);
+    let synced = false;
+    if (cloudJob && job) {
+        try { synced = await cloudJob.update(progress, job.totalChapters, 'failed', message, report); } catch (_) {}
+    }
+    if (report && !synced) {
+        const reason = document.getElementById('wbStopReason');
+        if (reason && !reason.hidden) reason.textContent += '\nThe server did not confirm receipt of the diagnostic log. See recent failures on this device.';
+    }
+}
+function translationRecoveryUnits(source) {
+    const units = [];
+    for (const paragraph of source.trim().split(/\n\s*\n/)) {
+        const lines = EngbotCore.naturalSentences(paragraph).map(s => s.trim()).filter(Boolean);
+        for (let k = 0; k < lines.length; k++) {
+            const separator = !units.length ? '' : k === 0 ? '\n\n' : ' ';
+            let text = lines[k];
+            // Keep a short quoted question with its attribution, within the same paragraph.
+            if (text.length <= 40 && /^["'“‘«„]/u.test(text)) {
+                if (k + 1 < lines.length) text += ' ' + lines[++k];
+                else if (k > 0) { units[units.length - 1].text += ' ' + text; continue; }
+            }
+            units.push({text, separator});
+        }
+    }
+    return units;
+}
+
 function showWholeBookStop(message, job = null) {
+    const details = document.getElementById('wbDiagnostics');
+    const log = document.getElementById('wbDiagnosticsLog');
+    if (details && log) {
+        const events = translationReport(job)?.events || [];
+        details.hidden = !events.length;
+        log.textContent = events.slice().reverse().map(e =>
+            new Date(e.at).toLocaleTimeString() + ' · Ch. ' + e.chapter + ', segment ' + e.segment +
+            (e.part ? ', part ' + e.part : '') + ' · ' + e.engine + ' / ' + e.stage +
+            ' · +' + (e.elapsedMs / 1000).toFixed(1) + 's · ' + e.inputChars + ' → ' + e.outputChars +
+            ' chars\n' + describeTranslationReason(e.code) + ' [' + e.code + ']'
+        ).join('\n\n');
+    }
     const reason = document.getElementById('wbStopReason');
     if (reason) {
         const completed = job?.completedCount ?? job?.completedChapterIds?.length;
@@ -14452,6 +14588,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
     const localPrimary = typeof isLmStudioSelectedAsPrimary === 'function' && isLmStudioSelectedAsPrimary();
     const stopReason = document.getElementById('wbStopReason');
     if (stopReason) stopReason.hidden = true;
+    const traceDetails = document.getElementById('wbDiagnostics');
+    if (traceDetails) traceDetails.hidden = true;
     const serverResume = document.getElementById('wbServerResumeOption');
     if (serverResume) {
         serverResume.hidden = true;
@@ -14600,6 +14738,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
         job.startedAt = Number(job.startedAt || Date.now()) || Date.now();
         job.consecutiveErrors = 0;
         job.lastError = null;
+        job.error = null;
         const pendingChapter = targetBook.chapters[job.chapterIdx];
         if (pendingChapter) {
             const checkpoint = job.chapters[String(pendingChapter.id ?? job.chapterIdx)];
@@ -14672,7 +14811,13 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             if (localPrimary && window.EngbotLmStudio?.checkConnection) {
                 setTranslationStage('Checking LM Studio');
                 const connectionIssue = await window.EngbotLmStudio.checkConnection(runSignal);
-                if (connectionIssue) throw new Error(connectionIssue);
+                if (connectionIssue) {
+                    const atSegment = (job.currentChapterChunksDone || 0) + 1;
+                    const check = segmentDiagnostics(job, job.chapterIdx + 1, atSegment, 0, true);
+                    check.reject('preflight', /token/i.test(connectionIssue) ? 'access_denied' :
+                        /reach|connection/i.test(connectionIssue) ? 'connection' : 'unavailable');
+                    throw new Error(connectionIssue);
+                }
             }
             if (!localPrimary || !window.EngbotLmStudio?.checkConnection) await window.EngbotLmStudio?.prepare(runSignal);
             checkOwner();
@@ -15137,11 +15282,12 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 if (checkpoint.outputs[idx] && assessTranslation(chunks[idx], checkpoint.outputs[idx], targetLang).ok) return;
                 const beforeCtx = buildContinuityContext(idx);
                 const startedAt = Date.now();
+                const trace = segmentDiagnostics(job, index + 1, idx + 1, chunks[idx].length, isLmOnly);
                 const promise = (typeof translateChunkSmart === 'function'
-                    ? translateChunkSmart(chunks[idx], targetLang, beforeCtx, chunks[idx + 1] || '', activeChapterContextBrief)
+                    ? translateChunkSmart(chunks[idx], targetLang, beforeCtx, chunks[idx + 1] || '', activeChapterContextBrief, trace.reject)
                     : translateChunkAI(chunks[idx], targetLang, beforeCtx, chunks[idx + 1] || '', true)
                 ).catch(err => ({ __chunkErr: err }));
-                inFlightChunks.set(idx, { promise, startedAt });
+                inFlightChunks.set(idx, { promise, startedAt, trace });
             };
             const fillWindow = (startIdx) => {
                 if (cancelTranslationFlag || activeConcurrency <= 1) return;
@@ -15170,6 +15316,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 // Pre-fill concurrent window when Cloud AI is active (strictly 1-at-a-time on Kona2/Local)
                 fillWindow(i);
                 let output = null;
+                const trace = inFlightChunks.get(i)?.trace || segmentDiagnostics(job, index + 1, i + 1, chunks[i].length, isLmOnly);
                 let chunkPromise;
                 let chunkOrigStart = chunkWaitStart;
                 if (inFlightChunks.has(i)) {
@@ -15180,7 +15327,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 } else {
                     const beforeCtx = buildContinuityContext(i);
                     chunkPromise = (typeof translateChunkSmart === 'function'
-                        ? translateChunkSmart(chunks[i], targetLang, beforeCtx, chunks[i + 1] || '', activeChapterContextBrief)
+                        ? translateChunkSmart(chunks[i], targetLang, beforeCtx, chunks[i + 1] || '', activeChapterContextBrief, trace.reject)
                         : translateChunkAI(chunks[i], targetLang, beforeCtx, chunks[i + 1] || '', true));
                 }
 
@@ -15211,6 +15358,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                         const raceRes = await Promise.race([chunkPromise, segTimeout]);
                         clearTimeout(segTimer);
                         if (raceRes === '__STALL__') {
+                            trace.reject('pipeline', 'watchdog_timeout');
                             console.warn(`[Translation] Chunk ${i + 1} watchdog tripped after ${stallLimit / 1000}s`);
                             window.EngbotLmStudio?.abort?.();
                             if (typeof recordLocalLatency === 'function') recordLocalLatency(stallLimit, false);
@@ -15237,6 +15385,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     } catch (raceErr) {
                         clearTimeout(segTimer);
                         if (raceErr && raceErr.name === 'AbortError') throw raceErr;
+                        trace.reject('pipeline', 'request_error');
                         if (!isLmOnly) {
                             if (hasCloud) {
                                 try {
@@ -15255,12 +15404,12 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     output = await chunkPromise;
                 }
 
-                const sanitizeModelOutput = text => {
+                const sanitizeModelOutput = (text, source) => {
                     if (!text || typeof text !== 'string') return '';
                     const externalSanitizer = (typeof window !== 'undefined' && (window.sanitizeLocalLlmOutput || window.EngbotGeorgianLinguistics?.sanitizeLocalLlmOutput)) || null;
                     if (typeof externalSanitizer === 'function') {
                         try {
-                            const s = externalSanitizer(text, chunks[i], targetLang);
+                            const s = externalSanitizer(text, source, targetLang);
                             if (typeof s === 'string' && s.trim()) return s.trim();
                         } catch (_) {}
                     }
@@ -15282,9 +15431,9 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     out = out.replace(/^(?:Here is the translation:?|Translation:?|Georgian translation:?|ქართული თარგმანი:?)\s*/i, '');
                     return out.trim();
                 };
-                const polishSegmentOutput = (text, lang = targetLang || 'ka') => {
+                const polishSegmentOutput = (text, lang = targetLang || 'ka', source = chunks[i]) => {
                     if (!text || typeof text !== 'string') return '';
-                    let cleaned = sanitizeModelOutput(text);
+                    let cleaned = sanitizeModelOutput(text, source);
                     if (!lang || lang === 'ka' || lang.startsWith('ka-')) {
                         const engine = (typeof applyKaRuleEngine === 'function' ? applyKaRuleEngine : (typeof window !== 'undefined' && typeof window.applyKaRuleEngine === 'function' ? window.applyKaRuleEngine : null));
                         if (engine) {
@@ -15295,7 +15444,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                             || (typeof window !== 'undefined' && window.EngbotEnglishLinguistics?.cleanKaToEnTranslation);
                         if (typeof cleanEn === 'function') {
                             try {
-                                const cEn = cleanEn(chunks[i], cleaned);
+                                const cEn = cleanEn(source, cleaned);
                                 if (cEn && cEn.trim()) cleaned = cEn;
                             } catch (_) {}
                         }
@@ -15303,7 +15452,42 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     return cleaned;
                 };
 
-                output = polishSegmentOutput(output, targetLang);
+                const checkCandidate = (source, text) => {
+                    const checked = assessTranslation(source, text, targetLang);
+                    if (!checked.ok || !isLmOnly) return checked;
+                    const numbers = value => (value.match(/\d+(?:[.,]\d+)*/g) || []).sort().join('|');
+                    if (numbers(source) !== numbers(text)) return {ok: false, reason: 'number_mismatch'};
+                    if (source.trim().split(/\n\s*\n/).length !== text.trim().split(/\n\s*\n/).length) return {ok: false, reason: 'paragraph_mismatch'};
+                    return checked;
+                };
+                const checkedAttempt = (stage, raw, source = chunks[i], part = 0) => {
+                    const polished = polishSegmentOutput(raw, targetLang, source);
+                    const checked = checkCandidate(source, polished);
+                    if (checked.ok) return polished;
+                    if (raw && raw !== polished) {
+                        const clean = sanitizeModelOutput(raw, source);
+                        if (clean && clean !== polished && checkCandidate(source, clean).ok) return clean;
+                    }
+                    const local = isLmOnly || stage === 'direct' || stage === 'retry';
+                    const issue = !raw && local && window.EngbotLmStudio?.getHealthMetrics?.()?.lastErrorKind;
+                    if (!raw && stage === 'cloud') {
+                        const failure = window.EngbotProviders?.getFailure?.();
+                        if (failure) {
+                            const code = failure.status ? 'http_' + failure.status : failure.code === 'network' ? 'connection' : failure.code;
+                            trace.reject(stage, code);
+                            return '';
+                        }
+                    }
+                    if (raw || stage !== 'pipeline' || !trace.last) {
+                        trace.reject(stage, issue || checked.reason, polished || raw, source.length, part);
+                    }
+                    return '';
+                };
+                const failedAttempt = (stage, err) => {
+                    if (err?.name === 'AbortError' || cancelTranslationFlag) throw err;
+                    trace.reject(stage, 'request_error');
+                };
+                output = checkedAttempt('pipeline', output);
 
                 if (skipCurrentTranslationSegmentRequested) {
                     skipCurrentTranslationSegmentRequested = false;
@@ -15313,43 +15497,44 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 if (window.EngbotTranslationPhases) {
                     job.phaseBudget = getPhaseTranslator().snapshot();
                     await lock.check?.();
-                await saveTranslationJob(job, key);
+                    await saveTranslationJob(job, key);
                 }
                 if (cancelTranslationFlag) { inFlightChunks.clear(); break; } // Late provider responses cannot commit after stop.
                 checkOwner();
-                let assessment = assessTranslation(chunks[i], output, targetLang);
+                let assessment = {ok: Boolean(output)};
                 const lmRetryTimeout = Math.max(60000, Number(pipelineProfile.timeoutMs || 120000));
-                if (!assessment.ok && window.EngbotLmStudio?.available() && !isLocalSlow()) {
+                if (!assessment.ok && window.EngbotLmStudio?.available() && (isLmOnly || !isLocalSlow())) {
                     // Tier 1 Auto-Recovery: Try LM Studio direct translation if smart phase produced empty/invalid output
                     try {
                         setTranslationStage('LM Studio · Auto-recovering segment');
                         const lmDirect = await window.EngbotLmStudio.translateDirect(chunks[i], targetLang, {
+                            repairReason: trace.last?.code || 'invalid_output',
                             contextBefore: chunks[i - 1] || '',
                             contextAfter: chunks[i + 1] || '',
                             chapterBrief: activeChapterContextBrief,
                             signal: translationRequestController?.signal,
                             timeoutMs: lmRetryTimeout,
                         });
-                        const polished = polishSegmentOutput(lmDirect, targetLang);
-                        if (polished && assessTranslation(chunks[i], polished, targetLang).ok) {
+                        const polished = checkedAttempt('direct', lmDirect);
+                        if (polished) {
                             output = polished;
                             assessment = { ok: true };
                             lastTranslationEngine = 'lm_studio';
                         }
-                    } catch (_) {}
+                    } catch (err) { failedAttempt('direct', err); }
                 }
                 if (!assessment.ok && !isLmOnly && typeof translateChunkAI === 'function' && typeof aiTranslationAvailable === 'function' && aiTranslationAvailable()) {
                     // Tier 2 Auto-Recovery: Try Server-Side / Cloud AI recovery (skipped in LM-Studio local-only mode!)
                     try {
                         setTranslationStage('Server AI · Auto-recovering segment');
                         const cloudOut = await translateChunkAI(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', true);
-                        const polished = polishSegmentOutput(cloudOut, targetLang);
-                        if (polished && assessTranslation(chunks[i], polished, targetLang).ok) {
+                        const polished = checkedAttempt('cloud', cloudOut);
+                        if (polished) {
                             output = polished;
                             assessment = { ok: true };
                             lastTranslationEngine = 'cloud_ai';
                         }
-                    } catch (_) {}
+                    } catch (err) { failedAttempt('cloud', err); }
                 }
                 if (!assessment.ok && !isLmOnly && typeof translateChunkLocal === 'function') {
                     // Tier 3 Auto-Recovery: Clear cooldowns and try fast neural translation once more
@@ -15358,50 +15543,44 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                             translationMachine().unpause();
                             translationMachine().resetCooldowns?.();
                         }
-                        const fallbackOut = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '');
-                        const polished = polishSegmentOutput(fallbackOut, targetLang);
-                        if (polished && assessTranslation(chunks[i], polished, targetLang).ok) {
+                        const fallbackOut = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', '', trace.reject);
+                        const polished = checkedAttempt('neural', fallbackOut);
+                        if (polished) {
                             output = polished;
                             assessment = { ok: true };
                         }
-                    } catch (_) {}
+                    } catch (err) { failedAttempt('neural', err); }
                 }
                 if (!assessment.ok) {
                     // Tier 4 Auto-Recovery: Sentence-by-sentence decomposition (respecting LM Studio local-only mode!)
                     try {
-                        const sentences = EngbotCore.naturalSentences(chunks[i]);
-                        if (sentences.length > 1) {
-                            const parts = [];
-                            let allSucceeded = true;
-                            for (const sent of sentences) {
-                                if (cancelTranslationFlag) { allSucceeded = false; break; }
-                                let sTrans = null;
+                        const units = translationRecoveryUnits(chunks[i]);
+                        if (units.length > 1 && (!isLmOnly || window.EngbotLmStudio?.available())) {
+                            let joined = '';
+                            for (const [part, unit] of units.entries()) {
+                                if (cancelTranslationFlag) { joined = ''; break; }
+                                let translated = null;
                                 if (window.EngbotLmStudio?.available()) {
-                                    sTrans = await window.EngbotLmStudio.translateDirect(sent, targetLang, {
+                                    translated = await window.EngbotLmStudio.translateDirect(unit.text, targetLang, {
+                                        repairReason: trace.last?.code || 'invalid_output',
                                         signal: translationRequestController?.signal,
-                                        timeoutMs: Math.min(60000, lmRetryTimeout),
+                                        timeoutMs: lmRetryTimeout,
                                     });
                                 }
-                                if (!sTrans && !isLmOnly && typeof translateSingleSentence === 'function') {
-                                    sTrans = await translateSingleSentence(sent, targetLang);
+                                if (!translated && !isLmOnly && typeof translateSingleSentence === 'function') {
+                                    translated = await translateSingleSentence(unit.text, targetLang);
                                 }
-                                const sPolished = polishSegmentOutput(sTrans, targetLang);
-                                if (sPolished && assessTranslation(sent, sPolished, targetLang).ok) {
-                                    parts.push(sPolished);
-                                } else {
-                                    allSucceeded = false;
-                                    break;
-                                }
+                                const partText = checkedAttempt('sentence', translated, unit.text, part + 1);
+                                if (!partText) { joined = ''; break; }
+                                joined += unit.separator + partText;
                             }
-                            if (allSucceeded && parts.length === sentences.length) {
-                                const joined = polishSegmentOutput(parts.join(' '), targetLang);
-                                if (assessTranslation(chunks[i], joined, targetLang).ok) {
-                                    output = joined;
-                                    assessment = { ok: true };
-                                }
+                            if (joined) {
+                                output = checkedAttempt('join', joined);
+                                assessment = {ok: Boolean(output)};
+                                if (output && isLmOnly) lastTranslationEngine = 'lm_studio';
                             }
                         }
-                    } catch (_) {}
+                    } catch (err) { failedAttempt('sentence', err); }
                 }
 
                 // Auto-Retry Loop for Transient Provider Drops / Quota Hiccups
@@ -15410,7 +15589,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     || window.EngbotLmStudio?.available?.()
                     || (!isLmOnly && typeof translateChunkLocal === 'function')
                 );
-                for (let retryPass = 0; retryPass < 2 && !assessment.ok && canRetryAnyEngine; retryPass++) {
+                for (let retryPass = 0; retryPass < (isLmOnly ? 1 : 2) && !assessment.ok && canRetryAnyEngine; retryPass++) {
                     if (cancelTranslationFlag) break;
                     if (!isLmOnly && typeof translationMachine === 'function') {
                         translationMachine().unpause();
@@ -15428,82 +15607,65 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                         try {
                             setTranslationStage(`Server AI · Retry segment (pass ${retryPass + 1})`);
                             const retryCloud = await translateChunkAI(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', true);
-                            const polished = polishSegmentOutput(retryCloud, targetLang);
-                            if (polished && assessTranslation(chunks[i], polished, targetLang).ok) {
+                            const polished = checkedAttempt('cloud', retryCloud);
+                            if (polished) {
                                 output = polished;
                                 assessment = { ok: true };
                                 lastTranslationEngine = 'cloud_ai';
                                 break;
                             }
-                        } catch (_) {}
+                        } catch (err) { failedAttempt('cloud', err); }
                     }
                     if (!assessment.ok && window.EngbotLmStudio?.available()) {
                         try {
                             setTranslationStage(`LM Studio · Retry segment (pass ${retryPass + 1})`);
                             const retryLm = await window.EngbotLmStudio.translateDirect(chunks[i], targetLang, {
-                                contextBefore: chunks[i - 1] || '',
-                                contextAfter: chunks[i + 1] || '',
-                                chapterBrief: activeChapterContextBrief,
+                                repairReason: trace.last?.code || 'invalid_output',
+                                contextBefore: isLmOnly ? '' : chunks[i - 1] || '',
+                                contextAfter: isLmOnly ? '' : chunks[i + 1] || '',
+                                chapterBrief: isLmOnly ? '' : activeChapterContextBrief,
                                 signal: translationRequestController?.signal,
                                 timeoutMs: lmRetryTimeout,
                             });
-                            const polished = polishSegmentOutput(retryLm, targetLang);
-                            if (polished && assessTranslation(chunks[i], polished, targetLang).ok) {
+                            const polished = checkedAttempt('retry', retryLm);
+                            if (polished) {
                                 output = polished;
                                 assessment = { ok: true };
                                 lastTranslationEngine = 'lm_studio';
                                 break;
                             }
-                        } catch (_) {}
+                        } catch (err) { failedAttempt('retry', err); }
                     }
                     if (!assessment.ok && !isLmOnly && typeof translateChunkLocal === 'function') {
                         try {
-                            const retryLocal = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '');
-                            const polished = polishSegmentOutput(retryLocal, targetLang);
-                            if (polished && assessTranslation(chunks[i], polished, targetLang).ok) {
+                            const retryLocal = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', '', trace.reject);
+                            const polished = checkedAttempt('neural', retryLocal);
+                            if (polished) {
                                 output = polished;
                                 assessment = { ok: true };
                                 break;
                             }
-                        } catch (_) {}
+                        } catch (err) { failedAttempt('neural', err); }
                     }
                 }
 
-                if (!assessment.ok) {
-                    const isMetadata = /(?:printed|bound|published|copyright|edition|london|street|road|lane|house|press|books|company|ltd|inc|shps|isbn)\b/i.test(chunks[i]);
-                    if (output && (assessment.reason === 'wrong_script_ratio' || isMetadata)) {
-                        assessment = { ok: true };
-                    } else if (isMetadata && !output) {
-                        output = chunks[i];
-                        assessment = { ok: true };
-                    }
-                }
-                if (!assessment.ok) {
-                    // Final Safety Net: If this segment stubbornly failed all providers and contains minimal letters (symbols/nums)
-                    const letterChars = (chunks[i].match(/\p{L}/gu) || []).length;
-                    if (letterChars < 12) {
-                        output = chunks[i];
-                        assessment = { ok: true };
-                    }
-                }
-                if (!assessment.ok && output && typeof output === 'string') {
-                    const polished = polishSegmentOutput(output, targetLang);
-                    const kaChars = (polished.match(/[\u10A0-\u10FF]/gu) || []).length;
-                    const totalChars = (polished.match(/\p{L}/gu) || []).length;
-                    const hasForeignLeak = /[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\u0600-\u06FF]/u.test(polished) || /\b[a-z]{3,}\s+[a-z]{3,}\b/.test(polished);
-                    if (!hasForeignLeak && totalChars > 0 && (kaChars / totalChars) >= 0.72 && !['empty_output', 'model_markup_leak', 'transliterated_english', 'repeated_word_loop', 'foreign_script_leak'].includes(assessment.reason)) {
-                        output = polished;
-                        assessment = { ok: true };
-                    }
+                if (cancelTranslationFlag) { inFlightChunks.clear(); break; }
+                // Never mark rejected prose as translated just because it contains a word like "house".
+                if (!assessment.ok && !/\p{L}/u.test(chunks[i])) {
+                    output = chunks[i];
+                    assessment = {ok: true};
                 }
                 if (!assessment.ok) {
                     inFlightChunks.clear();
                     const lmHealth = isLmOnly ? window.EngbotLmStudio?.getHealthMetrics?.() : null;
-                    const detail = lmHealth?.lastError
-                        ? lmHealth.lastError
-                        : lastTranslationFailure || window.EngbotProviders?.getFailure()?.message || 'The result failed translation quality checks.';
+                    const event = trace.last;
+                    const detail = event
+                        ? (event.engine === 'lm_studio' ? 'LM Studio' : event.engine) + ' / ' + event.stage +
+                            (event.part ? ' part ' + event.part : '') + ' — ' + describeTranslationReason(event.code) +
+                            ' [' + event.code + ']. Retry resumes this segment.'
+                        : 'No valid response. Retry resumes this segment.';
                     throw Object.assign(new Error(`Chapter ${index + 1}, segment ${i + 1}. ${detail}`), {
-                        localRecoveryExhausted: Boolean(lmHealth?.inCooldown || ['output_limit', 'context_window', 'invalid_output'].includes(lmHealth?.lastErrorKind)),
+                        localRecoveryExhausted: Boolean(isLmOnly && (event || lmHealth?.inCooldown)),
                     });
                 }
                 checkpoint.outputs[i] = output;
@@ -15670,7 +15832,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             job.lastError = null;
             await saveTranslationJob(job);
             updateChapterQueueStatus(-1, index);
-            if (cloudJob) await cloudJob.update(completed, job.totalChapters, 'running', `${completed} chapters saved`);
+            if (cloudJob) await cloudJob.update(completed, job.totalChapters, 'running', `${completed} chapters saved`, translationReport(job));
 
             // Live Reader synchronization:
             if (typeof autoOpenReaderWhenReady !== 'undefined' && autoOpenReaderWhenReady) {
@@ -15748,9 +15910,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 if (usingCloud && window.LuminaStore?.flushPendingChapterDeltas) {
                     try { await window.LuminaStore.flushPendingChapterDeltas(targetBook.id, lock); } catch (_) {}
                 }
-                if (cloudJob) {
-                    try { await cloudJob.update(completed, job.totalChapters, 'failed', `Paused at Ch. ${index + 1}/${job.totalChapters}: ${errMsg}`); } catch (_) {}
-                }
+                await reportTranslationStop(cloudJob, job, completed, 'Paused at Ch. ' + (index + 1) + '/' + job.totalChapters + ' — ' + errMsg);
                 const pauseTitle = `Paused at Ch. ${index + 1}/${job.totalChapters} — Click Resume to continue`;
                 translationFailure('Paused', errMsg);
                 if (DOM.wbChapterLabel) DOM.wbChapterLabel.textContent = pauseTitle;
@@ -15807,7 +15967,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
         }
         await lock.check?.();
         await saveTranslatedBookEdition(targetBook, targetLang);
-        if (cloudJob) await cloudJob.update(completed, job.totalChapters, 'done', `${targetName} edition complete`);
+        if (cloudJob) await cloudJob.update(completed, job.totalChapters, 'done', `${targetName} edition complete`, translationReport(job));
         await clearTranslationJob(targetBook.id);
         const doneElapsedStr = (typeof activeTranslationTimeTracker !== 'undefined' && activeTranslationTimeTracker) ? activeTranslationTimeTracker.snapshot().elapsedText : '';
         if (DOM.wbChapterLabel) DOM.wbChapterLabel.textContent = `${targetName} translation complete${doneElapsedStr ? ` in ${doneElapsedStr}` : ''}`;
@@ -15833,7 +15993,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             job.lastError = job.error;
             try { await saveTranslationJob(job); } catch (storageError) { console.error('Checkpoint could not be saved:', storageError); }
         }
-        if (cloudJob) { try { await cloudJob.update(job.chapterIdx || 0, job.totalChapters, 'failed', error.message); } catch (e) {} }
+        await reportTranslationStop(cloudJob, job, job?.chapterIdx || 0, error.message);
         if (cancelTranslationFlag) return;
         translationFailure('Paused', error.message);
         if (DOM.wbChapterLabel) DOM.wbChapterLabel.textContent = `Paused at Chapter ${(job?.chapterIdx || 0) + 1}`;

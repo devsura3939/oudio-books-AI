@@ -217,3 +217,31 @@ test('Canceling a queued request preserves exclusive use of the active model', a
     await Promise.all([first, last]);
     assert.equal(actualCalls, 2);
 });
+
+test('Actual LM adapter reports parse, script, paragraph and timeout failures before retry resets', async () => {
+    const phases = require('../static/translation-phases.js'), core = require('../static/engine-core.js');
+    const source = 'She opened the door.';
+    let answer = 'broken json';
+    const {client} = fixture(async url => url.endsWith('/models') ? models() : response(answer));
+    await connect(client);
+    const events = [];
+    const opts = {localOnly:true, _allowBisect:false, onReject:(stage,code)=>events.push([stage,code])};
+    const engine = phases.create({localAvailable:()=>true,assess:core.assessTranslation,
+        local:(prompt,o)=>client.json(prompt,{...o,parse:JSON.parse}),
+        localOutputIssue:()=>client.getHealthMetrics().lastErrorKind});
+    for (const [body,reason] of [
+        ['broken json','invalid_json'],
+        [JSON.stringify({translation:source}),'wrong_script_ratio'],
+        [JSON.stringify({paragraphs:[{id:1,text:'კარი გააღო.'}]}),'paragraph_mismatch'],
+    ]) {
+        answer=body;
+        assert.equal(await engine.translate(source,'ka',opts),null);
+        client.resetCooldown();
+        assert.deepEqual(events.pop(),['draft',reason]);
+        assert.equal(events.length,0);
+    }
+    const slow = phases.create({localAvailable:()=>true,assess:core.assessTranslation,
+        localTimeoutMs:10,local:()=>new Promise(()=>{})});
+    assert.equal(await slow.translate(source,'ka',opts),null);
+    assert.deepEqual(events,[['draft','timeout']]);
+});
