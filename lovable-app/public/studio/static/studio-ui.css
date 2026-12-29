@@ -2116,3 +2116,63 @@ html body #wholeBookTranslateModal #wbAdminTelemetryCard {
     color: var(--room-accent);
 }
 #readerThemeModal :is([data-paper-mode], [data-paper-theme]) { min-height: 44px; }
+
+/* Library management and published editions */
+.edition-launch, .editions button, .editions input:not([type=checkbox]), .editions select {
+    color: var(--room-text) !important;
+    background: var(--room-well) !important;
+    border: 1px solid var(--room-border) !important;
+    border-radius: 10px;
+    min-height: 42px;
+    padding: 9px 13px;
+    font-size: 13px;
+    max-width: 100%;
+}
+.edition-launch:not([hidden]) { display: inline-flex; align-items: center; gap: 10px; }
+.edition-launch, .editions button { font-weight: 650; }
+.editions button:disabled, .editions :disabled { opacity: .6; cursor: default; }
+.editions button:hover:not(:disabled), .edition-launch:hover { border-color: var(--room-accent) !important; }
+.edition-launch, .edition-tools h2, .editions strong { color: var(--room-text) !important; }
+.edition-launch .material-symbols-outlined, .editions h3 { color: var(--room-accent) !important; }
+.editions button.ed-primary { background: #8ce4cd !important; color: #0b302f !important; }
+.editions button.ed-danger, .ed-error { color: #faaba5 !important; }
+html.theme-light .editions button.ed-danger, html.theme-light .ed-error { color: #9b2c27 !important; }
+#editionManager .editions { width: min(950px, 100%); max-width: 950px; padding: clamp(14px, 3vw, 28px); }
+.editions { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.editions :is(fieldset, .edition-copy) { min-width: 0; }
+.edition-copy { flex: 1; }
+.editions fieldset { border: 0; padding: 0; }
+.editions h2 { margin-right: auto; font: 400 clamp(23px, 4vw, 30px)/1.25 Georgia, serif; }
+.editions h3 { font-size: 16px; font-weight: 700; }
+.editions :is(p,small) { display: block; font-size: 13px; color: var(--room-soft); }
+.editions p { margin-block: 10px; }
+.editions p:empty { display: none; }
+.editions input[type=search] { flex: 1 1 235px; width: 100%; }
+.editions .ed-code { width: 68px; text-align: center; text-transform: uppercase; }
+.editions input[type=file] { flex: 1 1 230px; }
+.editions input::file-selector-button { cursor: pointer; margin-right: 10px; color: var(--room-accent); font-weight: 700; }
+.editions summary { cursor: pointer; padding-block: 8px; }
+#editionLog { max-height: 128px; overflow: auto; font-size: 13px; }
+.edition-import, .edition-list { border: 1px solid var(--room-border); border-radius: 16px; margin-block: 12px; }
+.edition-import { background: var(--room-feature); padding: 16px; }
+.edition-tools, .edition-row, .edition-label, .ed-selection label { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.edition-label { flex: 1 1 240px; cursor: pointer; }
+.editions input[type=checkbox] { width: 19px; height: 19px; border-radius: 5px; }
+.ed-selection { margin-block: 12px; }
+#editionClear { margin-left: auto; }
+.edition-list { overflow: auto; max-height: min(48dvh, 540px); overscroll-behavior: contain; }
+.edition-row, .edition-list > p { padding: 13px; }
+.edition-row + .edition-row { border-top: 1px solid var(--room-border); }
+.edition-row:has(:checked) { background: var(--room-feature); }
+.edition-row > .edition-copy { flex-basis: 210px; }
+#editionManager [hidden], #sharedLibrary[hidden] { display:none !important; }
+@media(max-width:640px) {
+    .edition-row .edition-tools { width: 100%; gap: 5px; }
+    .editions .edition-tools button { flex: 1 1 auto; padding-inline: 8px; }
+    .editions .ed-code { width: 56px; padding-inline: 5px !important; }
+    .editions .edition-list { max-height: 56dvh; overscroll-behavior: auto; }
+    #editionSubmit { width: 100%; }
+    .editions input, .editions select { font-size: 16px !important; }
+}
+
+body.reading-publication :is(#btnTranslateWholeBook, #btnElevateProse, #btnReaderLangToggle, button[onclick*="startWholeBookTranslation"], button[onclick*="elevateCurrentChapterProse"]) { display: none !important; }

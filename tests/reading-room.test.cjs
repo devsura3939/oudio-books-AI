@@ -18,6 +18,8 @@ test('All static button actions have a target, a submit form or a registered lis
     assert.ok(buttons.length >= 250);
     const methods = new Set(Array.from(scripts.matchAll(/(?:function\s+|(?:const|let|var)\s+|(?:global|window|root)\.)([\w$]+)/g), m => m[1]));
     const listeners = {
+        ...Object.fromEntries(['editionStop','editionRetry','editionSubmit','editionClear','sharedToggle','sharedRefresh']
+            .map(id => [id, new RegExp("\\$\\('"+id+"'\\)\\.onclick\\s*=")])),
         mobileNavServerStats: /mobileNavServerStats\.onclick = function/,
         btnDownloadAllZip: /btnDownloadAllZip\.addEventListener\('click'/,
         btnPlayerPlayPause: /btnPlayerPlayPause\.addEventListener\('click'/,

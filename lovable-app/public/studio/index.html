@@ -730,7 +730,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=49">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=62">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=63">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -1594,6 +1594,9 @@
         <!-- View: Library (Home) -->
         <div id="view-library" class="space-y-8">
             
+            <button type="button" class="edition-launch hidden" data-admin-only hidden onclick="EditionLibrary.openManager()">
+                <span class="material-symbols-outlined" aria-hidden="true">library_add</span>Manage books &amp; publishing
+            </button>
             <!-- Hero Section: Continue Listening & Reading -->
             <div class="workspace-heading"><div><h2>Your library</h2><p>Pick up where you left off.</p></div><span class="workspace-icon material-symbols-outlined" aria-hidden="true">auto_stories</span></div>
             <section id="heroSection" aria-label="Continue reading">
@@ -1662,6 +1665,17 @@
                     <!-- Injected dynamically -->
                 </div>
             </div>
+
+            <section id="sharedLibrary" class="editions" aria-labelledby="sharedHeading" hidden>
+                <div class="edition-tools">
+                    <h2 id="sharedHeading">Published books</h2>
+                    <button type="button" id="sharedToggle">Archived</button>
+                    <button type="button" id="sharedRefresh">Refresh</button>
+                </div>
+                <p id="sharedNotice" role="status"></p>
+                <input type="search" id="sharedQuery" placeholder="Search published books by title, author or language" aria-label="Search published books">
+                <div id="sharedRows" class="edition-list"></div>
+            </section>
 
             <!-- Chapters Drawer -->
             <div id="chaptersContainer" class="hidden glass-panel rounded-2xl p-4 md:p-8 space-y-5">
@@ -2669,6 +2683,47 @@
     </div> <!-- /#appMainContainer -->
 
     <!-- ════════════════ ACCOUNT / PROFILE CABINET MODAL ════════════════ -->
+    <div id="editionManager" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="editionHeading">
+        <div class="modal-content editions">
+            <div class="edition-tools">
+                <h2 id="editionHeading">Library manager</h2>
+                <button type="button" onclick="closeModal('editionManager')" aria-label="Close library manager">Close</button>
+            </div>
+            <p id="editionStatus" role="status" aria-live="polite"></p>
+            <button type="button" id="editionStop" hidden>Stop after this file</button>
+            <details id="editionResults">
+                <summary>Import results</summary>
+                <ol id="editionLog"></ol>
+            </details>
+            <fieldset id="editionControls">
+                <div class="edition-import">
+                    <h3>Import to your private library</h3>
+                    <p>Select up to 200 PDF, TXT, Markdown or unprotected EPUB files, up to 100 MB each. Scanned pages use your OCR settings. Keep this tab open until the queue finishes.</p>
+                    <div class="edition-tools">
+                        <label>Language <input type="text" id="editionLanguage" class="ed-code" maxlength="3" placeholder="Auto" aria-label="Import language code" title="Leave blank for automatic detection or enter a language code like en, ka or ru"></label>
+                        <input type="file" id="editionFiles" multiple accept=".pdf,.txt,.md,.epub" aria-label="Choose books to import">
+                        <button type="button" id="editionRetry" hidden>Retry remaining</button>
+                    </div>
+                </div>
+                <div class="edition-tools">
+                    <select id="editionView" aria-label="Edition list">
+                        <option value="private">My editions</option>
+                        <option value="published">Published to readers</option>
+                    </select>
+                    <input type="search" id="editionQuery" placeholder="Find title, author or language" aria-label="Filter editions">
+                </div>
+                <p>Translations appear separately when complete. Check the language code before publishing. Labels such as EN, KA or RU identify the edition. Published text is limited to 20 MB per book.</p>
+                <div class="edition-tools ed-selection">
+                    <label><input type="checkbox" id="editionAll"> Select visible</label>
+                    <small id="editionCount"></small>
+                    <button type="button" id="editionClear">Clear</button>
+                    <button type="button" id="editionSubmit" class="ed-primary" disabled>Publish selected (0)</button>
+                </div>
+                <div id="editionRows" class="edition-list"></div>
+            </fieldset>
+        </div>
+    </div>
+
     <div id="accountCabinetModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Your Account and Cabinet">
         <div class="modal-content glass-panel p-6 rounded-2xl max-w-md w-full border border-white/10 shadow-2xl mx-4 space-y-5 my-auto">
             <div class="flex justify-between items-center border-b border-white/[0.08] pb-3">
@@ -2705,6 +2760,9 @@
                     Account & Preferences
                 </div>
 
+                <button type="button" class="edition-launch hidden" data-admin-only hidden onclick="closeAccountCabinet(); EditionLibrary.openManager()">
+                    <span class="material-symbols-outlined" aria-hidden="true">library_add</span>Manage books &amp; publishing
+                </button>
                 <!-- AI Training Lab & LLM Keys Shortcut -->
                 <button type="button" id="cabinetBtnTraining" data-admin-only hidden onclick="openTrainingLabModal()" class="hidden w-full py-2.5 px-3.5 rounded-xl bg-primary-container/10 hover:bg-primary-container/18 text-white border border-primary-container/25 text-xs font-semibold transition flex items-center justify-between">
                     <span class="flex items-center gap-2.5">
@@ -4014,32 +4072,34 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </script>
 
     <script src="static/library-sync.js?v=1.59.0&release=49"></script>
-    <script src="static/supabase-store.js?v=1.59.0&release=62"></script>
-    <script src="static/engine-core.js?v=1.59.0&release=62"></script>
-    <script src="static/provider-runtime.js?v=1.59.0&release=62"></script>
+    <script src="static/supabase-store.js?v=1.59.0&release=63"></script>
+    <script src="static/engine-core.js?v=1.59.0&release=63"></script>
+    <script src="static/provider-runtime.js?v=1.59.0&release=63"></script>
     <script src="static/studio-ui.js?v=1.59.0&release=49"></script>
     <script src="static/training-client.js?v=1.59.0&release=41"></script>
-    <script src="static/job-store.js?v=1.59.0&release=62"></script>
+    <script src="static/job-store.js?v=1.59.0&release=63"></script>
     <script src="static/training-runner.js?v=1.59.0&release=20"></script>
     <script src="static/training-studio.js?v=1.59.0&release=20"></script>
     <script src="static/narration.js?v=1.59.0&release=47"></script>
-    <script src="static/model-discovery.js?v=1.59.0&release=62"></script>
+    <script src="static/model-discovery.js?v=1.59.0&release=63"></script>
     <script src="static/ai-settings.js?v=1.59.0&release=20"></script>
-    <script src="static/lm-studio.js?v=1.59.0&release=62"></script>
-    <script src="static/chapter-context.js?v=1.59.0&release=62"></script>
-    <script src="static/translation-phases.js?v=1.59.0&release=62"></script>
-    <script src="static/local-translation.js?v=1.59.0&release=62"></script>
-    <script src="static/translation-machine.js?v=1.59.0&release=62"></script>
+    <script src="static/lm-studio.js?v=1.59.0&release=63"></script>
+    <script src="static/chapter-context.js?v=1.59.0&release=63"></script>
+    <script src="static/translation-phases.js?v=1.59.0&release=63"></script>
+    <script src="static/local-translation.js?v=1.59.0&release=63"></script>
+    <script src="static/translation-machine.js?v=1.59.0&release=63"></script>
     <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/app.js?v=1.59.0&release=62"></script>
-    <script src="static/reading-state.js?v=1.59.0&release=62"></script>
+    <script src="static/editions.js?v=1.59.0&release=63"></script>
+    <script>EditionLibrary.install();</script>
+    <script src="static/app.js?v=1.59.0&release=63"></script>
+    <script src="static/reading-state.js?v=1.59.0&release=63"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=49"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
-    <script src="static/georgian-linguistics.js?v=1.59.0&release=62"></script>
-    <script src="static/english-linguistics.js?v=1.59.0&release=62"></script>
-    <script src="static/engine-pack.js?v=1.59.0&release=62"></script>
-    <script src="static/scanner.js?v=1.59.0&release=62"></script>
-    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=62"></script>
+    <script src="static/georgian-linguistics.js?v=1.59.0&release=63"></script>
+    <script src="static/english-linguistics.js?v=1.59.0&release=63"></script>
+    <script src="static/engine-pack.js?v=1.59.0&release=63"></script>
+    <script src="static/scanner.js?v=1.59.0&release=63"></script>
+    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=63"></script>
     <script src="static/pwa-install.js?v=1.59.0&release=49" defer></script>
 
     <!-- ════════════════ Catch Me Up (Server-LLM AI Recap) Modal ════════════════ -->

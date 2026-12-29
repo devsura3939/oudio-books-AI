@@ -48,6 +48,7 @@ from app.image_processor import (
 )
 from app.translation_engine import translate_text
 from app.transcription_engine import is_cacheable_ocr, transcribe_audio_bytes, transcribe_audio_file, transcribe_image_bytes
+from app.editions import build_router as build_editions_router
 from app.supabase_bridge import (
     check_supabase_health, get_admin_session, fetch_supabase_books,
     generate_recovery_link, verify_supabase_jwt, ADMIN_EMAIL, ADMIN_USER_ID
@@ -470,7 +471,7 @@ class RequestMetricsAndPolicyMiddleware:
     """
 
     _NO_STORE_PREFIXES = ("/api/admin/", "/api/supabase/", "/api/v1/", "/api/book/",
-                          "/api/progress/", "/api/embeddinggemma/")
+                          "/api/progress/", "/api/embeddinggemma/", "/api/library/")
     _NO_STORE_EXACT = frozenset({"/api/settings/ai-key"})
 
     def __init__(self, app_asgi) -> None:
@@ -2741,6 +2742,9 @@ def _is_admin_request(req: Request) -> bool:
 async def _is_admin_request_async(req: Request) -> bool:
     """Non-blocking wrapper for `_is_admin_request` so live ES256 GoTrue verification runs off-loop."""
     return await asyncio.to_thread(_is_admin_request, req)
+
+
+app.include_router(build_editions_router(_extract_verified_claims))
 
 
 @app.get("/api/admin/server-stats")
