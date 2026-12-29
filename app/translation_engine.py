@@ -6358,7 +6358,7 @@ def _translate_text_impl(
                 "brief": chapter_brief_text,
                 "chapter_context": chapter_brief_obj,
                 "pack": active_pack_version,
-                "ka_rules": 56 if tgt == "ka" else None,
+                "ka_rules": 60 if tgt == "ka" else None,
                 "model": force_model or _local_server_default_engine,
                 "route": prefer_engine,
                 "native_only": native_only,

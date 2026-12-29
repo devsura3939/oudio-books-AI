@@ -309,6 +309,22 @@ def _translate_hf(
     return outputs
 
 
+def _repair_georgian_segment(source: str, output: str) -> str:
+    """Keep repairs scoped to a single aligned NLLB sentence, before joining."""
+    src = source.lower()
+    if (re.search(r"\bfolded (?:a|the|his|her|my|your|our|their) (?:letter|paper|note|map)\b", src)
+            and not re.search(r"\b(?:pour|spill|splash|drip|sprinkl)\w*", src)):
+        output = re.sub(r"\b(წერილი|ქაღალდი|ბარათი|რუკა)\s+დაასხა\b", r"\1 დაკეცა", output)
+    # This intransitive motion verb takes a nominative subject. Restrict
+    # the correction to a single clause without a competing transitive verb.
+    if re.fullmatch(r"(?:he|she) went home(?: before [^,;.!?]+)?[.!?]?", src):
+        output = re.sub(
+            r"^მან ((?:[^,;.!?]+? )?)(?:სახლამდე|სახლში) (?:მივიდა|წავიდა)([.!?]?)$",
+            r"ის \1სახლში წავიდა\2", output,
+        )
+    return output
+
+
 def translate_with_nllb(
     text: str,
     source_lang: str = "en",
@@ -356,9 +372,12 @@ def translate_with_nllb(
                     translated_segs = _translate_ct2(segs, src_code, tgt_code, location, beam_size=beam_size, max_new_tokens=max_new_tokens)
                 else:
                     translated_segs = _translate_hf(segs, src_code, tgt_code, location, beam_size=beam_size, max_new_tokens=max_new_tokens)
-                joined = " ".join(s for s in translated_segs if s).strip()
-                if not joined:
+                # Never silently drop a failed sentence from a mostly valid paragraph.
+                if len(translated_segs) != len(segs) or any(not (s or "").strip() for s in translated_segs):
                     return None
+                if src == "en" and tgt == "ka":
+                    translated_segs = [_repair_georgian_segment(a, b) for a, b in zip(segs, translated_segs)]
+                joined = " ".join(translated_segs).strip()
                 out_parts.append(joined)
         result = "".join(out_parts).strip()
         return result or None

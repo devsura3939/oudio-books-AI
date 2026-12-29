@@ -769,3 +769,21 @@ def test_native_only_translation_recovers_without_cloud_or_public_mt(monkeypatch
     assert kona.called
     assert kona.call_args.kwargs["fast_recovery"] is True
     google.assert_not_called()
+
+
+def test_nllb_native_sentence_alignment_and_repair(monkeypatch):
+    from app import nllb_translator as nt
+    monkeypatch.setattr(nt, "_detect_backend", lambda: ("ctranslate2", "fixture"))
+    src = "He folded the letter and put it in his pocket. He went home before the rain began."
+    folded = "მან წერილი დაასხა და ჯიბეში ჩაიდო."
+    home = "მან წვიმის დაწყებამდე სახლამდე მივიდა."
+    for parts in ([folded], [folded, "  "]):
+        monkeypatch.setattr(nt, "_translate_ct2", lambda *args, **kwargs: parts)
+        assert nt.translate_with_nllb(src, "en", "ka") is None
+    monkeypatch.setattr(nt, "_translate_ct2", lambda *args, **kwargs: [folded, home])
+    assert nt.translate_with_nllb(src, "en", "ka") == (
+        "მან წერილი დაკეცა და ჯიბეში ჩაიდო. ის წვიმის დაწყებამდე სახლში წავიდა."
+    )
+    assert nt._repair_georgian_segment("He poured water.", folded) == folded
+    assert nt._repair_georgian_segment("He folded the map and poured tea.", folded) == folded
+    assert nt._repair_georgian_segment("He walked home with her.", home) == home

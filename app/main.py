@@ -335,6 +335,13 @@ async def _lifespan(app_instance: FastAPI):
         # Warm Redis connection off the event loop and start lightweight lag telemetry
         asyncio.create_task(asyncio.to_thread(_runtime_guard.get_redis_client))
         await start_event_loop_monitor(1.0)
+    if not (testing or os.environ.get("ENGBOT_SKIP_NLLB_WARMUP")):
+        def _warm_native_translation():
+            from app.nllb_translator import get_nllb_status, translate_with_nllb
+            # Only the locally installed quantized engine. No download or remote request.
+            if get_nllb_status()["backend"] == "ctranslate2":
+                translate_with_nllb("Good morning.", "en", "ka")
+        asyncio.create_task(asyncio.to_thread(_warm_native_translation))
     if not (testing or os.environ.get("ENGBOT_SKIP_OLLAMA_WARMUP")):
         async def _warm():
             try:
