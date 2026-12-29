@@ -187,3 +187,50 @@ test('When the local draft fails and cloud credits are unavailable Ensemble uses
     assert.equal(stages.filter(s=>s==='LM Studio · edit').length,1);
     assert.equal(cloud,1);
 });
+
+test('Cloud prompts include passage guidance and late glossary matches, with locked names taking priority',()=>{
+    const glossary='=== BOOK GLOSSARY ===\n' + '- English: "Unrelated" ↔ Georgian: "სხვა"\n'.repeat(50)
+        + '- English: "the ledger" ↔ Georgian: "დავთარი"\n- English: "Anna" ↔ Georgian: "ანნა"';
+    const prompt=phases.promptFor('draft',{source:'Anna opened the ledger.',target:'ka',glossary,
+        chapterBrief:'At the shop',chunkHints:'bank means financial institution',packGuidance:'Keep formal address',
+        entityLocks:{Anna:'ანა',Ann:'wrong',Peter:'irrelevant'}});
+    const payload=JSON.parse(prompt.split('\n').at(-1));
+    assert.match(payload.glossary,/Anna → ანა/);
+    assert.match(payload.glossary,/the ledger → დავთარი/);
+    assert.doesNotMatch(payload.glossary,/wrong|irrelevant|Unrelated|ანნა/);
+    assert.equal(payload.passageHints,'bank means financial institution');
+    assert.equal(payload.languageGuidance,'Keep formal address');
+    assert.equal(payload.chapterContext,'At the shop');
+});
+test('Economy skips a clean routine edit, Quality can accept a short approval without rewriting the draft',async()=>{
+    const tasks=[],accepted=[];
+    const {engine}=setup({preferLocal:true,ensembleMode:true,cloudEditLocal:true,allowBackendFallback:true,
+        cloud:async (prompt,opts)=>{
+            tasks.push(opts.translationTask);
+            assert.match(prompt,/"keep":true/);
+            assert.equal(opts.validateResponse({keep:true}),true);
+            assert.equal(opts.validateResponse({keep:true,translation:'bad'}),false);
+            return {keep:true};
+        }});
+    for (const mode of ['budget','quality']) {
+        const out=await engine.translate(source,'ka',{mode,onResult:id=>accepted.push(id)});
+        assert.equal(out,edited);
+    }
+    assert.equal(tasks.length,1);
+    assert.equal(tasks[0].mode,'quality');
+    assert.equal(tasks[0].stage,'edit');
+    assert.deepEqual(accepted,['lm_studio','lm_studio']);
+});
+test('Economy spends an edit on difficult dialogue and never accepts a bare approval as a primary draft',async()=>{
+    const tasks=[];
+    const {engine}=setup({aiFirst:true,ensembleMode:true,localAvailable:()=>false,
+        cloud:async (prompt,opts)=>{
+            tasks.push(opts.translationTask);
+            assert.equal(opts.validateResponse({keep:true}),false);
+            return {translation:edited};
+        }});
+    assert.equal(await engine.translate('"He did not open the door because he was afraid."','ka',{mode:'budget'}),edited);
+    assert.equal(tasks[0].demanding,true);
+    assert.equal(tasks[0].stage,'draft');
+    assert.equal(tasks.length,1);
+});

@@ -205,3 +205,42 @@ test('Signed-in translation restore ignores unscoped keys and credentials from a
     assert.equal(ctx.groqApiKey,'mine');
     assert.equal(ctx.legacyAiValue('geminiApiKey'),'');
 });
+
+test('Pricing policy uses the appropriate Groq tier, preserves pinned models and keeps Gemini fallback inexpensive',()=>{
+    const simple={mode:'quality',demanding:false};
+    const hard={mode:'quality',demanding:true};
+    const budget={mode:'budget',demanding:true};
+    assert.deepEqual(runtime.translationModels('Groq','',simple),['openai/gpt-oss-20b']);
+    assert.deepEqual(runtime.translationModels('Groq','',hard),['openai/gpt-oss-120b']);
+    assert.deepEqual(runtime.translationModels('Groq','',budget),['openai/gpt-oss-20b']);
+    assert.deepEqual(runtime.translationModels('Groq','my-selection',hard),['my-selection']);
+    assert.equal(runtime.translationModels('Gemini','gemini-2.5-pro',budget)[0],'gemini-3.1-flash-lite');
+    assert.equal(runtime.translationModels('Gemini','gemini-2.5-pro',{...budget,pinnedProvider:true})[0],'gemini-2.5-pro');
+    const keys={gemini:'fixture',groq:'fixture',grok:'fixture'};
+    assert.deepEqual(runtime.translationRoutes(keys,{},false,budget),['Groq','Gemini','Grok']);
+    assert.deepEqual(runtime.translationRoutes(keys,{},false,hard),['Gemini','Groq','Grok']);
+    assert.deepEqual(runtime.translationRoutes(keys,{kind:'cloud',provider:'grok'},false,hard),['Grok']);
+    assert.deepEqual(runtime.translationRoutes(keys,{},true,hard),[]);
+});
+test('Grok uses only its own key with storage off and records reported tokens even for rejected incomplete responses',async()=>{
+    const calls=[],telemetry={};
+    const ctx=vm.createContext({
+        window:{EngbotProviders:{...runtime,request:async(url,req)=>{
+            calls.push({url,req});
+            return new Response(JSON.stringify({usage:{total_tokens:42},text:calls.length===1?'{"translation":"გამარჯობა"}':''}));
+        }}},translationRequestController:null,activeTranslationJob:{telemetry},parseModelJSON:JSON.parse,
+        URL,getSupabaseAccessToken:async()=> 'session-fixture',
+        grokApiKey:'xai-fixture',geminiApiKey:'',groqApiKey:'',openRouterApiKey:'',mistralApiKey:'',customProviderUrl:''
+    });
+    vm.runInContext(section('async function callGeminiJSON(','async function callGeminiJSONDirect('),ctx);
+    const opts={translationTask:{stage:'draft',mode:'quality'}};
+    assert.equal((await ctx.callCloudJSON('text',opts)).translation,'გამარჯობა');
+    assert.equal(await ctx.callCloudJSON('text',opts),null);
+    assert.equal(calls[0].url,'https://92.5.71.162.sslip.io/api/translate/grok');
+    assert.equal(calls[0].req.headers.Authorization,'Bearer session-fixture');
+    assert.equal(calls[0].req.headers['X-Grok-Key'],'xai-fixture');
+    assert.doesNotMatch(calls[0].req.body,/fixture/);
+    assert.equal(telemetry.reportedCloudTokens,84);
+    assert.equal(telemetry.lastCloudProvider,'Grok');
+    assert.doesNotMatch(JSON.stringify(telemetry),/fixture|გამარჯობა/);
+});

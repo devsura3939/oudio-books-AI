@@ -89,11 +89,11 @@
             if (!clean) return;
             if (/custom|openai/.test(prop) && /url|base/.test(prop)) { customUrl = clean; return; }
             if (/custom|openai/.test(prop) && /model/.test(prop)) { customModel = clean; return; }
-            if (prop && !/key|token|secret/.test(prop) && !/^(gemini|google|openrouter|groq|elevenlabs|mistral|custom|openai)$/.test(prop)) return;
-            const named = /gemini|google/.test(prop) ? 'gemini' : /openrouter/.test(prop) ? 'openrouter' : /groq/.test(prop) ? 'groq' : /eleven|xiapi/.test(prop) ? 'elevenlabs' : /mistral/.test(prop) ? 'mistral' : /custom|openai/.test(prop) ? 'custom' : '';
+            if (prop && !/key|token|secret/.test(prop) && !/^(gemini|google|openrouter|groq|grok|xai|elevenlabs|mistral|custom|openai)$/.test(prop)) return;
+            const named = /gemini|google/.test(prop) ? 'gemini' : /openrouter/.test(prop) ? 'openrouter' : /grok|xai/.test(prop) ? 'grok' : /groq/.test(prop) ? 'groq' : /eleven|xiapi/.test(prop) ? 'elevenlabs' : /mistral/.test(prop) ? 'mistral' : /custom|openai/.test(prop) ? 'custom' : '';
             const inferred = detect(clean);
-            const provider = named || (inferred === 'openai' ? 'custom' : inferred);
-            if (['gemini', 'openrouter', 'groq', 'elevenlabs', 'mistral', 'custom'].includes(provider)) detected[provider] = clean;
+            const provider = (inferred === "grok" ? "grok" : named) || (inferred === 'openai' ? 'custom' : inferred);
+            if (['gemini', 'openrouter', 'groq', 'grok', 'elevenlabs', 'mistral', 'custom'].includes(provider)) detected[provider] = clean;
         };
         try {
             const data = JSON.parse(raw);

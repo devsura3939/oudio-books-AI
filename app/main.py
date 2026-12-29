@@ -1518,6 +1518,50 @@ async def _run_server_llm_completion(
     return None, ""
 
 
+@app.post("/api/translate/grok")
+async def grok_translation(req: Request):
+    """Authenticated translation relay. Never forward client URLs, headers or tool definitions."""
+    _enforce_rate_limit(req, "grok_translation", capacity=20.0, refill_per_sec=0.5)
+    if not await _is_authenticated_request_async(req):
+        raise HTTPException(status_code=401, detail="Sign in to use Grok.")
+    key = req.headers.get("x-grok-key", "").strip()
+    if not re.fullmatch(r"[!-~]{12,512}", key):
+        raise HTTPException(status_code=400, detail="Check the Grok API key.")
+    body = await _read_json_dict(req)
+    prompt = body.get("prompt")
+    system = body.get("system") or "Return only the requested JSON."
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 48000 or not isinstance(system, str) or len(system) > 8000:
+        raise HTTPException(status_code=400, detail="Invalid translation prompt.")
+    limit = _parse_int(body.get("max_tokens"), 4096, minimum=1, maximum=8192, field="max_tokens")
+    try:
+        response = await get_async_http_client().post(
+            "https://api.grok.com/v1/responses",
+            headers={"Authorization": "Bearer " + key},
+            json={"model": "grok-4.7", "store": False, "reasoning": {"effort": "low"},
+                  "max_output_tokens": limit,
+                  "input": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]},
+            follow_redirects=False,
+            timeout=16.0,
+        )
+        if response.status_code != 200:
+            status = response.status_code if response.status_code in (400, 401, 402, 403, 404, 413, 422, 429, 503) else 502
+            raise HTTPException(status_code=status, detail="Grok translation request failed.")
+        data = response.json()
+        complete = data.get("status") == "completed" and not data.get("incomplete_details")
+        answer = "".join(
+            part["text"] for item in data.get("output", [])
+            if item.get("type") == "message" and item.get("role") == "assistant"
+            for part in item.get("content", []) if part.get("type") == "output_text"
+        ) if complete else ""
+        tokens = (data.get("usage") or {}).get("total_tokens")
+        return JSONResponse({"text": answer, "usage": {"total_tokens": tokens if isinstance(tokens, int) else 0}},
+                            headers={"Cache-Control": "no-store"})
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Grok returned no usable response.") from None
+
+
 @app.post("/api/ai")
 async def server_ai_gateway(req: Request):
     """

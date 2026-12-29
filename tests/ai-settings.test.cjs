@@ -101,3 +101,15 @@ test('cloud restore accepts new model IDs and empty Auto preferences', () => {
     assert.equal(ctx.mistralSelectedModel, 'new-mistral'); assert.equal(ctx.geminiModel, 'new-gemini');
     assert.equal(storage.get('groqSelectedModel'), '');
 });
+
+test('Grok and Groq key imports remain distinct with provider labels or raw keys',()=>{
+    const ctx={window:{}};
+    vm.createContext(ctx);
+    vm.runInContext(source.slice(source.indexOf('function sanitizeApiKey('),source.indexOf('function parseAndMergeApiKeys(')),ctx);
+    const grok='xai-'+'z'.repeat(30),groq='gsk_'+'x'.repeat(32);
+    for (const bundle of [grok+'\n'+groq,'XAI_API_KEY='+grok+'\nGROQ_API_KEY='+groq]) {
+        const keys=models.parseKeyBundle(bundle,ctx.detectApiKeyProvider).detected;
+        assert.equal(keys.grok,grok);
+        assert.equal(keys.groq,groq);
+    }
+});

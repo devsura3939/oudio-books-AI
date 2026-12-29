@@ -20,7 +20,24 @@
         if (!key || /[\s*•…]|^\$\{|^(?:null|undefined|false|none|n\/a|redacted|placeholder|x{4,}|your[_-].*key.*)$/i.test(key)) return '';
         return key;
     }
-    function translationRoutes(settings, route = {}, free = false) {
+    // Explicit choices stay pinned. Auto uses small models for ordinary prose
+    // and the larger Groq model for demanding work in Quality.
+    function translationModels(provider, selected, task) {
+        const pinned = String(selected || '').trim();
+        if (provider === 'Groq') {
+            if (pinned) return [pinned];
+            const large = task?.mode === 'quality' && task.demanding;
+            return [large ? 'openai/gpt-oss-120b' : 'openai/gpt-oss-20b'];
+        }
+        if (provider === 'Gemini') {
+            if (!task?.pinnedProvider && task?.mode === 'budget' && !pinned.endsWith('flash-lite')) {
+                return ['gemini-3.1-flash-lite','gemini-3.5-flash-lite'];
+            }
+            return [...new Set([pinned || 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'])].slice(0,2);
+        }
+        return pinned ? [pinned] : [];
+    }
+    function translationRoutes(settings, route = {}, free = false, task = null) {
         if (free || route.kind === 'local' || route.kind === 'server') return [];
         const want = id => route.kind !== 'cloud' || route.provider === 'any' || route.provider === id;
         const routes = [];
@@ -30,12 +47,20 @@
         const custom = credential(settings.customKey) && credential(settings.customModel) && /^https?:\/\//i.test(settings.customUrl || '');
         add('custom','Custom provider',custom);
         const gemini = credential(settings.gemini);
-        add('gemini','Gemini',gemini && !/^(?:gsk_|sk-)/i.test(gemini));
-        add('groq','Groq',credential(settings.groq));
+        add('gemini','Gemini',gemini && !/^(?:gsk_|sk-|xai-)/i.test(gemini));
+        add('groq','Groq',credential(settings.groq) && !/^xai-/i.test(settings.groq));
+        add('grok','Grok',credential(settings.grok) && !/^(?:gsk_|AIza|sk-)/i.test(settings.grok));
         add('openrouter','OpenRouter',credential(settings.openrouter));
         add('mistral','Mistral',credential(settings.mistral));
         // The server may hold a copy of the same key. Never retry it via a proxy.
         add('gemini','Server Gemini',!gemini && settings.serverGemini === true);
+        if (task && route.kind !== 'local') {
+            // Cost is unknown on a custom URL. Never infer pricing from the name.
+            const order = task.mode === 'budget'
+                ? ['Groq','Gemini','Mistral','OpenRouter','Custom provider','Grok','Server Gemini']
+                : ['Gemini','Groq','Mistral','OpenRouter','Custom provider','Grok','Server Gemini'];
+            return routes.sort((a,b)=>order.indexOf(a)-order.indexOf(b));
+        }
         return routes;
     }
     function messageFor(provider,status,code){
@@ -120,5 +145,5 @@
             get size(){return entries.size;}
         };
     }
-    return {translationRoutes,credential,clearBackoff:()=>paused.clear(),request,firstValid,fail,messageFor,createSpeechBuffer,getFailure:()=>lastFailure,reset:()=>{lastFailure=null;}};
+    return {translationRoutes,translationModels,credential,clearBackoff:()=>paused.clear(),request,firstValid,fail,messageFor,createSpeechBuffer,getFailure:()=>lastFailure,reset:()=>{lastFailure=null;}};
 });

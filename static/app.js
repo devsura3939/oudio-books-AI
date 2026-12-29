@@ -651,6 +651,7 @@ function detectApiKeyProvider(rawKey) {
     if (/^sk-or(?:-v1)?-[a-zA-Z0-9_-]{16,}/i.test(k)) {
         return 'openrouter';
     }
+    if (/^xai-[a-zA-Z0-9_-]{16,}$/.test(k)) return 'grok';
     // 3. Groq: Starts with gsk_
     if (/^gsk_[a-zA-Z0-9_-]{20,}/.test(k)) {
         return 'groq';
@@ -698,6 +699,7 @@ function parseAndMergeApiKeys(rawText) {
         localStorage.setItem('openRouterApiKey', detected.openrouter);
         localStorage.setItem('lumina_saved_openrouter_key', detected.openrouter);
     }
+    if (detected.grok) grokApiKey = detected.grok;
     if (detected.groq) {
         groqApiKey = detected.groq;
         if (typeof setGroqApiKey === 'function') setGroqApiKey(detected.groq);
@@ -737,6 +739,7 @@ function parseAndMergeApiKeys(rawText) {
     const accountSettings = getCurrentAccountSettings();
     if (detected.gemini) accountSettings.geminiApiKey = detected.gemini;
     if (detected.openrouter) accountSettings.openRouterApiKey = detected.openrouter;
+    if (detected.grok) accountSettings.grokApiKey = detected.grok;
     if (detected.groq) accountSettings.groqApiKey = detected.groq;
     if (detected.mistral) accountSettings.mistralApiKey = detected.mistral;
     if (detected.elevenlabs) {
@@ -751,7 +754,6 @@ function parseAndMergeApiKeys(rawText) {
     accountSettings.updatedAt = new Date().toISOString();
     const storageKey = getAccountSettingsStorageKey(email);
     localStorage.setItem(storageKey, JSON.stringify(accountSettings));
-    try { localStorage.setItem('lumina_account_settings_local', JSON.stringify(accountSettings)); } catch (e) {}
 
     return {
         detected,
@@ -790,6 +792,7 @@ function handleSmartKeyMerge() {
     const labels = [];
     if (res.detected.gemini) labels.push('Gemini (Frontier AI)');
     if (res.detected.openrouter) labels.push('OpenRouter (Free Models)');
+    if (res.detected.grok) labels.push('Grok (xAI)');
     if (res.detected.groq) labels.push('Groq (Ultra-Fast)');
     if (res.detected.elevenlabs) labels.push('ElevenLabs (Neural Voice)');
     if (res.detected.mistral) labels.push('Mistral (Fallback #2)');
@@ -819,6 +822,7 @@ function parseAndMergeApiKeysPreview(rawText) {
             const prop = s.split(/[:=]/)[0].toLowerCase();
             if (prop.includes('gemini')) providers.add('Gemini');
             else if (prop.includes('openrouter')) providers.add('OpenRouter');
+            else if (/grok|xai/.test(prop)) providers.add('Grok');
             else if (prop.includes('groq')) providers.add('Groq');
             else if (prop.includes('eleven')) providers.add('ElevenLabs');
             else if (prop.includes('mistral')) providers.add('Mistral');
@@ -828,6 +832,7 @@ function parseAndMergeApiKeysPreview(rawText) {
             const det = detectApiKeyProvider(tok);
             if (det === 'gemini') providers.add('Gemini');
             else if (det === 'openrouter') providers.add('OpenRouter');
+            else if (det === 'grok') providers.add('Grok');
             else if (det === 'groq') providers.add('Groq');
             else if (det === 'elevenlabs') providers.add('ElevenLabs');
             else if (det === 'mistral') providers.add('Mistral');
@@ -842,6 +847,7 @@ function setupKeyInputAutoRouting() {
     const routingMap = [
         { id: 'geminiApiKeyInput', provider: 'gemini' },
         { id: 'openRouterApiKeyInput', provider: 'openrouter' },
+        { id: 'grokApiKeyInput', provider: 'grok' },
         { id: 'groqApiKeyInput', provider: 'groq' },
         { id: 'mistralApiKeyInput', provider: 'mistral' },
         { id: 'elevenLabsAiKeyInput', provider: 'elevenlabs' },
@@ -882,6 +888,10 @@ function setupKeyInputAutoRouting() {
                         flashInputGlow(target);
                     }
                     showToast('⚡ Auto-detected Google Gemini key — routed to Gemini field!');
+                } else if (detected === 'grok') {
+                    const target = document.getElementById('grokApiKeyInput');
+                    if (target) { target.value = cleanKey; flashInputGlow(target); }
+                    showToast('Grok key detected. Save to use it for translation.');
                 } else if (detected === 'groq') {
                     const target = document.getElementById('groqApiKeyInput');
                     if (target) {
@@ -918,8 +928,9 @@ function setupKeyInputAutoRouting() {
                     }
                     showToast('⚡ Auto-detected Mistral key — routed to Mistral field!');
                 }
+                // Leave routed values in the form until Save. Re-reading the cached
+                // account here would silently overwrite newly pasted keys.
                 el.value = '';
-                syncSettingsToDOMInputs();
             }
         };
 
@@ -956,6 +967,7 @@ function legacyAiValue(key) {
 }
 function resolveAndPreserveAllAiKeys() {
     const account = getCachedAccountSettings();
+    grokApiKey = sanitizeApiKey(account?.grokApiKey);
     function findBestStringKey(curVal, keysToSearch, accountProp) {
         if (getActiveUserEmail()) return sanitizeApiKey(account?.[accountProp]);
         return sanitizeApiKey(curVal || account?.[accountProp] || keysToSearch.map(legacyAiValue).find(Boolean));
@@ -1233,7 +1245,7 @@ function kaTrainedAddendum() {
     } catch (e) { return ''; }
 }
 
-async function callOpenRouterJSON(prompt, { temperature = 0.2, maxTokens = 8192, systemPrompt = null, signal } = {}) {
+async function callOpenRouterJSON(prompt, { reportUsage, temperature = 0.2, maxTokens = 8192, systemPrompt = null, signal } = {}) {
     const jobSignal = signal || translationRequestController?.signal;
     jobSignal?.throwIfAborted();
     if (!openRouterApiKey) return null;
@@ -1291,6 +1303,7 @@ async function callOpenRouterJSON(prompt, { temperature = 0.2, maxTokens = 8192,
             }
 
             const data = await response.json();
+            reportUsage?.('OpenRouter',preferred,data);
         if (!EngbotCore.providerOutputComplete(data)) throw new Error('Provider output is incomplete');
             const text = data?.choices?.[0]?.message?.content;
             if (!text) {
@@ -1323,6 +1336,7 @@ async function callOpenRouterJSON(prompt, { temperature = 0.2, maxTokens = 8192,
 //     headers are inconsistent for direct browser calls, so failures are
 //     detected at runtime and the provider is parked briefly instead of
 //     stalling every chunk on a preflight error.
+let grokApiKey = sanitizeApiKey(_initialAcc?.grokApiKey);
 let groqApiKey = (_initialAcc && _initialAcc.groqApiKey)
     || legacyAiValue('groqApiKey')
     || legacyAiValue('lumina_saved_groq_key')
@@ -1399,7 +1413,7 @@ function normalizeCustomProviderUrl(url) {
 //   2. Ollama native:     message.content or response
 //   3. Gemini REST:       candidates[0].content.parts[0].text
 //   4. Plain text wrappers: data.text, data.output, data.result, or raw response text
-async function callCustomProviderText(prompt, { temperature = 0.1, maxTokens = 8192, systemPrompt = null, signal } = {}) {
+async function callCustomProviderText(prompt, { reportUsage, temperature = 0.1, maxTokens = 8192, systemPrompt = null, signal } = {}) {
     const jobSignal = signal || translationRequestController?.signal;
     jobSignal?.throwIfAborted();
     if (!customProviderUrl) return null;
@@ -1447,6 +1461,7 @@ async function callCustomProviderText(prompt, { temperature = 0.1, maxTokens = 8
         let data = null;
         try {
             data = JSON.parse(rawText);
+            reportUsage?.('Custom provider','',data);
         } catch {
             // Not JSON — might be raw plain text from custom proxy/service
             if (rawText && rawText.trim().length > 5) {
@@ -1501,7 +1516,7 @@ function setMistralApiKey(key) {
 
 // Generic OpenAI-compatible JSON-mode call with model rotation. Used by both
 // Groq and Mistral (identical request shape). Returns parsed JSON or null.
-async function callOpenAICompatibleJSON(baseUrl, models, cooldownMap, cooldownMs, apiKey, prompt, { temperature = 0.2, maxTokens = 8192, providerLabel = 'provider', systemPrompt = null, signal } = {}) {
+async function callOpenAICompatibleJSON(baseUrl, models, cooldownMap, cooldownMs, apiKey, prompt, { reportUsage, temperature = 0.2, maxTokens = 8192, providerLabel = 'provider', systemPrompt = null, signal } = {}) {
     const jobSignal = signal || translationRequestController?.signal;
     jobSignal?.throwIfAborted();
     const now = Date.now();
@@ -1552,6 +1567,7 @@ async function callOpenAICompatibleJSON(baseUrl, models, cooldownMap, cooldownMs
             }
 
             const data = await response.json();
+            reportUsage?.(providerLabel,model,data);
         if (!EngbotCore.providerOutputComplete(data)) { window.EngbotProviders.fail(providerLabel, 'incomplete'); cooldownMap[model] = Date.now() + cooldownMs; continue; }
             const text = data?.choices?.[0]?.message?.content;
             if (!text) {
@@ -1576,23 +1592,23 @@ async function callOpenAICompatibleJSON(baseUrl, models, cooldownMap, cooldownMs
     return null;
 }
 
-async function callGroqJSON(prompt, { temperature = 0.2, maxTokens = 8192, systemPrompt = null, signal } = {}) {
+async function callGroqJSON(prompt, { reportUsage, translationTask, temperature = 0.2, maxTokens = 8192, systemPrompt = null, signal } = {}) {
     if (!groqApiKey) return null;
     // Read from module-level variable (kept in sync with account settings), fallback to localStorage.
     // Discovered model IDs are valid preferences even when absent from bundled fallbacks.
     const selected = (groqSelectedModel || '').trim();
-    const models = selected ? [selected, ...GROQ_MODELS.filter(m => m !== selected)] : GROQ_MODELS;
+    const models = translationTask ? window.EngbotProviders.translationModels('Groq',selected,translationTask) : selected ? [selected, ...GROQ_MODELS.filter(m => m !== selected)] : GROQ_MODELS;
     // CRITICAL: Groq models have a strict max output token limit (8192 or 4096).
     // Passing > 8192 (e.g. 16384 from whole-book batch) causes an immediate HTTP 400 rejection from api.groq.com.
     const safeTokens = Math.min(maxTokens || 4096, 4096);
-    return callOpenAICompatibleJSON(GROQ_API_URL, models, groqModelCooldown, GROQ_MODEL_COOLDOWN_MS, sanitizeApiKey(groqApiKey), prompt, { temperature, maxTokens: safeTokens, providerLabel: 'Groq', systemPrompt, signal });
+    return callOpenAICompatibleJSON(GROQ_API_URL, models, groqModelCooldown, GROQ_MODEL_COOLDOWN_MS, sanitizeApiKey(groqApiKey), prompt, { temperature, maxTokens: safeTokens, providerLabel: 'Groq', systemPrompt, signal, reportUsage });
 }
 
-async function callMistralJSON(prompt, { temperature = 0.2, maxTokens = 8192, systemPrompt = null, signal } = {}) {
+async function callMistralJSON(prompt, { reportUsage, temperature = 0.2, maxTokens = 8192, systemPrompt = null, signal } = {}) {
     if (!mistralApiKey) return null;
     if (Date.now() < mistralCorsBlockedUntil) return null; // CORS parked — fail fast to the next tier
     const models = [...new Set([mistralSelectedModel, ...MISTRAL_MODELS].filter(Boolean))];
-    const result = await callOpenAICompatibleJSON(MISTRAL_API_URL, models, mistralModelCooldown, MISTRAL_MODEL_COOLDOWN_MS, mistralApiKey, prompt, { temperature, maxTokens, providerLabel: 'Mistral', systemPrompt, signal });
+    const result = await callOpenAICompatibleJSON(MISTRAL_API_URL, models, mistralModelCooldown, MISTRAL_MODEL_COOLDOWN_MS, mistralApiKey, prompt, { temperature, maxTokens, providerLabel: 'Mistral', systemPrompt, signal, reportUsage });
     if (result) {
         mistralCorsFailures = 0; // healthy again
     } else {
@@ -5126,6 +5142,7 @@ function getCurrentAccountSettings() {
         geminiPasses: (typeof geminiPasses !== 'undefined' && [1, 2, 3].includes(geminiPasses)) ? geminiPasses : (local.geminiPasses || parseInt(localStorage.getItem('geminiPasses') || '3', 10) || 3),
         openRouterApiKey: (typeof openRouterApiKey !== 'undefined' && openRouterApiKey && openRouterApiKey !== OPENROUTER_DEFAULT_KEY) ? openRouterApiKey : (local.openRouterApiKey || legacyAiValue('openRouterApiKey') || legacyAiValue('lumina_saved_openrouter_key') || ''),
         openRouterModel,
+        grokApiKey,
         groqApiKey: (typeof groqApiKey !== 'undefined' && groqApiKey) ? groqApiKey : (local.groqApiKey || legacyAiValue('groqApiKey') || legacyAiValue('lumina_saved_groq_key') || ''),
         groqSelectedModel,
         mistralSelectedModel,
@@ -5198,6 +5215,8 @@ function syncSettingsToDOMInputs() {
         orModelSelect.value = openRouterModel;
     }
 
+    const grokInput = document.getElementById('grokApiKeyInput');
+    if (grokInput) grokInput.value = grokApiKey;
     const groqKeyInput = document.getElementById('groqApiKeyInput');
     const effGroq = groqApiKey || legacyAiValue('groqApiKey') || legacyAiValue('lumina_saved_groq_key') || '';
     if (groqKeyInput) groqKeyInput.value = effGroq;
@@ -5312,6 +5331,7 @@ function applyAccountSettings(settings, saveToLegacyStorage = true) {
             localStorage.setItem('openRouterModel', openRouterModel);
         }
     }
+    if (settings.grokApiKey !== undefined) grokApiKey = sanitizeApiKey(settings.grokApiKey);
     if (settings.groqApiKey !== undefined) {
         const inGroq = String(settings.groqApiKey || '').trim();
         if (inGroq) {
@@ -5440,7 +5460,7 @@ async function restoreAccountSettingsForCurrentUser() {
             if (cloudSettings && typeof cloudSettings === 'object' && Object.keys(cloudSettings).length > 0) {
                 const merged = Object.assign({}, localSettings || {});
                 // An empty account field intentionally disables that provider.
-                for (const name of ['geminiApiKey','groqApiKey','mistralApiKey','openRouterApiKey','customProviderKey','customProviderUrl','customProviderModel']) {
+                for (const name of ['geminiApiKey','groqApiKey','grokApiKey','mistralApiKey','openRouterApiKey','customProviderKey','customProviderUrl','customProviderModel']) {
                     merged[name] = typeof cloudSettings[name] === 'string' ? cloudSettings[name].trim() : '';
                 }
                 for (const k in cloudSettings) {
@@ -5453,7 +5473,7 @@ async function restoreAccountSettingsForCurrentUser() {
                 applyAccountSettings(merged, true);
                 console.info('[AccountSettings] Restored and synced AI settings from Supabase Cloud for', email);
                 return;
-            } else if (localSettings && (localSettings.geminiApiKey || localSettings.groqApiKey || localSettings.openRouterApiKey)) {
+            } else if (localSettings && (localSettings.geminiApiKey || localSettings.grokApiKey || localSettings.groqApiKey || localSettings.openRouterApiKey)) {
                 window.LuminaStore.saveAccountSettings(localSettings).then(() => {
                     console.info('[AccountSettings] Backed up AI settings to Supabase Cloud for', email);
                 }).catch(err => {
@@ -5468,7 +5488,7 @@ async function restoreAccountSettingsForCurrentUser() {
 }
 
 function clearActiveAiSettings() {
-    geminiApiKey = groqApiKey = mistralApiKey = openRouterApiKey = '';
+    geminiApiKey = grokApiKey = groqApiKey = mistralApiKey = openRouterApiKey = '';
     customProviderUrl = customProviderKey = customProviderModel = '';
     window.EngbotProviders?.clearBackoff?.();
     syncSettingsToDOMInputs();
@@ -5738,6 +5758,11 @@ function saveGeminiSettings() {
     accountSettings.geminiPasses = geminiPasses;
     accountSettings.openRouterApiKey = orKey;
     accountSettings.openRouterModel = orModel;
+    const grokField = document.getElementById('grokApiKeyInput');
+    if (grokField) {
+        grokApiKey = sanitizeApiKey(grokField.value);
+        accountSettings.grokApiKey = grokApiKey;
+    }
     accountSettings.groqApiKey = groqKey;
     accountSettings.groqSelectedModel = groqSelectedModel;
     accountSettings.mistralApiKey = mistralKey;
@@ -5750,7 +5775,6 @@ function saveGeminiSettings() {
 
     const storageKey = getAccountSettingsStorageKey(email);
     localStorage.setItem(storageKey, JSON.stringify(accountSettings));
-    try { localStorage.setItem('lumina_account_settings_local', JSON.stringify(accountSettings)); } catch (e) {}
 
     if (email && window.LuminaStore && typeof window.LuminaStore.saveAccountSettings === 'function') {
         window.LuminaStore.saveAccountSettings(accountSettings).then((res) => {
@@ -5770,6 +5794,7 @@ function saveGeminiSettings() {
     const activeEngines = [];
     if (key) activeEngines.push('Google Gemini (Frontier)');
     if (orKey) activeEngines.push('OpenRouter (Free)');
+    if (grokField && grokField.value.trim()) activeEngines.push('Grok');
     if (groqKey) activeEngines.push('Groq (Fast)');
     if (mistralKey) activeEngines.push('Mistral');
     if (elKey) activeEngines.push('ElevenLabs Voice');
@@ -6240,7 +6265,8 @@ const EngbotAdminAiRoute = (function () {
         const installed = serverStatus.installedModels.length
             ? serverStatus.installedModels
             : [serverStatus.enModel || 'qwen3.5:4b', serverStatus.kaModel || 'kona2-small-3.8B:latest'].filter(Boolean);
-        return { hasClientGemini, hasServerGemini, hasGroq, hasOpenRouter, hasMistral, hasCustom, hasLmStudio, lmModel, installed };
+        const hasGrok = typeof grokApiKey !== 'undefined' && !!window.EngbotProviders?.credential?.(grokApiKey);
+        return { hasClientGemini, hasServerGemini, hasGrok, hasGroq, hasOpenRouter, hasMistral, hasCustom, hasLmStudio, lmModel, installed };
     }
 
     function getOptions(op = 'recap') {
@@ -6259,6 +6285,10 @@ const EngbotAdminAiRoute = (function () {
                 cloudAdded.push('openrouter');
             }
         } else {
+            if (op === 'translate' && env.hasGrok) {
+                opts.push({ value:'cloud:grok', label:'Cloud · Grok (xAI)' });
+                cloudAdded.push('grok');
+            }
             if (env.hasGroq) {
                 opts.push({ value: 'cloud:groq', label: '☁️ Free Cloud · Groq' });
                 cloudAdded.push('groq');
@@ -11256,22 +11286,56 @@ async function callGeminiJSON(prompt, { temperature = 0.2, maxTokens = 8192, ret
     );
 }
 
-function translationCloudRoutes(route = window.EngbotAdminAiRoute?.get?.('translate') || {kind:'auto'}) {
+function translationCloudRoutes(route = window.EngbotAdminAiRoute?.get?.('translate') || {kind:'auto'}, task = null) {
     const pref = typeof localStorage !== 'undefined' && localStorage.getItem('luminaPreferredTranslationEngine');
     const free = pref === 'free' || (route.kind === 'auto' && ['lm_studio','server_kona'].includes(pref));
     return window.EngbotProviders.translationRoutes({
+        grok: typeof grokApiKey !== 'undefined' && grokApiKey,
         gemini: geminiApiKey, groq: groqApiKey, openrouter: openRouterApiKey, mistral: mistralApiKey,
         customUrl: customProviderUrl, customModel: typeof customProviderModel !== 'undefined' && customProviderModel,
         customKey: typeof customProviderKey !== 'undefined' && customProviderKey,
         serverGemini: route.kind === 'cloud' && luminaGatewayAvailable
-    }, route, free);
+    }, route, free, task);
 }
 
-async function callCloudJSON(prompt, { temperature = 0.2, maxTokens = 8192, retries = 2, systemPrompt = null, validateResponse = () => true, signal } = {}) {
+async function callGrokJSON(prompt, { reportUsage,systemPrompt, signal, maxTokens}) {
+    if (!grokApiKey) return null;
+    const model = 'grok-4.7';
+    const base = window.LUMINA_RUNTIME_CONFIG?.API_URL || 'https://92.5.71.162.sslip.io';
+    const url = new URL('/api/translate/grok',base);
+    if (url.origin !== 'https://92.5.71.162.sslip.io' && url.origin !== location.origin) return null;
+    if (url.protocol !== 'https:' && !['localhost','127.0.0.1'].includes(url.hostname)) return null;
+    const key = grokApiKey;
+    const token = await getSupabaseAccessToken(false);
+    signal?.throwIfAborted();
+    if (!token || key !== grokApiKey) return null;
+    const res = await window.EngbotProviders.request(url.href,{
+        method:'POST', signal, redirect:'error',
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Grok-Key':key},
+        body:JSON.stringify({prompt,system:systemPrompt,max_tokens:Math.min(8192,maxTokens+512)})
+    },{provider:'Grok'});
+    if (!res.ok) return null;
+    const data = await res.json();
+    reportUsage?.('Grok',model,data);
+    return data?.text ? parseModelJSON(data.text) : null;
+}
+
+async function callCloudJSON(prompt, { translationTask, temperature = 0.2, maxTokens = 8192, retries = 2, systemPrompt = null, validateResponse = () => true, signal } = {}) {
     const jobSignal = signal || translationRequestController?.signal;
     jobSignal?.throwIfAborted();
     const providers = [];
-    const options = attempt => ({temperature,maxTokens,retries:0,systemPrompt,signal:attempt});
+    const usage = typeof activeTranslationJob !== 'undefined' ? activeTranslationJob?.telemetry : null;
+    const options = attempt => ({temperature,maxTokens,retries:0,systemPrompt,signal:attempt,translationTask,
+        reportUsage:(name,model,data)=>{
+            if (!usage || !translationTask) return;
+            const metadata = data?.usage || data?.usageMetadata;
+            const total = Number(metadata?.total_tokens ?? metadata?.totalTokenCount);
+            if (Number.isSafeInteger(total) && total > 0) usage.reportedCloudTokens = (Number(usage.reportedCloudTokens)||0) + total;
+            // Store only provider labels and recognized model IDs, never credentials or response text.
+            usage.lastCloudProvider = name;
+            usage.lastCloudModel = /^(?:gemini-|grok-|openai\/gpt-oss-|mistral-|openrouter\/free)[a-z\d._:-]{0,52}$/i.test(model) ? model : '';
+        }
+    });
     const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto' };
     if (adminRoute.kind === 'server') {
         providers.push({
@@ -11281,7 +11345,10 @@ async function callCloudJSON(prompt, { temperature = 0.2, maxTokens = 8192, retr
         });
         return window.EngbotProviders.firstValid(providers, { signal: jobSignal, validate: validateResponse, timeoutMs: 65000 });
     }
-    const routes = translationCloudRoutes(adminRoute);
+    if (translationTask && adminRoute.kind === 'cloud' && adminRoute.provider !== 'any') {
+        translationTask = {...translationTask, pinnedProvider:true};
+    }
+    const routes = translationCloudRoutes(adminRoute, translationTask);
     if (!routes.length) return null;
     const engines = {
         'Custom provider': async attempt => {
@@ -11289,6 +11356,7 @@ async function callCloudJSON(prompt, { temperature = 0.2, maxTokens = 8192, retr
             return text ? parseModelJSON(text) : null;
         },
         Gemini: attempt => callGeminiJSONDirect(prompt,options(attempt)),
+        Grok: attempt => callGrokJSON(prompt,options(attempt)),
         Groq: attempt => callGroqJSON(prompt,options(attempt)),
         OpenRouter: attempt => callOpenRouterJSON(prompt,options(attempt)),
         Mistral: attempt => callMistralJSON(prompt,options(attempt)),
@@ -11297,14 +11365,14 @@ async function callCloudJSON(prompt, { temperature = 0.2, maxTokens = 8192, retr
     // One shared time budget across the chain, even when several keys are saved.
     const auto = adminRoute.kind === 'auto';
     for (const name of routes) providers.push({
-        name, translation: true, timeoutMs: auto ? 12000 : 30000, run: engines[name]
+        name, translation: true, timeoutMs: auto ? (routes.length === 1 ? 18000 : 12000) : 30000, run: engines[name]
     });
     return window.EngbotProviders.firstValid(providers,{
         signal:jobSignal,validate:validateResponse,budgetMs:auto ? 18000 : 30000
     });
 }
 
-async function callGeminiJSONDirect(prompt, { temperature = 0.2, maxTokens = 8192, retries = 2, systemPrompt = null, signal } = {}) {
+async function callGeminiJSONDirect(prompt, { reportUsage, translationTask, temperature = 0.2, maxTokens = 8192, retries = 2, systemPrompt = null, signal } = {}) {
     const jobSignal = signal || translationRequestController?.signal;
     jobSignal?.throwIfAborted();
     const cleanKey = sanitizeApiKey(geminiApiKey);
@@ -11316,7 +11384,8 @@ async function callGeminiJSONDirect(prompt, { temperature = 0.2, maxTokens = 819
     // Build the candidate model chain: preferred model first, then fallbacks
     // that aren't in cooldown, ordered by descending capability.
     const now = Date.now();
-    const candidates = [preferredModel, ...GEMINI_FALLBACK_MODELS.filter(m => m !== preferredModel)]
+    const candidates = (translationTask ? window.EngbotProviders.translationModels('Gemini',preferredModel,translationTask)
+        : [preferredModel, ...GEMINI_FALLBACK_MODELS.filter(m => m !== preferredModel)])
         .filter(m => (geminiModelCooldown[m] || 0) <= now);
     if (!candidates.length) return null;
 
@@ -11371,6 +11440,7 @@ async function callGeminiJSONDirect(prompt, { temperature = 0.2, maxTokens = 819
                 }
 
                 const data = await response.json();
+                reportUsage?.('Gemini',model,data);
                 if (data?.candidates?.[0]?.finishReason !== 'STOP') { window.EngbotProviders.fail('Gemini', 'incomplete'); continue; }
                 const parts = data?.candidates?.[0]?.content?.parts;
                 const text = parts && Array.isArray(parts) ? parts.filter(p => !p.thought).map(p => p.text || '').join('').trim() : '';
@@ -12490,8 +12560,8 @@ function renderAiKeyStatusPanel() {
 
     if (aiKeyStatusProbeBusy) return; // keep previous content while probing
 
-    if (!geminiApiKey && !groqApiKey && !mistralApiKey && !openRouterApiKey && !elevenLabsApiKey && !customProviderUrl && !serverAiStatus?.gemini_configured) {
-        list.innerHTML = '<p class="text-on-surface-variant">No AI keys configured — translation uses free machine engines (Google / MyMemory). Add a free Google Gemini API key or connect LM Studio for publication-grade literary Georgian.</p>';
+    if (!geminiApiKey && !grokApiKey && !groqApiKey && !mistralApiKey && !openRouterApiKey && !elevenLabsApiKey && !customProviderUrl && !serverAiStatus?.gemini_configured) {
+        list.innerHTML = '<p class="text-on-surface-variant">No cloud keys configured. Ensemble uses enabled LM Studio and native server models.</p>';
         return;
     }
 
@@ -12506,6 +12576,7 @@ function renderAiKeyStatusPanel() {
         ? `<div class="flex items-start gap-2"><span class="text-green-400">●</span><div><span class="font-semibold text-white">OpenRouter (free models)</span> <span class="text-on-surface-variant">${escapeHtml(maskKey(openRouterApiKey))}</span><br><span class="text-on-surface-variant">Main Engine · Rotation: ${openRouterModel ? escapeHtml(openRouterModel) + ' → ' : ''}${OPENROUTER_FREE_MODELS.length} free models${cooling.length ? ` · ${cooling.length} cooling down` : ' · all ready'}</span></div></div>`
         : `<div class="flex items-start gap-2"><span class="text-on-surface-variant">○</span><div><span class="font-semibold text-on-surface-variant">OpenRouter (free models)</span> <span class="text-on-surface-variant">not configured</span></div></div>`);
 
+    if (grokApiKey) rows.push('<div>Grok (xAI) · key saved for translation</div>');
     const groqCooling = GROQ_MODELS.filter(m => (groqModelCooldown[m] || 0) > Date.now());
     rows.push(groqApiKey
         ? `<div class="flex items-start gap-2"><span class="text-green-400">●</span><div><span class="font-semibold text-white">Groq (free tier)</span> <span class="text-on-surface-variant">${escapeHtml(maskKey(groqApiKey))}</span><br><span class="text-on-surface-variant">Fallback #1 · ${GROQ_MODELS.length} models${groqCooling.length ? ` · ${groqCooling.length} cooling down` : ' · all ready'}</span></div></div>`
@@ -12637,6 +12708,7 @@ function setTranslationBudgetMode(mode) {
     translationBudgetMode = mode;
     localStorage.setItem('translationBudgetMode', mode);
     renderTranslationBudgetModeUI();
+    updateEngineSelectorUI();
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -12992,6 +13064,10 @@ function updateChapterQueueStatus(activeIdx, doneIdx) {
 function renderTranslationBudgetModeUI() {
     const budgetBtn = document.getElementById('wbModeBudget');
     const qualityBtn = document.getElementById('wbModeQuality');
+    const policy = document.getElementById('wbModePolicy');
+    if (policy) policy.textContent = translationBudgetMode === 'budget'
+        ? 'Economy skips routine edits on good drafts and prefers Groq Auto or Gemini Flash Lite. Select a specific provider in Admin AI to use its chosen model.'
+        : 'Quality checks drafts with a configured model and can request a correction for flagged problems.';
     if (!budgetBtn || !qualityBtn) return;
     const active = 'bg-georgian-gold/20 border-georgian-gold text-white';
     const idle = 'bg-white/5 border-white/10 text-on-surface-variant hover:bg-white/10';
@@ -13241,10 +13317,12 @@ function updateEngineSelectorUI() {
     };
     const inactiveClass = 'px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-white/5 text-on-surface-variant border-white/10 hover:text-white cursor-pointer';
 
+    const policy = document.getElementById('wbModeOptions');
+    if (policy) policy.hidden = pref !== 'ensemble';
     const routeInfo = document.getElementById('wbTranslationRoute');
     if (routeInfo) {
         const route = window.EngbotAdminAiRoute?.get?.('translate') || {kind:'auto'};
-        const providers = translationCloudRoutes(route);
+        const providers = translationCloudRoutes(route, {mode:translationBudgetMode});
         const lm = window.EngbotLmStudio;
         const local = lm?.available?.() ? 'LM Studio first' : lm?.getHealthMetrics?.().lastError || 'LM Studio is off or has no model selected';
         routeInfo.textContent = pref === 'lm_studio' ? 'LM Studio only' :
@@ -13378,6 +13456,7 @@ function getPhaseTranslator() {
     const effectiveKey = `${pref}|${adminRoute.id}|${hasRealCloud ? 'cloud' : 'srv'}|${hasLocal ? 'loc' : 'noloc'}|${isLmOnly ? 'lmonly' : 'mix'}|${modelProfile.tier || ''}`;
     const aiFirst = !forceServerOnly && (forceCloudOnly || hasRealCloud || (isLmPrimary && hasLocal));
     if (!phaseTranslator || owner !== phaseTranslatorOwner || effectiveKey !== phaseTranslatorPref) {
+        const priorBudget = owner === phaseTranslatorOwner ? phaseTranslator?.snapshot?.() : null;
         phaseTranslatorOwner = owner;
         phaseTranslatorPref = effectiveKey;
         const localTimeoutMs = Math.max(90000, Number(modelProfile.timeoutMs || 120000));
@@ -13475,10 +13554,13 @@ function getPhaseTranslator() {
             localPrimary: (isLmPrimary || isEnsemble) && hasLocal,
             localTimeoutMs: localTimeoutMs,
             phaseTimeoutMs: Math.max(localTimeoutMs * 2, 180000),
-            maxCloudCalls: isLmOnly ? 0 : 100000,
-            maxCloudTokens: isLmOnly ? 0 : 1000000000,
+            // Per-segment limits in translation-phases scale with the number of
+            // chapters. Do not silently downgrade later chapters of a long book.
+            maxCloudCalls: isLmOnly ? 0 : Infinity,
+            maxCloudTokens: isLmOnly ? 0 : Infinity,
             cloudTimeoutMs: forceServerOnly ? 65000 : 35000,
         });
+        if (priorBudget) phaseTranslator.reset?.(priorBudget);
     }
     return phaseTranslator;
 }
@@ -13866,7 +13948,7 @@ async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', 
     if (typeof activeBookTranslationMemory !== 'undefined' && activeBookTranslationMemory && bookRef?.id) {
         try {
             if (typeof activeBookTranslationMemory.getEntityLocks === 'function') {
-                entityLocks = activeBookTranslationMemory.getEntityLocks(bookRef.id);
+                entityLocks = activeBookTranslationMemory.getEntityLocks(bookRef.id, srcLangGuess, targetLang);
             } else if (typeof activeBookTranslationMemory.getLocks === 'function') {
                 entityLocks = activeBookTranslationMemory.getLocks(bookRef.id);
             }
@@ -16329,6 +16411,8 @@ function renderAdminTranslationTelemetry(job = null, book = null) {
         <div class="pt-1 space-y-1 text-[11px] text-on-surface-variant border-t border-white/5">
             <div>Selected mode · <strong class="text-white">${modeLabel}</strong>${model ? ' · Local model · ' + escapeHtml(model) : ''}</div>
             ${refining ? '' : '<div>Translation phase calls · ' + (Number(calls.localCalls) || 0) + ' LM Studio · ' + (Number(calls.cloudCalls) || 0) + ' server / cloud AI</div>'}
+            ${tel.lastCloudProvider ? '<div>Last cloud response · ' + escapeHtml(tel.lastCloudProvider) + (tel.lastCloudModel ? ' · ' + escapeHtml(tel.lastCloudModel) : '') + '</div>' : ''}
+            ${tel.reportedCloudTokens ? '<div>Reported translation tokens · ' + Number(tel.reportedCloudTokens).toLocaleString() + ' (where available)</div>' : ''}
             <div>Quality checks · ${Number(tel.qaChecked || 0)} checked · ${Number(tel.qaRepaired || 0)} repaired</div>
         </div>
     `;
