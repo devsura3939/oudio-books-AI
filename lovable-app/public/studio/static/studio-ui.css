@@ -1915,3 +1915,204 @@ html.theme-light .catch-me-up-body .recap-section-heading {
 html.theme-light .catch-me-up-body .recap-bullet::before {
     color: #0d9488;
 }
+
+/* Reading room. Shared surfaces stay independent of the in-book paper theme. */
+html {
+    --room-bg: #0c1521;
+    --room-panel: #121f2e;
+    --room-well: #0c1826;
+    --room-feature: #17313e;
+    --room-text: #f8f4eb;
+    --room-soft: #bac9d6;
+    --room-border: #2c4050;
+    --room-accent: #8ce4cd;
+    --room-warm: #ffcf89;
+    --room-shadow: 0 18px 56px #010b1733;
+}
+html.theme-light {
+    --room-bg: #f3f5f4;
+    --room-panel: #fff;
+    --room-well: #f3f6f7;
+    --room-feature: #e0efed;
+    --room-text: #102638;
+    --room-soft: #465f70;
+    --room-border: #ccd9dd;
+    --room-accent: #086354;
+    --room-warm: #90541a;
+    --room-shadow: 0 18px 56px #0a294010;
+}
+html body, html body #authGateScreen {
+    background: var(--room-bg) !important;
+    color: var(--room-text);
+}
+html body .bg-mesh { background: none !important; }
+#authGateScreen .entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(400px, 1fr);
+    width: min(100%, 1000px);
+    flex: none;
+    margin: auto;
+    border: 1px solid var(--room-border);
+    border-radius: 26px;
+    box-shadow: var(--room-shadow);
+    overflow: hidden;
+    background: var(--room-panel);
+}
+.entry-art {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding: clamp(28px, 4vw, 54px);
+    min-height: clamp(565px, 62vw, 660px);
+    background: #102e42;
+}
+.entry-brand { display: flex; align-items: center; gap: 12px; color: #9fe5cf; }
+#authGateScreen #entryName { font: 700 22px/1.2 'Plus Jakarta Sans', sans-serif; color: #fff6e5 !important; letter-spacing: -.04em; }
+#authGateScreen .entry-art p {
+    color: #fff0d3 !important;
+    font: 400 clamp(25px, 3vw, 35px)/1.23 Georgia, serif;
+    letter-spacing: -.025em;
+    margin-top: 36px;
+}
+.entry-scene { position: absolute; width: 100%; bottom: 0; left: 0; z-index: -1; }
+.entry-form { align-self: center; padding: clamp(30px, 4.2vw, 58px); min-width: 0; }
+#authGateScreen .entry-form > * { margin-block: 0; }
+#authGateScreen .entry-form > :is(form, [role], #gateTabs, #gateVerifyCard) { margin-top: 20px; }
+#authGateScreen .entry-note { color: var(--room-soft); font-size: 12px; }
+#authGateScreen .entry-form > div:last-child { color: var(--room-soft); border-color: var(--room-border); padding-top: 14px; font-size: 12px; }
+#authGateScreen #btnThemeToggleGate { width: 44px; top: 20px; right: 20px; color: var(--room-soft); border-color: var(--room-border); }
+#authGateScreen #gateHeading {
+    font: 400 clamp(30px, 3vw, 38px)/1.2 Georgia, serif;
+    letter-spacing: -.035em;
+    color: var(--room-text);
+    padding-right: 44px;
+}
+#authGateScreen #gateSubtitle { color: var(--room-soft); font-size: 14px; margin-top: 6px; }
+#authGateScreen #gateTabs { background: var(--room-well) !important; border: 1px solid var(--room-border); border-radius: 13px; }
+#authGateScreen #gateTabs button { font-size: 13px; border-radius: 9px; background: transparent !important; color: var(--room-soft) !important; }
+html body #authGateScreen .entry #gateTabs button:is(.bg-primary-container,[aria-pressed=true]) {
+    background: var(--room-panel) !important;
+    color: var(--room-accent) !important;
+    box-shadow: 0 2px 5px #00162718, inset 0 0 0 1px var(--room-border) !important;
+}
+#authGateScreen .entry-form label { font-size: 13px; color: var(--room-text) !important; }
+#authGateScreen .entry-form button:is(#gateBtnForgot, #gateResendConfirmation, [aria-controls]) { font-size: 13px; color: var(--room-accent) !important; }
+#authGateScreen #gateResendConfirmation { margin-top: 4px; }
+html body #authGateScreen .entry-form input:not([type=checkbox]),
+html body .modal-content :is(input.glass-input, select.glass-input, textarea.glass-input),
+html body #studioTopbar input, html body #mobileShelfSearch {
+    border: 1px solid var(--room-border) !important;
+    background: var(--room-well) !important;
+    color: var(--room-text) !important;
+    border-radius: 11px !important;
+    box-shadow: none !important;
+}
+#authGateScreen .entry-form input::placeholder { color: var(--room-soft); opacity: .75; }
+html body #authGateScreen .entry button[type=submit],
+html body :is(#btnNavUpload, #heroActionPlayBtn, #btnPlayerPlayPause, #wbResumeButton) {
+    background: #8ce4cd !important;
+    color: #0b302f !important;
+    border: 0 !important;
+    box-shadow: none !important;
+}
+html body #authGateScreen .entry button[type=submit] *, html body :is(#btnNavUpload, #heroActionPlayBtn, #btnPlayerPlayPause, #wbResumeButton) * { color: #0b302f !important; }
+html body #authGateScreen .entry button[type=submit], html body :is(#btnNavUpload, #heroActionPlayBtn, .hero-btn-read, #wbResumeButton) {
+    min-height: 46px;
+    border-radius: 12px !important;
+}
+html body :is(button, a, summary, input, select, textarea):focus-visible { outline: 3px solid var(--room-accent) !important; outline-offset: 2px; }
+html body :is(#studioSidebar, #studioTopbar, #playerDock, #mobileBottomNav, .modal-content) {
+    background: var(--room-panel) !important;
+    border-color: var(--room-border) !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+}
+html body :is(#playerDock, #mobileBottomNav, .modal-content) { box-shadow: var(--room-shadow) !important; border-radius: 20px !important; }
+html body #studioSidebar ul button { border-radius: 10px !important; min-height: 44px; }
+html body #studioSidebar ul button:is(.text-primary-container,.text-primary-fixed-dim,[aria-current=page]) {
+    background: var(--room-feature) !important;
+    color: var(--room-accent) !important;
+    box-shadow: inset 3px 0 var(--room-accent) !important;
+}
+html body #studioMain .workspace-heading h2, html body #heroSection #heroTitle {
+    font-family: Georgia, 'Noto Serif Georgian', serif !important;
+    font-weight: 400;
+    letter-spacing: -.025em;
+    background: none !important;
+    color: var(--room-text) !important;
+    -webkit-text-fill-color: currentColor !important;
+}
+html body #studioMain .workspace-heading h2 { font-size: clamp(30px, 4vw, 44px); }
+html body #heroSection {
+    background: var(--room-feature) !important;
+    border: 1px solid var(--room-border);
+    border-radius: 20px;
+    box-shadow: none !important;
+}
+html body #heroSection::before, html body #heroSection::after { content: none; }
+html body #heroSection .hero-eyebrow { color: var(--room-accent) !important; letter-spacing: .1em; }
+html body #heroSection .hero-btn-read { color: var(--room-text) !important; background: transparent !important; border: 1px solid currentColor !important; }
+html body #heroSection #heroLiveSubtitle, html body .studio-book .studio-book-meta { color: var(--room-soft) !important; }
+html body #heroProgressBarInner, html body .studio-book-progress > span { background: var(--room-accent) !important; }
+html body .studio-book h4 { font-size: 15px; line-height: 1.4; letter-spacing: 0; }
+html body .studio-book .studio-book-cover { box-shadow: 0 7px 16px #04172c24 !important; }
+#readerView .book-prose:lang(ka), #readerView[data-reader-lang=ka] .book-prose { word-break: normal; overflow-wrap: anywhere; }
+#readerView :is(#readerTopToolbar, #readerBottomToolbar) button { border-radius: 12px; }
+html body #wholeBookTranslateModal .modal-content { max-width: 780px; overflow-wrap: anywhere; }
+#wholeBookTranslateModal :is(button, summary) { min-height: 40px; }
+#wholeBookTranslateModal button:not(.hidden) { white-space: normal; }
+#wholeBookTranslateModal :is(#wbTimingStrip, #wbAdminTelemetryCard, #wbDiagnostics, #wbLiveOriginal, #wbLiveGeorgian) {
+    color: var(--room-text) !important;
+    font-size: 13px;
+    line-height: 1.6;
+}
+html body #wholeBookTranslateModal #wbAdminTelemetryCard {
+    background: var(--room-well) !important;
+    border: 1px solid var(--room-border);
+}
+#wholeBookTranslateModal #wbProgressBar { background: var(--room-accent) !important; box-shadow: none !important; }
+#wholeBookTranslateModal #wbProgressPct { color: var(--room-accent) !important; font-size: 18px; }
+#wholeBookTranslateModal #wbStopReason { border-inline-start: 4px solid #f08a7d; line-height: 1.6; }
+#wholeBookTranslateModal summary { cursor: pointer; font-weight: 600; font-size: 14px; padding-block: 10px; }
+.studio-metrics:has(#wbAdminTelemetryCard.hidden),
+#wholeBookTranslateModal:has(#wbResumeButton:not(.hidden)) #wbRetryButton { display: none !important; }
+#wholeBookTranslateModal #wbEngineStatus, #wholeBookTranslateModal #wbActionContainer > div { flex-wrap: wrap; }
+#wholeBookTranslateModal #wbActionContainer button { min-height: 44px; }
+@media (max-width: 799px) {
+    #authGateScreen .entry { grid-template-columns: 100%; max-width: 490px; border-radius: 18px; }
+    .entry-art { padding: 20px; min-height: 112px; }
+    .entry-brand { gap: 8px; }
+    .entry-brand svg { width: 30px; }
+    #authGateScreen #entryName { font-size: 18px; }
+    #authGateScreen .entry-art p { margin-top: 6px; font: 400 14px/1.38 Georgia, serif; }
+    .entry-scene { width: min(53%, 186px); left: auto; right: -4%; bottom: -34%; mask-image: linear-gradient(to right, transparent, #000 36%); }
+    .entry-form { padding: 22px clamp(16px, 5vw, 26px) 16px; }
+    #authGateScreen #btnThemeToggleGate { top: 12px; right: 14px; }
+    #authGateScreen #gateHeading { font-size: 26px; }
+    #authGateScreen .entry-form > :is(form, [role], #gateTabs) { margin-top: 14px; }
+    #wholeBookTranslateModal [data-admin-only] > div { flex-wrap: wrap; }
+    #wholeBookTranslateModal [data-admin-only] > div > div { flex-wrap: wrap; max-width: 100%; }
+    #wholeBookTranslateModal .modal-content { margin-inline: 0; }
+    #wholeBookTranslateModal #wbTimingStrip { gap: 4px; }
+    #wholeBookTranslateModal #wbActionContainer > div > button { flex: 1 1 auto; }
+}
+@media (hover: hover) {
+    html body :is(#btnNavUpload, #heroActionPlayBtn, #btnPlayerPlayPause, #wbResumeButton, #authGateScreen button[type=submit]):hover { filter: brightness(1.08); }
+}
+
+/* A floated Latin initial breaks up the first Georgian word and its audio highlight. */
+#readerView[data-reader-lang="ka"] .book-drop-cap::first-letter {
+    float: none;
+    font: inherit;
+    line-height: inherit;
+    padding: 0;
+}
+#readerThemeModal [aria-pressed="true"] {
+    outline: 2px solid var(--room-accent);
+    outline-offset: 2px;
+}
+#readerThemeModal [data-paper-mode][aria-pressed="true"] {
+    background: var(--room-feature);
+    color: var(--room-accent);
+}
+#readerThemeModal :is([data-paper-mode], [data-paper-theme]) { min-height: 44px; }

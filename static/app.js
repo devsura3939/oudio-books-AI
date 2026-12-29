@@ -5574,6 +5574,12 @@ function openModal(modalId) {
         modal.setAttribute('role', 'dialog');
         modal.setAttribute('aria-modal', 'true');
         if (modalId === 'readerThemeModal') {
+            modal.querySelectorAll?.('[data-paper-theme], [data-paper-mode]').forEach(button => {
+                const selected = button.dataset.paperTheme
+                    ? button.dataset.paperTheme === readerTheme
+                    : button.dataset.paperMode === readerMode;
+                button.setAttribute('aria-pressed', String(selected));
+            });
             const fontSel = document.getElementById('readerFontFamilySelect');
             if (fontSel) fontSel.value = readerFontFamily;
             const comfortToggle = document.getElementById('readerComfortToggle');
@@ -5813,7 +5819,11 @@ function saveGeminiSettings() {
 
 function openToCDrawer() {
     renderToCDrawerList();
-    if (DOM.tocDrawer) DOM.tocDrawer.classList.add('active');
+    if (DOM.tocDrawer) {
+        DOM.tocDrawer.inert = false;
+        DOM.tocDrawer.classList.add('active');
+        DOM.tocDrawer.querySelector?.('[aria-label="Close Table of Contents"]')?.focus?.();
+    }
     const book = readerBook || currentBook;
     if (book && typeof window.EngbotReadingUI?.syncBook === 'function') {
         void window.EngbotReadingUI.syncBook(book, { force: true });
@@ -5821,7 +5831,11 @@ function openToCDrawer() {
 }
 
 function closeToCDrawer() {
-    if (DOM.tocDrawer) DOM.tocDrawer.classList.remove('active');
+    if (DOM.tocDrawer) {
+        DOM.tocDrawer.classList.remove('active');
+        DOM.tocDrawer.inert = true;
+        document.querySelector?.('[aria-label="Table of Contents"]')?.focus?.({preventScroll: true});
+    }
 }
 
 function openMobileNav() {
@@ -7181,6 +7195,13 @@ function switchGateMode(mode, email) {
     const tabSignIn = document.getElementById('gateTabSignIn');
     const tabRegister = document.getElementById('gateTabRegister');
     const subtitle = document.getElementById('gateSubtitle');
+    const heading = document.getElementById('gateHeading');
+    if (heading) heading.textContent = ({
+        register: 'Create an account', forgot: 'Reset password',
+        reset: 'New password', 'verify-email': 'Check your email',
+    })[mode] || 'Welcome back';
+    tabSignIn?.setAttribute?.('aria-pressed', String(mode === 'signin'));
+    tabRegister?.setAttribute?.('aria-pressed', String(mode === 'register'));
 
     setGateError('');
     setGateSuccess('');
@@ -7251,7 +7272,7 @@ function switchGateMode(mode, email) {
         if (tabRegister) {
             tabRegister.className = 'flex-1 py-2.5 rounded-xl text-on-surface-variant hover:text-white transition-all cursor-pointer active:scale-95';
         }
-        if (subtitle) subtitle.textContent = 'Your books, ready to read and listen.';
+        if (subtitle) subtitle.textContent = 'Sign in to your library.';
     }
 }
 
@@ -16033,7 +16054,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     resumeBtn.classList.remove('hidden');
                     resumeBtn.style.display = '';
                     if (resumeText) {
-                        resumeText.textContent = `▶ Resume from Ch. ${index + 1}/${job.totalChapters}`;
+                        resumeText.textContent = `Resume from Ch. ${index + 1}/${job.totalChapters}`;
                     }
                 }
                 if (typeof showToast === 'function') {
@@ -16118,8 +16139,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             resumeBtn.style.display = '';
             if (resumeText) {
                 resumeText.textContent = job?.mode === 'refine'
-                    ? `▶ Continue Refining (from Chapter ${(job?.chapterIdx || 0) + 1})`
-                    : `▶ Continue Translation (from Chapter ${(job?.chapterIdx || 0) + 1})`;
+                    ? `Continue Refining (from Chapter ${(job?.chapterIdx || 0) + 1})`
+                    : `Continue Translation (from Chapter ${(job?.chapterIdx || 0) + 1})`;
             }
         }
         showToast(`Translation incomplete: ${error.message} Click Continue to resume.`, 'error');
@@ -16215,7 +16236,7 @@ function updateTranslationControls(running) {
             const chapNum = (job?.chapterIdx || 0) + 1;
             const resumeText = document.getElementById('wbResumeButtonText');
             if (resumeText) {
-                resumeText.textContent = `▶ Continue Translation (from Chapter ${chapNum})`;
+                resumeText.textContent = `Continue Translation (from Chapter ${chapNum})`;
             }
         }
         if (retryBtn) retryBtn.hidden = false;
@@ -19753,7 +19774,11 @@ async function renderDigitalShelf(filterText = (DOM.searchInput || document.getE
     const shelfSig = `${language}|${query}|${currentBook?.id || ''}|${filtered.map(b => `${b.id}:${b.progressPct || 0}:${b.title}:${bookHasGeorgianTranslation(b) ? 1 : 0}`).join(',')}`;
     if (shelfSig === _lastShelfRenderSig && DOM.booksGrid.childElementCount > 0) return;
     _lastShelfRenderSig = shelfSig;
-    if (DOM.shelfMetaText) DOM.shelfMetaText.textContent = query || language !== 'all' ? `${filtered.length} of ${books.length} books` : `${books.length} books in your library`;
+    if (DOM.shelfMetaText) {
+        const total = `${books.length} ${books.length === 1 ? 'book' : 'books'}`;
+        DOM.shelfMetaText.textContent = query || language !== 'all'
+            ? `${filtered.length} of ${total}` : `${total} in your library`;
+    }
     const fragment = document.createDocumentFragment();
     for (const book of filtered) {
         const title = window.EngbotUI.displayTitle(book.title);
@@ -19896,7 +19921,7 @@ async function selectBook(bookId, autoPlayFirst = false) {
             const isRefiningJob = missingKa < 0 && resumableJob.mode === 'refine';
             DOM.btnTranslateWholeBookText.textContent = isRefiningJob
                 ? `✨ Continue Refining (from Chapter ${chapNum})`
-                : `▶ Continue Translation (from Chapter ${chapNum})`;
+                : `Continue Translation (from Chapter ${chapNum})`;
             DOM.btnTranslateWholeBook.classList.add('ring-2', 'ring-georgian-gold', 'bg-georgian-gold/20');
             DOM.btnTranslateWholeBook.onclick = () => startWholeBookTranslation(true);
         } else if (sourceLang === 'ka') {

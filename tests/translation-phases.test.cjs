@@ -234,3 +234,24 @@ test('Economy spends an edit on difficult dialogue and never accepts a bare appr
     assert.equal(tasks[0].stage,'draft');
     assert.equal(tasks.length,1);
 });
+
+test('Proofreading reuses candidate analyses only inside the current segment', async () => {
+    const quality = [], style = [];
+    const {engine} = setup({
+        diagnose: (src, text) => {
+            quality.push(text);
+            return {score: 98, issues: [], majorCount: 0, criticalCount: 0, needsRepair: false};
+        },
+        scoreFluency: (src, text) => {
+            style.push(text);
+            return {score: 95, suggestions: []};
+        },
+    });
+    for (const glossary of ['one', 'two']) {
+        quality.length = style.length = 0;
+        await engine.translate(source, 'ka', {mode: 'quality', glossary});
+        for (const calls of [quality, style]) {
+            assert.deepEqual(calls, [baseline, edited]);
+        }
+    }
+});

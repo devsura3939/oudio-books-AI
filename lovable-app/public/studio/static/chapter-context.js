@@ -1240,7 +1240,12 @@
         };
     }
 
-    function scorePolysemeSense(text, sense, lemma) {
+    function senseEvidence(text) {
+        const low = String(text || '').toLowerCase();
+        return {low, tokens: new Set(low.match(/[a-z]+(?:-[a-z]+)?/g) || [])};
+    }
+
+    function scorePolysemeSense(text, sense, lemma, evidence = senseEvidence) {
         if (sense.requireTitleCase) {
             const cap = lemma.charAt(0).toUpperCase() + lemma.slice(1);
             const hasCap = new RegExp(`\\b${cap}\\s+[A-Z][a-z]+\\b`).test(text)
@@ -1248,7 +1253,7 @@
                 || new RegExp(`\\b${cap}(?:'s|s')\\b`).test(text);
             if (!hasCap) return 0;
         }
-        const low = String(text || '').toLowerCase();
+        const {low, tokens} = evidence(text);
         let score = 0;
         for (const pat of (sense.strongPhrases || [])) {
             const hits = countMatches(text, pat);
@@ -1260,7 +1265,6 @@
             const reMid = new RegExp(`(?<=[a-z,;:]\\s)${cap}\\b`);
             if (reThe.test(text) || reMid.test(text)) score += sense.titleCaseBonus;
         }
-        const tokens = new Set(low.match(/[a-z]+(?:-[a-z]+)?/g) || []);
         for (const sig of (sense.signals || [])) {
             if (sig.includes(' ')) {
                 if (low.includes(sig)) score += 2;
@@ -1279,6 +1283,11 @@
         if (!paragraphs.length) paragraphs.push(text.trim());
 
         const results = [];
+        const byText = new Map();
+        function evidence(part) {
+            if (!byText.has(part)) byText.set(part, senseEvidence(part));
+            return byText.get(part);
+        }
         for (const [lemma, entry] of Object.entries(POLYSEME_LEXICON)) {
             const occ = countMatches(text, entry.pattern);
             if (!occ) continue;
@@ -1286,8 +1295,8 @@
             const activeParas = occParas.length ? occParas : paragraphs;
 
             const scored = entry.senses.map(s => {
-                const chSc = scorePolysemeSense(fullContext, s, lemma);
-                const locSc = activeParas.reduce((sum, p) => sum + scorePolysemeSense(p, s, lemma), 0);
+                const chSc = scorePolysemeSense(fullContext, s, lemma, evidence);
+                const locSc = activeParas.reduce((sum, p) => sum + scorePolysemeSense(p, s, lemma, evidence), 0);
                 return { combined: locSc * 3 + chSc, locSc, chSc, sense: s };
             });
             scored.sort((a, b) => (b.combined - a.combined) || (b.locSc - a.locSc) || (b.chSc - a.chSc));
@@ -1300,8 +1309,8 @@
                 let primaryWins = 0;
                 let secondaryWins = 0;
                 for (const para of activeParas) {
-                    const lb = scorePolysemeSense(para, best.sense, lemma);
-                    const ls = scorePolysemeSense(para, second.sense, lemma);
+                    const lb = scorePolysemeSense(para, best.sense, lemma, evidence);
+                    const ls = scorePolysemeSense(para, second.sense, lemma, evidence);
                     if (lb >= 3 && lb > ls) primaryWins++;
                     else if (ls >= 5 && ls > lb) secondaryWins++;
                 }
@@ -2948,6 +2957,43 @@
         return result;
     }
 
+    // Phrase-specific readings take precedence over chapter defaults, never over book terms.
+    const KA_PHRASE_HINTS = [
+        [/\b(?:could(?:\s+not|n['’]t)\s+(?:see|hear|move|speak|remember|find|read)\s+(?:it\s+|them\s+|him\s+|her\s+)?(?:anymore|any\s+longer)|could\s+no\s+longer\s+(?:see|hear|move|speak|remember|find|read))\b/i, "could no longer = ვეღარ (lost ability)", "no longer"],
+        [/\b(?:still\s+(?:could\s+not|couldn['’]t)\s+(?:see|hear|move|speak|remember|find|read))\b/i, "still could not = ჯერ კიდევ ვერ", "could not (inability)"],
+        [/\b(?:(?:had\s+not|hadn['’]t|has\s+not|hasn['’]t|have\s+not|haven['’]t)\s+yet)\b/i, "not yet = ჯერ არ", ""],
+        [/\b(?:(?:did\s+not|didn['’]t)\s+have\s+to)\b/i, "did not have to = არ იყო საჭირო (no obligation)", ""],
+        [/\b(?:(?:you|we|they|he|she)\s+(?:must\s+not|mustn['’]t))\b/i, "must not = არ უნდა + optative (prohibition)", ""],
+        [/\b(?:(?:i|he|she|we|they|you)\s+(?:used\s+to|would\s+often)\s+(?:go|walk|visit|read|play|sit|tell|watch|meet|spend|write|see))\b/i, "past habit = imperfect + ხოლმე where natural", ""],
+        [/\b(?:(?:he|she)(?:\s+had|['’]d)\s+never\s+seen)\b/i, "had never seen = არასოდეს ენახა", ""],
+        [/\b(?:(?:he|she)\s+(?:did\s+not|didn['’]t)\s+say\s+a\s+word)\b/i, "did not say a word = სიტყვაც არ უთქვამს", ""],
+        [/\b(?:(?:he|she)\s+(?:could\s+not|couldn['’]t)\s+help\s+(?:smiling|laughing))\b/i, "could not help = თავი ვერ შეიკავა (involuntary reaction)", ""],
+        [/\b(?:(?:he|she)\s+shook\s+(?:his|her)\s+head)(?!\s+of\b)\b/i, "shook head = თავი გააქნია", ""],
+        [/\b(?:(?:he|she)\s+nodded\s+(?:his|her)\s+head)\b/i, "nodded = თავი დაუქნია", ""],
+        [/\b(?:(?:he|she)\s+(?:glanced|looked)\s+over\s+(?:his|her)\s+shoulder)\b/i, "looked over shoulder = უკან მოიხედა", ""],
+        [/\b(?:(?:he|she)\s+took\s+a\s+deep\s+breath)\b/i, "took a deep breath = ღრმად ჩაისუნთქა", ""],
+        [/\b(?:(?:he|she)\s+raised\s+(?:his|her)\s+eyebrows)\b/i, "raised eyebrows = წარბები აზიდა", ""],
+        [/\b(?:(?:he|she)\s+changed\s+(?:his|her)\s+mind)\b/i, "changed mind = გადაიფიქრა", ""],
+        [/\b(?:(?:he|she)\s+kept\s+(?:his|her)\s+word)(?!\s+(?:processor|count|document|choice|list|game)\b)\b/i, "kept word = პირობა შეასრულა", ""],
+        [/\b(?:(?:he|she)\s+broke\s+(?:his|her)\s+promise)\b/i, "broke promise = პირობა დაარღვია", ""],
+        [/\b(?:at\s+(?:the\s+)?first\s+glance)\b/i, "at first glance = ერთი შეხედვით", ""],
+        [/\b(?:in\s+the\s+blink\s+of\s+an\s+eye)\b/i, "in the blink of an eye = თვალის დახამხამებაში", ""],
+        [/\b(?:as\s+a\s+matter\s+of\s+fact)\b/i, "as a matter of fact = სინამდვილეში", ""],
+        [/\b(?:by\s+the\s+time\s+(?:he|she|they|we|i|you)\s+(?:arrived|returned|came|reached))\b/i, "by the time = იმ დროისთვის, როცა (preserve sequence)", ""],
+        [/\b(?:(?:train|trains)\s+of\s+thought)\b/i, "train of thought = აზრთა მსვლელობა", "train"],
+        [/\b(?:power\s+(?:went\s+out|cut|outage|failure))\b/i, "power outage = ელექტროენერგიის გათიშვა", "power"],
+        [/\b(?:(?:came|come|coming|rose|rise)\s+to\s+power)\b/i, "come to power = ხელისუფლებაში მოსვლა", "power"],
+        [/\b(?:(?:a\s+|the\s+)?court\s+of\s+(?:law|appeals?))\b/i, "court of law/appeal = სასამართლო / სააპელაციო სასამართლო", "court"],
+        [/\b(?:tennis\s+courts?)\b/i, "tennis court = ჩოგბურთის კორტი", "court"],
+        [/\b(?:life\s+sentence)\b/i, "life sentence = უვადო თავისუფლების აღკვეთა", "sentence"],
+        [/\b(?:(?:opening|closing|first|last)\s+sentence\s+of\s+(?:the\s+|a\s+|this\s+)?(?:book|paragraph|novel|chapter|letter))\b/i, "sentence of text = წინადადება", "sentence"],
+        [/\b(?:free\s+of\s+charge)\b/i, "free of charge = უფასოდ", "charge"],
+        [/\b(?:(?:in|took|take|taking)\s+charge\s+of)\b/i, "in charge of = პასუხისმგებელი / ხელმძღვანელობს (match tense)", "charge"],
+        [/\b(?:(?:kept|keep|keeping)\s+(?:a\s+|close\s+|a\s+close\s+)?watch\s+on)\b/i, "keep watch on = თვალყურის დევნება", "watch"],
+        [/\b(?:(?:right|left)\s+bank\s+of\s+(?:the\s+|a\s+)?river)\b/i, "river bank = მდინარის ნაპირი", "bank"],
+        [/\b(?:(?:in|under)\s+(?:the\s+)?light\s+of\s+(?:new|recent|these|this|what|the\s+facts))\b/i, "in light of = გათვალისწინებით", "light"],
+    ];
+
     const EN_TO_KA_CHUNK_RULES = [
         [/\b(?:lost[ \t]+consciousness|fainted)\b/i, "lost consciousness = გონება დაკარგა"],
         [/\b(?:(?:lost|lose)[ \t]+(?:his|her|their)[ \t]+mind)\b/i, "lose one's mind = ჭკუიდან შეიშალოს"],
@@ -3081,8 +3127,16 @@
         // Apply general hints after explicit terms. Do not force one
         // translation across mixed senses in the same paragraph.
         if (sLang === 'en' && tLang === 'ka') {
+            const wording = src.replace(/\s+/g, ' ');
+            const explicit = new Set(seenKeys);
+            for (const [pattern, hint, broader] of KA_PHRASE_HINTS) {
+                if (!pattern.test(wording) || (broader && explicit.has(broader))) continue;
+                addLock(hint.split('=')[0], hint);
+                if (broader) seenKeys.add(broader);
+                if (broader === 'no longer') seenKeys.add('could not (inability)');
+            }
             for (const [pat, hint] of EN_TO_KA_CHUNK_RULES) {
-                if (pat.test(src)) addLock(hint.split('=')[0], hint);
+                if (pat.test(wording)) addLock(hint.split('=')[0], hint);
             }
             for (const [lemma, ka] of localSenses(src)) {
                 if (ka) addLock(lemma, lemma + ' => ' + ka);

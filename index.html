@@ -730,7 +730,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=49">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=49">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=62">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -1063,36 +1063,62 @@
 
     <!-- ════════════════ Auth Gate Screen (shown when not logged in) ════════════════ -->
     <div id="authGateScreen" class="fixed inset-0 z-[100] flex items-center justify-center bg-[#05070b] p-4 sm:p-6 overflow-y-auto">
-        <!-- Spatial Coordinate & Crown Wash -->
-        <div class="fixed inset-0 pointer-events-none overflow-hidden">
-            <div class="absolute inset-0 bg-[radial-gradient(ellipse_75%_45%_at_50%_0%,rgba(62,244,200,0.11),transparent_70%),radial-gradient(ellipse_55%_40%_at_90%_95%,rgba(96,165,250,0.09),transparent_65%),radial-gradient(rgba(255,255,255,0.045)_1px,transparent_1px)] [background-size:auto,auto,28px_28px]"></div>
-        </div>
-
-        <div class="relative w-full max-w-[432px] bg-[#0b0f18]/92 backdrop-blur-2xl p-6 sm:p-8 rounded-[30px] border border-white/[0.11] shadow-[0_32px_90px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.12)] space-y-6 my-auto">
-            <div class="pointer-events-none absolute top-0 left-10 right-10 h-px bg-gradient-to-r from-transparent via-primary-container/70 to-transparent"></div>
+        <section class="entry" aria-labelledby="entryName">
+            <header class="entry-art">
+                <div class="entry-brand">
+                    <svg viewBox="0 0 42 36" width="40" height="34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M2 8v20q10-1 19 5 9-6 19-5V8M8 2q7 0 13 5 6-5 13-5v20q-7 0-13 5-6-5-13-5zM21 7v20"/>
+                    </svg>
+                    <h1 id="entryName">EngBot Studio</h1>
+                </div>
+                <p>Read, listen and translate<br>in English and Georgian.</p>
+                <svg class="entry-scene" viewBox="0 0 480 480" aria-hidden="true" fill="none">
+                    <defs>
+                        <linearGradient id="dusk" x2="0" y2="1">
+                            <stop stop-color="#102e42"/><stop offset=".46" stop-color="#327884"/><stop offset=".68" stop-color="#f5b579"/>
+                        </linearGradient>
+                        <linearGradient id="pages"><stop stop-color="#fff3cb"/><stop offset=".45" stop-color="#fbd899"/><stop offset=".5" stop-color="#bc8058"/><stop offset=".57" stop-color="#f7cd87"/><stop offset="1" stop-color="#fff6da"/></linearGradient>
+                        <path id="fir" d="M0 0l-7 22 4-2-8 18 6-3-11 20 14-5v12h4V50l14 5-11-20 6 3-8-18 4 2Z"/>
+                        <g id="tower">
+                            <path fill="#172d40" d="M0 0h22l3 83H-3Z"/><path fill="#ab7054" d="M0 0h9L8 83H-3Z"/>
+                            <path fill="#0c2436" d="M-4 0 11-9 26 0Z"/>
+                            <path stroke="#ffda8d" stroke-width="3" d="M4 5v6m9-6v6m5-6v6M14 31v5M4 42v6"/>
+                        </g>
+                    </defs>
+                    <path fill="url(#dusk)" d="M0 0h480v480H0z"/>
+                    <circle cx="344" cy="127" r="82" fill="#ffda94" opacity=".06"/>
+                    <circle cx="344" cy="127" r="65" fill="#ffda94" opacity=".1"/>
+                    <circle cx="344" cy="127" r="49" fill="#ffe1a0"/>
+                    <path stroke="#ffecbd" stroke-linecap="round" stroke-width="2.6" d="M58 86h.1m130-22h.1m32 75h.1m55-96h.1m155 28h.1m-34 103h.1M29 138h.1m124-18h.1m127-21h.1"/>
+                    <path fill="#ffe5a8" d="M100 44l2 8 6 2-6 2-2 8-2-8-6-2 6-2zm136 41 2 6 5 2-5 1-2 6-1-6-5-1 5-2zm179-55 1 6 6 1-6 2-1 5-2-5-5-2 5-1z"/>
+                    <path fill="#5a9195" d="M0 184l54-43 27 20 57-53 67 75 26-16 35 33 64-57 8 6 21-23 48 62 73-49v171H0Z"/>
+                    <path fill="#fbe2b7" d="M71 171l67-63 50 56-34-22 4 11-20-16-23 22 9-21zm218 9 41-37 8 6 21-23 34 44-33-25-16 23 1-9-15 6 3-11z"/>
+                    <path fill="#286172" d="M0 157l60 38 60-27 58 39 35-12 70 32 99-58 36 26 62-25v180H0Z"/>
+                    <path fill="#1c4358" d="M0 196q91 13 173 55t173-16l134-37v159H0Z"/>
+                    <use href="#tower" transform="translate(303 218) scale(.66)"/><use href="#tower" x="346" y="181"/><use href="#tower" transform="translate(384 213) scale(.8)"/>
+                    <path fill="#102e42" d="M0 252q102-5 185 50 112-69 259-62l36-25v265H0Z"/>
+                    <g fill="#ffcb7c"><path d="M281 267h6v4h-6zm15-8h7v4h-7zm21-4h6v4h-6zm16-8h5v4h-5zm33 5h7v4h-7zm13-5h5v5h-5z"/></g>
+                    <g fill="#0a2031">
+                        <use href="#fir" transform="translate(10 138) scale(3.5)"/><use href="#fir" transform="translate(58 179) scale(2.8)"/>
+                        <use href="#fir" transform="translate(92 231) scale(2)"/><use href="#fir" transform="translate(438 207) scale(2.2)"/><use href="#fir" transform="translate(477 157) scale(3.8)"/>
+                        <path d="M0 276q200 63 480 9v195H0z"/>
+                    </g>
+                    <ellipse cx="240" cy="414" rx="202" ry="22" fill="#041624"/>
+                    <path fill="#286866" stroke="#68c7af" stroke-width="4" d="M49 405l53-86 138 27 138-27 53 86q-137-14-177 12h-28q-40-26-177-12Z"/>
+                    <path fill="#d89960" d="M66 398l41-83 133 28 133-28 41 83q-129-12-174 14-45-26-174-14Z"/>
+                    <path fill="url(#pages)" d="M70 390l45-88q85-5 125 42 40-47 125-42l45 88q-104-17-170 18-66-35-170-18Z"/>
+                    <path fill="url(#pages)" d="M88 380l40-88q76 0 112 52 36-52 112-52l40 88q-95-19-152 28-57-47-152-28Z"/>
+                    <path stroke="#9f6949" opacity=".48" stroke-width="2" d="M118 360q64-3 101 23m-97-33q62-2 97 23m-92-33q57 0 92 24m-87-34q48 0 86 24m144 6q-64-3-101 23m97-33q-62-2-97 23m92-33q-57 0-92 24m87-34q-48 0-86 24"/>
+                    <path fill="#df714c" d="M300 381l24-4 12 56-14-8-9 13Z"/>
+                </svg>
+            </header>
+            <div class="entry-form relative space-y-5">
             <button type="button" id="btnThemeToggleGate" onclick="toggleStudioTheme()" class="studio-theme-pill absolute top-5 right-5 w-9 h-9 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-on-surface-variant hover:text-white flex items-center justify-center transition" aria-label="Switch to light theme" aria-pressed="false" title="Toggle dark / light theme">
                 <span class="material-symbols-outlined text-[18px]">light_mode</span>
             </button>
-            <!-- Branding Header -->
-            <div class="text-center space-y-3">
-                <div class="w-16 h-16 rounded-[22px] bg-gradient-to-br from-[#161e31] to-[#0a0e18] border border-white/15 mx-auto flex items-center justify-center shadow-[0_14px_34px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.18)]">
-                    <svg class="w-9 h-9" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                        <path d="M4.5 9.5C4.5 7.2 6.4 5.3 8.7 5.3H14.5C15.3 5.3 16 6 16 6.8V25.6C16 25.6 12.6 23.4 8.8 23.4H6.3C5.3 23.4 4.5 22.6 4.5 21.6V9.5Z" fill="url(#engbotPrismGrad)" fill-opacity="0.22" stroke="url(#engbotPrismGrad)" stroke-width="1.8" stroke-linejoin="round"/>
-                        <path d="M27.5 9.5C27.5 7.2 25.6 5.3 23.3 5.3H17.5C16.7 5.3 16 6 16 6.8V25.6C16 25.6 19.4 23.4 23.2 23.4H25.7C26.7 23.4 27.5 22.6 27.5 21.6V9.5Z" fill="url(#engbotGoldGrad)" fill-opacity="0.16" stroke="url(#engbotGoldGrad)" stroke-width="1.8" stroke-linejoin="round"/>
-                        <path d="M16 3.5V27.5" stroke="#ffffff" stroke-opacity="0.5" stroke-width="1.4" stroke-linecap="round"/>
-                        <path d="M10.2 12.4V17M21.8 11.4V18" stroke="url(#engbotPrismGrad)" stroke-width="2" stroke-linecap="round"/>
-                        <circle cx="16" cy="5" r="1.7" fill="#2ee6c5"/>
-                    </svg>
-                </div>
-                <div>
-                    <p class="font-mono text-[10px] tracking-[0.22em] uppercase text-primary-container/90 mb-1">Spatial Reading Atelier</p>
-                    <h1 class="font-serif-display text-3xl sm:text-[38px] leading-tight font-normal tracking-tight text-white flex items-center justify-center gap-2">
-                        <span>EngBot Studio</span>
-                    </h1>
-                    <p class="text-xs sm:text-[13px] text-on-surface-variant mt-1" id="gateSubtitle">
-                        Your books, ready to read and listen.
-                    </p>
-                </div>
+            <div class="entry-title">
+                <h2 id="gateHeading">Welcome back</h2>
+                <p id="gateSubtitle">Sign in to your library.</p>
             </div>
 
             <!-- Mode Selector Tabs (Sign In / Register) -->
@@ -1218,10 +1244,6 @@
 
             <!-- 3. Forgot Password Form -->
             <form id="gateForgotForm" onsubmit="event.preventDefault(); handleGateForgot();" class="hidden space-y-4">
-                <p class="text-xs text-on-surface-variant leading-relaxed">
-                    Enter your account email below. We'll send you a password reset recovery link.
-                </p>
-
                 <div class="space-y-1.5">
                     <label class="block text-xs font-medium text-on-surface-variant" for="gateForgotEmail">Account Email</label>
                     <input type="email" id="gateForgotEmail" placeholder="name@example.com" class="w-full glass-input rounded-xl p-3 text-sm text-white outline-none placeholder:text-on-surface-variant/50" required autocomplete="email">
@@ -1271,7 +1293,7 @@
 
             <!-- Bottom Branding Security Note & Primary GitHub Link -->
             <div class="pt-2 text-center flex flex-col items-center gap-2 border-t border-white/[0.06]">
-                <div class="text-[11px] text-on-surface-variant/70">
+                <div class="entry-note">
                     Your books and reading progress, synced across devices
                 </div>
                 <a href="https://github.com/devsura3939/oudio-books-AI" target="_blank" rel="noopener noreferrer" data-admin-only hidden class="hidden inline-flex items-center gap-1.5 text-xs text-primary-container hover:text-primary-fixed transition font-medium">
@@ -1280,7 +1302,8 @@
                     <span class="material-symbols-outlined text-[13px]">open_in_new</span>
                 </a>
             </div>
-        </div>
+            </div>
+        </section>
     </div>
 
 
@@ -1385,7 +1408,7 @@
                 <button onclick="openTrainingLabModal();closeMobileNav()" data-admin-only hidden class="hidden w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-secondary hover:bg-white/[0.06] transition">
                     <span class="material-symbols-outlined text-[20px]">model_training</span><span>Training Lab</span>
                 </button>
-                <button id="mobileNavServerStats" data-admin-build class="hidden" style="display: none !important;"></button>
+                <button id="mobileNavServerStats" aria-label="Server statistics" data-admin-build class="hidden" style="display: none !important;"></button>
                 <a href="https://github.com/devsura3939/oudio-books-AI" target="_blank" rel="noopener noreferrer" data-admin-only hidden class="hidden w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-on-surface-variant hover:bg-white/[0.06] hover:text-white transition">
                     <svg class="w-5 h-5 fill-current text-white/80" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
                     <span>GitHub Repository</span>
@@ -1572,7 +1595,7 @@
         <div id="view-library" class="space-y-8">
             
             <!-- Hero Section: Continue Listening & Reading -->
-            <div class="workspace-heading"><div><h2>Your library</h2><p>A little listening. A little discovery.</p></div><span class="workspace-icon material-symbols-outlined" aria-hidden="true">auto_stories</span></div>
+            <div class="workspace-heading"><div><h2>Your library</h2><p>Pick up where you left off.</p></div><span class="workspace-icon material-symbols-outlined" aria-hidden="true">auto_stories</span></div>
             <section id="heroSection" aria-label="Continue reading">
                 <button type="button" id="heroPlayBtn" onclick="togglePlayPause()" aria-label="Play or pause current book" title="Play / Pause">
                     <img id="heroCover" src="" alt="Current book cover" decoding="async" fetchpriority="high">
@@ -1582,7 +1605,7 @@
                 <div class="hero-copy">
                     <div class="hero-eyebrow-row flex items-center gap-2.5 flex-wrap mb-1">
                         <span class="hero-wave" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
-                        <p class="hero-eyebrow mb-0">Continue your story</p>
+                        <p class="hero-eyebrow mb-0">Now reading</p>
                         <span id="heroGeorgianBadge" class="hidden px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-georgian-gold/20 text-georgian-gold border border-georgian-gold/40"></span>
                     </div>
                     <h2 id="heroTitle">Choose your next read</h2>
@@ -2440,7 +2463,7 @@
         <header id="readerTopToolbar" class="reader-toolbar px-3 sm:px-6 py-2.5 border-b flex items-center justify-between flex-shrink-0 z-30 shadow-sm transition-transform duration-300">
             <!-- Left: Back & Title -->
             <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 pr-2">
-                <button type="button" onclick="closeReader()" class="reader-btn px-2.5 py-1.5 rounded-xl font-bold transition flex items-center gap-1 text-xs shrink-0" title="Exit Reader (Esc)">
+                <button aria-label="Exit Reader (Esc)" type="button" onclick="closeReader()" class="reader-btn px-2.5 py-1.5 rounded-xl font-bold transition flex items-center gap-1 text-xs shrink-0" title="Exit Reader (Esc)">
                     <span class="material-symbols-outlined text-base">arrow_back</span>
                     <span class="hidden sm:inline">Shelf</span>
                 </button>
@@ -2453,22 +2476,22 @@
             <!-- Right Actions: Clean 4-button mobile bar (Bookmark, Lang, Chapters, More) + full desktop shortcuts -->
             <div class="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
                 <button type="button" onclick="EngbotReadingUI.bookmark()" class="reader-btn reading-bookmark-button" aria-label="Bookmark reading position" title="Bookmark this place"><span class="material-symbols-outlined">bookmark_add</span></button>
-                <button type="button" onclick="toggleReaderLanguage()" id="btnReaderLangToggle" class="reader-btn px-2.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1 transition" title="Switch Language (Key: T)">
+                <button aria-label="Switch Language" type="button" onclick="toggleReaderLanguage()" id="btnReaderLangToggle" aria-describedby="readerBookTitle" class="reader-btn px-2.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1 transition" title="Switch Language (Key: T)">
                     <span class="text-sm">🇬🇪</span>
                     <span id="readerLangLabel" class="hidden sm:inline">ქართული</span>
                 </button>
 
-                <button type="button" onclick="startWholeBookTranslation()" class="reader-btn reader-desktop-only hidden md:flex px-2.5 py-1.5 rounded-xl font-bold text-xs items-center gap-1 transition" title="Batch Translate Whole Book">
+                <button aria-label="Batch Translate Whole Book" type="button" onclick="startWholeBookTranslation()" class="reader-btn reader-desktop-only hidden md:flex px-2.5 py-1.5 rounded-xl font-bold text-xs items-center gap-1 transition" title="Batch Translate Whole Book">
                     <span class="material-symbols-outlined text-base">g_translate</span>
                     <span>Translate</span>
                 </button>
 
-                <button type="button" onclick="elevateCurrentChapterProse()" id="btnElevateProse" class="reader-btn reader-desktop-only hidden md:flex px-2.5 py-1.5 rounded-xl font-bold text-xs items-center gap-1 transition text-georgian-gold border border-georgian-gold/30 hover:bg-georgian-gold/10" title="Reflow and Elevate Georgian Prose & Morphology">
+                <button aria-label="Reflow and Elevate Georgian Prose & Morphology" type="button" onclick="elevateCurrentChapterProse()" id="btnElevateProse" class="reader-btn reader-desktop-only hidden md:flex px-2.5 py-1.5 rounded-xl font-bold text-xs items-center gap-1 transition text-georgian-gold border border-georgian-gold/30 hover:bg-georgian-gold/10" title="Reflow and Elevate Georgian Prose & Morphology">
                     <span class="material-symbols-outlined text-base">auto_fix_high</span>
                     <span class="hidden lg:inline">Elevate Prose</span>
                 </button>
 
-                <button type="button" onclick="openModal('voiceModal')" class="reader-btn reader-desktop-only hidden md:flex px-2.5 py-1.5 rounded-xl font-bold text-xs items-center gap-1 transition text-primary-fixed border border-primary-fixed/20" title="TTS & Audio Settings">
+                <button aria-label="TTS & Audio Settings" type="button" onclick="openModal('voiceModal')" class="reader-btn reader-desktop-only hidden md:flex px-2.5 py-1.5 rounded-xl font-bold text-xs items-center gap-1 transition text-primary-fixed border border-primary-fixed/20" title="TTS & Audio Settings">
                     <span class="material-symbols-outlined text-base">record_voice_over</span>
                     <span>Voice Settings</span>
                 </button>
@@ -2478,15 +2501,15 @@
                     <span class="hidden md:inline">Chapters</span>
                 </button>
 
-                <button type="button" onclick="openModal('readerThemeModal')" class="reader-btn reader-desktop-only hidden md:flex p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold text-xs items-center gap-1 transition" title="Typography & Themes">
+                <button aria-label="Typography & Themes" type="button" onclick="openModal('readerThemeModal')" class="reader-btn reader-desktop-only hidden md:flex p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl font-bold text-xs items-center gap-1 transition" title="Typography & Themes">
                     <span class="material-symbols-outlined text-base">format_size</span>
                 </button>
 
-                <button type="button" onclick="toggleReaderToolbars()" class="reader-btn reader-desktop-only hidden md:flex p-1.5 rounded-xl hover:opacity-80 transition items-center justify-center" title="Toggle Distraction-Free Immersion (Key: H / Tap Center)">
+                <button aria-label="Toggle Distraction-Free Immersion" type="button" onclick="toggleReaderToolbars()" class="reader-btn reader-desktop-only hidden md:flex p-1.5 rounded-xl hover:opacity-80 transition items-center justify-center" title="Toggle Distraction-Free Immersion (Key: H / Tap Center)">
                     <span class="material-symbols-outlined text-base">visibility</span>
                 </button>
 
-                <button type="button" onclick="toggleReaderFullscreen()" class="reader-btn reader-desktop-only hidden md:flex p-1.5 rounded-xl hover:opacity-80 transition items-center justify-center" title="Toggle Fullscreen (Key: F)">
+                <button aria-label="Toggle Fullscreen" type="button" onclick="toggleReaderFullscreen()" class="reader-btn reader-desktop-only hidden md:flex p-1.5 rounded-xl hover:opacity-80 transition items-center justify-center" title="Toggle Fullscreen (Key: F)">
                     <span class="material-symbols-outlined text-base" id="readerFullscreenIcon">fullscreen</span>
                 </button>
 
@@ -2535,7 +2558,7 @@
         <!-- Reader Canvas -->
         <div id="readerScrollContainer" class="flex-grow overflow-y-auto overscroll-contain px-2 sm:px-6 md:px-12 py-3 sm:py-6 flex flex-col justify-start relative select-text" style="-webkit-overflow-scrolling: touch;">
             <!-- Left Page Floating Turn Button -->
-            <button type="button" onclick="event.stopPropagation(); readerPrevPage()" class="hidden md:flex fixed left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/40 hover:bg-black/70 text-white items-center justify-center backdrop-blur-md border border-white/20 transition-all opacity-40 hover:opacity-100 hover:scale-110 shadow-2xl z-40" title="Previous Page (Key: Left Arrow / Tap Left)">
+            <button aria-label="Previous Page" type="button" onclick="event.stopPropagation(); readerPrevPage()" class="hidden md:flex fixed left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/40 hover:bg-black/70 text-white items-center justify-center backdrop-blur-md border border-white/20 transition-all opacity-40 hover:opacity-100 hover:scale-110 shadow-2xl z-40" title="Previous Page (Key: Left Arrow / Tap Left)">
                 <span class="material-symbols-outlined text-2xl">chevron_left</span>
             </button>
 
@@ -2544,7 +2567,7 @@
             </div>
 
             <!-- Right Page Floating Turn Button -->
-            <button type="button" onclick="event.stopPropagation(); readerNextPage()" class="hidden md:flex fixed right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/40 hover:bg-black/70 text-white items-center justify-center backdrop-blur-md border border-white/20 transition-all opacity-40 hover:opacity-100 hover:scale-110 shadow-2xl z-40" title="Next Page (Key: Right Arrow / Tap Right)">
+            <button aria-label="Next Page" type="button" onclick="event.stopPropagation(); readerNextPage()" class="hidden md:flex fixed right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/40 hover:bg-black/70 text-white items-center justify-center backdrop-blur-md border border-white/20 transition-all opacity-40 hover:opacity-100 hover:scale-110 shadow-2xl z-40" title="Next Page (Key: Right Arrow / Tap Right)">
                 <span class="material-symbols-outlined text-2xl">chevron_right</span>
             </button>
         </div>
@@ -2566,13 +2589,13 @@
 
                 <!-- Center: Audio Controls -->
                 <div class="flex items-center gap-2 sm:gap-3">
-                    <button type="button" onclick="event.stopPropagation(); readerRewindSentence()" class="p-1.5 sm:p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition" title="Previous Sentence">
+                    <button aria-label="Previous Sentence" type="button" onclick="event.stopPropagation(); readerRewindSentence()" class="p-1.5 sm:p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition" title="Previous Sentence">
                         <span class="material-symbols-outlined text-lg sm:text-xl">replay_10</span>
                     </button>
-                    <button type="button" onclick="event.stopPropagation(); togglePlayPause()" id="btnReaderPlayPause" class="reader-btn-primary w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shadow-xl hover:scale-105 transition" title="Play / Pause Voice Narration (Space)">
+                    <button aria-label="Play / Pause Voice Narration (Space)" type="button" onclick="event.stopPropagation(); togglePlayPause()" id="btnReaderPlayPause" class="reader-btn-primary w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shadow-xl hover:scale-105 transition" title="Play / Pause Voice Narration (Space)">
                         <span class="material-symbols-outlined text-xl sm:text-2xl" id="readerPlayIcon">play_arrow</span>
                     </button>
-                    <button type="button" onclick="event.stopPropagation(); readerForwardSentence()" class="p-1.5 sm:p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition" title="Next Sentence">
+                    <button aria-label="Next Sentence" type="button" onclick="event.stopPropagation(); readerForwardSentence()" class="p-1.5 sm:p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition" title="Next Sentence">
                         <span class="material-symbols-outlined text-lg sm:text-xl">forward_10</span>
                     </button>
                 </div>
@@ -2594,7 +2617,7 @@
     </div>
 
     <!-- ════════════════ TABLE OF CONTENTS DRAWER ════════════════ -->
-    <div id="tocDrawer" class="drawer-overlay" onclick="closeToCDrawer()">
+    <div id="tocDrawer" inert class="drawer-overlay" onclick="closeToCDrawer()">
         <div class="drawer-content glass-panel p-5 flex flex-col h-full bg-[#111622] text-white" onclick="event.stopPropagation()">
             <div class="flex justify-between items-center pb-4 border-b border-white/10 mb-3">
                 <div class="flex items-center gap-2">
@@ -2880,7 +2903,7 @@ Your job is to inspect translation/transcription benchmarks, diagnose quality de
 SAFETY CONTRACT (5 DATA-ONLY ITEM TYPES):
 External models cannot submit executable code or scripts. You can only propose items matching one of these 5 types:
 1. `glossary`: Exact term mapping (e.g. source: "Stoicism" -> target: "სტოიციზმი").
-2. `autofix`: Safe regex with replacement. NEVER use ASCII \b with Georgian letters! Use (?<![ა-ჰ]) and (?![ა-ჰ]).
+2. `autofix`: Safe regex with replacement. NEVER use ASCII \b with Georgian letters! Use (?&lt;![ა-ჰ]) and (?![ა-ჰ]).
 3. `qa_rule`: Quality inspection detector with severity ("warn", "error", "info").
 4. `prompt_block`: Systemic instruction appended to Tier A LLM translation prompts.
 5. `ocr_fix`: Distorted scan token repair (e.g. "შემოგგვიერთდა" -> "შემოგვიერთდა").
@@ -3019,7 +3042,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
         <div class="modal-content glass-panel p-6 rounded-3xl max-w-sm w-full border border-white/15 shadow-2xl mx-4 space-y-5">
             <div class="flex justify-between items-center border-b border-white/10 pb-3">
                 <h3 class="font-bold text-base text-white">Reading Customization</h3>
-                <button onclick="closeModal('readerThemeModal')" class="p-1.5 rounded-full hover:bg-white/10 text-on-surface-variant hover:text-white transition">
+                <button aria-label="Close reading settings" onclick="closeModal('readerThemeModal')" class="p-1.5 rounded-full hover:bg-white/10 text-on-surface-variant hover:text-white transition">
                     <span class="material-symbols-outlined text-lg">close</span>
                 </button>
             </div>
@@ -3028,12 +3051,12 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
             <div>
                 <label class="block text-xs font-semibold text-primary-fixed uppercase tracking-wider mb-2">Color Theme</label>
                 <div class="grid grid-cols-3 gap-2">
-                    <button onclick="setReaderTheme('sepia'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#f7eed8] text-[#2c2013] text-xs font-bold border border-amber-800/40">📜 Sepia</button>
-                    <button onclick="setReaderTheme('mocha'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#211c19] text-[#eae0d5] text-xs font-bold border border-amber-500/40">☕ Mocha</button>
-                    <button onclick="setReaderTheme('dark'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#0e131f] text-[#e5eaf3] text-xs font-bold border border-cyan-400/40">🌌 Dark</button>
-                    <button onclick="setReaderTheme('light'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#ffffff] text-[#18191c] text-xs font-bold border border-gray-400/40">⚪ Light</button>
-                    <button onclick="setReaderTheme('forest'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#101c16] text-[#d4e8dd] text-xs font-bold border border-emerald-500/40">🌲 Forest</button>
-                    <button onclick="setReaderTheme('oled'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#000000] text-[#ffffff] text-xs font-bold border border-white/40">🖤 OLED</button>
+                    <button data-paper-theme="sepia" onclick="setReaderTheme('sepia'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#f7eed8] text-[#2c2013] text-xs font-bold border border-amber-800/40">📜 Sepia</button>
+                    <button data-paper-theme="mocha" onclick="setReaderTheme('mocha'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#211c19] text-[#eae0d5] text-xs font-bold border border-amber-500/40">☕ Mocha</button>
+                    <button data-paper-theme="dark" onclick="setReaderTheme('dark'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#0e131f] text-[#e5eaf3] text-xs font-bold border border-cyan-400/40">🌌 Dark</button>
+                    <button data-paper-theme="light" onclick="setReaderTheme('light'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#ffffff] text-[#18191c] text-xs font-bold border border-gray-400/40">⚪ Light</button>
+                    <button data-paper-theme="forest" onclick="setReaderTheme('forest'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#101c16] text-[#d4e8dd] text-xs font-bold border border-emerald-500/40">🌲 Forest</button>
+                    <button data-paper-theme="oled" onclick="setReaderTheme('oled'); closeModal('readerThemeModal');" class="py-2 px-3 rounded-xl bg-[#000000] text-[#ffffff] text-xs font-bold border border-white/40">🖤 OLED</button>
                 </div>
             </div>
 
@@ -3063,9 +3086,9 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
             <div>
                 <label class="block text-xs font-semibold text-primary-fixed uppercase tracking-wider mb-2">Page Layout</label>
                 <div class="grid grid-cols-3 gap-2">
-                    <button onclick="setReaderMode('single')" class="py-2 px-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 text-center">📱 Single</button>
-                    <button onclick="setReaderMode('dual')" class="py-2 px-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 text-center">📄 Dual</button>
-                    <button onclick="setReaderMode('scroll')" class="py-2 px-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 text-center">📜 Scroll</button>
+                    <button data-paper-mode="single" onclick="setReaderMode('single')" class="py-2 px-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 text-center">📱 Single</button>
+                    <button data-paper-mode="dual" onclick="setReaderMode('dual')" class="py-2 px-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 text-center">📄 Dual</button>
+                    <button data-paper-mode="scroll" onclick="setReaderMode('scroll')" class="py-2 px-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 text-center">📜 Scroll</button>
                 </div>
             </div>
         </div>
@@ -3081,7 +3104,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                     </div>
                     <div>
                         <h2 class="text-lg font-bold text-white">Translation Progress</h2>
-                        <p class="text-xs text-georgian-gold font-medium">Live detail — minimize to keep using the app</p>
+                        <p class="text-xs text-georgian-gold font-medium">Minimize to keep reading while translation runs.</p>
                     </div>
                 </div>
                 <div class="flex items-center gap-2">
@@ -3132,6 +3155,44 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 <div id="wbEngineStatus" class="text-[11px] pt-1 flex items-center gap-1.5">
                     <span class="text-on-surface-variant">Engine: waiting…</span>
                 </div>
+            </div>
+
+            <p id="wbStopReason" role="alert" hidden class="rounded-xl border border-error/35 bg-error/10 p-3 text-sm text-on-surface whitespace-pre-wrap break-words"></p>
+            <details id="wbDiagnostics" hidden class="rounded-xl border border-white/10 p-3 text-sm">
+                <summary class="cursor-pointer font-semibold">Recent translation failures</summary>
+                <pre id="wbDiagnosticsLog" class="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs"></pre>
+            </details>
+            <!-- Primary Action Bar (Dynamic depending on Running vs Paused/Finished) -->
+            <div id="wbActionContainer" class="space-y-2 pt-1">
+                <!-- Large, Glowing Continue / Resume Button (Visible whenever paused, stopped, or stalled) -->
+                <button id="wbResumeButton" onclick="startWholeBookTranslation(true)" class="hidden w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-400 via-georgian-gold to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-neutral-950 font-extrabold text-sm shadow-[0_0_30px_rgba(212,175,55,0.45)] active:scale-[0.98] transition-all flex items-center justify-center gap-2.5 cursor-pointer">
+                    <span class="material-symbols-outlined text-xl font-black">play_arrow</span>
+                    <span id="wbResumeButtonText">Resume Translation from Last Accepted Segment</span>
+                </button>
+
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <button id="wbStartReadingButton" onclick="startReadingWhileTranslating()" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-georgian-gold/25 to-amber-500/25 hover:from-georgian-gold/35 hover:to-amber-500/35 text-georgian-gold text-xs font-bold border border-georgian-gold/40 shadow-lg shadow-black/20 transition flex items-center justify-center gap-2">
+                        <span class="material-symbols-outlined text-base">auto_stories</span>
+                        <span id="wbStartReadingText">Start Reading Translated Chapters</span>
+                    </button>
+                    <button id="wbSkipSegmentButton" onclick="skipCurrentTranslationSegment()" title="Skip current segment and immediately advance" class="hidden sm:flex px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white/90 text-xs font-semibold border border-white/15 transition items-center justify-center gap-1.5">
+                        <span class="material-symbols-outlined text-base text-amber-400">fast_forward</span>
+                        <span>Skip Segment</span>
+                    </button>
+                    <button id="wbDismissButton" onclick="cancelWholeBookTranslation()" class="sm:w-36 py-2.5 rounded-xl bg-error/15 hover:bg-error/25 text-error text-xs font-semibold border border-error/30 transition">
+                        Stop Translation
+                    </button>
+                </div>
+                <!-- Secondary Option: Discard Georgian and Translate from Scratch -->
+                <button id="wbResetScratchBtn" onclick="confirmResetAndTranslateFromScratch()" class="hidden w-full py-2.5 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-white/75 hover:text-white text-xs font-semibold border border-white/10 transition flex items-center justify-center gap-2 cursor-pointer">
+                    <span class="material-symbols-outlined text-sm text-neutral-400">restart_alt</span>
+                    <span>Discard Georgian & Translate from Scratch</span>
+                </button>
+            </div>
+            <button id="wbRetryButton" hidden onclick="startWholeBookTranslation(true)" class="studio-primary w-full">Retry from last accepted segment</button>
+            <div id="wbServerResumeOption" hidden>
+                <button id="wbServerResumeButton" type="button" aria-describedby="wbServerResumeHint" class="w-full rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold">Switch to Server AI and resume</button>
+                <p id="wbServerResumeHint" class="mt-1 text-xs text-on-surface-variant">This changes your primary engine and allows the translation server and its fallback providers to process book text.</p>
             </div>
 
             <!-- Primary Engine Selector / Switcher (Admin Only) -->
@@ -3209,50 +3270,11 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 </div>
             </div>
 
-            <div class="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-start gap-2.5 text-[11px] text-indigo-200">
-                <span class="material-symbols-outlined text-indigo-400 text-base">tips_and_updates</span>
-                <span>Minimize this panel to keep reading or listening — completed chapters become available immediately. Click the floating pill to reopen.</span>
-            </div>
-
+            <details class="studio-metrics" open>
+                <summary>Engine usage and performance</summary>
             <div id="wbAdminTelemetryCard" class="hidden p-3.5 rounded-2xl bg-gradient-to-br from-indigo-950/70 via-black/80 to-purple-950/60 border border-indigo-500/30 text-xs space-y-2"></div>
 
-            <p id="wbStopReason" role="alert" hidden class="rounded-xl border border-error/35 bg-error/10 p-3 text-sm text-on-surface whitespace-pre-wrap break-words"></p>
-            <details id="wbDiagnostics" hidden class="rounded-xl border border-white/10 p-3 text-sm">
-                <summary class="cursor-pointer font-semibold">Recent translation failures</summary>
-                <pre id="wbDiagnosticsLog" class="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs"></pre>
             </details>
-            <!-- Primary Action Bar (Dynamic depending on Running vs Paused/Finished) -->
-            <div id="wbActionContainer" class="space-y-2 pt-1">
-                <!-- Large, Glowing Continue / Resume Button (Visible whenever paused, stopped, or stalled) -->
-                <button id="wbResumeButton" onclick="startWholeBookTranslation(true)" class="hidden w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-400 via-georgian-gold to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-neutral-950 font-extrabold text-sm shadow-[0_0_30px_rgba(212,175,55,0.45)] active:scale-[0.98] transition-all flex items-center justify-center gap-2.5 cursor-pointer">
-                    <span class="material-symbols-outlined text-xl font-black">play_arrow</span>
-                    <span id="wbResumeButtonText">Resume Translation from Last Accepted Segment</span>
-                </button>
-
-                <div class="flex flex-col sm:flex-row gap-2">
-                    <button id="wbStartReadingButton" onclick="startReadingWhileTranslating()" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-georgian-gold/25 to-amber-500/25 hover:from-georgian-gold/35 hover:to-amber-500/35 text-georgian-gold text-xs font-bold border border-georgian-gold/40 shadow-lg shadow-black/20 transition flex items-center justify-center gap-2">
-                        <span class="material-symbols-outlined text-base">auto_stories</span>
-                        <span id="wbStartReadingText">Start Reading Translated Chapters</span>
-                    </button>
-                    <button id="wbSkipSegmentButton" onclick="skipCurrentTranslationSegment()" title="Skip current segment and immediately advance" class="hidden sm:flex px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white/90 text-xs font-semibold border border-white/15 transition items-center justify-center gap-1.5">
-                        <span class="material-symbols-outlined text-base text-amber-400">fast_forward</span>
-                        <span>Skip Segment</span>
-                    </button>
-                    <button id="wbDismissButton" onclick="cancelWholeBookTranslation()" class="sm:w-36 py-2.5 rounded-xl bg-error/15 hover:bg-error/25 text-error text-xs font-semibold border border-error/30 transition">
-                        Stop Translation
-                    </button>
-                </div>
-                <!-- Secondary Option: Discard Georgian and Translate from Scratch -->
-                <button id="wbResetScratchBtn" onclick="confirmResetAndTranslateFromScratch()" class="hidden w-full py-2.5 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-white/75 hover:text-white text-xs font-semibold border border-white/10 transition flex items-center justify-center gap-2 cursor-pointer">
-                    <span class="material-symbols-outlined text-sm text-neutral-400">restart_alt</span>
-                    <span>↺ Discard Georgian & Translate from Scratch</span>
-                </button>
-            </div>
-            <button id="wbRetryButton" hidden onclick="startWholeBookTranslation(true)" class="studio-primary w-full">Retry from last accepted segment</button>
-            <div id="wbServerResumeOption" hidden>
-                <button id="wbServerResumeButton" type="button" aria-describedby="wbServerResumeHint" class="w-full rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold">Switch to Server AI and resume</button>
-                <p id="wbServerResumeHint" class="mt-1 text-xs text-on-surface-variant">This changes your primary engine and allows the translation server and its fallback providers to process book text.</p>
-            </div>
         </div>
     </div>
 
@@ -3282,9 +3304,9 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                         <span class="material-symbols-outlined text-primary-fixed">smart_toy</span>
                         AI Engine & Frontier Models
                     </h2>
-                    <p class="text-xs text-on-surface-variant mt-0.5">Frontier Intelligence for Translation, Scanning & Linguistic Restoration</p>
+                    <p class="text-xs text-on-surface-variant mt-0.5">Choose models for translation, scanning and text repair.</p>
                 </div>
-                <button onclick="closeModal('aiSettingsModal')" class="p-1.5 rounded-full text-on-surface-variant hover:text-white hover:bg-white/10 transition">
+                <button aria-label="Close AI settings" onclick="closeModal('aiSettingsModal')" class="p-1.5 rounded-full text-on-surface-variant hover:text-white hover:bg-white/10 transition">
                     <span class="material-symbols-outlined">close</span>
                 </button>
             </div>
@@ -3622,9 +3644,9 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                         <span class="material-symbols-outlined text-primary-container">tune</span>
                         Voice & EngBot TTS
                     </h2>
-                    <p class="text-xs text-on-surface-variant mt-0.5">High-Fidelity Neural Speech & ElevenLabs Integration</p>
+                    <p class="text-xs text-on-surface-variant mt-0.5">Choose a narrator and adjust playback.</p>
                 </div>
-                <button onclick="closeModal('voiceModal')" class="p-1.5 rounded-lg text-on-surface-variant hover:text-white hover:bg-white/[0.08] transition">
+                <button aria-label="Close voice settings" onclick="closeModal('voiceModal')" class="p-1.5 rounded-lg text-on-surface-variant hover:text-white hover:bg-white/[0.08] transition">
                     <span class="material-symbols-outlined text-xl">close</span>
                 </button>
             </div>
@@ -3772,9 +3794,9 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
             <div class="flex justify-between items-center mb-6">
                 <div>
                     <h2 class="text-xl md:text-2xl font-bold text-white">Upload Audiobook PDF</h2>
-                    <p class="text-xs text-on-surface-variant mt-0.5">Instant AI Chapterization, Moon Reader & Cover Extraction</p>
+                    <p class="text-xs text-on-surface-variant mt-0.5">Add a book and review its chapters and cover.</p>
                 </div>
-                <button onclick="closeModal('uploadModal')" class="p-2 rounded-lg text-on-surface-variant hover:text-white hover:bg-white/[0.08] transition">
+                <button aria-label="Close upload" onclick="closeModal('uploadModal')" class="p-2 rounded-lg text-on-surface-variant hover:text-white hover:bg-white/[0.08] transition">
                     <span class="material-symbols-outlined text-xl">close</span>
                 </button>
             </div>
@@ -3898,7 +3920,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                     </h3>
                     <p class="text-xs text-on-surface-variant mt-0.5" id="retranscribeBookTitle">Scanned book</p>
                 </div>
-                <button onclick="closeModal('retranscribeModal')" class="p-1.5 rounded-full text-on-surface-variant hover:text-white transition">
+                <button aria-label="Close transcription" onclick="closeModal('retranscribeModal')" class="p-1.5 rounded-full text-on-surface-variant hover:text-white transition">
                     <span class="material-symbols-outlined text-lg">close</span>
                 </button>
             </div>
@@ -3992,32 +4014,32 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </script>
 
     <script src="static/library-sync.js?v=1.59.0&release=49"></script>
-    <script src="static/supabase-store.js?v=1.59.0&release=61"></script>
-    <script src="static/engine-core.js?v=1.59.0&release=61"></script>
-    <script src="static/provider-runtime.js?v=1.59.0&release=61"></script>
+    <script src="static/supabase-store.js?v=1.59.0&release=62"></script>
+    <script src="static/engine-core.js?v=1.59.0&release=62"></script>
+    <script src="static/provider-runtime.js?v=1.59.0&release=62"></script>
     <script src="static/studio-ui.js?v=1.59.0&release=49"></script>
     <script src="static/training-client.js?v=1.59.0&release=41"></script>
-    <script src="static/job-store.js?v=1.59.0&release=61"></script>
+    <script src="static/job-store.js?v=1.59.0&release=62"></script>
     <script src="static/training-runner.js?v=1.59.0&release=20"></script>
     <script src="static/training-studio.js?v=1.59.0&release=20"></script>
     <script src="static/narration.js?v=1.59.0&release=47"></script>
-    <script src="static/model-discovery.js?v=1.59.0&release=61"></script>
+    <script src="static/model-discovery.js?v=1.59.0&release=62"></script>
     <script src="static/ai-settings.js?v=1.59.0&release=20"></script>
-    <script src="static/lm-studio.js?v=1.59.0&release=61"></script>
-    <script src="static/chapter-context.js?v=1.59.0&release=61"></script>
-    <script src="static/translation-phases.js?v=1.59.0&release=61"></script>
-    <script src="static/local-translation.js?v=1.59.0&release=61"></script>
-    <script src="static/translation-machine.js?v=1.59.0&release=61"></script>
+    <script src="static/lm-studio.js?v=1.59.0&release=62"></script>
+    <script src="static/chapter-context.js?v=1.59.0&release=62"></script>
+    <script src="static/translation-phases.js?v=1.59.0&release=62"></script>
+    <script src="static/local-translation.js?v=1.59.0&release=62"></script>
+    <script src="static/translation-machine.js?v=1.59.0&release=62"></script>
     <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/app.js?v=1.59.0&release=61"></script>
-    <script src="static/reading-state.js?v=1.59.0&release=61"></script>
+    <script src="static/app.js?v=1.59.0&release=62"></script>
+    <script src="static/reading-state.js?v=1.59.0&release=62"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=49"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
-    <script src="static/georgian-linguistics.js?v=1.59.0&release=61"></script>
-    <script src="static/english-linguistics.js?v=1.59.0&release=61"></script>
-    <script src="static/engine-pack.js?v=1.59.0&release=61"></script>
-    <script src="static/scanner.js?v=1.59.0&release=61"></script>
-    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=61"></script>
+    <script src="static/georgian-linguistics.js?v=1.59.0&release=62"></script>
+    <script src="static/english-linguistics.js?v=1.59.0&release=62"></script>
+    <script src="static/engine-pack.js?v=1.59.0&release=62"></script>
+    <script src="static/scanner.js?v=1.59.0&release=62"></script>
+    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=62"></script>
     <script src="static/pwa-install.js?v=1.59.0&release=49" defer></script>
 
     <!-- ════════════════ Catch Me Up (Server-LLM AI Recap) Modal ════════════════ -->
@@ -4104,7 +4126,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                     <span id="eg2ModalDocId" class="text-[11px] font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded"></span>
                     <h3 id="eg2ModalDocTitle" class="text-base sm:text-lg font-bold text-white mt-1"></h3>
                 </div>
-                <button onclick="window.EmbeddingGemmaStudio.closeInspect()" class="w-8 h-8 rounded-full bg-white/10 text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer">
+                <button aria-label="Close document preview" onclick="window.EmbeddingGemmaStudio.closeInspect()" class="w-8 h-8 rounded-full bg-white/10 text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer">
                     <span class="material-symbols-outlined text-lg">close</span>
                 </button>
             </div>
@@ -4114,7 +4136,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 </div>
             </div>
             <div class="p-4 border-t border-white/10 bg-surface/50 flex items-center justify-between">
-                <button onclick="window.EmbeddingGemmaStudio.closeInspect()" class="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white transition cursor-pointer">
+                <button aria-label="Close document preview" onclick="window.EmbeddingGemmaStudio.closeInspect()" class="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white transition cursor-pointer">
                     Close
                 </button>
                 <button id="eg2ModalActionBtn" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-primary-container to-primary-fixed-dim text-on-primary-container text-xs font-bold shadow-md shadow-cyan-500/20 active:scale-95 transition cursor-pointer">

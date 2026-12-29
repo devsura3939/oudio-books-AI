@@ -613,6 +613,19 @@
         } finally { clearTimeout(timer); signal.removeEventListener('abort',abort); own.abort(); }
     }
 
+    // A proofread often compares the same draft more than once. Scope the
+    // memo to a single segment so a different book or glossary never reuses it.
+    function segmentAnalysis(analyze) {
+        if (typeof analyze !== 'function') return null;
+        const cache = new Map();
+        return (source, text, ...args) => {
+            if (cache.has(text)) return cache.get(text);
+            const value = analyze(source, text, ...args);
+            if (value != null && cache.size < 8) cache.set(text, value);
+            return value;
+        };
+    }
+
     function create({
         machine,
         local,
@@ -620,8 +633,8 @@
         localAvailable = () => false,
         cloudAvailable = () => false,
         assess,
-        diagnose = null,
-        scoreFluency = null,
+        diagnose: analyzeQuality = null,
+        scoreFluency: analyzeStyle = null,
         onStage = () => {},
         now = Date.now,
         maxCloudCalls = 48,
@@ -707,6 +720,8 @@
 
             signal?.throwIfAborted();
             state.segments++;
+            const diagnose = segmentAnalysis(analyzeQuality);
+            const scoreFluency = segmentAnalysis(analyzeStyle);
 
             const activeModelProfile = resolveModelProfile(callModelProfile);
             const isLocalOnly = Boolean(callLocalOnly || localOnly || mode === 'local_only' || localMode === 'local_only');

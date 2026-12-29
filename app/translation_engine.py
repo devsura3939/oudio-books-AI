@@ -872,6 +872,43 @@ _KA_IDIOM_AND_CULTURE_CHUNK_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
     (re.compile(r"(?<![\u10A0-\u10FF])ქვა\s+ქვაზე\s+არ\s+დატოვ"), "ქვა ქვაზე არ დატოვა = left no stone unturned"),
 )
 
+# Keep phrase semantics aligned with the offline chapter-context module.
+_KA_PHRASE_HINTS = (
+    (re.compile(r"\b(?:could(?:\s+not|n['’]t)\s+(?:see|hear|move|speak|remember|find|read)\s+(?:it\s+|them\s+|him\s+|her\s+)?(?:anymore|any\s+longer)|could\s+no\s+longer\s+(?:see|hear|move|speak|remember|find|read))\b", re.I), "could no longer = ვეღარ (lost ability)", "no longer"),
+    (re.compile(r"\b(?:still\s+(?:could\s+not|couldn['’]t)\s+(?:see|hear|move|speak|remember|find|read))\b", re.I), "still could not = ჯერ კიდევ ვერ", "could not (inability)"),
+    (re.compile(r"\b(?:(?:had\s+not|hadn['’]t|has\s+not|hasn['’]t|have\s+not|haven['’]t)\s+yet)\b", re.I), "not yet = ჯერ არ", ""),
+    (re.compile(r"\b(?:(?:did\s+not|didn['’]t)\s+have\s+to)\b", re.I), "did not have to = არ იყო საჭირო (no obligation)", ""),
+    (re.compile(r"\b(?:(?:you|we|they|he|she)\s+(?:must\s+not|mustn['’]t))\b", re.I), "must not = არ უნდა + optative (prohibition)", ""),
+    (re.compile(r"\b(?:(?:i|he|she|we|they|you)\s+(?:used\s+to|would\s+often)\s+(?:go|walk|visit|read|play|sit|tell|watch|meet|spend|write|see))\b", re.I), "past habit = imperfect + ხოლმე where natural", ""),
+    (re.compile(r"\b(?:(?:he|she)(?:\s+had|['’]d)\s+never\s+seen)\b", re.I), "had never seen = არასოდეს ენახა", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+(?:did\s+not|didn['’]t)\s+say\s+a\s+word)\b", re.I), "did not say a word = სიტყვაც არ უთქვამს", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+(?:could\s+not|couldn['’]t)\s+help\s+(?:smiling|laughing))\b", re.I), "could not help = თავი ვერ შეიკავა (involuntary reaction)", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+shook\s+(?:his|her)\s+head)(?!\s+of\b)\b", re.I), "shook head = თავი გააქნია", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+nodded\s+(?:his|her)\s+head)\b", re.I), "nodded = თავი დაუქნია", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+(?:glanced|looked)\s+over\s+(?:his|her)\s+shoulder)\b", re.I), "looked over shoulder = უკან მოიხედა", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+took\s+a\s+deep\s+breath)\b", re.I), "took a deep breath = ღრმად ჩაისუნთქა", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+raised\s+(?:his|her)\s+eyebrows)\b", re.I), "raised eyebrows = წარბები აზიდა", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+changed\s+(?:his|her)\s+mind)\b", re.I), "changed mind = გადაიფიქრა", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+kept\s+(?:his|her)\s+word)(?!\s+(?:processor|count|document|choice|list|game)\b)\b", re.I), "kept word = პირობა შეასრულა", ""),
+    (re.compile(r"\b(?:(?:he|she)\s+broke\s+(?:his|her)\s+promise)\b", re.I), "broke promise = პირობა დაარღვია", ""),
+    (re.compile(r"\b(?:at\s+(?:the\s+)?first\s+glance)\b", re.I), "at first glance = ერთი შეხედვით", ""),
+    (re.compile(r"\b(?:in\s+the\s+blink\s+of\s+an\s+eye)\b", re.I), "in the blink of an eye = თვალის დახამხამებაში", ""),
+    (re.compile(r"\b(?:as\s+a\s+matter\s+of\s+fact)\b", re.I), "as a matter of fact = სინამდვილეში", ""),
+    (re.compile(r"\b(?:by\s+the\s+time\s+(?:he|she|they|we|i|you)\s+(?:arrived|returned|came|reached))\b", re.I), "by the time = იმ დროისთვის, როცა (preserve sequence)", ""),
+    (re.compile(r"\b(?:(?:train|trains)\s+of\s+thought)\b", re.I), "train of thought = აზრთა მსვლელობა", "train"),
+    (re.compile(r"\b(?:power\s+(?:went\s+out|cut|outage|failure))\b", re.I), "power outage = ელექტროენერგიის გათიშვა", "power"),
+    (re.compile(r"\b(?:(?:came|come|coming|rose|rise)\s+to\s+power)\b", re.I), "come to power = ხელისუფლებაში მოსვლა", "power"),
+    (re.compile(r"\b(?:(?:a\s+|the\s+)?court\s+of\s+(?:law|appeals?))\b", re.I), "court of law/appeal = სასამართლო / სააპელაციო სასამართლო", "court"),
+    (re.compile(r"\b(?:tennis\s+courts?)\b", re.I), "tennis court = ჩოგბურთის კორტი", "court"),
+    (re.compile(r"\b(?:life\s+sentence)\b", re.I), "life sentence = უვადო თავისუფლების აღკვეთა", "sentence"),
+    (re.compile(r"\b(?:(?:opening|closing|first|last)\s+sentence\s+of\s+(?:the\s+|a\s+|this\s+)?(?:book|paragraph|novel|chapter|letter))\b", re.I), "sentence of text = წინადადება", "sentence"),
+    (re.compile(r"\b(?:free\s+of\s+charge)\b", re.I), "free of charge = უფასოდ", "charge"),
+    (re.compile(r"\b(?:(?:in|took|take|taking)\s+charge\s+of)\b", re.I), "in charge of = პასუხისმგებელი / ხელმძღვანელობს (match tense)", "charge"),
+    (re.compile(r"\b(?:(?:kept|keep|keeping)\s+(?:a\s+|close\s+|a\s+close\s+)?watch\s+on)\b", re.I), "keep watch on = თვალყურის დევნება", "watch"),
+    (re.compile(r"\b(?:(?:right|left)\s+bank\s+of\s+(?:the\s+|a\s+)?river)\b", re.I), "river bank = მდინარის ნაპირი", "bank"),
+    (re.compile(r"\b(?:(?:in|under)\s+(?:the\s+)?light\s+of\s+(?:new|recent|these|this|what|the\s+facts))\b", re.I), "in light of = გათვალისწინებით", "light"),
+)
+
 _EN_TO_KA_CHUNK_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
     (re.compile(r"\b(?:lost[ \t]+consciousness|fainted)\b", re.I), "lost consciousness = გონება დაკარგა"),
     (re.compile(r"\b(?:(?:lost|lose)[ \t]+(?:his|her|their)[ \t]+mind)\b", re.I), "lose one's mind = ჭკუიდან შეიშალოს"),
@@ -1010,8 +1047,18 @@ def build_chunk_targeted_hints(
                     _add(src_term, f"{src_term} => {tgt_term}")
 
     if s_lang == "en" and t_lang == "ka":
+        wording = " ".join(source.split())
+        explicit = seen_keys.copy()
+        for pattern, hint, broader in _KA_PHRASE_HINTS:
+            if (broader and broader in explicit) or not pattern.search(wording):
+                continue
+            _add(hint.split("=")[0], hint)
+            if broader:
+                seen_keys.add(broader)
+            if broader == "no longer":
+                seen_keys.add("could not (inability)")
         for pat, hint in _EN_TO_KA_CHUNK_RULES:
-            if pat.search(source):
+            if pat.search(wording):
                 _add(hint.split("=")[0], hint)
         for lemma, ka in local_senses(source).items():
             if ka:
