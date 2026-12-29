@@ -3142,7 +3142,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                         <span>Primary Engine:</span>
                     </div>
                     <div class="flex items-center gap-1">
-                        <button type="button" id="btnEngineEnsemble" onclick="setPrimaryTranslationEngine('ensemble'); updateEngineSelectorUI();" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-sky-500/20 text-sky-300 border-sky-500/40 shadow-sm cursor-pointer" title="Dual-AI Ensemble: OCI Server Kona 3.8B + Local LM Studio">
+                        <button type="button" id="btnEngineEnsemble" onclick="setPrimaryTranslationEngine('ensemble'); updateEngineSelectorUI();" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-sky-500/20 text-sky-300 border-sky-500/40 shadow-sm cursor-pointer" title="Uses LM Studio first when available. Server or cloud providers may process text on fallback.">
                             <span>✨ Ensemble</span>
                         </button>
                         <button type="button" id="btnEngineKona" onclick="setPrimaryTranslationEngine('server_kona'); updateEngineSelectorUI();" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-white/5 text-on-surface-variant border-white/10 hover:text-white cursor-pointer" title="Server-side Tbilisi AI Lab Kona 3.8B Georgian Model">
@@ -3170,7 +3170,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 <span class="material-symbols-outlined text-amber-400 text-base mt-0.5">auto_awesome</span>
                 <div>
                     <span class="font-bold text-amber-300">Bilingual Refining Engine Active:</span>
-                    <span> Comparing English source with Georgian text to elevate prose, reflow paragraphs, harmonize character names (Constant, Rumfoord, Kazak), and resolve grammatical/morphosyntactic defects.</span>
+                    <span> Reviewing the existing Georgian edition chapter by chapter for grammar, names and consistency.</span>
                 </div>
             </div>
 
@@ -3973,32 +3973,32 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </script>
 
     <script src="static/library-sync.js?v=1.59.0&release=49"></script>
-    <script src="static/supabase-store.js?v=1.59.0&release=58"></script>
-    <script src="static/engine-core.js?v=1.59.0&release=58"></script>
+    <script src="static/supabase-store.js?v=1.59.0&release=59"></script>
+    <script src="static/engine-core.js?v=1.59.0&release=59"></script>
     <script src="static/provider-runtime.js?v=1.59.0&release=20"></script>
     <script src="static/studio-ui.js?v=1.59.0&release=49"></script>
     <script src="static/training-client.js?v=1.59.0&release=41"></script>
-    <script src="static/job-store.js?v=1.59.0&release=58"></script>
+    <script src="static/job-store.js?v=1.59.0&release=59"></script>
     <script src="static/training-runner.js?v=1.59.0&release=20"></script>
     <script src="static/training-studio.js?v=1.59.0&release=20"></script>
     <script src="static/narration.js?v=1.59.0&release=47"></script>
     <script src="static/model-discovery.js?v=1.59.0&release=20"></script>
     <script src="static/ai-settings.js?v=1.59.0&release=20"></script>
-    <script src="static/lm-studio.js?v=1.59.0&release=58"></script>
-    <script src="static/chapter-context.js?v=1.59.0&release=58"></script>
-    <script src="static/translation-phases.js?v=1.59.0&release=58"></script>
-    <script src="static/local-translation.js?v=1.59.0&release=58"></script>
-    <script src="static/translation-machine.js?v=1.59.0&release=58"></script>
+    <script src="static/lm-studio.js?v=1.59.0&release=59"></script>
+    <script src="static/chapter-context.js?v=1.59.0&release=59"></script>
+    <script src="static/translation-phases.js?v=1.59.0&release=59"></script>
+    <script src="static/local-translation.js?v=1.59.0&release=59"></script>
+    <script src="static/translation-machine.js?v=1.59.0&release=59"></script>
     <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/app.js?v=1.59.0&release=58"></script>
-    <script src="static/reading-state.js?v=1.59.0&release=58"></script>
+    <script src="static/app.js?v=1.59.0&release=59"></script>
+    <script src="static/reading-state.js?v=1.59.0&release=59"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=49"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
-    <script src="static/georgian-linguistics.js?v=1.59.0&release=58"></script>
-    <script src="static/english-linguistics.js?v=1.59.0&release=58"></script>
-    <script src="static/engine-pack.js?v=1.59.0&release=58"></script>
-    <script src="static/scanner.js?v=1.59.0&release=58"></script>
-    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=58"></script>
+    <script src="static/georgian-linguistics.js?v=1.59.0&release=59"></script>
+    <script src="static/english-linguistics.js?v=1.59.0&release=59"></script>
+    <script src="static/engine-pack.js?v=1.59.0&release=59"></script>
+    <script src="static/scanner.js?v=1.59.0&release=59"></script>
+    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=59"></script>
     <script src="static/pwa-install.js?v=1.59.0&release=49" defer></script>
 
     <!-- ════════════════ Catch Me Up (Server-LLM AI Recap) Modal ════════════════ -->

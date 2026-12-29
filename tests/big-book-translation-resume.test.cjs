@@ -947,8 +947,8 @@ test('4. Consecutive chapter failures gracefully auto-pause at threshold (3) wit
     assert.equal(ctx.DOM.wbProgressPct.textContent, '100%');
 });
 
-test('5. Release bump: index.html assets bumped to release=58, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r58, and boot purge preserves paused checkpoints', () => {
-    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r58';/);
+test('5. Release bump: index.html assets bumped to release=59, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r59, and boot purge preserves paused checkpoints', () => {
+    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r59';/);
 
     for (const asset of [
         'static/lm-studio.js',
@@ -964,7 +964,7 @@ test('5. Release bump: index.html assets bumped to release=58, sw.js CACHE_VERSI
         'static/app.js',
     ]) {
         const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=58`), `${asset} must be bumped to release=58 in index.html`);
+        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=59`), `${asset} must be bumped to release=59 in index.html`);
     }
 
     assert.match(indexHtml, /jp\.status === 'running' \|\| jp\.status === 'paused' \|\| jp\.status === 'failed'/, 'index.html boot purge must preserve compact paused/failed translation pointers');
@@ -1013,4 +1013,62 @@ test('The job writer sends diagnostics to the owner-scoped error column only whe
     assert.equal('error' in payload,false);
     ctx.userId='two';
     assert.equal(await job.update(47,118,'failed','Paused',report),false);
+});
+
+function leaseFixture(replies){
+    const actions=[];
+    let heartbeat, clears=0;
+    const ctx=vm.createContext({userId:'owner',isReady:()=>true,crypto:{randomUUID:()=> 'worker-token'},AbortSignal,DOMException,window:{},
+        setInterval:fn=>{heartbeat=fn;return 1;},clearInterval:()=>{clears++;},setTimeout:fn=>fn(),
+        withAuthRetry:fn=>fn(),isAuthError:()=>false,isRetryableBatchError:e=>e.retryable,
+        client:{rpc:(fn,opts)=>({abortSignal:async()=>{
+            assert.equal(fn,'manage_translation_lease');
+            assert.equal(opts.p_token,'worker-token');
+            actions.push(opts.p_action);
+            const reply=replies.shift();
+            if(reply==='timeout')throw Object.assign(Error('timeout'),{retryable:true});
+            return {data:reply};
+        }})}});
+    vm.runInContext(section(supabaseStoreJs,'async function withBookTranslationLease(', 'function chapterMutationPrefix('),ctx);
+    return {ctx,actions,heartbeat:()=>heartbeat(),clears:()=>clears};
+}
+test('A sleeping tab can resume a free lease and a failed heartbeat is retried without overlapping renewals',async()=>{
+    const fixture=leaseFixture([true,'timeout',true,false,true,true]);
+    await fixture.ctx.withBookTranslationLease('example',async lock=>{
+        fixture.heartbeat();
+        await Promise.all([lock.check(),lock.check(true)]);
+        await lock.check(true);
+    });
+    assert.deepEqual(fixture.actions,['acquire','renew','renew','renew','acquire','release']);
+    assert.equal(fixture.clears(),1);
+});
+test('A competing device wins a lease conflict and no further writes are authorized',async()=>{
+    const f=leaseFixture([true,false,false,false]);
+    await f.ctx.withBookTranslationLease('example',async lock=>{
+        await assert.rejects(lock.check(true),/Another session/);
+        await assert.rejects(lock.check(),/Another session/);
+    });
+    assert.deepEqual(f.actions,['acquire','renew','acquire','release']);
+});
+test('Lease retry promptly stops when accounts change or connectivity is lost',async()=>{
+    const f=leaseFixture([true,'timeout','timeout','timeout',true]);
+    await f.ctx.withBookTranslationLease('example',async lock=>{
+        await assert.rejects(lock.check(true),/three attempts/);
+        f.ctx.userId='other';
+        await assert.rejects(lock.check(),/Account changed/);
+    });
+    assert.deepEqual(f.actions,['acquire','renew','renew','renew']);
+});
+
+test('Resuming under a lease skips obsolete empty legacy writes and retries only real translations',async()=>{
+    const ack=[],sent=[];
+    const entries=[['empty',{mutationId:'v1',chapter:{text_ka:null,translation_state:{ka:{mode:'refine'}}}}],
+        ['valid',{mutationId:'v2',chapter:{text_ka:'ქართული ტექსტი',translation_state:{ka:{mode:'refine'}}}}]];
+    const ctx=vm.createContext({userId:'one',isReady:()=>true,listPendingChapterDeltas:async()=>entries,
+        window:{EngbotJobStore:{acknowledgeMutation:async(...args)=>ack.push(args)}},getPendingDeltaCount:async()=>0,
+        saveChapterDelta:async(book,ch,idx,opts)=>{sent.push([ch.text_ka,opts.leaseToken]);return {ok:true};}});
+    vm.runInContext(section(supabaseStoreJs,'async function flushPendingChapterDeltas(', 'async function getPendingDeltaCount('),ctx);
+    await ctx.flushPendingChapterDeltas('book',{leaseToken:'valid-token',check:async()=>{}});
+    assert.deepEqual(ack,[['empty','v1']]);
+    assert.deepEqual(sent,[['ქართული ტექსტი','valid-token']]);
 });

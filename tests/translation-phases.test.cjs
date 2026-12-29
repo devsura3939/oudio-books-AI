@@ -166,3 +166,24 @@ test('Explicit negations survive the browser acceptance gate in both directions'
     assert.equal(core.assessTranslation('მან კარი არ გააღო.', 'She opened the door.', 'en').reason, 'check_negation');
     assert.ok(core.assessTranslation('She did not open the door.', 'მან კარი არ გააღო.', 'ka').ok);
 });
+
+test('Local-first Ensemble accepts a healthy Georgian draft without cloud credits and attributes the result',async()=>{
+    const {engine,calls}=setup({preferLocal:true,ensembleMode:true,allowBackendFallback:true});
+    const selected=[];
+    assert.equal(await engine.translate(source,'ka',{mode:'budget',onResult:id=>selected.push(id)}),edited);
+    assert.deepEqual(calls,['local']);
+    assert.deepEqual(selected,['lm_studio']);
+});
+test('When the local draft fails and cloud credits are unavailable Ensemble uses the accepted machine result',async()=>{
+    let cloud=0;
+    const stages=[];
+    const {engine}=setup({preferLocal:true,ensembleMode:true,allowBackendFallback:true,
+        onStage:s=>stages.push(s),local:async()=>null,cloud:async()=>{cloud++;return null;},
+        machine:async(s,t,signal,meta)=>{meta.onMachine('kona2');return baseline;}});
+    const selected=[];
+    assert.equal(await engine.translate(source,'ka',{mode:'budget',onResult:id=>selected.push(id)}),baseline);
+    assert.deepEqual(selected,['kona2']);
+    assert.equal(stages.filter(s=>s==='LM Studio · draft').length,1);
+    assert.equal(stages.filter(s=>s==='LM Studio · edit').length,1);
+    assert.equal(cloud,1);
+});

@@ -6075,7 +6075,7 @@ function renderToCDrawerList() {
     // 3. Chapters List with Clean Index Pill & Bookmark Badges (batched in DocumentFragment)
     book.chapters.forEach((chap, idx) => {
         const isCurrent = String(chap.id) === String(readerChapterId);
-        const hasKa = !!(chap.text_ka && chap.text_ka.trim().length > 0) || chap.translation_state?.ka?.status === 'complete';
+        const hasKa = hasSavedTranslation(chap, 'ka');
         const chapBmCount = bookmarksByChapter.get(String(chap.id)) || 0;
         const btn = document.createElement('button');
         btn.className = `toc-chapter-item w-full text-left p-2.5 rounded-xl border transition flex items-center justify-between gap-2.5 ${isCurrent ? 'bg-primary-container/18 border-primary-container/50 text-white font-semibold shadow-[0_0_0_1px_rgba(46,230,197,0.18)]' : 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.08] text-on-surface'}`;
@@ -12404,18 +12404,7 @@ function setTranslationStage(stage) {
         el.textContent = stage;
         return;
     }
-    let display = stage;
-    if (/ensemble/i.test(stage)) {
-        display = '✨ Dual-AI Ensemble (Kona 3.8B + LM Studio)';
-    } else if (/gemini/i.test(stage)) {
-        display = '✨ Frontier AI (Gemini 2.5 Flash)';
-    } else if (/kona/i.test(stage)) {
-        display = '⚡ Native Server AI (Kona 3.8B)';
-    } else if (/server ai/i.test(stage)) {
-        display = '✨ Server AI (Gemini Flash)';
-    } else if (/machine|deterministic/i.test(stage)) {
-        display = '⚡ Neural Engine + Georgian Pro Synthesizer';
-    }
+    const display = stage;
     el.textContent = display.endsWith('…') ? display : display + '…';
 }
 function translationFailure(stage, message) {
@@ -12900,6 +12889,10 @@ function startTranslationTimeTicker() {
             return;
         }
         renderTranslationTimingUI();
+        if (typeof updateChunkRate === 'function') updateChunkRate(false);
+        if (typeof activeTranslationJob !== 'undefined' && activeTranslationJob && !translationPanelMinimized) {
+            renderAdminTranslationTelemetry(activeTranslationJob, activeTranslationBook);
+        }
     }, 1000);
 }
 
@@ -13010,28 +13003,10 @@ function updateMiniDock() {
 function appendChunkLog(idx, engine, preview) {
     if (!DOM.wbChunkLog) return;
     const row = document.createElement('div');
-    let engineClass = 'ai';
-    let engineLabel = 'AI';
-    if (engine === 'ensemble' || engine === 'kona+loc') {
-        engineClass = 'ensemble';
-        engineLabel = 'KONA+LOC';
-    } else if (engine === 'kona') {
-        engineClass = 'kona';
-        engineLabel = 'KONA';
-    } else if (engine === 'local') {
-        engineClass = 'local';
-        engineLabel = 'LOC';
-    } else if (engine === 'rules') {
-        engineClass = 'rules';
-        engineLabel = 'NMT';
-    } else if (engine === 'raw') {
-        engineClass = 'rules';
-        engineLabel = 'TM';
-    } else if (engine === 'fail') {
-        engineClass = 'fail';
-        engineLabel = 'ERR';
-    }
-    row.innerHTML = `<span class="chunk-idx">#${idx}</span><span class="chunk-engine ${engineClass}">${engineLabel}</span><span class="chunk-text">${escapeHtml(preview)}</span>`;
+    const label = translationEngineLabels[acceptedEngineKey(engine)];
+    const style = engine === 'lm_studio' ? 'local' : engine === 'kona2' ? 'kona' : engine === 'refine' ? 'rules' : 'ai';
+    row.innerHTML = '<span class="chunk-idx">#' + escapeHtml(idx) + '</span> <span class="chunk-engine ' + style + '">' +
+        escapeHtml(label) + '</span> <span class="chunk-text">' + escapeHtml(preview) + '</span>';
     DOM.wbChunkLog.appendChild(row);
     // Keep only the last 50 rows
     while (DOM.wbChunkLog.children.length > 50) {
@@ -13040,13 +13015,14 @@ function appendChunkLog(idx, engine, preview) {
     DOM.wbChunkLog.scrollTop = DOM.wbChunkLog.scrollHeight;
 }
 
-function updateChunkRate() {
+function updateChunkRate(accepted = true) {
     if (!DOM.wbChunkRate) return;
     const now = Date.now();
-    translationChunkTimestamps.push(now);
+    if (accepted) translationChunkTimestamps.push(now);
     // Keep only timestamps from the last 60 seconds
     translationChunkTimestamps = translationChunkTimestamps.filter(t => now - t < 60000);
-    DOM.wbChunkRate.textContent = `${translationChunkTimestamps.length} chunks/min`;
+    const refining = typeof activeTranslationJob !== 'undefined' && activeTranslationJob?.mode === 'refine';
+    DOM.wbChunkRate.textContent = translationChunkTimestamps.length + (refining ? ' chapters/min' : ' chunks/min');
 }
 
 function buildChapterQueue(book = null, job = null) {
@@ -13056,8 +13032,7 @@ function buildChapterQueue(book = null, job = null) {
     b.chapters.forEach((chap, idx) => {
         const row = document.createElement('div');
         row.dataset.chapterIdx = idx;
-        const key = String(chap.id ?? idx);
-        const hasKa = !!(chap.text_ka && chap.text_ka.trim().length > 0) || (job?.chapters?.[key]?.status === 'complete');
+        const hasKa = hasSavedTranslation(chap, job?.targetLang || 'ka');
         if (hasKa) row.className = 'ch-done';
         row.innerHTML = `<span class="ch-status-icon">${hasKa ? '✅' : '⏳'}</span><span class="ch-title">${escapeHtml(EngbotCore.chapterTitle(chap, readerActive ? readerLang : currentLang))}</span><span class="ch-pct">${hasKa ? '100%' : '—'}</span>`;
         DOM.wbChapterQueue.appendChild(row);
@@ -13253,11 +13228,12 @@ function setPrimaryTranslationEngine(engine) {
     }
     phaseTranslator = null; // force reload with new preference
     machineTranslator = null;
-    let msg = 'Dual-AI Ensemble (Server Kona + LM Studio)';
+    let msg = 'Ensemble · local first when available, with server or cloud fallback';
     if (engine === 'server_kona') msg = 'Server Native AI (Kona 3.8B Georgian LLM)';
     else if (engine === 'lm_studio') msg = 'Local Model (LM Studio)';
-    else if (engine === 'ensemble') msg = 'Dual-AI Ensemble (Server Kona + LM Studio)';
+    else if (engine === 'ensemble') msg = 'Ensemble · local first when available, with server or cloud fallback';
     else msg = 'Frontier AI (Gemini)';
+    if (typeof activeTranslationJob !== 'undefined' && activeTranslationJob?.telemetry) activeTranslationJob.telemetry.selected = engine;
     if (typeof showToast === 'function') showToast(`Primary translation engine: ${msg}`, 'info');
     if (typeof updateEngineSelectorUI === 'function') updateEngineSelectorUI();
     if (typeof renderAdminTranslationTelemetry === 'function' && typeof activeTranslationJob !== 'undefined' && activeTranslationJob) {
@@ -13369,7 +13345,8 @@ function getOptimalTranslationPipelineProfile(targetLang = 'ka', opts = {}) {
     const bookChapters = Number(opts && opts.bookChapters) || 0;
     const isBigBook = bookChapters >= 25;
 
-    if (isLmPrimary) {
+    const localEnsemble = adminRoute.kind === 'auto' && pref === 'ensemble' && hasLocal;
+    if (isLmPrimary || localEnsemble) {
         const modelId = String(window.EngbotLmStudio?.settings?.()?.model || '');
         const modelProfile = (typeof getLocalLmStudioModelProfile === 'function')
             ? getLocalLmStudioModelProfile(modelId)
@@ -13390,11 +13367,11 @@ function getOptimalTranslationPipelineProfile(targetLang = 'ka', opts = {}) {
             concurrency: 1,
             timeoutMs: Number(modelProfile.timeoutMs || 120000),
             interChunkDelayMs: 0,
-            localOnly: true,
+            localOnly: isLmPrimary,
             preferLocal: true,
-            allowBackendFallback: false,
+            allowBackendFallback: localEnsemble,
             modelProfile,
-            hasRealCloud: false,
+            hasRealCloud: localEnsemble && hasRealCloud,
             hasLocal,
         };
     }
@@ -13482,7 +13459,7 @@ function getPhaseTranslator() {
                         throw err;
                     }
                 }
-                return deterministicTranslateChunk(source, target, meta?.before || '', meta?.after || '', meta?.chapterBrief || '', meta?.onReject);
+                return deterministicTranslateChunk(source, target, meta?.before || '', meta?.after || '', meta?.chapterBrief || '', meta?.onReject, meta?.onMachine);
             },
             local: async (prompt, options) => {
                 const t0 = Date.now();
@@ -13538,7 +13515,7 @@ function getPhaseTranslator() {
                 else if (/Local neural/.test(stage)) recordEngineUse('offline');
                 else recordEngineUse('ai');
             },
-            preferLocal: isLmOnly,
+            preferLocal: isLmOnly || (isEnsemble && hasLocal),
             localOnly: isLmOnly,
             allowBackendFallback: !isLmOnly,
             kvCacheLayout: true,
@@ -13652,7 +13629,7 @@ function finishMachineTranslation(source, output, targetLang) {
     }
     return assessTranslation(source, refined, targetLang).ok ? refined : assessTranslation(source, output, targetLang).ok ? output : null;
 }
-async function translateChunkLocal(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '', onReject) {
+async function translateChunkLocal(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '', onReject, onAcceptedEngine) {
     const signal = translationRequestController?.signal;
     const bookRef = activeTranslationBook || currentBook;
     const effectiveBrief = String(chapterBrief || (typeof activeChapterContextBrief !== 'undefined' ? activeChapterContextBrief : '') || '').trim();
@@ -13715,6 +13692,7 @@ async function translateChunkLocal(clean, targetLang, contextBefore = '', contex
         ? activeChapterBriefObj
         : undefined;
     const extraOpts = {
+        onAcceptedEngine,
         context_before: combinedBefore,
         context_after: contextAfter,
         glossary: Array.isArray(bookRef?.glossary) && bookRef.glossary.length ? bookRef.glossary : undefined,
@@ -13752,8 +13730,8 @@ async function translateChunkLocal(clean, targetLang, contextBefore = '', contex
 // The local tier is the source of truth for bulk work. It may use the small
 // server translator or Google/MyMemory,
 // but it always returns before an optional provider correction is considered.
-async function deterministicTranslateChunk(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '', onReject) {
-    const local = await translateChunkLocal(clean, targetLang, contextBefore, contextAfter, chapterBrief, onReject);
+async function deterministicTranslateChunk(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '', onReject, onAcceptedEngine) {
+    const local = await translateChunkLocal(clean, targetLang, contextBefore, contextAfter, chapterBrief, onReject, onAcceptedEngine);
     if (local && assessTranslation(clean, local, targetLang).ok) return local;
 
     return null;
@@ -13922,7 +13900,7 @@ window.isComplexOrHighValueSegment = isComplexOrHighValueSegment;
 // accepted baseline. Tier A is an optional correction pass for difficult
 // chunks; provider failure, quota exhaustion, malformed review, or timeout
 // simply leaves the baseline in place and never pauses the book.
-async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', contextAfter = '', chapterBrief = '', onReject) {
+async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', contextAfter = '', chapterBrief = '', onReject, onResult) {
     if (!text || !text.trim()) return '';
     const clean = text.trim();
     // Preserve standalone Roman numeral headings ("I", "II", "III", "IV") verbatim so "I" is never mistranslated as "მე"
@@ -13984,8 +13962,8 @@ async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', 
             packGuidance,
             entityLocks,
             modelProfile,
-            onReject,
-            preferLocal: lmPrimary,
+            onReject, onResult,
+            preferLocal: lmPrimary || undefined,
             localOnly: lmPrimary,
             allowBackendFallback: !lmPrimary,
             signal:translationRequestController?.signal,
@@ -14014,6 +13992,7 @@ async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', 
                 if (directLm && assessTranslation(clean, directLm, targetLang).ok) {
                     setTranslationStage('LM Studio · Direct translation');
                     recordEngineUse('lm_studio');
+                    onResult?.('lm_studio');
                     return directLm;
                 }
             } catch (_) {}
@@ -14025,6 +14004,7 @@ async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', 
                 if (cloudRecovery && assessTranslation(clean, cloudRecovery, targetLang).ok) {
                     setTranslationStage('Cloud AI · Reassurance');
                     recordEngineUse('cloud_ai');
+                    onResult?.('cloud_ai');
                     return cloudRecovery;
                 }
             } catch (_) {}
@@ -14247,7 +14227,8 @@ async function resumeTranslationJobIfAny() {
         const book = books.find(b => String(b.id) === String(job.bookId));
         if (!book) return;
         if (currentBook?.id !== book.id) await selectBook(book.id, false);
-        const chapNum = (Number(job.chapterIndex ?? job.chapterIdx ?? 0) || 0) + 1;
+        const missing = book.chapters?.findIndex(ch => !hasSavedTranslation(ch, job.targetLang || 'ka'));
+        const chapNum = (missing >= 0 && !job.retranslate ? missing : Number(job.chapterIndex ?? job.chapterIdx ?? 0) || 0) + 1;
         const totalChaps = Number(job.totalChapters || book.chapters?.length || 0);
         if (job.status === 'running' && job.canResume) {
             if (typeof showToast === 'function') {
@@ -14258,7 +14239,9 @@ async function resumeTranslationJobIfAny() {
             if (job.lastError && typeof showWholeBookStop === 'function') {
                 const checkpoint = await loadTranslationJob(job.bookId).catch(() => null);
                 if (!isTranslatingWholeBook && currentBook?.id === book.id) {
-                    showWholeBookStop(checkpoint?.lastError || job.lastError, checkpoint || job);
+                    const restored = checkpoint || job;
+                    const verified = book.chapters.filter(c => hasSavedTranslation(c, restored.targetLang || 'ka'));
+                    showWholeBookStop(restored.lastError || job.lastError, {...restored, completedChapterIds: verified.map(c => c.id)});
                 }
             }
             if (typeof showToast === 'function') {
@@ -14376,6 +14359,55 @@ function buildTranslationChunks(chapterText, targetCharLimit = 1800, maxSentence
     return { chunks, chunkSentenceCounts, separators };
 }
 
+const translationEngineLabels = {
+    lm_studio:'LM Studio', kona2:'Kona', cloud_ai:'Server / Cloud AI', server:'Server AI', hybrid:'Server hybrid',
+    gemini:'Gemini', google:'Google MT', nllb:'NLLB', gemma:'Gemma', qwen:'Qwen', mymemory:'MyMemory',
+    cache:'Reused result', offline:'On-device MT', machine:'Machine translation', rules:'Rules / MT',
+    mixed:'Multiple sources', ensemble:'Earlier Ensemble runs', refine:'Georgian refinement', sentence_recovery:'Sentence recovery',
+    verbatim:'Symbols and headings', saved:'Saved', unknown:'Unattributed'
+};
+function acceptedEngineKey(engine) {
+    const id = String(engine || '').toLowerCase();
+    if (Object.hasOwn(translationEngineLabels, id)) return id;
+    if (['local_ai','local_llm'].includes(id)) return 'lm_studio';
+    if (id.includes('hybrid')) return 'hybrid';
+    if (id.includes('kona')) return 'kona2';
+    for (const key of ['gemini','google','gemma','nllb','qwen']) if (id.includes(key)) return key;
+    if (id === 'ai') return 'cloud_ai';
+    if (id === 'coalesced') return 'cache';
+    return 'unknown';
+}
+function recordAcceptedTranslation(job, engine, output, chapter, segment) {
+    const tel = job.telemetry;
+    const key = acceptedEngineKey(engine);
+    tel.engines ||= {};
+    tel.engines[key] = (tel.engines[key] || 0) + 1;
+    tel.totalChunks = (tel.totalChunks || 0) + 1;
+    tel.totalChars = (tel.totalChars || 0) + output.length;
+    tel.totalWords = (tel.totalWords || 0) + output.trim().split(/\s+/).filter(Boolean).length;
+    tel.lastEngine = key;
+    tel.lastChapter = chapter;
+    tel.lastSegment = segment;
+    return key;
+}
+
+function hasSavedTranslation(chapter, lang) {
+    const field = 'text_' + lang;
+    const text = chapter[field] ?? chapter.metadata?.[field];
+    const state = chapter.translation_state?.[lang];
+    const source = chapter.text ?? chapter.text_content ?? '';
+    if (typeof text !== 'string' || !text.trim() || !source.trim()) return false;
+    if (state && (state.status !== 'complete' || (state.source != null && state.source !== source))) return false;
+    if (!/\p{L}/u.test(source) || /^[IVXLCDM]{1,6}\.?$/.test(source.trim())) return true;
+    if (!(lang === 'ka' ? /[ა-ჰ]/u : /[A-Za-z]/).test(text)) return false;
+    // Earlier refinement runs could mark an empty or truncated one-request draft complete.
+    if (!state || state.mode === 'refine') {
+        if (source.length >= 100 && text.trim().length < source.trim().length * 0.35) return false;
+        if (!state && !assessTranslation(source, text, lang).ok) return false;
+    }
+    return true;
+}
+
 function savedTranslationLayout(checkpoint, source, sourceHash, targetLang, engineMode) {
     if (!checkpoint || (checkpoint.source !== source && checkpoint.sourceHash !== sourceHash)) return null;
     if (checkpoint.segmentLayout) return checkpoint.segmentLayout;
@@ -14469,7 +14501,8 @@ function segmentDiagnostics(job, chapter, segment, inputChars, localOnly) {
         events.push(event);
         if (events.length > 24) events.splice(0, events.length - 24);
     }
-    return {reject, get last() { return last; }};
+    let chosen = '';
+    return {reject, get last() { return last; }, choose: engine => { chosen = engine; }, get chosen() { return chosen; }};
 }
 async function reportTranslationStop(cloudJob, job, progress, message) {
     const report = translationReport(job);
@@ -14529,11 +14562,12 @@ function showWholeBookStop(message, job = null) {
     }
     const reason = document.getElementById('wbStopReason');
     if (reason) {
-        const completed = job?.completedCount ?? job?.completedChapterIds?.length;
+        const completed = job?.completedChapterIds?.length ?? job?.completedCount;
         const accepted = job?.currentChapterChunksDone;
         const counts = [];
         if (Number.isInteger(completed) && job.totalChapters) counts.push(`${completed} of ${job.totalChapters} chapters saved`);
         if (Number.isInteger(accepted) && job.currentChapterTotalChunks) counts.push(`${accepted} of ${job.currentChapterTotalChunks} segments saved on this device`);
+        if (job?.telemetry?.pending > 0) counts.push(job.telemetry.pending + ' pending cloud saves');
         reason.textContent = [String(message || 'Translation stopped.'), counts.join(' · ')].filter(Boolean).join('\n');
         reason.hidden = false;
     }
@@ -14660,6 +14694,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
         checkOwner();
         if (!usingCloud || !window.LuminaStore?.flushPendingChapterDeltas) return;
         const result = await window.LuminaStore.flushPendingChapterDeltas(targetBook.id, lock);
+        if (job?.telemetry) job.telemetry.pending = result.remaining;
         if (result.remaining > 0) {
             throw new Error(`Translation saved on this device. ${result.remaining} chapter writes still need cloud sync. Resume to retry.`);
         }
@@ -14668,10 +14703,16 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
         await lock.check?.();
         checkOwner();
         if (typeof saveTranslatedChapterDelta === 'function') {
-            return await saveTranslatedChapterDelta(bookObj, chapObj, chapIdx, {
+            const result = await saveTranslatedChapterDelta(bookObj, chapObj, chapIdx, {
                 ...opts, leaseToken: lock.leaseToken,
                 expectedTranslation: { language: targetLang, text: opts.previousText ?? chapObj[field] ?? '' },
             });
+            if (job?.telemetry && (result?.queued || job.telemetry.pending)) {
+                job.telemetry.pending = window.LuminaStore?.getPendingDeltaCount
+                    ? await window.LuminaStore.getPendingDeltaCount(bookObj.id).catch(() => null)
+                    : null;
+            }
+            return result;
         }
         await saveBookToDB(bookObj);
         return { ok: true, mode: 'full' };
@@ -14687,8 +14728,11 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
         try { resetLocalLatency(); } catch (_) {}
     }
 
-    const hasExistingTranslation = (targetBook.chapters || []).some(c => (c[field] && c[field].trim()) || (c.metadata?.[field] && c.metadata[field].trim()));
-    const isRefining = targetLang === 'ka' && !forceFromScratch && (saved?.mode === 'refine' || (!saved && !resume && hasExistingTranslation));
+    const firstGap = targetBook.chapters.findIndex(ch => !hasSavedTranslation(ch, targetLang));
+    const isRefining = targetLang === 'ka' && firstGap < 0 && !forceFromScratch &&
+        (saved?.mode === 'refine' || (!saved && !resume));
+    const recoveringPartial = !forceFromScratch && !isRefining && firstGap >= 0 &&
+        (!saved || saved.mode === 'refine') && targetBook.chapters.some(ch => hasSavedTranslation(ch, targetLang));
 
     const refineBanner = document.getElementById('wbRefiningModeBanner');
     if (refineBanner) refineBanner.classList.toggle('hidden', !isRefining);
@@ -14745,6 +14789,32 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             job = (saved?.targetLang === targetLang && saved.mode !== 'refine') ? saved : { bookId: targetBook.id, title: targetBook.title, targetLang, chapters: {} };
         }
         job.chapters ||= {};
+        if (!isRefining && !forceFromScratch) {
+            if (saved?.mode === 'refine' && firstGap >= 0) {
+                // Old refine cursors counted attempted chapters, even on an empty response.
+                job.cloudJobId = saved.cloudJobId;
+                job.chapterIndex = job.chapterIdx = firstGap;
+                job.mode = 'translate';
+            }
+            const completed = new Set((job.completedChapterIds || []).map(String));
+            targetBook.chapters.forEach((ch, idx) => {
+                const id = String(ch.id ?? idx);
+                if (!hasSavedTranslation(ch, targetLang)) {
+                    completed.delete(id);
+                    if (job.chapters[id]?.status === 'complete') delete job.chapters[id];
+                    return;
+                }
+                if (job.retranslate && !completed.has(id)) return;
+                if (job.chapters[id]?.outputs?.length) return;
+                ch.text ??= ch.text_content;
+                ch[field] ??= ch.metadata?.[field];
+                ch.translation_state ||= {};
+                ch.translation_state[targetLang] = {...ch.translation_state[targetLang], status: 'complete', source: ch.text};
+                completed.add(id);
+            });
+            job.completedChapterIds = Array.from(completed);
+            if (recoveringPartial) job.chapterIndex = job.chapterIdx = firstGap;
+        }
         job.retranslate = forceFromScratch || Boolean(job.retranslate);
         job.ownerId = ownerId;
         job.status = 'running';
@@ -14771,7 +14841,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             targetBook.glossary = job.bookGlossary.slice(0, 40);
         }
         if (typeof activeTranslationJob !== 'undefined') activeTranslationJob = job;
-        const preferredEngine = (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && localStorage.getItem('luminaPreferredTranslationEngine')) || (targetLang === 'ka' ? 'server_kona' : (window.EngbotLmStudio?.enabled() ? 'lm_studio' : 'auto'));
+        const preferredEngine = (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && localStorage.getItem('luminaPreferredTranslationEngine')) || 'ensemble';
         job.engineMode = preferredEngine;
         if (typeof setInterval === 'function') {
             heartbeatTimer = setInterval(() => {
@@ -14780,35 +14850,24 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             }, 15000);
             if (heartbeatTimer && typeof heartbeatTimer.unref === 'function') heartbeatTimer.unref();
         }
-        job.telemetry ||= saved?.telemetry || {
-            startedAt: Date.now(),
-            host: 'Oracle Cloud Ampere A1 (4 OCPU ARM64, 24 GB RAM)',
-            primaryModel: 'tbilisi-ai-lab/kona2-small-3.8B (Georgian Native AI · OCI)',
-            cost: '$0.00 / month (OCI Free Tier Always-Free)',
-            engines: {},
-            totalChunks: 0,
-            totalChars: 0,
-            totalWords: 0
-        };
-        if (preferredEngine === 'server_kona' || (targetLang === 'ka' && preferredEngine !== 'lm_studio' && !customProviderModel)) {
-            job.telemetry.primaryModel = 'tbilisi-ai-lab/kona2-small-3.8B (Georgian Native AI · OCI)';
-            job.telemetry.host = 'Oracle Cloud Ampere A1 (4 OCPU ARM64, 24 GB RAM)';
-            job.telemetry.cost = '$0.00 / month (OCI Free Tier Always-Free)';
-        } else if (preferredEngine === 'lm_studio' || window.EngbotLmStudio?.enabled()) {
-            const localMod = window.EngbotLmStudio.settings()?.model || 'Local Model';
-            job.telemetry.primaryModel = `LM Studio · ${localMod}`;
-            job.telemetry.host = 'Local Machine (LM Studio · GPU/CPU)';
-            job.telemetry.cost = '$0.00 (Local Private Inference)';
-        } else if (customProviderModel) {
-            job.telemetry.primaryModel = `Custom · ${customProviderModel}`;
-            job.telemetry.host = customProviderUrl || 'Custom LLM Server';
-        } else if (openRouterModel) {
-            job.telemetry.primaryModel = `OpenRouter · ${openRouterModel}`;
-            job.telemetry.host = 'OpenRouter Cloud';
-        } else if (geminiModel) {
-            job.telemetry.primaryModel = `Gemini · ${geminiModel}`;
-            job.telemetry.host = 'Google AI Cloud';
+        job.telemetry ||= {startedAt: Date.now(), engines: {}, totalChunks: 0, totalChars: 0, totalWords: 0};
+        delete job.telemetry.completedAt;
+        if (isRefining) job.completedChapterIds = targetBook.chapters.map((c, idx) => String(c.id ?? idx));
+        job.telemetry.mode = isRefining ? 'refine' : 'translate';
+        job.telemetry.selected = preferredEngine;
+        job.telemetry.pending = usingCloud && window.LuminaStore?.getPendingDeltaCount
+            ? await window.LuminaStore.getPendingDeltaCount(targetBook.id).catch(() => null) : 0;
+        if (DOM.wbCharCounter) DOM.wbCharCounter.textContent = (job.telemetry.totalChars || 0).toLocaleString() + ' characters accepted';
+        const recent = [];
+        const resumeIndex = job.chapterIndex || 0;
+        for (let k = Math.max(0, resumeIndex - 3); k < resumeIndex; k++) {
+            const text = targetBook.chapters[k]?.[field];
+            if (text) recent.push(['Ch. ' + (k + 1), 'saved', text.slice(0, 100)]);
         }
+        job.partialChapterChunks.forEach((part, k) => {
+            if (part) recent.push([(resumeIndex + 1) + '.' + (k + 1), 'saved', part.slice(0, 100)]);
+        });
+        for (const row of recent.slice(-8)) appendChunkLog(...row);
         if (saved?.minimized) {
             minimizeTranslationPanel();
         } else {
@@ -14825,7 +14884,18 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
 
         if (window.LuminaStore?.createJob && usingCloud) {
             cloudJob = await window.LuminaStore.createJob(targetBook.id, isRefining ? 'refine' : 'parse', job.totalChapters, isRefining ? `Refining ${targetName} edition` : `Translating to ${targetName}`, job.cloudJobId);
-            if (cloudJob) job.cloudJobId = cloudJob.id;
+            if (cloudJob) {
+                job.cloudJobId = cloudJob.id;
+                if (recoveringPartial) await cloudJob.update(job.completedChapterIds.length, job.totalChapters, 'running',
+                    'Resuming translation at chapter ' + (firstGap + 1) + ' after checking saved chapters');
+            }
+        }
+        if (job.telemetry.pending > 0 && lock.leaseToken && window.LuminaStore?.flushPendingChapterDeltas) {
+            // Retry journaled chapter writes under this lease before doing more inference.
+            setTranslationStage('Syncing saved chapters');
+            const sync = await window.LuminaStore.flushPendingChapterDeltas(targetBook.id, lock);
+            job.telemetry.pending = sync.remaining;
+            await saveTranslationJob(job);
         }
         const runSignal = translationRequestController?.signal;
         if (localPrimary || window.EngbotLmStudio?.available?.()) {
@@ -14863,8 +14933,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 if (cancelTranslationFlag) break;
                 if (typeof yieldMainThread === 'function') await yieldMainThread();
                 const chapter = targetBook.chapters[index];
-                const source = chapter.text_content || chapter.text || '';
-                let draft = chapter[field] || chapter.metadata?.[field] || '';
+                const source = chapter.text ?? chapter.text_content ?? '';
+                const draft = chapter[field] ?? chapter.metadata?.[field] ?? '';
                 const chapT0 = Date.now();
                 if (typeof activeTranslationTimeTracker !== 'undefined' && activeTranslationTimeTracker) {
                     activeTranslationTimeTracker.setPhase('Refining');
@@ -14884,21 +14954,11 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 if (DOM.wbLiveOriginal) DOM.wbLiveOriginal.textContent = source.slice(0, 300) + (source.length > 300 ? '…' : '');
                 if (DOM.wbLiveGeorgian) DOM.wbLiveGeorgian.textContent = draft ? draft.slice(0, 300) + (draft.length > 300 ? '…' : '') : 'Refining narrative prose…';
 
-                // 1. Reflow English source paragraphs
-                if (typeof EngbotCore !== 'undefined' && EngbotCore.reflowNarrativeParagraphs && source) {
-                    chapter.text_content = EngbotCore.reflowNarrativeParagraphs(source);
-                    chapter.text = chapter.text_content;
-                }
-
-                // 2. Draft fallback if chapter was not translated yet
+                // Refinement operates on an existing edition only. Never replace the source
+                // or feed a whole untranslated chapter through a single model request.
+                if (!hasSavedTranslation(chapter, targetLang)) throw new Error('Missing translation at chapter ' + (index + 1) + '. Resume to translate it in segments.');
+                chapter.text ??= source;
                 let refined = draft;
-                if (!refined || !refined.trim()) {
-                    if (typeof translateChunkSmart === 'function') {
-                        refined = await translateChunkSmart(source, targetLang, '', '');
-                    } else if (typeof translateChunkAI === 'function') {
-                        refined = await translateChunkAI(source, targetLang, '', '', true);
-                    }
-                }
 
                 // 3. Reflow Georgian narrative paragraphs
                 if (typeof EngbotCore !== 'undefined' && EngbotCore.reflowNarrativeParagraphs && refined) {
@@ -14948,6 +15008,9 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     chapter.translation_history.push({ language: targetLang, text: chapter[field], savedAt: new Date().toISOString() });
                     if (chapter.translation_history.length > 2) chapter.translation_history.splice(0, chapter.translation_history.length - 2);
                 }
+                if (!refined?.trim() || refined.trim().length < draft.trim().length * 0.6) {
+                    throw new Error('Refinement returned incomplete text at chapter ' + (index + 1) + '. The original translation is retained.');
+                }
                 chapter[field] = refined;
                 chapter.metadata = chapter.metadata || {};
                 chapter.metadata[field] = refined;
@@ -14964,6 +15027,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     nonBlocking: isBigBook && usingCloud,
                 });
                 completed++;
+                recordAcceptedTranslation(job, 'refine', refined, index + 1, 0);
                 if (typeof activeTranslationTimeTracker !== 'undefined' && activeTranslationTimeTracker) {
                     activeTranslationTimeTracker.recordCompletedUnit(Math.max(1, source.length), Math.max(50, Date.now() - chapT0), { engineKey: 'refine' });
                     job.telemetry.elapsedActiveMs = activeTranslationTimeTracker.snapshot().elapsedMs;
@@ -14973,6 +15037,12 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 job.chapterIndex = index + 1;
                 await saveTranslationJob(job);
                 updateChapterQueueStatus(-1, index);
+                appendChunkLog('Ch. ' + (index + 1), 'refine', refined.slice(0, 100));
+                updateChunkRate();
+                if (DOM.wbLiveGeorgian) DOM.wbLiveGeorgian.textContent = refined.slice(0, 300);
+                if (DOM.wbCharCounter) DOM.wbCharCounter.textContent = job.telemetry.totalChars.toLocaleString() + ' characters reviewed';
+                if (DOM.wbSentenceCounter) DOM.wbSentenceCounter.textContent = completed + ' of ' + job.totalChapters + ' chapters reviewed';
+                if (typeof renderAdminTranslationTelemetry === 'function') renderAdminTranslationTelemetry(job, targetBook);
 
                 const refineSnap = (typeof activeTranslationTimeTracker !== 'undefined' && activeTranslationTimeTracker) ? activeTranslationTimeTracker.snapshot() : null;
                 const pct = refineSnap ? refineSnap.pct : Math.round((completed / job.totalChapters) * 100);
@@ -15014,9 +15084,9 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 if (typeof renderTranslationTimingUI === 'function') renderTranslationTimingUI();
                 if (typeof stopTranslationTimeTicker === 'function') stopTranslationTimeTicker();
             }
+            await syncAcceptedChapters();
             job.telemetry.completedAt = Date.now();
             targetBook.translation_telemetry = JSON.parse(JSON.stringify(job.telemetry));
-            await syncAcceptedChapters();
             if (usingCloud && lock.leaseToken) {
                 const finalIndex = targetBook.chapters.length - 1;
                 await commitChapterSave(targetBook, targetBook.chapters[finalIndex], finalIndex, { syncMetadata: true });
@@ -15084,7 +15154,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
         // Initialize character-weighted live time & ETA tracker across the entire book
         const completedIdSet = new Set(Array.isArray(job.completedChapterIds) ? job.completedChapterIds.map(String) : []);
         const chapterMeta = (targetBook.chapters || []).map((ch, idx) => {
-            const srcText = ch.text || '';
+            const srcText = ch.text ?? ch.text_content ?? '';
             const srcHash = _hashTranslationSource(srcText);
             const key = String(ch.id ?? idx);
             const existingCp = job.chapters[key];
@@ -15096,7 +15166,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             const built = reuseLayout ? oldChunks : splitChapter(prepared, defaultLayout);
             const chChars = built.chunks.reduce((s, c) => s + c.length, 0) || srcText.length;
             let doneChars = 0;
-            const hasCommittedChap = Boolean(ch[field] && String(ch[field]).trim());
+            const hasCommittedChap = completedIdSet.has(key) && hasSavedTranslation(ch, targetLang);
             const cpComplete = Boolean(
                 existingCp &&
                 existingCp.status === 'complete' &&
@@ -15107,7 +15177,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 ((ch.translation_state?.[targetLang]?.status === 'complete' && ch.translation_state[targetLang].source === srcText) ||
                  completedIdSet.has(key))
             );
-            if (cpComplete || bookStateComplete) {
+            if ((cpComplete && hasCommittedChap) || bookStateComplete) {
                 doneChars = chChars;
             } else if (existingCp && (existingCp.source === srcText || existingCp.sourceHash === srcHash) && existingCp.outputs?.length === built.chunks.length) {
                 for (let ci = 0; ci < built.chunks.length; ci++) {
@@ -15182,13 +15252,14 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             checkOwner();
             if (cancelTranslationFlag) break;
             const chapter = targetBook.chapters[index];
-            const source = chapter.text || '';
+            const source = chapter.text ?? chapter.text_content ?? '';
+            chapter.text ??= source;
             const {srcHash, built: {chunks, separators}, segmentLayout, reuseLayout} = chapterMeta[index];
             const key = String(chapter.id ?? index);
             let checkpoint = job.chapters[key];
 
             // Resume fast-path: NEVER re-translate chapters already completed in checkpoint or committed on the book!
-            const hasCommittedTranslation = Boolean(chapter[field] && String(chapter[field]).trim());
+            const hasCommittedTranslation = completedIdSet.has(key) && hasSavedTranslation(chapter, targetLang);
             const alreadyCompleteInCheckpoint = Boolean(
                 checkpoint &&
                 checkpoint.status === 'complete' &&
@@ -15305,7 +15376,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 const startedAt = Date.now();
                 const trace = segmentDiagnostics(job, index + 1, idx + 1, chunks[idx].length, isLmOnly);
                 const promise = (typeof translateChunkSmart === 'function'
-                    ? translateChunkSmart(chunks[idx], targetLang, beforeCtx, chunks[idx + 1] || '', activeChapterContextBrief, trace.reject)
+                    ? translateChunkSmart(chunks[idx], targetLang, beforeCtx, chunks[idx + 1] || '', activeChapterContextBrief, trace.reject, trace.choose)
                     : translateChunkAI(chunks[idx], targetLang, beforeCtx, chunks[idx + 1] || '', true)
                 ).catch(err => ({ __chunkErr: err }));
                 inFlightChunks.set(idx, { promise, startedAt, trace });
@@ -15348,7 +15419,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 } else {
                     const beforeCtx = buildContinuityContext(i);
                     chunkPromise = (typeof translateChunkSmart === 'function'
-                        ? translateChunkSmart(chunks[i], targetLang, beforeCtx, chunks[i + 1] || '', activeChapterContextBrief, trace.reject)
+                        ? translateChunkSmart(chunks[i], targetLang, beforeCtx, chunks[i + 1] || '', activeChapterContextBrief, trace.reject, trace.choose)
                         : translateChunkAI(chunks[i], targetLang, beforeCtx, chunks[i + 1] || '', true));
                 }
 
@@ -15392,12 +15463,12 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                                         setTranslationStage('Server AI · Offload recovery');
                                         output = await translateChunkAI(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', isDoubted);
                                         if (output && assessTranslation(chunks[i], output, targetLang).ok) {
-                                            lastTranslationEngine = 'cloud_ai';
+                                            trace.choose('cloud_ai');
                                         }
                                     } catch (_) {}
                                 }
                                 if (!output || !assessTranslation(chunks[i], output, targetLang).ok) {
-                                    output = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '');
+                                    output = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', '', trace.reject, trace.choose);
                                 }
                             }
                         } else {
@@ -15412,12 +15483,12 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                                 try {
                                     output = await translateChunkAI(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', isDoubted);
                                     if (output && assessTranslation(chunks[i], output, targetLang).ok) {
-                                        lastTranslationEngine = 'cloud_ai';
+                                        trace.choose('cloud_ai');
                                     }
                                 } catch (_) {}
                             }
                             if (!output || !assessTranslation(chunks[i], output, targetLang).ok) {
-                                output = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '');
+                                output = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', '', trace.reject, trace.choose);
                             }
                         }
                     }
@@ -15541,7 +15612,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                         if (polished) {
                             output = polished;
                             assessment = { ok: true };
-                            lastTranslationEngine = 'lm_studio';
+                            trace.choose('lm_studio');
                         }
                     } catch (err) { failedAttempt('direct', err); }
                 }
@@ -15554,7 +15625,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                         if (polished) {
                             output = polished;
                             assessment = { ok: true };
-                            lastTranslationEngine = 'cloud_ai';
+                            trace.choose('cloud_ai');
                         }
                     } catch (err) { failedAttempt('cloud', err); }
                 }
@@ -15565,7 +15636,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                             translationMachine().unpause();
                             translationMachine().resetCooldowns?.();
                         }
-                        const fallbackOut = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', '', trace.reject);
+                        const fallbackOut = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', '', trace.reject, trace.choose);
                         const polished = checkedAttempt('neural', fallbackOut);
                         if (polished) {
                             output = polished;
@@ -15606,7 +15677,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                             if (joined) {
                                 output = checkedAttempt('join', joined);
                                 assessment = {ok: Boolean(output)};
-                                if (output && isLmOnly) lastTranslationEngine = 'lm_studio';
+                                if (output) trace.choose(isLmOnly ? 'lm_studio' : 'sentence_recovery');
                             }
                         }
                     } catch (err) { failedAttempt('sentence', err); }
@@ -15640,7 +15711,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                             if (polished) {
                                 output = polished;
                                 assessment = { ok: true };
-                                lastTranslationEngine = 'cloud_ai';
+                                trace.choose('cloud_ai');
                                 break;
                             }
                         } catch (err) { failedAttempt('cloud', err); }
@@ -15660,14 +15731,14 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                             if (polished) {
                                 output = polished;
                                 assessment = { ok: true };
-                                lastTranslationEngine = 'lm_studio';
+                                trace.choose('lm_studio');
                                 break;
                             }
                         } catch (err) { failedAttempt('retry', err); }
                     }
                     if (!assessment.ok && !isLmOnly && typeof translateChunkLocal === 'function') {
                         try {
-                            const retryLocal = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', '', trace.reject);
+                            const retryLocal = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', '', trace.reject, trace.choose);
                             const polished = checkedAttempt('neural', retryLocal);
                             if (polished) {
                                 output = polished;
@@ -15682,6 +15753,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 // Never mark rejected prose as translated just because it contains a word like "house".
                 if (!assessment.ok && !/\p{L}/u.test(chunks[i])) {
                     output = chunks[i];
+                    trace.choose('verbatim');
                     assessment = {ok: true};
                 }
                 if (!assessment.ok) {
@@ -15698,6 +15770,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                         localRecoveryExhausted: Boolean(isLmOnly && (event || lmHealth?.inCooldown)),
                     });
                 }
+                const engKey = recordAcceptedTranslation(job, trace.chosen || (isLmOnly ? 'lm_studio' : 'unknown'), output, index + 1, i + 1);
                 checkpoint.outputs[i] = output;
                 job.consecutiveErrors = 0;
                 job.lastError = null;
@@ -15708,29 +15781,6 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     en: String(targetLang === 'ka' ? chunks[i] : output).slice(-240),
                     ka: String(targetLang === 'ka' ? output : chunks[i]).slice(-280),
                 }].slice(-3);
-                await lock.check?.();
-                await saveTranslationJob(job, key);
-                if (!cancelTranslationFlag && activeConcurrency > 1 && i + 1 < chunks.length) {
-                    fillWindow(i + 1);
-                }
-                // Adaptive pacing on non-LM-Studio big books to prevent backend / Google 429 bursts
-                if (!isLmOnly && !cancelTranslationFlag && pipelineProfile.interChunkDelayMs > 0 && i + 1 < chunks.length) {
-                    await interruptibleSleep(pipelineProfile.interChunkDelayMs);
-                }
-                const prefEngine = (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && localStorage.getItem('luminaPreferredTranslationEngine')) || 'ensemble';
-                let engKey = isLmOnly ? 'lm_studio' : (lastTranslationEngine || 'kona2');
-                if (!isLmOnly && typeof currentChunkEngines !== 'undefined' && currentChunkEngines) {
-                    if (currentChunkEngines.has('ensemble') ||
-                        ((currentChunkEngines.has('kona2') || currentChunkEngines.has('server') || currentChunkEngines.has('cloud_ai') || currentChunkEngines.has('ai')) && currentChunkEngines.has('lm_studio'))) {
-                        engKey = 'ensemble';
-                    } else if (prefEngine === 'ensemble' && (currentChunkEngines.has('lm_studio') || currentChunkEngines.has('kona2') || currentChunkEngines.has('server') || currentChunkEngines.has('cloud_ai') || currentChunkEngines.has('ai'))) {
-                        engKey = 'ensemble';
-                    }
-                }
-                job.telemetry.engines[engKey] = (job.telemetry.engines[engKey] || 0) + 1;
-                job.telemetry.totalChunks = (job.telemetry.totalChunks || 0) + 1;
-                job.telemetry.totalChars = (job.telemetry.totalChars || 0) + output.length;
-                job.telemetry.totalWords = (job.telemetry.totalWords || 0) + (output.trim().split(/\s+/).filter(Boolean).length || 0);
                 if (typeof activeTranslationTimeTracker !== 'undefined' && activeTranslationTimeTracker) {
                     const chunkDurMs = Math.max(50, Date.now() - chunkOrigStart);
                     activeTranslationTimeTracker.recordCompletedUnit(chunks[i].length, chunkDurMs, { engineKey: engKey, concurrency: activeConcurrency });
@@ -15738,14 +15788,17 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     if (typeof renderTranslationTimingUI === 'function') renderTranslationTimingUI();
                 }
 
-                let logEng = 'ai';
-                if (engKey === 'ensemble') logEng = 'ensemble';
-                else if (engKey.includes('kona') || engKey === 'server') logEng = 'kona';
-                else if (engKey === 'lm_studio' || engKey === 'local_ai') logEng = 'local';
-                else if (engKey === 'rules' || engKey.includes('google')) logEng = 'rules';
-                else if (engKey === 'raw' || engKey.includes('mymemory')) logEng = 'raw';
-                appendChunkLog(i + 1, logEng, output.slice(0, 100));
+                await lock.check?.();
+                await saveTranslationJob(job, key);
+                appendChunkLog((index + 1) + '.' + (i + 1), engKey, output.slice(0, 100));
                 updateChunkRate();
+                if (!cancelTranslationFlag && activeConcurrency > 1 && i + 1 < chunks.length) {
+                    fillWindow(i + 1);
+                }
+                // Adaptive pacing on non-LM-Studio big books to prevent backend / Google 429 bursts
+                if (!isLmOnly && !cancelTranslationFlag && pipelineProfile.interChunkDelayMs > 0 && i + 1 < chunks.length) {
+                    await interruptibleSleep(pipelineProfile.interChunkDelayMs);
+                }
                 if (DOM.wbCharCounter) {
                     const acceptedChars = Object.values(job.chapters).reduce((n, c) => {
                         if (Array.isArray(c?.outputs)) return n + c.outputs.reduce((sum, t) => sum + (t?.length || 0), 0);
@@ -15799,6 +15852,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             if (cancelTranslationFlag) break;
 
             let translated = EngbotCore.readingText(checkpoint.outputs.map((text, i) => separators[i] + text).join(''));
+            if (!translated.trim()) throw new Error('No translated text at chapter ' + (index + 1) + '. Check the source before retrying.');
             // Extract & carry cross-chapter entity locks in browser memory with ZERO server calls!
             if (activeBookTranslationMemory && typeof window !== 'undefined') {
                 try {
@@ -15984,9 +16038,9 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             if (typeof renderTranslationTimingUI === 'function') renderTranslationTimingUI();
             if (typeof stopTranslationTimeTicker === 'function') stopTranslationTimeTicker();
         }
+        await syncAcceptedChapters();
         job.telemetry.completedAt = Date.now();
         targetBook.translation_telemetry = JSON.parse(JSON.stringify(job.telemetry));
-        await syncAcceptedChapters();
         if (typeof markOwnTranslationCloudWrite === 'function') markOwnTranslationCloudWrite();
         // ONE final metadata/book sync on completion (not 118 O(N^2) full-book saves!)
         if ((isBigBook || lock.leaseToken) && usingCloud && window.LuminaStore?.saveChapterDelta && targetBook.chapters.length > 0) {
@@ -16018,12 +16072,13 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 job.telemetry.elapsedActiveMs = activeTranslationTimeTracker.snapshot().elapsedMs;
             }
             if (window.EngbotTranslationPhases && phaseTranslatorOwner === ownerId) job.phaseBudget = phaseTranslator?.snapshot();
+            if (job.telemetry) delete job.telemetry.completedAt;
             job.status = cancelTranslationFlag ? 'paused' : 'failed';
             job.error = cancelTranslationFlag ? 'Paused by user' : error.message;
             job.lastError = job.error;
             try { await saveTranslationJob(job); } catch (storageError) { console.error('Checkpoint could not be saved:', storageError); }
         }
-        await reportTranslationStop(cloudJob, job, job?.chapterIdx || 0, error.message);
+        await reportTranslationStop(cloudJob, job, job?.completedChapterIds?.length ?? job?.chapterIdx ?? 0, error.message);
         if (cancelTranslationFlag) return;
         translationFailure('Paused', error.message);
         if (DOM.wbChapterLabel) DOM.wbChapterLabel.textContent = `Paused at Chapter ${(job?.chapterIdx || 0) + 1}`;
@@ -16178,11 +16233,7 @@ function updateWbStartReadingButton(job = null, targetBook = null) {
 
     const b = targetBook || (typeof activeTranslationBook !== 'undefined' ? activeTranslationBook : null) || (typeof currentBook !== 'undefined' ? currentBook : null);
     const chapters = b?.chapters || [];
-    const completedChapters = chapters.filter(c => 
-        (c.text_ka && c.text_ka.trim().length > 0) || 
-        c.translation_state?.ka?.status === 'complete' ||
-        job?.chapters?.[String(c.id)]?.status === 'complete'
-    ).length;
+    const completedChapters = chapters.filter(c => hasSavedTranslation(c, job?.targetLang || 'ka')).length;
 
     const total = chapters.length || job?.totalChapters || 1;
 
@@ -16205,10 +16256,7 @@ async function startReadingWhileTranslating() {
         return;
     }
 
-    const readyChap = b.chapters.find(c => 
-        (c.text_ka && c.text_ka.trim().length > 0) || 
-        c.translation_state?.ka?.status === 'complete'
-    );
+    const readyChap = b.chapters.find(c => hasSavedTranslation(c, 'ka'));
 
     if (readyChap) {
         minimizeTranslationPanel();
@@ -16229,8 +16277,7 @@ function renderAdminTranslationTelemetry(job = null, book = null) {
     const el = DOM?.wbAdminTelemetryCard || (typeof document !== 'undefined' && document.getElementById('wbAdminTelemetryCard'));
     if (!el) return;
 
-    const user = typeof currentUser !== 'undefined' ? currentUser : null;
-    const isAdmin = !!(user?.email && user.email.trim().toLowerCase() === 'ananiadevsurashvili@gmail.com');
+    const isAdmin = typeof isCurrentUserAdmin === 'function' && isCurrentUserAdmin();
     if (!isAdmin) {
         if (el.classList) el.classList.add('hidden');
         el.innerHTML = '';
@@ -16247,86 +16294,61 @@ function renderAdminTranslationTelemetry(job = null, book = null) {
 
     const startedAt = tel.startedAt || Date.now();
     const running = job?.status === 'running';
-    const trackedMs = running ? activeTranslationTimeTracker?.snapshot?.()?.elapsedMs : tel.elapsedActiveMs;
+    const trackedMs = running ? activeTranslationTimeTracker?.snapshot?.()?.elapsedMs ?? tel.elapsedActiveMs : tel.elapsedActiveMs;
     const elapsedSec = Math.max(1, Math.round((trackedMs ?? (tel.completedAt || startedAt) - startedAt) / 1000));
     const mins = Math.floor(elapsedSec / 60);
     const secs = elapsedSec % 60;
     const timeStr = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 
-    const totalChunks = tel.totalChunks || 0;
-    const totalChars = tel.totalChars || 0;
-    const totalWords = tel.totalWords || Math.round(totalChars / 6);
+    const totalChunks = Number(tel.totalChunks) || 0;
+    const totalChars = Number(tel.totalChars) || 0;
+    const totalWords = Number(tel.totalWords) || Math.round(totalChars / 6);
+    const calls = job?.phaseBudget || {};
     const speed = totalChunks > 0 ? ((totalChunks / elapsedSec) * 60).toFixed(1) : '0';
     const charSpeed = totalChars > 0 ? Math.round(totalChars / elapsedSec) : 0;
 
-    const engines = tel.engines || {};
-    const engineEntries = Object.entries(engines);
+    const engines = {};
+    for (const [raw, value] of Object.entries(tel.engines || {})) {
+        const key = acceptedEngineKey(raw);
+        if (Number.isSafeInteger(value) && value > 0) engines[key] = (engines[key] || 0) + value;
+    }
+    const refining = tel.mode === 'refine';
+    const units = refining ? 'chapters' : 'chunks';
+    const engineEntries = Object.entries(engines).sort((a,b) => b[1] - a[1]);
     const sumEngineChunks = engineEntries.reduce((acc, [, count]) => acc + count, 0) || totalChunks || 1;
 
     const engineRows = engineEntries.map(([eng, count]) => {
         const pct = Math.round((count / sumEngineChunks) * 100);
-        let displayName = eng.toUpperCase();
-        let badgeColor = 'bg-georgian-gold/20 text-georgian-gold border-georgian-gold/40';
-        if (eng === 'ensemble') {
-            displayName = '✨ Dual-AI Ensemble (Kona 3.8B + LM Studio)';
-            badgeColor = 'bg-sky-500/20 text-sky-300 border-sky-500/40 shadow-sm';
-        } else if (eng.includes('lm_studio') || eng === 'local_ai') {
-            displayName = 'LM Studio · ' + (window.EngbotLmStudio?.settings()?.model || 'Local Model');
-            badgeColor = 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40';
-        } else if (eng.includes('cloud_ai') || eng === 'ai') {
-            displayName = 'Server / Cloud AI Pass';
-            badgeColor = 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40';
-        } else if (eng.includes('kona') || eng === 'server') {
-            displayName = 'Tbilisi AI Lab Kona-2 (Georgian Native AI · OCI)';
-            badgeColor = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
-        } else if (eng.includes('gemini')) {
-            displayName = 'Google Gemini 2.5 Pro/Flash';
-            badgeColor = 'bg-blue-500/20 text-blue-300 border-blue-500/40';
-        } else if (eng.includes('groq')) {
-            displayName = 'Groq Cloud LPU';
-            badgeColor = 'bg-orange-500/20 text-orange-300 border-orange-500/40';
-        } else if (eng.includes('google') || eng === 'rules') {
-            displayName = 'Neural MT + Morphology Rules';
-            badgeColor = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
-        } else if (eng.includes('mymemory') || eng === 'raw') {
-            displayName = 'MyMemory TM';
-            badgeColor = 'bg-purple-500/20 text-purple-300 border-purple-500/40';
-        }
+        const displayName = translationEngineLabels[eng];
+        const badgeColor = eng === 'lm_studio' ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' :
+            eng === 'cloud_ai' ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' :
+            'bg-georgian-gold/20 text-georgian-gold border-georgian-gold/40';
         return `
             <div class="space-y-1">
                 <div class="flex justify-between items-center text-[11px]">
                     <span class="font-medium text-white flex items-center gap-1.5">
                         <span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${badgeColor}">${displayName}</span>
                     </span>
-                    <span class="font-mono text-on-surface-variant">${count} chunks (${pct}%)</span>
+                    <span class="font-mono text-on-surface-variant">${count} ${units} (${pct}%)</span>
                 </div>
                 <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
                     <div class="h-full bg-georgian-gold rounded-full transition-all" style="width: ${pct}%"></div>
                 </div>
             </div>
         `;
-    }).join('') || `<div class="text-[11px] text-on-surface-variant italic">Waiting for completed chunks…</div>`;
+    }).join('') || `<div class="text-[11px] text-on-surface-variant italic">Waiting for the first accepted result…</div>`;
 
     const statusBadge = tel.completedAt
         ? '<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">Complete</span>'
-        : `<span class="px-2 py-0.5 rounded-full bg-georgian-gold/20 text-georgian-gold border border-georgian-gold/40 text-[10px] font-bold">${running ? 'Translating Live' : 'Paused'}</span>`;
+        : `<span class="px-2 py-0.5 rounded-full bg-georgian-gold/20 text-georgian-gold border border-georgian-gold/40 text-[10px] font-bold">${running ? (refining ? 'Refining' : 'Translating Live') : 'Paused'}</span>`;
 
-    const preferredEngine = (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && localStorage.getItem('luminaPreferredTranslationEngine')) || 'ensemble';
-    const isEnsemble = preferredEngine === 'ensemble';
-    const isLmStudioActive = preferredEngine === 'lm_studio' && window.EngbotLmStudio?.enabled();
-    const hostEnv = isEnsemble
-        ? 'OCI Cloud + Local Machine'
-        : (isLmStudioActive ? 'Local Machine' : (tel.host?.split('(')[0]?.trim() || 'Oracle Cloud A1'));
-    const hostSub = isEnsemble
-        ? 'Dual-AI Pipeline (Kona 3.8B + LM Studio)'
-        : (isLmStudioActive ? 'LM Studio · GPU/CPU Acceleration' : '4 OCPU · 24GB RAM (Free Tier)');
-    const costSub = isEnsemble ? 'Zero-Cost Hybrid Pipeline' : (isLmStudioActive ? 'Local Private Inference' : 'OCI Free Tier Always-Free');
-    const primaryAiName = isEnsemble
-        ? 'Dual-AI Ensemble (Kona 3.8B Georgian LLM + LM Studio)'
-        : (isLmStudioActive
-            ? ('LM Studio · ' + (window.EngbotLmStudio.settings()?.model || 'Local Model'))
-            : (tel.primaryModel || 'Kona-2 Small 3.8B (Georgian Native AI · OCI)'));
-
+    const selected = tel.selected || job?.engineMode;
+    const modeLabel = selected === 'lm_studio' ? 'LM Studio only' : selected === 'ensemble' ? 'Ensemble' : selected === 'server_kona' ? 'Server AI' : 'Automatic';
+    const model = window.EngbotLmStudio?.settings?.()?.model;
+    const latest = tel.lastEngine ? translationEngineLabels[acceptedEngineKey(tel.lastEngine)] : 'Waiting';
+    const latestPosition = tel.lastChapter ? 'Ch. ' + tel.lastChapter + (tel.lastSegment ? ' · segment ' + tel.lastSegment : '') : 'No accepted output yet';
+    const ready = job?.completedChapterIds?.length ?? book?.chapters?.filter(ch => hasSavedTranslation(ch, 'ka')).length ?? 0;
+    const sync = tel.pending == null ? 'Sync status unknown' : tel.pending > 0 ? tel.pending + ' pending cloud saves' : 'No queued saves';
     el.innerHTML = `
         <div class="flex items-center justify-between border-b border-indigo-500/20 pb-2">
             <div class="flex items-center gap-1.5 text-indigo-300 font-bold">
@@ -16337,33 +16359,34 @@ function renderAdminTranslationTelemetry(job = null, book = null) {
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
             <div class="p-2 rounded-xl bg-white/5 border border-white/10">
-                <div class="text-on-surface-variant text-[10px]">Total Output</div>
+                <div class="text-on-surface-variant text-[10px]">${refining ? 'Reviewed' : 'Accepted output'}</div>
                 <div class="text-white font-bold font-mono text-xs">${totalChars.toLocaleString()} chars</div>
-                <div class="text-[10px] text-on-surface-variant">~${totalWords.toLocaleString()} words · ${totalChunks} chunks</div>
+                <div class="text-[10px] text-on-surface-variant">~${totalWords.toLocaleString()} words · ${totalChunks} ${units}</div>
             </div>
             <div class="p-2 rounded-xl bg-white/5 border border-white/10">
                 <div class="text-on-surface-variant text-[10px]">Throughput</div>
-                <div class="text-georgian-gold font-bold font-mono text-xs">${speed} chunks/m</div>
+                <div class="text-georgian-gold font-bold font-mono text-xs">${speed} ${units}/m</div>
                 <div class="text-[10px] text-on-surface-variant">${charSpeed} chars/sec · ${timeStr}</div>
             </div>
             <div class="p-2 rounded-xl bg-white/5 border border-white/10">
-                <div class="text-on-surface-variant text-[10px]">Host Environment</div>
-                <div class="text-white font-bold truncate text-[11px]">${hostEnv}</div>
-                <div class="text-[10px] ${isLmStudioActive ? 'text-cyan-400' : 'text-emerald-400'}">${hostSub}</div>
+                <div class="text-on-surface-variant text-[10px]">Last accepted</div>
+                <div class="text-white font-bold">${latest}</div>
+                <div class="text-[10px] text-cyan-300">${escapeHtml(latestPosition)}</div>
             </div>
             <div class="p-2 rounded-xl bg-white/5 border border-white/10">
-                <div class="text-on-surface-variant text-[10px]">Infrastructure Cost</div>
-                <div class="text-emerald-300 font-bold font-mono text-xs">$0.00 / month</div>
-                <div class="text-[10px] text-on-surface-variant">${costSub}</div>
+                <div class="text-on-surface-variant text-[10px]">Ready to read</div>
+                <div class="text-white font-bold font-mono text-xs">${ready} / ${Number(job?.totalChapters || book?.chapters?.length || 0)}</div>
+                <div class="text-[10px] text-on-surface-variant">${escapeHtml(sync)}</div>
             </div>
         </div>
         <div class="pt-2 border-t border-white/5 space-y-2">
-            <div class="text-[10px] font-semibold text-on-surface-variant uppercase tracking-wider">AI Engines & Intensity Distribution</div>
+            <div class="text-[10px] font-semibold text-on-surface-variant uppercase tracking-wider">${refining ? 'Refinement activity' : 'Accepted translations by source'}</div>
             ${engineRows}
         </div>
-        <div class="pt-1 flex items-center justify-between text-[10px] text-on-surface-variant border-t border-white/5">
-            <span>Primary AI: <strong class="text-white">${primaryAiName}</strong></span>
-            <span class="text-indigo-300">Admin: ananiadevsurashvili@gmail.com</span>
+        <div class="pt-1 space-y-1 text-[11px] text-on-surface-variant border-t border-white/5">
+            <div>Selected mode · <strong class="text-white">${modeLabel}</strong>${model ? ' · Local model · ' + escapeHtml(model) : ''}</div>
+            ${refining ? '' : '<div>Translation phase calls · ' + (Number(calls.localCalls) || 0) + ' LM Studio · ' + (Number(calls.cloudCalls) || 0) + ' server / cloud AI</div>'}
+            <div>Quality checks · ${Number(tel.qaChecked || 0)} checked · ${Number(tel.qaRepaired || 0)} repaired</div>
         </div>
     `;
 }
@@ -18269,7 +18292,7 @@ async function translateChapterHeading(chapter, targetLang, signal) {
 async function saveTranslatedBookEdition(originalBook, targetLang = 'ka') {
     if (!originalBook) return null;
     const field = 'text_' + targetLang;
-    if (!(originalBook.chapters || []).every(c => c.translation_state?.[targetLang]?.status === 'complete' && c.translation_state[targetLang].source === c.text)) throw new Error('Edition has incomplete or stale chapters');
+    if (!(originalBook.chapters || []).every(c => typeof c[field] === 'string' && c[field].trim() && c.translation_state?.[targetLang]?.status === 'complete' && c.translation_state[targetLang].source === c.text)) throw new Error('Edition has incomplete or stale chapters');
     const translatedId = `${originalBook.id}_${targetLang}`;
 
     let all = [];
@@ -19823,6 +19846,7 @@ async function selectBook(bookId, autoPlayFirst = false) {
     }
 
     const hasKa = bookHasGeorgian(currentBook);
+    const missingKa = sourceLang === 'ka' ? -1 : (currentBook.chapters || []).findIndex(ch => !hasSavedTranslation(ch, 'ka'));
     if (DOM.heroGeorgianBadge) {
         if (hasKa) {
             DOM.heroGeorgianBadge.classList.remove('hidden');
@@ -19841,8 +19865,8 @@ async function selectBook(bookId, autoPlayFirst = false) {
 
     if (DOM.btnTranslateWholeBookText && DOM.btnTranslateWholeBook) {
         if (isThisBookResumable) {
-            const chapNum = (resumableJob.chapterIdx || 0) + 1;
-            const isRefiningJob = resumableJob.mode === 'refine';
+            const chapNum = (missingKa >= 0 && !resumableJob.retranslate ? missingKa : resumableJob.chapterIdx || 0) + 1;
+            const isRefiningJob = missingKa < 0 && resumableJob.mode === 'refine';
             DOM.btnTranslateWholeBookText.textContent = isRefiningJob
                 ? `✨ Continue Refining (from Chapter ${chapNum})`
                 : `▶ Continue Translation (from Chapter ${chapNum})`;
@@ -19853,7 +19877,8 @@ async function selectBook(bookId, autoPlayFirst = false) {
             DOM.btnTranslateWholeBook.classList.remove('ring-2', 'ring-georgian-gold', 'bg-georgian-gold/20');
             DOM.btnTranslateWholeBook.onclick = () => startWholeBookTranslation(false);
         } else {
-            DOM.btnTranslateWholeBookText.textContent = hasKa ? "✨ Refine Georgian Edition (Quality Polish)" : "Translate Book (Georgian)";
+            DOM.btnTranslateWholeBookText.textContent = missingKa < 0 ? '✨ Refine Georgian Edition (Quality Polish)' :
+                (hasKa ? 'Continue Translation (from Chapter ' + (missingKa + 1) + ')' : 'Translate Book (Georgian)');
             DOM.btnTranslateWholeBook.classList.remove('ring-2', 'ring-georgian-gold', 'bg-georgian-gold/20');
             DOM.btnTranslateWholeBook.onclick = () => startWholeBookTranslation(false);
         }

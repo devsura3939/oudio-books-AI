@@ -1608,31 +1608,56 @@
       }
       return data === true;
     };
-    if (!await requestLease("acquire")) return run(null);
-    let lost = false;
-    let renewal = null;
-    let expiresSoon = Date.now() + 20000;
-    const check = async (force = false) => {
-      if (lost || owner !== userId) throw new DOMException("Cloud translation lease expired", "AbortError");
-      if (!force && Date.now() < expiresSoon) return;
-      if (!renewal) {
-        renewal = requestLease("renew").then(held => {
-          if (!held) throw new DOMException("Cloud translation lease expired", "AbortError");
-          expiresSoon = Date.now() + 20000;
-        }).catch(error => {
-          lost = true;
-          throw error;
-        }).finally(() => { renewal = null; });
+    const assertOwner = () => {
+      if (!isReady() || owner !== userId) throw new DOMException("Account changed during cloud translation", "AbortError");
+    };
+    async function requestWithRetry(action) {
+      for (let attempt = 0; ; attempt++) {
+        assertOwner();
+        try {
+          const held = await withAuthRetry(() => requestLease(action));
+          assertOwner();
+          return held;
+        } catch (err) {
+          assertOwner();
+          if (isAuthError(err) || !isRetryableBatchError(err)) throw err;
+          if (attempt >= 2) throw new DOMException("Cloud save permission could not be confirmed after three attempts. Check the connection and resume.", "AbortError");
+          await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+        }
       }
+    }
+    if (!await requestWithRetry("acquire")) return run(null);
+    let conflict = false;
+    let renewal = null;
+    let nextCheck = Date.now() + 15000;
+    const check = async (force = false) => {
+      assertOwner();
+      if (conflict) throw new DOMException("Another session holds this book’s cloud translation lease. Pause it before resuming here.", "AbortError");
+      if (renewal) return renewal;
+      if (!force && Date.now() < nextCheck) return;
+      // A sleeping tab can miss the 60s deadline. The database permits reacquisition
+      // only when free, expired or already held by our token. Delta writes still
+      // compare the source, expected translation and token in the same transaction.
+      renewal = (async () => {
+        if (!await requestWithRetry("renew") && !await requestWithRetry("acquire")) {
+          conflict = true;
+          throw new DOMException("Another session holds this book’s cloud translation lease. Pause it before resuming here.", "AbortError");
+        }
+        nextCheck = Date.now() + 15000;
+      })().finally(() => { renewal = null; });
       return renewal;
     };
-    const timer = setInterval(() => void check(true).catch(() => {}), 15000);
+    const heartbeat = () => { void check(true).catch(() => { nextCheck = 0; }); };
+    const timer = setInterval(heartbeat, 15000);
+    const onVisible = () => { if (window.document?.visibilityState === "visible") heartbeat(); };
+    window.document?.addEventListener?.("visibilitychange", onVisible);
     try {
       return await run({ check, token });
     } finally {
       clearInterval(timer);
+      window.document?.removeEventListener?.("visibilitychange", onVisible);
       if (renewal) await renewal.catch(() => {});
-      await requestLease("release").catch(() => {});
+      if (owner === userId) await requestLease("release").catch(() => {});
     }
   }
 
@@ -1663,6 +1688,17 @@
     var deltaKey = chapterMutationPrefix(ownerId, bookSlug) + encodeURIComponent(String(chapter.id ?? idx));
     var cacheKey = ownerId + ":" + bookSlug;
     var frozenChapter = sanitizeForPostgres(structuredClone(chapter));
+    const refined = frozenChapter.translation_state?.ka;
+    if (refined?.mode === "refine") {
+      if (!frozenChapter.text_ka?.trim()) throw new Error("Empty Georgian refinement cannot be saved.");
+      // Legacy refinements reflowed the source before saving. Restore only that
+      // exact reversible case. The database must still match the stored source.
+      if (opts.replay && opts.leaseToken && refined.source && refined.source !== frozenChapter.text &&
+          window.EngbotCore?.reflowNarrativeParagraphs?.(refined.source) === frozenChapter.text) {
+        frozenChapter.text = refined.source;
+        frozenChapter.text_content = refined.source;
+      }
+    }
     var translatedLangs = Array.isArray(book.translatedLangs) ? sanitizeForPostgres(book.translatedLangs.slice()) : null;
     var bookGlossary = (Array.isArray(book.glossary) || (book.glossary && typeof book.glossary === "object"))
       ? sanitizeForPostgres(book.glossary)
@@ -1851,9 +1887,17 @@
     if (!isReady()) throw new Error("Sign in to sync translated chapters");
     const entries = await listPendingChapterDeltas(bookIdFilter);
     let flushed = 0;
-    for (const [, entry] of entries) {
+    for (const [key, entry] of entries) {
       if (owner !== userId) throw new Error("Account changed during translation sync");
       if (options.check) await options.check();
+      if (entry.chapter?.translation_state?.ka?.mode === "refine" && !entry.chapter.text_ka?.trim()) {
+        // Obsolete empty refinement results must never overwrite a real translation.
+        // Only retire this exact empty mutation while the owner holds the book lease.
+        if (options.leaseToken && options.check && entry.mutationId && !entry.chapter.metadata?.text_ka?.trim()) {
+          await window.EngbotJobStore.acknowledgeMutation(key, entry.mutationId);
+        }
+        continue;
+      }
       const result = await saveChapterDelta(
         { id: entry.bookSlug, row_id: entry.bookRowId, translatedLangs: entry.translatedLangs, glossary: entry.glossary },
         entry.chapter,

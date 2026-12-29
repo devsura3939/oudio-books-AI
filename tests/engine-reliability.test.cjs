@@ -364,3 +364,75 @@ test('Scanner repair preserves operators and historical Georgian',()=>{
     const scanner=require('../static/scanner.js');
     for(const text of ['5 + 3 = 8.','ჳ ჴ ჵ','ᲥᲐᲠᲗᲣᲚᲘ']) assert.equal(scanner._repairText(text,'kat'),text);
 });
+
+test('A stale 54/118 refinement cursor resumes at the first missing translation and restores real feed counts', async()=>{
+    const ctx=context(), previews=[],rendered=[];
+    const ready='ამ წიგნში ვკითხულობთ ამბავს ადამიანებზე.';
+    ctx.currentBook.chapters=Array.from({length:118},(_,i)=>{
+        const text=i===47?'The visitor entered the building and closed the door. '.repeat(105):'This book tells a story about people.';
+        return {id:i+1,title:'Chapter '+(i+1),text,text_ka:i<47?ready:null,
+            translation_state:i<55?{ka:{source:text,status:'complete',mode:'refine'}}:{}};
+    });
+    const key=vm.runInContext("tjobKey('fixture')",ctx);
+    ctx.checkpoints.set(key,{bookId:'fixture',targetLang:'ka',ownerId:'test-user',chapterIndex:54,chapterIdx:54,mode:'refine',status:'failed',chapters:{},completedChapterIds:[]});
+    ctx.appendChunkLog=(...args)=>previews.push(args);
+    ctx.renderAdminTranslationTelemetry=job=>rendered.push(structuredClone(job));
+    const calls=[];
+    ctx.translateChunkSmart=async(text,lang,before,after,brief,reject,choose)=>{
+        calls.push(text);
+        if(calls.length===2){ctx.cancelTranslationFlag=true;return null;}
+        choose('lm_studio');
+        return 'სტუმარი შენობაში შევიდა და კარი დახურა. '.repeat(Math.ceil(text.length/52));
+    };
+    await ctx.startWholeBookTranslation(true);
+    const saved=ctx.checkpoints.get(key);
+    assert.equal(saved.mode,'translate',saved.lastError);
+    assert.equal(saved.chapterIndex,47);
+    assert.equal(saved.completedChapterIds.length,47);
+    assert.equal(saved.currentChapterChunksDone,1);
+    assert.ok(calls[0].startsWith('The visitor') && calls[0].length<=1800);
+    assert.equal(ctx.currentBook.chapters[46].text_ka,ready);
+    assert.equal(ctx.currentBook.chapters[47].text_ka,null);
+    assert.equal(saved.telemetry.totalChunks,1);
+    assert.deepEqual(saved.telemetry.engines,{lm_studio:1});
+    assert.equal(previews.at(-1)[0],'48.1');
+    assert.ok(rendered.some(job=>job.telemetry.totalChunks===1));
+    assert.equal(ctx.hasSavedTranslation(ctx.currentBook.chapters[54],'ka'),false);
+});
+test('Only complete books enter refinement and each reviewed chapter updates the feed without changing its source',async()=>{
+    const ctx=context(),previews=[],counts=[];
+    const text='She opened the door.\nThe room was silent.';
+    ctx.currentBook.chapters=[1,2].map(id=>({id,title:'Chapter '+id,text,text_ka:'მან კარი გააღო. ოთახში სიჩუმე იყო.',translation_state:{ka:{status:'complete',source:text}}}));
+    ctx.appendChunkLog=(...a)=>previews.push(a);
+    ctx.renderAdminTranslationTelemetry=job=>counts.push(job.telemetry?.totalChunks);
+    ctx.translateChunkSmart=async()=>assert.fail('Do not translate a finished book again');
+    await ctx.startWholeBookTranslation();
+    assert.deepEqual(previews.map(p=>p[0]),['Ch. 1','Ch. 2']);
+    assert.ok(counts.includes(1)&&counts.includes(2));
+    assert.equal(ctx.currentBook.translation_telemetry.engines.refine,2);
+    assert.equal(ctx.currentBook.chapters[0].text,text);
+    ctx.currentBook.chapters[0].text_ka=' ';
+    await assert.rejects(ctx.saveTranslatedBookEdition(ctx.currentBook,'ka'),/incomplete/);
+});
+test('Telemetry uses verified admin access, escaped labels and the accepted source, not the selected preset',()=>{
+    const ctx=context();
+    const card={classList:{add(){},remove(){}},innerHTML:''};
+    ctx.DOM.wbAdminTelemetryCard=card;
+    ctx.isCurrentUserAdmin=()=>true;
+    ctx.activeTranslationTimeTracker=null;
+    ctx.escapeHtml=s=>String(s).replaceAll('<','&lt;');
+    ctx.window.EngbotLmStudio={settings:()=>({model:'<unsafe>'})};
+    vm.runInContext(section('function renderAdminTranslationTelemetry(', 'if (typeof window !=='),ctx);
+    const job={status:'running',engineMode:'ensemble',totalChapters:118,completedChapterIds:Array(47),telemetry:{engines:{ai:1,cloud_ai:1},totalChunks:2,pending:3}};
+    ctx.recordAcceptedTranslation(job,'lm_studio','ერთი',48,1);
+    ctx.renderAdminTranslationTelemetry(job);
+    assert.match(card.innerHTML,/47 \/ 118/);
+    assert.match(card.innerHTML,/3 pending cloud saves/);
+    assert.match(card.innerHTML,/Ch. 48 · segment 1/);
+    assert.equal(card.innerHTML.match(/Cloud AI/g).length,1);
+    assert.match(card.innerHTML,/LM Studio/);
+    assert.doesNotMatch(card.innerHTML,/Kona|<unsafe>/);
+    ctx.isCurrentUserAdmin=()=>false;
+    ctx.renderAdminTranslationTelemetry(job);
+    assert.equal(card.innerHTML,'');
+});

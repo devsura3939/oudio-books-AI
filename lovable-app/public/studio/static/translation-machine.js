@@ -222,13 +222,17 @@
                 options.book_id || '', localClient?.settings?.()?.model || '', packVersion,
                 ...contextFields.map(field => options[field]), source,
             ]);
+            const acceptedEngine = engine => {
+                options.onAcceptedEngine?.(engine);
+                onEngine(engine);
+            };
             const cached = cache.get(key);
-            if (cached && now() - cached.at < 600000) { onEngine('cache'); return cached.text; }
+            if (cached && now() - cached.at < 600000) { acceptedEngine('cache'); return cached.text; }
             if (inFlight.has(key) && !signal?.aborted) {
                 try {
                     const shared = await inFlight.get(key);
                     signal?.throwIfAborted();
-                    if (shared) { onEngine('coalesced'); return shared; }
+                    if (shared) { acceptedEngine('coalesced'); return shared; }
                 } catch (_) {
                     signal?.throwIfAborted();
                 }
@@ -289,7 +293,7 @@
                         const oldest = cache.keys().next().value;
                         cacheChars -= cache.get(oldest).size; cache.delete(oldest);
                     }
-                    onEngine(engine); return text;
+                    acceptedEngine(engine); return text;
                 };
 
                 const lmClient = lmStudio || options?.lmStudio
@@ -437,7 +441,7 @@
                 try { fallback = await offline(source, sourceLang, targetLang, signal); }
                 catch (_) { signal?.throwIfAborted(); }
                 signal?.throwIfAborted();
-                if (valid(source, fallback, targetLang)) { onEngine('offline'); return fallback; }
+                if (valid(source, fallback, targetLang)) { acceptedEngine('offline'); return fallback; }
 
                 return null;
             };
@@ -455,12 +459,15 @@
             if (!String(text || '').trim()) return '';
             if (sourceLang === targetLang) return text;
             const outputs = [];
+            const accepted = new Set();
+            const perPart = {...options, onAcceptedEngine: engine => accepted.add(engine)};
             for (const paragraph of String(text).split(/(\n\s*\n)/)) {
                 if (!paragraph.trim()) { outputs.push(paragraph); continue; }
-                const result = await complete(paragraph, 4500, part => chunk(part, sourceLang, targetLang, signal, options), signal);
+                const result = await complete(paragraph, 4500, part => chunk(part, sourceLang, targetLang, signal, perPart), signal);
                 if (result === null) return null;
                 outputs.push(result);
             }
+            if (accepted.size) options.onAcceptedEngine?.(accepted.size === 1 ? accepted.values().next().value : 'mixed');
             return outputs.join('');
         }
         function resetCooldowns() { cooldown.clear(); nextAllowedAt.clear(); }

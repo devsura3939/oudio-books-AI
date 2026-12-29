@@ -175,6 +175,8 @@
             targetLang: job?.targetLang || 'ka',
             engineMode: job?.engineMode || 'auto',
             status: normalizeStatus(job?.status),
+            mode: job?.mode === 'refine' ? 'refine' : 'translate',
+            retranslate: Boolean(job?.retranslate),
             chapterIndex: chapterIndex,
             chapterIdx: chapterIndex,
             totalChapters: Math.max(0, Number(job?.totalChapters || 0) || 0),

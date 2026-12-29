@@ -665,6 +665,7 @@
                 _allowBisect = true,
                 _deadline,
                 _recoveryPart,
+                onResult,
                 onReject,
             } = callOpts || {};
 
@@ -682,6 +683,14 @@
                 ? basePhaseTimeoutMs
                 : Math.max(basePhaseTimeoutMs, effectiveLocalTimeoutMs * 2);
 
+            // Attribution belongs to the accepted candidate, not to the most recent
+            // stage or a parallel request. A reviewed draft can remain unchanged.
+            let baselineEngine = 'machine', candidateEngine = 'unknown';
+            const onMachine = engine => { baselineEngine = engine; };
+            const finish = (output, engine) => {
+                if (output && !_recoveryPart) onResult?.(engine);
+                return output || null;
+            };
             const difficult = risk(source, complexity), began = now();
             if (difficult) state.difficultSegments++;
             const deadline = _deadline ?? began + effectivePhaseTimeoutMs;
@@ -773,7 +782,7 @@
                     Math.min(stageTimeout, remaining()),
                     reject
                 );
-                if (!result && scriptDraft && stage === 'draft' && target === 'ka' && isLocalOnly &&
+                if (!result && scriptDraft && stage === 'draft' && target === 'ka' && (isLocalOnly || ensembleMode) &&
                     !_recoveryPart && repairLocalScript && remaining() >= 2000) {
                     onStage('LM Studio · Correcting Georgian spelling');
                     const timeoutMs = Math.min(45000, remaining());
@@ -816,7 +825,7 @@
                 if (!split) return null;
                 onStage('LM Studio · Retrying in smaller parts');
                 const recoveryOpts = {
-                    ...callOpts, _allowBisect: false, _deadline: deadline, chunkHints: '',
+                    ...callOpts, ...(isPreferLocal ? {localOnly:true, allowBackendFallback:false} : {}), _allowBisect: false, _deadline: deadline, chunkHints: '',
                     ...(compactRetry ? {chapterBrief: chapterBrief.slice(0, 600), packGuidance: ''} : {}),
                 };
                 const leftOut = await translate(split.left, target, {
@@ -846,7 +855,8 @@
             }
 
             // ── TRUE LOCAL-FIRST ZERO-BACKEND PIPELINE ──
-            if (isPreferLocal && (localAvailable() || isLocalOnly)) {
+            const triedPrimary = isPreferLocal && (localAvailable() || isLocalOnly);
+            if (triedPrimary) {
                 const drafted = await runLocal('draft');
                 if (valid(drafted)) {
                     candidate = drafted.translation;
@@ -854,7 +864,7 @@
                     uncertainty = drafted.uncertain === true;
                 } else {
                     const recovered = await tryAutoBisect();
-                    if (recovered) return recovered;
+                    if (recovered) return finish(recovered, 'lm_studio');
                 }
 
                 // Zero backend leak guard: never hit Oracle /api/server-translate or cloud unless explicitly allowed!
@@ -865,7 +875,7 @@
 
                 // Only if local succeeded: stay 100% local (zero machine() / cloud() calls!)
                 if (candidate && localCandidate) {
-                    if (uncertainty) {
+                    if (uncertainty || (ensembleMode && mode === 'quality' && difficult)) {
                         const review = await runLocal('review');
                         const findings = reviewResult(review, source);
                         if (findings && findings.length) {
@@ -952,7 +962,11 @@
                     }
 
                     onStage(result ? 'LM Studio · Translation complete' : 'Translation unavailable · accepted work retained');
-                    return result || null;
+                    if (!issues.length || !backendFallbackOk) return finish(result, 'lm_studio');
+                    // An unresolved local audit can take the selected fallback route.
+                    candidate = null;
+                    localCandidate = false;
+                    issues = [];
                 }
             }
 
@@ -962,39 +976,39 @@
             }).accept;
 
             // ── STANDARD / HYBRID / ENSEMBLE / LEGACY PIPELINE (100% BACKWARD COMPATIBLE) ──
-            if ((localPrimary || ensembleMode || aiFirst) && localAvailable()) {
+            if (!triedPrimary && (localPrimary || ensembleMode || aiFirst) && localAvailable()) {
                 const drafted = await runLocal('draft');
                 if (valid(drafted)) {
-                    candidate = drafted.translation;
+                    candidate = drafted.translation; candidateEngine = 'lm_studio';
                     localCandidate = true;
                     uncertainty = drafted.uncertain === true;
                 } else if (localPrimary && !ensembleMode && !aiFirst) {
                     const recovered = await tryAutoBisect();
-                    if (recovered) return recovered;
+                    if (recovered) return finish(recovered, 'lm_studio');
                 }
             }
             if (!candidate && (ensembleMode || aiFirst) && cloudAvailable()) {
                 const cloudDraft = await runCloud('draft');
                 if (valid(cloudDraft)) {
-                    candidate = cloudDraft.translation;
+                    candidate = cloudDraft.translation; candidateEngine = 'cloud_ai';
                     uncertainty = cloudDraft.uncertain === true;
                 }
             }
             if (!candidate) {
                 onStage('Machine translation');
-                baseline = await machine(source, target, signal, { before, after, glossary, chapterBrief, onReject });
+                baseline = await machine(source, target, signal, { before, after, glossary, chapterBrief, onReject, onMachine });
                 signal?.throwIfAborted();
                 if (!assess(source, baseline, target).ok) baseline = null;
                 candidate = baseline;
             } else if (mode === 'quality' && (localCandidate || uncertainty) && (difficult || uncertainty)) {
                 try {
-                    const m = await machine(source, target, signal, { before, after, glossary, chapterBrief, onReject });
+                    const m = await machine(source, target, signal, { before, after, glossary, chapterBrief, onReject, onMachine });
                     if (assess(source, m, target).ok) baseline = m;
                 } catch (_) {}
             }
             if (!localCandidate && localAvailable() && (mode === 'quality' || difficult || !baseline)) {
                 const edited = await runLocal(baseline ? 'edit' : 'draft');
-                if (valid(edited) && canReplace(edited.translation)) { candidate = edited.translation; localCandidate = true; uncertainty = edited.uncertain === true; }
+                if (valid(edited) && canReplace(edited.translation)) { candidate = edited.translation; candidateEngine = 'lm_studio'; localCandidate = true; uncertainty = edited.uncertain === true; }
             }
             if (localCandidate && (mode === 'quality' && difficult || uncertainty || !baseline)) {
                 const review = await runLocal('review');
@@ -1007,7 +1021,7 @@
             if (ensembleMode || aiFirst || !candidate || (!localCandidate && (mode === 'quality' || difficult)) || uncertainty || sample) {
                 const refined = await runCloud(candidate ? 'edit' : 'draft');
                 if (valid(refined) && canReplace(refined.translation)) {
-                    candidate = refined.translation;
+                    candidate = refined.translation; candidateEngine = 'cloud_ai';
                     issues = [];
                     uncertainty = false;
                     if (ensembleMode && localCandidate) onStage('Dual-AI Ensemble · Refined');
@@ -1015,7 +1029,7 @@
                 else if (issues.length && localAvailable()) {
                     const repair = await runLocal('repair');
                     if (valid(repair)) {
-                        candidate = repair.translation;
+                        candidate = repair.translation; candidateEngine = 'lm_studio';
                         const finalReview = await runLocal('review');
                         const confirmation = reviewResult(finalReview, source);
                         if (finalReview?.preferred === 'baseline' && baseline) candidate = baseline;
@@ -1027,6 +1041,7 @@
             signal?.throwIfAborted();
             if (issues.length) candidate = baseline;
             let result = assess(source, candidate, target).ok ? candidate : baseline;
+            let resultEngine = result === baseline ? baselineEngine : candidateEngine;
             if (result) {
                 result = applySmartDeterministicPolish(source, result, target, { ruleEngine, chapterContextObj, entityLocks, assess });
             }
@@ -1047,6 +1062,7 @@
                         }));
                         let repaired = null;
                         if (cloudAvailable()) repaired = await runCloud('proofread', true);
+                        const proofEngine = repaired ? 'cloud_ai' : 'lm_studio';
                         if (!repaired && localAvailable()) repaired = await runLocal('proofread');
                         if (repaired && valid(repaired)) {
                             const fixedText = applySmartDeterministicPolish(source, repaired.translation, target, { ruleEngine, chapterContextObj, assess });
@@ -1064,6 +1080,7 @@
                                 strict: Boolean(activeModelProfile?.strictAcceptanceGate),
                             });
                             if (gate.accept) {
+                                resultEngine = proofEngine;
                                 result = fixedText;
                                 onStage('AI Proofread · Verified & Repaired');
                             }
@@ -1086,6 +1103,7 @@
                         }));
                         let polished = null;
                         if (cloudAvailable()) polished = await runCloud('proofread', true);
+                        const proofEngine = polished ? 'cloud_ai' : 'lm_studio';
                         if (!polished && localAvailable()) polished = await runLocal('proofread');
                         if (polished && valid(polished)) {
                             const polishedText = applySmartDeterministicPolish(source, polished.translation, target, { ruleEngine, chapterContextObj, assess });
@@ -1103,6 +1121,7 @@
                                 strict: Boolean(activeModelProfile?.strictAcceptanceGate),
                             });
                             if (gate.accept) {
+                                resultEngine = proofEngine;
                                 result = polishedText;
                                 onStage('AI Fluency Polish · Elevated');
                             }
@@ -1112,7 +1131,7 @@
             }
 
             onStage(result ? uncertainty ? 'Translation retained · optional review unavailable' : 'Translation checks complete' : 'Translation unavailable · accepted work retained');
-            return result || null;
+            return finish(result, resultEngine);
         }
 
         return {translate, reset, snapshot: () => ({...state})};
