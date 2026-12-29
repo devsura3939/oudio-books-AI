@@ -603,6 +603,8 @@
         modelProfile = null,
         getModelProfile = null,
         localOutputIssue = () => '',
+        repairLocalScript = null,
+        summarizeScript = null,
         bisectThresholdChars = 1000,
         kvCacheLayout = true,
         ensembleMode = false,
@@ -748,10 +750,12 @@
                     prompt = promptFor(stage, data());
                 }
                 const stageTimeout = stage === 'review' ? Math.min(60000, effectiveLocalTimeoutMs) : effectiveLocalTimeoutMs;
-                let rejected = false;
+                let rejected = false, scriptDraft = null;
                 const reject = (code, text) => {
                     rejected = true;
-                    onReject?.(_recoveryPart ? 'split' : stage, code, typeof text === 'string' ? text.length : text, source.length, _recoveryPart ? parseInt(_recoveryPart, 10) : 0);
+                    if (code === 'foreign_script_leak' && typeof text === 'string') scriptDraft = text;
+                    onReject?.(_recoveryPart ? 'split' : stage, code, typeof text === 'string' ? text.length : text, source.length,
+                        _recoveryPart ? parseInt(_recoveryPart, 10) : 0, 'lm_studio', scriptDraft ? summarizeScript?.(scriptDraft) : null);
                 };
                 const result = await bounded(
                     s => local(prompt, {
@@ -769,6 +773,23 @@
                     Math.min(stageTimeout, remaining()),
                     reject
                 );
+                if (!result && scriptDraft && stage === 'draft' && target === 'ka' && isLocalOnly &&
+                    !_recoveryPart && repairLocalScript && remaining() >= 2000) {
+                    onStage('LM Studio · Correcting Georgian spelling');
+                    const timeoutMs = Math.min(45000, remaining());
+                    let reported = false;
+                    const report = code => {
+                        reported = true;
+                        onReject?.('script_repair', code, 0, source.length);
+                    };
+                    const fixed = await bounded(s => repairLocalScript(source, scriptDraft, {
+                        signal: s, timeoutMs, onCall: () => { state.localCalls++; }
+                    }), signal, timeoutMs, report);
+                    if (fixed && valid(fixed, (code, text) => onReject?.('script_repair', code, text?.length, source.length))) {
+                        return normalizeOutput(source, fixed);
+                    }
+                    if (!fixed && !reported) report(localOutputIssue() || 'invalid_output');
+                }
                 if (!result && !rejected) reject(localOutputIssue() || 'empty_output');
                 if (result && stage !== 'review' && !normalizeOutput(source, result)) reject('invalid_output');
                 return stage === 'review' ? result : normalizeOutput(source, result);

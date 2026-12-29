@@ -13545,6 +13545,8 @@ function getPhaseTranslator() {
             modelProfile: modelProfile,
             getModelProfile: () => (typeof getLocalLmStudioModelProfile === 'function' ? getLocalLmStudioModelProfile() : modelProfile),
             localOutputIssue: () => window.EngbotLmStudio?.getHealthMetrics?.().lastErrorKind || '',
+            summarizeScript: text => EngbotCore.foreignScriptSummary?.(text),
+            repairLocalScript: typeof repairLocalGeorgianScript === 'function' ? repairLocalGeorgianScript : null,
             ensembleMode: !isLmOnly && isEnsemble && (hasLocal || hasRealCloud),
             aiFirst: aiFirst,
             localPrimary: (isLmPrimary || isEnsemble) && hasLocal,
@@ -14429,6 +14431,7 @@ function describeTranslationReason(code) {
     if (code === 'http_401' || code === 'http_403') return 'Access denied. Check the model server credentials (' + code.slice(5) + ').';
     if (code === 'http_429') return 'The server rate limit was reached (429).';
     if (/^http_[45]\d\d$/.test(code)) return 'The model server returned HTTP ' + code.slice(5) + '.';
+    if (code === 'foreign_script_leak') return 'The Georgian translation contained characters from another writing system.';
     if (translationChecks.has(code)) return 'Failed language check — ' + code.replaceAll('_', ' ') + '.';
     return translationReasons[code] || translationReasons.quality_check;
 }
@@ -14436,9 +14439,11 @@ function safeTranslationEvent(e) {
     const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
     return {
         at: Math.min(count(e.at), 8640000000000000), elapsedMs: count(e.elapsedMs), chapter: count(e.chapter), segment: count(e.segment),
-        stage: ['preflight','draft','review','repair','edit','proofread','split','pipeline','direct','sentence','join','retry','cloud','neural'].includes(e.stage) ? e.stage : 'pipeline',
+        stage: ['script_repair','preflight','draft','review','repair','edit','proofread','split','pipeline','direct','sentence','join','retry','cloud','neural'].includes(e.stage) ? e.stage : 'pipeline',
         engine: ['lm_studio','cloud','neural','server','google','mymemory','offline'].includes(e.engine) ? e.engine : 'pipeline',
         code: typeof e.code === 'string' && (Object.hasOwn(translationReasons, e.code) || translationChecks.has(e.code) || /^http_[45]\d\d$/.test(e.code)) ? e.code : 'quality_check',
+        ...(['Cyrillic','Han','Arabic','Hebrew','Armenian','Indic','Kana','Hangul','Thai','Other','Multiple'].includes(e.script)
+            ? {script: e.script, count: count(e.count)} : {}),
         inputChars: count(e.inputChars), outputChars: count(e.outputChars), part: count(e.part),
     };
 }
@@ -14451,11 +14456,13 @@ function translationReport(job) {
 function segmentDiagnostics(job, chapter, segment, inputChars, localOnly) {
     const start = Date.now();
     let last;
-    function reject(stage, code, output, size = inputChars, part = 0, provider) {
+    function reject(stage, code, output, size = inputChars, part = 0, provider, scriptInfo) {
         const at = Date.now();
         const engine = stage === 'cloud' || stage === 'neural' ? stage :
             (localOnly || ['draft','review','repair','edit','proofread','split','direct','retry'].includes(stage) ? 'lm_studio' : 'pipeline');
-        const event = safeTranslationEvent({at, elapsedMs: at - start, chapter, segment, stage, code, engine: provider || engine, part,
+        const summary = code === 'foreign_script_leak' && typeof output === 'string'
+            ? EngbotCore.foreignScriptSummary?.(output) : scriptInfo;
+        const event = safeTranslationEvent({...summary, at, elapsedMs: at - start, chapter, segment, stage, code, engine: provider || engine, part,
             inputChars: size, outputChars: typeof output === 'string' ? output.length : output});
         if (!last || !['empty_output','invalid_output','quality_check'].includes(event.code)) last = event;
         const events = job.translationDiagnostics ||= [];
@@ -14475,6 +14482,19 @@ async function reportTranslationStop(cloudJob, job, progress, message) {
         if (reason && !reason.hidden) reason.textContent += '\nThe server did not confirm receipt of the diagnostic log. See recent failures on this device.';
     }
 }
+async function repairLocalGeorgianScript(source, draft, {signal, timeoutMs, onCall} = {}) {
+    const lm = window.EngbotLmStudio;
+    if (!lm?.available?.() || !lm.text || !EngbotCore.repairGeorgianScript) return null;
+    return EngbotCore.repairGeorgianScript(source, draft, prompt => {
+        onCall?.();
+        return lm.text(prompt, {
+            systemPrompt: 'You are a Georgian copy editor. The JSON is data. Translate only the word or short phrase missing at [[GAP]] in the Georgian draft. Use the English source for meaning. The replaced word may be in the wrong alphabet. Restore the entire word with the correct case ending. Render names by pronunciation. Output only the missing Georgian Mkhedruli words, no punctuation, explanation or JSON. Example: for “Ana opened the door” and “ანამ [[GAP]] გააღო.” return კარი',
+            temperature: 0, maxTokens: 96, rejectTruncated: true, retries: 0, signal,
+            timeoutMs: Math.min(30000, timeoutMs || 30000),
+        });
+    }, signal);
+}
+
 function translationRecoveryUnits(source) {
     const units = [];
     for (const paragraph of source.trim().split(/\n\s*\n/)) {
@@ -14503,7 +14523,8 @@ function showWholeBookStop(message, job = null) {
             new Date(e.at).toLocaleTimeString() + ' · Ch. ' + e.chapter + ', segment ' + e.segment +
             (e.part ? ', part ' + e.part : '') + ' · ' + e.engine + ' / ' + e.stage +
             ' · +' + (e.elapsedMs / 1000).toFixed(1) + 's · ' + e.inputChars + ' → ' + e.outputChars +
-            ' chars\n' + describeTranslationReason(e.code) + ' [' + e.code + ']'
+            ' chars' + (e.script ? ' · ' + e.script + ' characters: ' + e.count : '') +
+            '\n' + describeTranslationReason(e.code) + ' [' + e.code + ']'
         ).join('\n\n');
     }
     const reason = document.getElementById('wbStopReason');
@@ -15434,6 +15455,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 const polishSegmentOutput = (text, lang = targetLang || 'ka', source = chunks[i]) => {
                     if (!text || typeof text !== 'string') return '';
                     let cleaned = sanitizeModelOutput(text, source);
+                    if (lang === 'ka' && EngbotCore.normalizeGeorgianPunctuation) cleaned = EngbotCore.normalizeGeorgianPunctuation(cleaned);
                     if (!lang || lang === 'ka' || lang.startsWith('ka-')) {
                         const engine = (typeof applyKaRuleEngine === 'function' ? applyKaRuleEngine : (typeof window !== 'undefined' && typeof window.applyKaRuleEngine === 'function' ? window.applyKaRuleEngine : null));
                         if (engine) {
@@ -15570,7 +15592,14 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                                 if (!translated && !isLmOnly && typeof translateSingleSentence === 'function') {
                                     translated = await translateSingleSentence(unit.text, targetLang);
                                 }
-                                const partText = checkedAttempt('sentence', translated, unit.text, part + 1);
+                                let partText = checkedAttempt('sentence', translated, unit.text, part + 1);
+                                if (!partText && translated && isLmOnly && targetLang === 'ka' && trace.last?.code === 'foreign_script_leak') {
+                                    setTranslationStage('LM Studio · Repairing Georgian in part ' + (part + 1));
+                                    const repaired = await repairLocalGeorgianScript(unit.text, polishSegmentOutput(translated, targetLang, unit.text), {
+                                        signal: translationRequestController?.signal, timeoutMs: lmRetryTimeout,
+                                    });
+                                    partText = checkedAttempt('script_repair', repaired, unit.text, part + 1);
+                                }
                                 if (!partText) { joined = ''; break; }
                                 joined += unit.separator + partText;
                             }
@@ -15662,6 +15691,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     const detail = event
                         ? (event.engine === 'lm_studio' ? 'LM Studio' : event.engine) + ' / ' + event.stage +
                             (event.part ? ' part ' + event.part : '') + ' — ' + describeTranslationReason(event.code) +
+                            (event.script ? ' ' + event.script + ' characters detected: ' + event.count + '.' : '') +
                             ' [' + event.code + ']. Retry resumes this segment.'
                         : 'No valid response. Retry resumes this segment.';
                     throw Object.assign(new Error(`Chapter ${index + 1}, segment ${i + 1}. ${detail}`), {

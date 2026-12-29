@@ -245,3 +245,68 @@ test('Actual LM adapter reports parse, script, paragraph and timeout failures be
     assert.equal(await slow.translate(source,'ka',opts),null);
     assert.deepEqual(events,[['draft','timeout']]);
 });
+
+test('A local Georgian script repair fixes just the wrong word before splitting or retrying a draft', async () => {
+    const phases = require('../static/translation-phases.js'), core = require('../static/engine-core.js');
+    const app = fs.readFileSync(require.resolve('../static/app.js'),'utf8');
+    const source = '“Álvaro?” she asked.\n\nHe opened the door at 9.';
+    const draft = '„ალვარო?“ — იკითხა მან.\n\nმან 9 საათზე дверь გააღო.';
+    const calls = [];
+    const {client} = fixture(async (url, init) => {
+        if (url.endsWith('/models')) return models();
+        const request = JSON.parse(init.body);
+        calls.push(request);
+        return response(calls.length === 1 ? JSON.stringify({translation:draft}) : 'კარი');
+    });
+    await connect(client);
+    const ctx = vm.createContext({EngbotCore:core,window:{EngbotLmStudio:client}});
+    vm.runInContext(app.slice(app.indexOf('function buildTranslationChunks('), app.indexOf('async function startWholeBookTranslation(')),ctx);
+    const job={},trace=ctx.segmentDiagnostics(job,48,15,source.length,true);
+    const engine = phases.create({localAvailable:()=>true, assess:core.assessTranslation,
+        local:(prompt,o)=>client.json(prompt,{...o,parse:JSON.parse}),
+        localOutputIssue:()=>client.getHealthMetrics().lastErrorKind,
+        repairLocalScript:ctx.repairLocalGeorgianScript, summarizeScript:core.foreignScriptSummary,
+        machine:async()=>assert.fail('unexpected machine request'),cloud:async()=>assert.fail('unexpected cloud request')});
+    const out=await engine.translate(source,'ka',{localOnly:true,onReject:trace.reject});
+    assert.equal(out,draft.replace('дверь','კარი'));
+    assert.equal(calls.length,2);
+    assert.equal(engine.snapshot().localCalls,2);
+    const gap=JSON.parse(calls[1].messages.at(-1).content);
+    assert.equal(gap.draft,draft.replace('дверь','[[GAP]]'));
+    assert.equal(gap.source,source);
+    assert.equal(trace.last.code,'foreign_script_leak');
+    assert.equal(trace.last.script,'Cyrillic');
+    assert.equal(trace.last.count,5);
+    assert.doesNotMatch(JSON.stringify(ctx.translationReport(job)),/дверь|Álvaro|ალვარო/);
+});
+
+test('Mixed-script repairs retain Georgian endings, numbers and structure, and reject unsafe completions', async () => {
+    const core = require('../static/engine-core.js');
+    const fix=core.repairGeorgianScript;
+    const src='He opened the door at 9.', draft='მან 9 საათზე კაрი გააღო.';
+    assert.equal(await fix(src,draft, async prompt=>{
+        assert.equal(JSON.parse(prompt).replaced,'კაрი');
+        return 'კარი';
+    }), 'მან 9 საათზე კარი გააღო.');
+    for(const answer of [null,'','дверь','door','კარი 10','მან კარი გააღო.','კარი\n\nკარი','კაрი']) {
+        assert.equal(await fix(src,draft,async()=>answer),null);
+    }
+    assert.equal(await fix(src,draft.replace('9','7'),async()=> 'კარი'),null);
+    assert.equal(await fix(src,draft.replace('საათზე ','საათზე\n\n'),async()=> 'კარი'),null);
+    assert.equal(await fix(src,'მან 9 საათზე 门 გააღო.',async()=> 'კარი'),'მან 9 საათზე კარი გააღო.');
+    const ctl=new AbortController();
+    await assert.rejects(fix(src,draft,async()=>{ctl.abort();return 'კარი';},ctl.signal),/abort/i);
+    assert.equal(await fix(src,'მან 9 საათზე дверь открыл.',async()=> 'კარი გააღო'),'მან 9 საათზე კარი გააღო.');
+    assert.equal(await fix(src,'მან 9 часу კარი открыл.',async p=>JSON.parse(p).replaced==='часу'?'საათზე':null),null);
+    assert.equal(await fix(src,'მან 9 საათზე https://site.org/дверь გააღო.',async()=>assert.fail('URL must be protected')),null);
+});
+
+test('Foreign punctuation alone is normalized without model calls, foreign letters remain rejected', async () => {
+    const core = require('../static/engine-core.js');
+    const src='“Is it open?” she asked.';
+    const draft='„ღიაა؟“ — იკი\uFEFFთხა მან.';
+    assert.equal(await core.repairGeorgianScript(src,draft,async()=>assert.fail('unexpected inference')),'„ღიაა?“ — იკითხა მან.');
+    assert.equal(core.assessTranslation(src,core.normalizeGeorgianPunctuation('„ღიაა؟“ — спросила მან.'),'ka').reason,'foreign_script_leak');
+    assert.deepEqual(core.foreignScriptSummary('ა门б'),{script:'Multiple',count:2});
+    assert.equal(core.foreignScriptSummary('„ალვარო?“'),null);
+});

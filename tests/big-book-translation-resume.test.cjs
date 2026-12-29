@@ -623,6 +623,36 @@ test('2b. A disconnected LM Studio run preserves the r52 checkpoint through relo
     assert.ok(ctx2.segmentDeadlines.every(ms => ms > translationMachineMod.SERVER_REQUEST_TIMEOUT_MS));
     assert.equal(book.chapters.every(c => c.text_ka && c.text_ka.length > 50), true, 'All 20 chapters completed');
     assert.equal(await sharedStore.loadCheckpoint('lumina_tjob_user-origin_origin-20'), null, 'Checkpoint cleaned up after 100% completion');
+
+    // Reproduce the fallback that failed at part 3: keep parts 1 and 2, fix the
+    // affected word locally and proceed to part 4, without retranslating the chapter.
+    const sentences = [
+        ['The street was empty.', 'ქუჩა ცარიელი იყო.'],
+        ['A clock struck nine.', 'საათმა ცხრა დარეკა.'],
+        ['The visitor at the front of the building slowly opened the door and looked around the room.', 'შენობის წინ მდგარმა სტუმარმა ნელა გააღო дверь და ოთახი მოათვალიერა.'],
+        ['Nobody was there.', 'იქ არავინ იყო.'],
+    ];
+    const sample = {id:'script-case',lang:'en',title:'The visitor',chapters:[{id:1,title:'Chapter 1',text:sentences.map(s=>s[0]).join(' ')}]};
+    const localRun = buildRunnerContext(sample, async()=>{cloudCalls++;return null;});
+    let fills = 0;
+    const seen = [];
+    localRun.translateChunkSmart = async () => null;
+    localRun.window.EngbotLmStudio.translateDirect = async text => {
+        seen.push(text);
+        return sentences.find(s=>s[0]===text)?.[1] || sentences.map(s=>s[1]).join(' ');
+    };
+    localRun.window.EngbotLmStudio.text = async prompt => {
+        fills++;
+        assert.equal(JSON.parse(prompt).source,sentences[2][0]);
+        return 'კარი';
+    };
+    await localRun.startWholeBookTranslation();
+    assert.equal(cloudCalls,0);
+    assert.equal(fills,1,localRun.stopReason.textContent);
+    assert.deepEqual(seen.slice(1),sentences.map(s=>s[0]));
+    assert.match(sample.chapters[0].text_ka,/გააღო კარი და ოთახი მოათვალიერა/);
+    assert.doesNotMatch(sample.chapters[0].text_ka,/дверь/);
+
 });
 
 test('3. 30B local LM Studio latency (35s-60s) NEVER trips isLocalSlow(), enforces concurrency=1, and sends ZERO calls to Oracle backend', async () => {
@@ -917,8 +947,8 @@ test('4. Consecutive chapter failures gracefully auto-pause at threshold (3) wit
     assert.equal(ctx.DOM.wbProgressPct.textContent, '100%');
 });
 
-test('5. Release bump: index.html assets bumped to release=57, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r57, and boot purge preserves paused checkpoints', () => {
-    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r57';/);
+test('5. Release bump: index.html assets bumped to release=58, sw.js CACHE_VERSION bumped to engbot-v1.59.0-r58, and boot purge preserves paused checkpoints', () => {
+    assert.match(swJs, /const CACHE_VERSION = 'engbot-v1\.59\.0-r58';/);
 
     for (const asset of [
         'static/lm-studio.js',
@@ -934,7 +964,7 @@ test('5. Release bump: index.html assets bumped to release=57, sw.js CACHE_VERSI
         'static/app.js',
     ]) {
         const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=57`), `${asset} must be bumped to release=57 in index.html`);
+        assert.match(indexHtml, new RegExp(`${escaped}\\?v=1\\.59\\.0&release=58`), `${asset} must be bumped to release=58 in index.html`);
     }
 
     assert.match(indexHtml, /jp\.status === 'running' \|\| jp\.status === 'paused' \|\| jp\.status === 'failed'/, 'index.html boot purge must preserve compact paused/failed translation pointers');

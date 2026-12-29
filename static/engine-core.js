@@ -71,6 +71,74 @@
         return literal.test(src) && !negation.test(out) ? 'check_negation' : null;
     }
 
+    const foreignScript = /[\u0400-\u04FF\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/u;
+
+    // A byte order mark or a punctuation variant isn't a word. Keep every letter,
+    // including letters that must still fail the script check.
+    function normalizeGeorgianPunctuation(value) {
+        return value.replace(/\uFEFF/g, '').replace(/[،、]/gu, ',').replace(/؟/gu, '?')
+            .replace(/؛/gu, ';').replace(/。/gu, '.');
+    }
+
+    function foreignScriptSummary(text) {
+        const chars = Array.from(text).filter(ch => foreignScript.test(ch));
+        if (!chars.length) return null;
+        const families = new Set(chars.map(ch => {
+            if (/\p{Script=Cyrillic}/u.test(ch)) return 'Cyrillic';
+            if (/\p{Script=Han}/u.test(ch)) return 'Han';
+            if (/\p{Script=Arabic}/u.test(ch)) return 'Arabic';
+            if (/\p{Script=Hebrew}/u.test(ch)) return 'Hebrew';
+            if (/\p{Script=Armenian}/u.test(ch)) return 'Armenian';
+            if (/[\u0900-\u0DFF]/u.test(ch)) return 'Indic';
+            if (/[\u3040-\u30FF]/u.test(ch)) return 'Kana';
+            if (/[\uAC00-\uD7AF]/u.test(ch)) return 'Hangul';
+            if (/[\u0E00-\u0E7F]/u.test(ch)) return 'Thai';
+            return 'Other';
+        }));
+        return {script: families.size === 1 ? families.values().next().value : 'Multiple', count: chars.length};
+    }
+
+    // Construct edits against the original offsets. Never remove an unknown word,
+    // overwrite surrounding Georgian, or pass a partial repair to the caller.
+    async function repairGeorgianScript(source, draft, fill, signal) {
+        if (!source || !draft || typeof fill !== 'function' || foreignScript.test(source)) return null;
+        const clean = normalizeGeorgianPunctuation(draft);
+        const valid = text => assessTranslation(source, text, 'ka').ok &&
+            (source.match(/\d+(?:[.,]\d+)*/g) || []).sort().join('|') === (text.match(/\d+(?:[.,]\d+)*/g) || []).sort().join('|') &&
+            source.trim().split(/\n\s*\n/).length === text.trim().split(/\n\s*\n/).length;
+        if (!foreignScript.test(clean)) return valid(clean) ? clean : null;
+        if (!/[ა-ჰ]/u.test(clean) || source.length > 1600 || clean.length > 2400) return null;
+        const spans = [];
+        for (const word of clean.matchAll(/[\p{L}\p{M}]+/gu)) {
+            if (!foreignScript.test(word[0])) continue;
+            const prev = spans.at(-1);
+            const end = word.index + word[0].length;
+            if (prev && /^[ \t]+$/.test(clean.slice(prev.end, word.index))) {
+                prev.end = end;
+                prev.words++;
+            } else {
+                spans.push({start: word.index, end, words: 1});
+            }
+        }
+        if (!spans.length || spans.length > 2 || spans.some(s => s.words > 3 || s.end - s.start > 48)) return null;
+        let result = '', offset = 0;
+        for (const {start, end, words} of spans) {
+            signal?.throwIfAborted();
+            const before = clean.slice(0, start), after = clean.slice(end);
+            if (/\d$/u.test(before) || /^\d/u.test(after) || /(?:https?:\/\/|@)\S*$/iu.test(before) || /^\S*@/.test(after)) return null;
+            const prompt = JSON.stringify({source, draft: before + '[[GAP]]' + after, replaced: clean.slice(start, end)});
+            const answer = await fill(prompt);
+            signal?.throwIfAborted();
+            const replacement = typeof answer === 'string' ? answer.trim() : '';
+            if (!/^[ა-ჰ]{1,36}(?:[ -][ა-ჰ]{1,36}){0,3}$/u.test(replacement) ||
+                replacement.split(/\s+/).length > words + 1 || replacement.length > Math.max(20, (end-start)*4)) return null;
+            result += clean.slice(offset, start) + replacement;
+            offset = end;
+        }
+        result += clean.slice(offset);
+        return valid(result) ? result : null;
+    }
+
     function assessTranslation(source, output, language) {
         if (typeof output !== 'string' || !output.trim()) return { ok: false, reason: 'empty_output' };
         const src = String(source || '').trim(), out = output.trim();
@@ -86,7 +154,7 @@
         if (longestWordRun(out) >= 4 && longestWordRun(out) > longestWordRun(src)) return { ok: false, reason: 'repeated_word_loop' };
         const counts = scriptCounts(out);
         if (!counts.total && scriptCounts(src).total) return { ok:false, reason:'missing_text' };
-        if (target === 'ka' && /[\u0400-\u04FF\u0530-\u05FF\u0600-\u06FF\u0900-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/u.test(out)) {
+        if (target === 'ka' && foreignScript.test(out)) {
             return { ok: false, reason: 'foreign_script_leak' };
         }
         if (target === 'ka' && detectLanguage(src) === 'en' && /[\u10F1-\u10FA\u10FC-\u10FF]/u.test(out)) {
@@ -414,5 +482,5 @@
 
         return paragraphs.join('\n\n');
     }
-    return { transliterationLeak, normalizeLanguage, scriptCounts, detectLanguage, detectBookLanguageFromPages, assessTranslation, translationFidelityIssue, splitText, naturalSentences, cleanVerbatim, readingText, headingSource, localizedHeading, chapterTitle, repairIsAcceptable, geminiModels, providerOutputComplete, chapterStats, reviewDecision, bookSourceLanguage, reflowNarrativeParagraphs };
+    return { normalizeGeorgianPunctuation, foreignScriptSummary, repairGeorgianScript, transliterationLeak, normalizeLanguage, scriptCounts, detectLanguage, detectBookLanguageFromPages, assessTranslation, translationFidelityIssue, splitText, naturalSentences, cleanVerbatim, readingText, headingSource, localizedHeading, chapterTitle, repairIsAcceptable, geminiModels, providerOutputComplete, chapterStats, reviewDecision, bookSourceLanguage, reflowNarrativeParagraphs };
 });

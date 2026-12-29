@@ -888,6 +888,7 @@
             if (repairReason) {
                 sysParts.push('Translate every sentence once. Keep all digits unchanged and preserve blank paragraph breaks. Translate only the marked source, never its context.');
                 if (isKa) sysParts.push('Use Georgian script for personal names, including short quoted questions. Keep the speaker and the question intact. Preserve URLs and email addresses verbatim.');
+                if (isKa && repairReason === 'foreign_script_leak') sysParts.push('წერე მხოლოდ ქართული მხედრულით. უცხოური სახელები გადმოეცი ქართულად, წარმოთქმის მიხედვით. Do not mix foreign letters into Georgian words. Check every word before answering.');
                 if (repairReason === 'check_negation') sysParts.push('Keep the negative meaning of the original verb.');
                 if (/loop|repetition/.test(repairReason)) sysParts.push('Stop at the end of the source. Do not repeat the last phrase.');
             }
