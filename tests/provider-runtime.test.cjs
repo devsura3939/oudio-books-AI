@@ -1,5 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const runtime=require('../static/provider-runtime.js'),core=require('../static/engine-core.js');
+test.beforeEach(() => { runtime.reset(); runtime.clearBackoff(); });
 const src=fs.readFileSync('static/app.js','utf8');
 function section(start,end){return src.slice(src.indexOf(start),src.indexOf(end,src.indexOf(start)));}
 function pipeline(review){const failures=[];const ctx=vm.createContext({window:{},EngbotCore:core,setTranslationStage(){},translationFailure:(s,m)=>failures.push(m),aiTranslationAvailable:()=>true,assessTranslation:()=>({ok:true}),geminiPasses:3,geminiDraftTranslate:async()=> 'draft',geminiCritiqueTranslation:async()=>review,geminiRefineTranslation:async()=> 'revision'});vm.runInContext(section('async function translateWithGeminiAI(','// Budget pipeline'),ctx);ctx.failures=failures;return ctx;}
@@ -150,4 +151,57 @@ test('Merge gateway reserves final answer capacity and bounds thinking without c
 test('Custom providers cannot pass token-truncated JSON off as a complete translation',async()=>{
  const {ctx}=customContext('https://api-gateway.merge.dev/v1','length');
  assert.equal(await ctx.callCustomProviderText('Translate'),null);
+});
+
+test('Translation skips missing or masked keys and never retries account keys via the gateway', async () => {
+    const calls = [];
+    const ctx=vm.createContext({
+        window:{EngbotProviders:runtime},translationRequestController:null,luminaGatewayAvailable:true,
+        localStorage:{getItem:()=> 'ensemble'}, customProviderKey:'', customProviderModel:'model',
+        customProviderUrl:'https://example.test', geminiApiKey:'  ',groqApiKey:'undefined',openRouterApiKey:'sk-or-••••',mistralApiKey:null,
+        callLuminaGatewayJSON:async()=>calls.push('gateway'), callCustomProviderText:async()=>calls.push('custom'),
+        callGroqJSON:async()=>{calls.push('groq'); return {translation:'გამარჯობა'};}
+    });
+    vm.runInContext(section('async function callGeminiJSON(','async function callGeminiJSONDirect('),ctx);
+    assert.equal(await ctx.callCloudJSON('test'), null);
+    assert.deepEqual(calls,[]);
+    ctx.groqApiKey='fixture';
+    assert.ok(await ctx.callCloudJSON('test'));
+    ctx.localStorage.getItem=()=> 'free';
+    assert.equal(await ctx.callCloudJSON('test'), null);
+    assert.deepEqual(calls,['groq']);
+});
+
+test('Provider outages and exhausted keys survive segment reset without blocking other providers',async()=>{
+    for (const status of [401,402,403,429,503]) {
+        runtime.clearBackoff();
+        await runtime.request('https://api.groq.com/test',{}, {fetchImpl:async()=>new Response('',{status})});
+        runtime.reset();
+        assert.deepEqual(runtime.translationRoutes({gemini:'fixture',groq:'fixture'}),['Gemini']);
+    }
+    runtime.clearBackoff();
+    assert.deepEqual(runtime.translationRoutes({groq:'fixture'}),['Groq']);
+});
+
+test('A stalled custom endpoint cannot consume the next segment’s provider budget',async()=>{
+    const calls=[];
+    const providers=[{name:'Custom provider',translation:true,timeoutMs:5,run:()=>{calls.push('custom');return new Promise(()=>{});}},
+        {name:'Gemini',translation:true,run:async()=>{calls.push('gemini');return 'ok';}}];
+    assert.equal(await runtime.firstValid(providers,{budgetMs:500}), 'ok');
+    runtime.reset();
+    assert.equal(await runtime.firstValid(providers), 'ok');
+    assert.deepEqual(calls,['custom','gemini','gemini']);
+});
+
+test('Signed-in translation restore ignores unscoped keys and credentials from another account',()=>{
+    const store=new Map([['geminiApiKey','stale'],['lumina_account_settings_other',{groqApiKey:'other'}]]);
+    const ctx=vm.createContext({window:{},getActiveUserEmail:()=> 'active',
+        getCachedAccountSettings:()=>({groqApiKey:'mine',geminiApiKey:''}),sanitizeApiKey:s=>s||'',
+        localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},
+        OPENROUTER_DEFAULT_KEY:'',geminiApiKey:'prior',groqApiKey:'prior'});
+    vm.runInContext(section('function legacyAiValue(', 'window.resolveAndPreserveAllAiKeys ='),ctx);
+    ctx.resolveAndPreserveAllAiKeys();
+    assert.equal(ctx.geminiApiKey,'');
+    assert.equal(ctx.groqApiKey,'mine');
+    assert.equal(ctx.legacyAiValue('geminiApiKey'),'');
 });

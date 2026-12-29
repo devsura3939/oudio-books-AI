@@ -608,6 +608,7 @@
         bisectThresholdChars = 1000,
         kvCacheLayout = true,
         ensembleMode = false,
+        cloudEditLocal = false,
         aiFirst = false,
         ruleEngine = null,
     }) {
@@ -955,12 +956,24 @@
                                 });
                                 if (gate.accept) {
                                     result = fixedText;
+                                    issues = [];
                                     onStage(needsDiagRepair ? 'LM Studio · Proofread & Repaired' : 'LM Studio · Fluency Polish Elevated');
                                 }
                             }
                         }
                     }
 
+                    // An optional keyed editor must never erase a good local draft.
+                    if (result && cloudEditLocal && backendFallbackOk && cloudAvailable()) {
+                        candidate = result;
+                        const edit = await runCloud('edit');
+                        if (valid(edit)) {
+                            const polished = applySmartDeterministicPolish(source, edit.translation, target, { ruleEngine, chapterContextObj, entityLocks, assess });
+                            const gate = shouldAcceptRefinement({source, current: result, candidate: polished,
+                                target, glossary, assess, diagnose, scoreFluency, strict: true});
+                            if (gate.accept) return finish(polished, 'cloud_ai');
+                        }
+                    }
                     onStage(result ? 'LM Studio · Translation complete' : 'Translation unavailable · accepted work retained');
                     if (!issues.length || !backendFallbackOk) return finish(result, 'lm_studio');
                     // An unresolved local audit can take the selected fallback route.

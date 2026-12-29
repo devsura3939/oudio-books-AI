@@ -3992,6 +3992,7 @@ def translate_with_kona(
     chapter_brief: str = "",
     reference_draft: str = "",
     _sub_split: bool = False,
+    fast_recovery: bool = False,
     pack_guidance: str = "",
     chunk_hints: str = "",
 ) -> Optional[str]:
@@ -4023,7 +4024,7 @@ def translate_with_kona(
         override_clean = model_override.strip() if isinstance(model_override, str) and model_override.strip() else ""
         use_tg_prompt = is_translategemma_model(override_clean)
         # Prevent 90s CPU timeouts on >300-char single-paragraph Kona2 calls by splitting cleanly into 2 balanced sentence groups
-        if not _sub_split and not use_tg_prompt and httpx.post is _ORIG_HTTPX_POST and len(text.strip()) > 300 and "\n\n" not in text.strip():
+        if not fast_recovery and not _sub_split and not use_tg_prompt and httpx.post is _ORIG_HTTPX_POST and len(text.strip()) > 300 and "\n\n" not in text.strip():
             sents = [s.strip() for s in re.split(r'(?<=[.!?…])\s+|(?<=[.!?…]["”»’\'])\s+', text.strip()) if s.strip()]
             if len(sents) >= 2:
                 half_idx = max(1, len(sents) // 2)
@@ -4131,6 +4132,8 @@ def translate_with_kona(
                 {"role": "user", "content": "\n\n".join(user_parts)}
             ]
         timeout_val = float(os.environ.get("KONA_TIMEOUT", "90.0"))
+        if fast_recovery:
+            timeout_val = min(timeout_val, 25.0)
         max_pred = min(512, max(140, int(len(text) * 0.85) + 48))
 
         def _accept_kona_candidate(raw_cand: str) -> Optional[str]:
@@ -5636,7 +5639,8 @@ def _translate_text_impl(
     prefer_engine = str(req_ctx.get("prefer_engine") or os.environ.get("PREFER_TRANSLATION_ENGINE", "")).lower()
     gemini_model_cfg = normalize_gemini_model(req_ctx.get("gemini_model"))
     requested_tier = str(req_ctx.get("task_tier") or "auto").lower()
-    force_server = bool(req_ctx.get("force_server", False))
+    native_only = req_ctx.get("native_only") is True
+    force_server = native_only or bool(req_ctx.get("force_server", False))
     force_model = str(req_ctx.get("force_model") or "").strip() or None
     # Normalize virtual server engine tokens passed via force_model (e.g. Admin AI Switcher)
     if force_model and force_model.lower() in ("nllb", "nllb-200", "nllb-200-600m", "hybrid_nllb_kona", "nllb_hybrid", "translategemma_hybrid"):
@@ -6070,6 +6074,7 @@ def _translate_text_impl(
                 context_before=before_ctx,
                 context_after=after_ctx,
                 force=force_kona,
+                fast_recovery=native_only,
                 model_override=force_model,
                 glossary_hint=glossary_hint,
                 chapter_brief=chapter_brief_text,
@@ -6090,7 +6095,7 @@ def _translate_text_impl(
                 engine = "nllb-200-600m"
 
         # Tier 1 & Tier 2: Distributed-paced Google Translate with 429 cooldown & single clean retry
-        if not p_trans:
+        if not p_trans and not native_only:
             g_trans, g_eng = translate_with_google(p, src, tgt)
             if g_trans:
                 p_trans = g_trans
@@ -6356,6 +6361,7 @@ def _translate_text_impl(
                 "ka_rules": 56 if tgt == "ka" else None,
                 "model": force_model or _local_server_default_engine,
                 "route": prefer_engine,
+                "native_only": native_only,
                 "tier": requested_tier,
                 "force_server": force_server,
                 "gemini_model": gemini_model_cfg if correction_key else None,

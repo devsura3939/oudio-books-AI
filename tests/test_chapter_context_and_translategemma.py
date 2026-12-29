@@ -750,3 +750,22 @@ def test_p1_1_word_bounded_cohesion_and_source_aligned_chapter_context_repairs()
         "რენსომ კ. ფერნი",
     ):
         assert expected in repaired, f"Expected '{expected}' in repaired output: {repaired}"
+
+
+def test_native_only_translation_recovers_without_cloud_or_public_mt(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.setenv("PC_LM_STUDIO_URL", "https://example.invalid")
+    with patch("app.nllb_translator.is_nllb_available", return_value=False), \
+         patch("app.translation_engine.translate_with_kona", return_value=None) as kona, \
+         patch("app.translation_engine.translate_with_google") as google, \
+         patch("app.local_neural.available", return_value=False):
+        response = TestClient(app).post("/api/server-translate", json={
+            "text": "She left the yellow lamp beside the window.",
+            "source_lang": "en", "target_lang": "ka",
+            "native_only": True, "prefer_engine": "nllb",
+        })
+    assert response.status_code in (200, 503)
+    assert not response.json().get("success")
+    assert kona.called
+    assert kona.call_args.kwargs["fast_recovery"] is True
+    google.assert_not_called()

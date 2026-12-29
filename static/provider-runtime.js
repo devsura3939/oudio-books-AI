@@ -4,6 +4,40 @@
     if(root)root.EngbotProviders=api;
 })(typeof window!=='undefined'?window:null,function(){
     let lastFailure=null;
+    // Only provider names and deadlines are retained. A segment reset must not
+    // undo quota backoff. Settings changes clear the deadlines immediately.
+    const paused = new Map();
+    function pause(provider, status, code) {
+        const ms = [401,402,403].includes(status) ? 30*60000
+            : status === 429 ? 5*60000
+            : status >= 500 || code === 'network' || code === 'timeout' ? 90000 : 0;
+        if (ms) paused.set(provider, Date.now()+ms);
+    }
+    function ready(provider) { return !(paused.get(provider)>Date.now()); }
+    function credential(value) {
+        if (typeof value !== 'string') return '';
+        const key = value.trim();
+        if (!key || /[\s*•…]|^\$\{|^(?:null|undefined|false|none|n\/a|redacted|placeholder|x{4,}|your[_-].*key.*)$/i.test(key)) return '';
+        return key;
+    }
+    function translationRoutes(settings, route = {}, free = false) {
+        if (free || route.kind === 'local' || route.kind === 'server') return [];
+        const want = id => route.kind !== 'cloud' || route.provider === 'any' || route.provider === id;
+        const routes = [];
+        const add = (id,name,configured) => {
+            if (configured && want(id) && ready(name)) routes.push(name);
+        };
+        const custom = credential(settings.customKey) && credential(settings.customModel) && /^https?:\/\//i.test(settings.customUrl || '');
+        add('custom','Custom provider',custom);
+        const gemini = credential(settings.gemini);
+        add('gemini','Gemini',gemini && !/^(?:gsk_|sk-)/i.test(gemini));
+        add('groq','Groq',credential(settings.groq));
+        add('openrouter','OpenRouter',credential(settings.openrouter));
+        add('mistral','Mistral',credential(settings.mistral));
+        // The server may hold a copy of the same key. Never retry it via a proxy.
+        add('gemini','Server Gemini',!gemini && settings.serverGemini === true);
+        return routes;
+    }
     function messageFor(provider,status,code){
         const why=code==='timeout'?'request timed out. Retry this segment.'
             :code==='network'?'could not be reached. Check your connection or browser access.'
@@ -35,24 +69,32 @@
             const response=await (meta.fetchImpl||fetch)(url,{...init,signal,priority});
             // Keep the deadline active until the payload is received, including audio.
             const body=await response.arrayBuffer();
-            if(!response.ok)fail(provider,'http',response.status);
+            if(!response.ok){pause(provider,response.status,'http');fail(provider,'http',response.status);}
             else {lastFailure=null;emit({phase:'responded',provider});}
             return new Response([204,205,304].includes(response.status)?null:body,{status:response.status,statusText:response.statusText,headers:response.headers});
         }catch(error){
+            if (!init.signal?.aborted) pause(provider,0,'network');
             fail(provider,ctrl.signal.aborted||['AbortError','TimeoutError'].includes(error.name)?'timeout':'network');
             throw error;
         }finally{clearTimeout(timer);}
     }
-    async function firstValid(providers,{signal,validate=()=>true,timeoutMs=12000}={}) {
+    async function firstValid(providers,{signal,validate=()=>true,timeoutMs=12000,budgetMs=Infinity}={}) {
+        const deadline=Date.now()+budgetMs;
         for (const provider of providers) {
             signal?.throwIfAborted();
+            const left=deadline-Date.now();
+            if (left<=0) break;
+            if (provider.translation && !ready(provider.name)) continue;
             const controller=new AbortController();
             const attempt=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
             let timer,abort;
             try {
                 const result=await Promise.race([
                     Promise.resolve().then(()=>{attempt.throwIfAborted();return provider.run(attempt);}).catch(()=>null),
-                    new Promise(resolve=>{timer=setTimeout(()=>{fail(provider.name,'timeout');controller.abort();resolve(null);},provider.timeoutMs || timeoutMs);}),
+                    new Promise(resolve=>{timer=setTimeout(()=>{
+                        if(provider.translation) pause(provider.name,0,'timeout');
+                        fail(provider.name,'timeout');controller.abort();resolve(null);
+                    },Math.min(left,provider.timeoutMs || timeoutMs));}),
                     new Promise(resolve=>{abort=()=>resolve(null);attempt.addEventListener('abort',abort,{once:true});}),
                 ]);
                 signal?.throwIfAborted();
@@ -78,5 +120,5 @@
             get size(){return entries.size;}
         };
     }
-    return {request,firstValid,fail,messageFor,createSpeechBuffer,getFailure:()=>lastFailure,reset:()=>{lastFailure=null;}};
+    return {translationRoutes,credential,clearBackoff:()=>paused.clear(),request,firstValid,fail,messageFor,createSpeechBuffer,getFailure:()=>lastFailure,reset:()=>{lastFailure=null;}};
 });

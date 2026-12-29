@@ -949,60 +949,23 @@ function setupKeyInputAutoRouting() {
 }
 window.setupKeyInputAutoRouting = setupKeyInputAutoRouting;
 
-// ── Universal AI Keys Resilience & Auto-Healing Layer (v1.52.0) ────────────
-// Guarantee: User API keys NEVER get lost across reloads, builds, logouts,
-// or account switches. Scans memory, dedicated storage, backup slots, and all
-// account objects to find and heal active keys across all storage layers.
+// Signed-in translation credentials belong to the active account. Unscoped
+// legacy settings are only useful in the original local (signed-out) mode.
+function legacyAiValue(key) {
+    return getActiveUserEmail() ? '' : localStorage.getItem(key);
+}
 function resolveAndPreserveAllAiKeys() {
+    const account = getCachedAccountSettings();
     function findBestStringKey(curVal, keysToSearch, accountProp) {
-        if (curVal && typeof curVal === 'string') {
-            const sanitizedVal = sanitizeApiKey(curVal);
-            if (sanitizedVal.length > 0) return sanitizedVal;
-        }
-        for (const k of keysToSearch) {
-            try {
-                const val = localStorage.getItem(k);
-                if (val && typeof val === 'string') {
-                    const sanitizedVal = sanitizeApiKey(val);
-                    if (sanitizedVal.length > 0) return sanitizedVal;
-                }
-            } catch (e) {}
-        }
-        // Search current user account
-        try {
-            const email = getActiveUserEmail();
-            const curAcc = getCachedAccountSettings(email);
-            if (curAcc && curAcc[accountProp] && String(curAcc[accountProp]).trim().length > 0) {
-                const sanitizedVal = sanitizeApiKey(String(curAcc[accountProp]));
-                if (sanitizedVal.length > 0) return sanitizedVal;
-            }
-        } catch (e) {}
-        // Search local account
-        try {
-            const locAcc = getCachedAccountSettings('');
-            if (locAcc && locAcc[accountProp] && String(locAcc[accountProp]).trim().length > 0) {
-                const sanitizedVal = sanitizeApiKey(String(locAcc[accountProp]));
-                if (sanitizedVal.length > 0) return sanitizedVal;
-            }
-        } catch (e) {}
-        // Deep scan across ANY lumina_account_settings_* in localStorage
-        try {
-            for (let i = 0; i < localStorage.length; i++) {
-                const lk = localStorage.key(i);
-                if (lk && lk.indexOf('lumina_account_settings_') === 0) {
-                    try {
-                        const parsed = JSON.parse(localStorage.getItem(lk));
-                        if (parsed && parsed[accountProp] && String(parsed[accountProp]).trim().length > 0) {
-                            const sanitizedVal = sanitizeApiKey(String(parsed[accountProp]));
-                            if (sanitizedVal.length > 0) return sanitizedVal;
-                        }
-                    } catch (e) {}
-                }
-            }
-        } catch (e) {}
-        return '';
+        if (getActiveUserEmail()) return sanitizeApiKey(account?.[accountProp]);
+        return sanitizeApiKey(curVal || account?.[accountProp] || keysToSearch.map(legacyAiValue).find(Boolean));
     }
 
+    if (getActiveUserEmail()) {
+        geminiApiKey = groqApiKey = openRouterApiKey = mistralApiKey = '';
+        customProviderUrl = customProviderModel = customProviderKey = '';
+        elevenLabsApiKey = '';
+    }
     // 1. Gemini API Key
     const resolvedGemini = findBestStringKey((typeof geminiApiKey !== 'undefined' ? geminiApiKey : ''), ['geminiApiKey', 'lumina_saved_gemini_key', 'gemini_api_key'], 'geminiApiKey');
     if (resolvedGemini) {
@@ -1085,8 +1048,8 @@ const _initialAcc = getCachedAccountSettings();
 
 // Gemini AI State
 let geminiApiKey = (_initialAcc && _initialAcc.geminiApiKey)
-    || localStorage.getItem('geminiApiKey')
-    || localStorage.getItem('lumina_saved_gemini_key')
+    || legacyAiValue('geminiApiKey')
+    || legacyAiValue('lumina_saved_gemini_key')
     || '';
 
 let storedGeminiModel = (_initialAcc && _initialAcc.geminiModel)
@@ -1132,8 +1095,8 @@ const OPENROUTER_FREE_MODELS = [
     'nvidia/nemotron-3-ultra-550b-a55b:free',
 ];
 let openRouterApiKey = (_initialAcc?.openRouterApiKey !== OPENROUTER_DEFAULT_KEY ? _initialAcc?.openRouterApiKey : '')
-    || localStorage.getItem('openRouterApiKey')
-    || localStorage.getItem('lumina_saved_openrouter_key')
+    || legacyAiValue('openRouterApiKey')
+    || legacyAiValue('lumina_saved_openrouter_key')
     || OPENROUTER_DEFAULT_KEY;
 let openRouterModel = (_initialAcc && _initialAcc.openRouterModel !== undefined)
     ? _initialAcc.openRouterModel
@@ -1185,7 +1148,7 @@ const _isStaticHost = (() => {
         return h.endsWith('.github.io') || h.endsWith('.pages.dev') || h.endsWith('.netlify.app') || h.endsWith('.chatgpt.site');
     } catch (e) { return false; }
 })();
-let luminaGatewayAvailable = true;
+let luminaGatewayAvailable = false;
 
 async function callLuminaGatewayJSON(prompt, { temperature = 0.2, maxTokens = 8192, systemPrompt = null, signal, forceServer = false, forceModel = null, taskType = null, language = null } = {}) {
     const jobSignal = signal || (typeof translationRequestController !== 'undefined' ? translationRequestController?.signal : null);
@@ -1215,7 +1178,7 @@ async function callLuminaGatewayJSON(prompt, { temperature = 0.2, maxTokens = 81
             headers,
             body: JSON.stringify(payload),
             signal: jobSignal ? AbortSignal.any([controller.signal, jobSignal]) : controller.signal,
-        });
+        }, {provider: forceServer ? "Server AI" : "Server Gemini"});
         clearTimeout(tid);
         if (res.status === 404 || res.status === 401 || res.status === 403 || res.status === 402) {
             luminaGatewayAvailable = false;
@@ -1242,13 +1205,10 @@ async function callLuminaGatewayJSON(prompt, { temperature = 0.2, maxTokens = 81
     }
 }
 
-// The AI translation pipeline is usable when ANY provider can answer — that
-// includes the keyless server gateway (Tier 0). Gating the pipeline on user
-// keys alone was why every chunk fell through to Google/MyMemory and the
-// status panel reported "Machine translation (LOW QUALITY)".
 function aiTranslationAvailable() {
-    return luminaGatewayAvailable || !!geminiApiKey || !!groqApiKey || !!mistralApiKey || !!openRouterApiKey
-        || !!(customProviderUrl && customProviderModel) || !!window.EngbotLmStudio?.enabled();
+    const route = window.EngbotAdminAiRoute?.get?.('translate') || {kind:'auto'};
+    return route.kind === 'server' || translationCloudRoutes(route).length > 0 ||
+        (route.kind !== 'cloud' && !!window.EngbotLmStudio?.available?.());
 }
 
 // Georgian rule block for prompts. Quality mode ships the compact research
@@ -1323,20 +1283,7 @@ async function callOpenRouterJSON(prompt, { temperature = 0.2, maxTokens = 8192,
             });
             clearTimeout(tid);
 
-            if (response.status === 429 || response.status >= 500) {
-                openRouterMarkModelFailed(preferred);
-                // Every model cooling down? Bail fast so the provider chain
-                // can reach the Groq/Mistral/Gemini fallbacks — cooldowns are
-                // only 60s, so OpenRouter re-enters rotation on a later chunk.
-                const now = Date.now();
-                const anyReady = OPENROUTER_FREE_MODELS
-                    .some(m => (openRouterModelCooldown[m] || 0) <= now);
-                if (!anyReady) {
-                    console.warn('OpenRouter: all free models cooling down — handing over to fallback tiers.');
-                    return null;
-                }
-                continue;
-            }
+            if ([401,402,403,429].includes(response.status) || response.status >= 500) return null;
             if (!response.ok) {
                 console.warn('OpenRouter API error:', response.status, preferred);
                 openRouterMarkModelFailed(preferred);
@@ -1377,14 +1324,14 @@ async function callOpenRouterJSON(prompt, { temperature = 0.2, maxTokens = 8192,
 //     detected at runtime and the provider is parked briefly instead of
 //     stalling every chunk on a preflight error.
 let groqApiKey = (_initialAcc && _initialAcc.groqApiKey)
-    || localStorage.getItem('groqApiKey')
-    || localStorage.getItem('lumina_saved_groq_key')
+    || legacyAiValue('groqApiKey')
+    || legacyAiValue('lumina_saved_groq_key')
     || '';
 // groqSelectedModel is a first-class module variable (account-scoped settings restore writes it here)
 let groqSelectedModel = _initialAcc?.groqSelectedModel ?? localStorage.getItem('groqSelectedModel') ?? '';
 let mistralApiKey = (_initialAcc && _initialAcc.mistralApiKey)
-    || localStorage.getItem('mistralApiKey')
-    || localStorage.getItem('lumina_saved_mistral_key')
+    || legacyAiValue('mistralApiKey')
+    || legacyAiValue('lumina_saved_mistral_key')
     || '';
 let mistralSelectedModel = _initialAcc?.mistralSelectedModel || localStorage.getItem('mistralSelectedModel') || 'mistral-small-latest';
 
@@ -1408,16 +1355,16 @@ let mistralCorsBlockedUntil = 0;
 
 // ── Custom Provider (user-supplied OpenAI-compatible endpoint) ────────────────
 let customProviderUrl = (_initialAcc && _initialAcc.customProviderUrl)
-    || localStorage.getItem('customProviderUrl')
-    || localStorage.getItem('lumina_saved_custom_url')
+    || legacyAiValue('customProviderUrl')
+    || legacyAiValue('lumina_saved_custom_url')
     || '';
 let customProviderModel = (_initialAcc && _initialAcc.customProviderModel)
-    || localStorage.getItem('customProviderModel')
-    || localStorage.getItem('lumina_saved_custom_model')
+    || legacyAiValue('customProviderModel')
+    || legacyAiValue('lumina_saved_custom_model')
     || '';
 let customProviderKey = (_initialAcc && _initialAcc.customProviderKey)
-    || localStorage.getItem('customProviderKey')
-    || localStorage.getItem('lumina_saved_custom_key')
+    || legacyAiValue('customProviderKey')
+    || legacyAiValue('lumina_saved_custom_key')
     || '';
 
 function setCustomProvider(url, model, key) {
@@ -1492,8 +1439,7 @@ async function callCustomProviderText(prompt, { temperature = 0.1, maxTokens = 8
         }, {provider:'Custom provider'});
 
         if (!res.ok) {
-            const errText = await res.text().catch(() => '');
-            console.warn('[CustomProvider] HTTP', res.status, endpoint, errText.slice(0, 200));
+            console.warn('[CustomProvider] HTTP', res.status);
             return null;
         }
 
@@ -1593,11 +1539,7 @@ async function callOpenAICompatibleJSON(baseUrl, models, cooldownMap, cooldownMs
             });
             clearTimeout(tid);
 
-            if (response.status === 429 || response.status >= 500) {
-                cooldownMap[model] = Date.now() + cooldownMs;
-                console.warn(`[${providerLabel}] ${model} rate-limited (${response.status}) — cooling down`);
-                continue; // next model in chain
-            }
+            if ([401,402,403,429].includes(response.status) || response.status >= 500) return null;
             if (response.status === 404 || response.status === 400) {
                 cooldownMap[model] = Date.now() + 5 * 60_000;
                 console.warn(`[${providerLabel}] ${model} unavailable (${response.status}) — skipping`);
@@ -5179,18 +5121,18 @@ function getCurrentAccountSettings() {
     const local = getCachedAccountSettings(email) || {};
 
     return {
-        geminiApiKey: (typeof geminiApiKey !== 'undefined' && geminiApiKey) ? geminiApiKey : (local.geminiApiKey || localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key') || ''),
+        geminiApiKey: (typeof geminiApiKey !== 'undefined' && geminiApiKey) ? geminiApiKey : (local.geminiApiKey || legacyAiValue('geminiApiKey') || legacyAiValue('lumina_saved_gemini_key') || ''),
         geminiModel: (typeof geminiModel !== 'undefined' && geminiModel) ? geminiModel : (local.geminiModel || localStorage.getItem('geminiModel') || 'gemini-2.5-flash'),
         geminiPasses: (typeof geminiPasses !== 'undefined' && [1, 2, 3].includes(geminiPasses)) ? geminiPasses : (local.geminiPasses || parseInt(localStorage.getItem('geminiPasses') || '3', 10) || 3),
-        openRouterApiKey: (typeof openRouterApiKey !== 'undefined' && openRouterApiKey && openRouterApiKey !== OPENROUTER_DEFAULT_KEY) ? openRouterApiKey : (local.openRouterApiKey || localStorage.getItem('openRouterApiKey') || localStorage.getItem('lumina_saved_openrouter_key') || ''),
+        openRouterApiKey: (typeof openRouterApiKey !== 'undefined' && openRouterApiKey && openRouterApiKey !== OPENROUTER_DEFAULT_KEY) ? openRouterApiKey : (local.openRouterApiKey || legacyAiValue('openRouterApiKey') || legacyAiValue('lumina_saved_openrouter_key') || ''),
         openRouterModel,
-        groqApiKey: (typeof groqApiKey !== 'undefined' && groqApiKey) ? groqApiKey : (local.groqApiKey || localStorage.getItem('groqApiKey') || localStorage.getItem('lumina_saved_groq_key') || ''),
+        groqApiKey: (typeof groqApiKey !== 'undefined' && groqApiKey) ? groqApiKey : (local.groqApiKey || legacyAiValue('groqApiKey') || legacyAiValue('lumina_saved_groq_key') || ''),
         groqSelectedModel,
         mistralSelectedModel,
-        mistralApiKey: (typeof mistralApiKey !== 'undefined' && mistralApiKey) ? mistralApiKey : (local.mistralApiKey || localStorage.getItem('mistralApiKey') || localStorage.getItem('lumina_saved_mistral_key') || ''),
-        customProviderUrl: (typeof customProviderUrl !== 'undefined' && customProviderUrl) ? customProviderUrl : (local.customProviderUrl || localStorage.getItem('customProviderUrl') || localStorage.getItem('lumina_saved_custom_url') || ''),
-        customProviderModel: (typeof customProviderModel !== 'undefined' && customProviderModel) ? customProviderModel : (local.customProviderModel || localStorage.getItem('customProviderModel') || localStorage.getItem('lumina_saved_custom_model') || ''),
-        customProviderKey: (typeof customProviderKey !== 'undefined' && customProviderKey) ? customProviderKey : (local.customProviderKey || localStorage.getItem('customProviderKey') || localStorage.getItem('lumina_saved_custom_key') || ''),
+        mistralApiKey: (typeof mistralApiKey !== 'undefined' && mistralApiKey) ? mistralApiKey : (local.mistralApiKey || legacyAiValue('mistralApiKey') || legacyAiValue('lumina_saved_mistral_key') || ''),
+        customProviderUrl: (typeof customProviderUrl !== 'undefined' && customProviderUrl) ? customProviderUrl : (local.customProviderUrl || legacyAiValue('customProviderUrl') || legacyAiValue('lumina_saved_custom_url') || ''),
+        customProviderModel: (typeof customProviderModel !== 'undefined' && customProviderModel) ? customProviderModel : (local.customProviderModel || legacyAiValue('customProviderModel') || legacyAiValue('lumina_saved_custom_model') || ''),
+        customProviderKey: (typeof customProviderKey !== 'undefined' && customProviderKey) ? customProviderKey : (local.customProviderKey || legacyAiValue('customProviderKey') || legacyAiValue('lumina_saved_custom_key') || ''),
         elevenLabsEnabled: (typeof elevenLabsEnabled !== 'undefined') ? Boolean(elevenLabsEnabled) : (local.elevenLabsEnabled !== undefined ? Boolean(local.elevenLabsEnabled) : (localStorage.getItem('lumina_el_enabled') === 'true')),
         elevenLabsApiKey: (typeof elevenLabsApiKey !== 'undefined' && elevenLabsApiKey) ? elevenLabsApiKey : (local.elevenLabsApiKey || localStorage.getItem('lumina_el_key') || localStorage.getItem('lumina_saved_el_key') || ''),
         elevenLabsVoiceId: (typeof elevenLabsVoiceId !== 'undefined' && elevenLabsVoiceId) ? elevenLabsVoiceId : (local.elevenLabsVoiceId || localStorage.getItem('lumina_el_voice') || 'pNInz6obpgDQGcFmaJgB'),
@@ -5206,7 +5148,7 @@ function syncSettingsToDOMInputs() {
     if (typeof resolveAndPreserveAllAiKeys === 'function') resolveAndPreserveAllAiKeys();
 
     const keyInput = document.getElementById('geminiApiKeyInput');
-    const effGemini = geminiApiKey || localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key') || '';
+    const effGemini = geminiApiKey || legacyAiValue('geminiApiKey') || legacyAiValue('lumina_saved_gemini_key') || '';
     if (keyInput) keyInput.value = effGemini;
     const gemBadge = document.getElementById('geminiSavedBadge');
     if (gemBadge) gemBadge.classList.toggle('hidden', !effGemini);
@@ -5233,7 +5175,7 @@ function syncSettingsToDOMInputs() {
     if (passesSelect && geminiPasses) passesSelect.value = String(geminiPasses);
 
     const orKeyInput = document.getElementById('openRouterApiKeyInput');
-    const effOR = (openRouterApiKey && openRouterApiKey !== OPENROUTER_DEFAULT_KEY) ? openRouterApiKey : (localStorage.getItem('openRouterApiKey') || localStorage.getItem('lumina_saved_openrouter_key') || '');
+    const effOR = (openRouterApiKey && openRouterApiKey !== OPENROUTER_DEFAULT_KEY) ? openRouterApiKey : (legacyAiValue('openRouterApiKey') || legacyAiValue('lumina_saved_openrouter_key') || '');
     if (orKeyInput) orKeyInput.value = effOR;
     const orBadge = document.getElementById('openRouterSavedBadge');
     if (orBadge) orBadge.classList.toggle('hidden', !effOR);
@@ -5257,7 +5199,7 @@ function syncSettingsToDOMInputs() {
     }
 
     const groqKeyInput = document.getElementById('groqApiKeyInput');
-    const effGroq = groqApiKey || localStorage.getItem('groqApiKey') || localStorage.getItem('lumina_saved_groq_key') || '';
+    const effGroq = groqApiKey || legacyAiValue('groqApiKey') || legacyAiValue('lumina_saved_groq_key') || '';
     if (groqKeyInput) groqKeyInput.value = effGroq;
     const groqBadge = document.getElementById('groqSavedBadge');
     if (groqBadge) groqBadge.classList.toggle('hidden', !effGroq);
@@ -5279,20 +5221,20 @@ function syncSettingsToDOMInputs() {
     window.EngbotAiSettings?.setSelected('customProviderModelSelect', customProviderModel);
 
     const mistralKeyInput = document.getElementById('mistralApiKeyInput');
-    const effMistral = mistralApiKey || localStorage.getItem('mistralApiKey') || localStorage.getItem('lumina_saved_mistral_key') || '';
+    const effMistral = mistralApiKey || legacyAiValue('mistralApiKey') || legacyAiValue('lumina_saved_mistral_key') || '';
     if (mistralKeyInput) mistralKeyInput.value = effMistral;
     const mistralBadge = document.getElementById('mistralSavedBadge');
     if (mistralBadge) mistralBadge.classList.toggle('hidden', !effMistral);
 
     const cpUrlInput = document.getElementById('customProviderUrlInput');
-    if (cpUrlInput) cpUrlInput.value = customProviderUrl || localStorage.getItem('customProviderUrl') || localStorage.getItem('lumina_saved_custom_url') || '';
+    if (cpUrlInput) cpUrlInput.value = customProviderUrl || legacyAiValue('customProviderUrl') || legacyAiValue('lumina_saved_custom_url') || '';
     const cpModelInput = document.getElementById('customProviderModelInput');
-    if (cpModelInput) cpModelInput.value = customProviderModel || localStorage.getItem('customProviderModel') || localStorage.getItem('lumina_saved_custom_model') || '';
+    if (cpModelInput) cpModelInput.value = customProviderModel || legacyAiValue('customProviderModel') || legacyAiValue('lumina_saved_custom_model') || '';
     const cpKeyInput = document.getElementById('customProviderKeyInput');
-    const effCpKey = customProviderKey || localStorage.getItem('customProviderKey') || localStorage.getItem('lumina_saved_custom_key') || '';
+    const effCpKey = customProviderKey || legacyAiValue('customProviderKey') || legacyAiValue('lumina_saved_custom_key') || '';
     if (cpKeyInput) cpKeyInput.value = effCpKey;
     const cpBadge = document.getElementById('customSavedBadge');
-    if (cpBadge) cpBadge.classList.toggle('hidden', !effCpKey && !(customProviderUrl || localStorage.getItem('customProviderUrl')));
+    if (cpBadge) cpBadge.classList.toggle('hidden', !effCpKey && !(customProviderUrl || legacyAiValue('customProviderUrl')));
 
     const elAiInput = document.getElementById('elevenLabsAiKeyInput');
     const effEL = elevenLabsApiKey || localStorage.getItem('lumina_el_key') || localStorage.getItem('lumina_saved_el_key') || '';
@@ -5338,7 +5280,7 @@ function applyAccountSettings(settings, saveToLegacyStorage = true) {
                 } catch (e) {}
             }
         } else if (!geminiApiKey) {
-            geminiApiKey = localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key') || '';
+            geminiApiKey = legacyAiValue('geminiApiKey') || legacyAiValue('lumina_saved_gemini_key') || '';
         }
     }
     if (settings.geminiModel) {
@@ -5361,7 +5303,7 @@ function applyAccountSettings(settings, saveToLegacyStorage = true) {
                 } catch (e) {}
             }
         } else if (!openRouterApiKey || openRouterApiKey === OPENROUTER_DEFAULT_KEY) {
-            openRouterApiKey = localStorage.getItem('openRouterApiKey') || localStorage.getItem('lumina_saved_openrouter_key') || OPENROUTER_DEFAULT_KEY;
+            openRouterApiKey = legacyAiValue('openRouterApiKey') || legacyAiValue('lumina_saved_openrouter_key') || OPENROUTER_DEFAULT_KEY;
         }
     }
     if (settings.openRouterModel !== undefined) {
@@ -5382,7 +5324,7 @@ function applyAccountSettings(settings, saveToLegacyStorage = true) {
             }
             if (typeof groqModelCooldownClear === 'function') groqModelCooldownClear();
         } else if (!groqApiKey) {
-            groqApiKey = localStorage.getItem('groqApiKey') || localStorage.getItem('lumina_saved_groq_key') || '';
+            groqApiKey = legacyAiValue('groqApiKey') || legacyAiValue('lumina_saved_groq_key') || '';
         }
     }
     if (settings.groqSelectedModel !== undefined) {
@@ -5401,7 +5343,7 @@ function applyAccountSettings(settings, saveToLegacyStorage = true) {
                 } catch (e) {}
             }
         } else if (!mistralApiKey) {
-            mistralApiKey = localStorage.getItem('mistralApiKey') || localStorage.getItem('lumina_saved_mistral_key') || '';
+            mistralApiKey = legacyAiValue('mistralApiKey') || legacyAiValue('lumina_saved_mistral_key') || '';
         }
     }
     if (settings.mistralSelectedModel !== undefined) {
@@ -5480,8 +5422,7 @@ async function restoreAccountSettingsForCurrentUser() {
         if (raw) localSettings = JSON.parse(raw);
     } catch (e) {}
 
-    // If local settings are empty or missing keys, populate from active/preserved keys
-    if (!localSettings || !localSettings.geminiApiKey) {
+    if (!email && !localSettings) {
         localSettings = Object.assign({}, localSettings || {}, getCurrentAccountSettings());
         try { localStorage.setItem(storageKey, JSON.stringify(localSettings)); } catch (e) {}
     }
@@ -5495,14 +5436,20 @@ async function restoreAccountSettingsForCurrentUser() {
     if (email && window.LuminaStore && typeof window.LuminaStore.fetchAccountSettings === 'function') {
         try {
             const cloudSettings = await window.LuminaStore.fetchAccountSettings();
+            if (email !== getActiveUserEmail()) return;
             if (cloudSettings && typeof cloudSettings === 'object' && Object.keys(cloudSettings).length > 0) {
                 const merged = Object.assign({}, localSettings || {});
+                // An empty account field intentionally disables that provider.
+                for (const name of ['geminiApiKey','groqApiKey','mistralApiKey','openRouterApiKey','customProviderKey','customProviderUrl','customProviderModel']) {
+                    merged[name] = typeof cloudSettings[name] === 'string' ? cloudSettings[name].trim() : '';
+                }
                 for (const k in cloudSettings) {
                     if (cloudSettings[k] !== undefined && (cloudSettings[k] !== '' || ['openRouterModel', 'groqSelectedModel'].includes(k))) {
                         merged[k] = cloudSettings[k];
                     }
                 }
                 localStorage.setItem(storageKey, JSON.stringify(merged));
+                resolveAndPreserveAllAiKeys();
                 applyAccountSettings(merged, true);
                 console.info('[AccountSettings] Restored and synced AI settings from Supabase Cloud for', email);
                 return;
@@ -5521,8 +5468,9 @@ async function restoreAccountSettingsForCurrentUser() {
 }
 
 function clearActiveAiSettings() {
-    // API keys are deliberately PRESERVED on the user's device and never wiped on sign out
-    if (typeof resolveAndPreserveAllAiKeys === 'function') resolveAndPreserveAllAiKeys();
+    geminiApiKey = groqApiKey = mistralApiKey = openRouterApiKey = '';
+    customProviderUrl = customProviderKey = customProviderModel = '';
+    window.EngbotProviders?.clearBackoff?.();
     syncSettingsToDOMInputs();
 }
 
@@ -5677,7 +5625,7 @@ function saveGeminiSettings() {
     const keyInput = document.getElementById('geminiApiKeyInput');
     const inKey = keyInput ? sanitizeApiKey(keyInput.value) : '';
     // Safe preservation: An empty input NEVER erases an existing saved key!
-    const key = inKey || sanitizeApiKey(geminiApiKey) || sanitizeApiKey(localStorage.getItem('geminiApiKey')) || sanitizeApiKey(localStorage.getItem('lumina_saved_gemini_key')) || '';
+    const key = inKey || sanitizeApiKey(geminiApiKey) || '';
 
     const modelSelect = document.getElementById('geminiModelSelect');
     const model = modelSelect ? modelSelect.value : (geminiModel || 'gemini-2.5-flash');
@@ -5687,32 +5635,32 @@ function saveGeminiSettings() {
 
     const orKeyInput = document.getElementById('openRouterApiKeyInput');
     const inOrKey = orKeyInput ? sanitizeApiKey(orKeyInput.value) : '';
-    const orKey = inOrKey || sanitizeApiKey(openRouterApiKey) || sanitizeApiKey(localStorage.getItem('openRouterApiKey')) || sanitizeApiKey(localStorage.getItem('lumina_saved_openrouter_key')) || '';
+    const orKey = inOrKey || sanitizeApiKey(openRouterApiKey) || '';
 
     const orModelSelect = document.getElementById('openRouterModelSelect');
     const orModel = orModelSelect ? orModelSelect.value : (openRouterModel || '');
 
     const groqKeyInput = document.getElementById('groqApiKeyInput');
     const inGroqKey = groqKeyInput ? sanitizeApiKey(groqKeyInput.value) : '';
-    const groqKey = inGroqKey || sanitizeApiKey(groqApiKey) || sanitizeApiKey(localStorage.getItem('groqApiKey')) || sanitizeApiKey(localStorage.getItem('lumina_saved_groq_key')) || '';
+    const groqKey = inGroqKey || sanitizeApiKey(groqApiKey) || '';
 
     const groqModelSelectEl = document.getElementById('groqModelSelect');
     const groqSelectedModelVal = groqModelSelectEl ? groqModelSelectEl.value : (groqSelectedModel || '');
 
     const mistralKeyInput = document.getElementById('mistralApiKeyInput');
     const inMistralKey = mistralKeyInput ? sanitizeApiKey(mistralKeyInput.value) : '';
-    const mistralKey = inMistralKey || sanitizeApiKey(mistralApiKey) || sanitizeApiKey(localStorage.getItem('mistralApiKey')) || sanitizeApiKey(localStorage.getItem('lumina_saved_mistral_key')) || '';
+    const mistralKey = inMistralKey || sanitizeApiKey(mistralApiKey) || '';
 
     const elAiKeyInput = document.getElementById('elevenLabsAiKeyInput');
     const inELKey = elAiKeyInput ? sanitizeApiKey(elAiKeyInput.value) : '';
     const elKey = inELKey || sanitizeApiKey(elevenLabsApiKey) || sanitizeApiKey(localStorage.getItem('lumina_el_key')) || sanitizeApiKey(localStorage.getItem('lumina_saved_el_key')) || '';
 
     const cpUrlInput = document.getElementById('customProviderUrlInput');
-    const cpUrl = (cpUrlInput ? cpUrlInput.value.trim() : '') || customProviderUrl || localStorage.getItem('customProviderUrl') || '';
+    const cpUrl = (cpUrlInput ? cpUrlInput.value.trim() : '') || customProviderUrl || '';
     const cpModelInput = document.getElementById('customProviderModelInput');
-    const cpModel = (cpModelInput ? cpModelInput.value.trim() : '') || customProviderModel || localStorage.getItem('customProviderModel') || '';
+    const cpModel = (cpModelInput ? cpModelInput.value.trim() : '') || customProviderModel || '';
     const cpKeyInput = document.getElementById('customProviderKeyInput');
-    const cpKey = (cpKeyInput ? sanitizeApiKey(cpKeyInput.value) : '') || sanitizeApiKey(customProviderKey) || sanitizeApiKey(localStorage.getItem('customProviderKey')) || '';
+    const cpKey = (cpKeyInput ? sanitizeApiKey(cpKeyInput.value) : '') || sanitizeApiKey(customProviderKey) || '';
 
     if (orKey && orKey !== OPENROUTER_DEFAULT_KEY) {
         localStorage.setItem('openRouterApiKey', orKey);
@@ -5832,7 +5780,7 @@ function saveGeminiSettings() {
         : 'AI settings saved. Free offline & machine engines active.';
     showToast(summaryMsg);
 
-    // Run non-blocking live probe in background
+    window.EngbotProviders?.clearBackoff?.();
     renderAiKeyStatusPanel();
     // Catalog discovery is read-only; saving does not spend generation tokens.
     closeModal('aiSettingsModal');
@@ -6219,6 +6167,9 @@ const EngbotAdminAiRoute = (function () {
     }
 
     function _hasKey(varVal, storageKeys) {
+        if (typeof getActiveUserEmail === 'function' && getActiveUserEmail()) {
+            return Boolean(window.EngbotProviders?.credential?.(varVal));
+        }
         if (typeof varVal === 'string' && varVal.trim()) return true;
         try {
             if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
@@ -6505,6 +6456,9 @@ function onAdminAiRouteChange(value, op = 'recap') {
     if (!isCurrentUserAdmin()) return;
     EngbotAdminAiRoute.set(op, value);
     if (op === 'translate') {
+        const mode = value.startsWith('local:') ? 'lm_studio' : value.startsWith('server:') ? 'server_kona' : 'ensemble';
+        localStorage.setItem('luminaPreferredTranslationEngine',mode);
+        updateEngineSelectorUI();
         phaseTranslator = null;
         machineTranslator = null;
     }
@@ -11302,11 +11256,22 @@ async function callGeminiJSON(prompt, { temperature = 0.2, maxTokens = 8192, ret
     );
 }
 
+function translationCloudRoutes(route = window.EngbotAdminAiRoute?.get?.('translate') || {kind:'auto'}) {
+    const pref = typeof localStorage !== 'undefined' && localStorage.getItem('luminaPreferredTranslationEngine');
+    const free = pref === 'free' || (route.kind === 'auto' && ['lm_studio','server_kona'].includes(pref));
+    return window.EngbotProviders.translationRoutes({
+        gemini: geminiApiKey, groq: groqApiKey, openrouter: openRouterApiKey, mistral: mistralApiKey,
+        customUrl: customProviderUrl, customModel: typeof customProviderModel !== 'undefined' && customProviderModel,
+        customKey: typeof customProviderKey !== 'undefined' && customProviderKey,
+        serverGemini: route.kind === 'cloud' && luminaGatewayAvailable
+    }, route, free);
+}
+
 async function callCloudJSON(prompt, { temperature = 0.2, maxTokens = 8192, retries = 2, systemPrompt = null, validateResponse = () => true, signal } = {}) {
     const jobSignal = signal || translationRequestController?.signal;
     jobSignal?.throwIfAborted();
     const providers = [];
-    const options = attempt => ({temperature,maxTokens,retries,systemPrompt,signal:attempt});
+    const options = attempt => ({temperature,maxTokens,retries:0,systemPrompt,signal:attempt});
     const adminRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('translate') : { id: 'auto', kind: 'auto' };
     if (adminRoute.kind === 'server') {
         providers.push({
@@ -11316,21 +11281,27 @@ async function callCloudJSON(prompt, { temperature = 0.2, maxTokens = 8192, retr
         });
         return window.EngbotProviders.firstValid(providers, { signal: jobSignal, validate: validateResponse, timeoutMs: 65000 });
     }
-    const want = (p) => adminRoute.kind !== 'cloud' || adminRoute.provider === 'any' || adminRoute.provider === p;
-    // Respect the explicitly selected custom model; isolate each provider deadline
-    // so a stalled endpoint cannot consume every fallback's opportunity.
-    if (want('custom') && customProviderUrl) providers.push({name:'Custom provider',timeoutMs:30000,run:async attempt=>{
-        const text=await callCustomProviderText(prompt,options(attempt));
-        return text ? parseModelJSON(text) : null;
-    }});
-    if (want('gemini') && geminiApiKey) providers.push({name:'Gemini',timeoutMs:30000,run:attempt=>callGeminiJSONDirect(prompt,options(attempt))});
-    if (want('groq') && groqApiKey) providers.push({name:'Groq',timeoutMs:30000,run:attempt=>callGroqJSON(prompt,options(attempt))});
-    if (want('openrouter') && openRouterApiKey) providers.push({name:'OpenRouter',timeoutMs:30000,run:attempt=>callOpenRouterJSON(prompt,options(attempt))});
-    if (want('mistral') && mistralApiKey) providers.push({name:'Mistral',timeoutMs:30000,run:attempt=>callMistralJSON(prompt,options(attempt))});
-    if ((adminRoute.kind === 'auto' || (adminRoute.kind === 'cloud' && adminRoute.provider === 'gemini' && !geminiApiKey)) && luminaGatewayAvailable) {
-        providers.push({name:'Server AI',timeoutMs:30000,run:attempt=>callLuminaGatewayJSON(prompt,options(attempt))});
-    }
-    return window.EngbotProviders.firstValid(providers,{signal:jobSignal,validate:validateResponse,timeoutMs:30000});
+    const routes = translationCloudRoutes(adminRoute);
+    if (!routes.length) return null;
+    const engines = {
+        'Custom provider': async attempt => {
+            const text = await callCustomProviderText(prompt,options(attempt));
+            return text ? parseModelJSON(text) : null;
+        },
+        Gemini: attempt => callGeminiJSONDirect(prompt,options(attempt)),
+        Groq: attempt => callGroqJSON(prompt,options(attempt)),
+        OpenRouter: attempt => callOpenRouterJSON(prompt,options(attempt)),
+        Mistral: attempt => callMistralJSON(prompt,options(attempt)),
+        'Server Gemini': attempt => callLuminaGatewayJSON(prompt,options(attempt))
+    };
+    // One shared time budget across the chain, even when several keys are saved.
+    const auto = adminRoute.kind === 'auto';
+    for (const name of routes) providers.push({
+        name, translation: true, timeoutMs: auto ? 12000 : 30000, run: engines[name]
+    });
+    return window.EngbotProviders.firstValid(providers,{
+        signal:jobSignal,validate:validateResponse,budgetMs:auto ? 18000 : 30000
+    });
 }
 
 async function callGeminiJSONDirect(prompt, { temperature = 0.2, maxTokens = 8192, retries = 2, systemPrompt = null, signal } = {}) {
@@ -11387,20 +11358,7 @@ async function callGeminiJSONDirect(prompt, { temperature = 0.2, maxTokens = 819
                 }
                 clearTimeout(tid);
 
-                if (response.status === 429 || response.status >= 500) {
-                    // Model-level quota exhaustion → blacklist briefly and try
-                    // the next model in the chain immediately.
-                    if (response.status === 429) {
-                        geminiModelCooldown[model] = Date.now() + GEMINI_MODEL_COOLDOWN_MS;
-                        console.warn(`[Gemini] ${model} rate-limited — cooling down, trying next model`);
-                        break;
-                    }
-                    if (attempt < retries) {
-                        await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
-                        continue;
-                    }
-                    break;
-                }
+                if ([401,402,403,429].includes(response.status) || response.status >= 500) return null;
                 if (response.status === 404 || response.status === 400) {
                     // Model unavailable for this key — blacklist for longer.
                     geminiModelCooldown[model] = Date.now() + 5 * 60_000;
@@ -12421,7 +12379,8 @@ window.addEventListener('engbot-provider-status', event => {
     if (!optionalAiRequestActive && translationStage === 'Deterministic engine') return;
     const el = document.getElementById('wbEngineStatus');
     const info = event.detail;
-    if (el) el.textContent = info.phase === 'failed' ? info.message : `${translationStage || 'Connecting'} · ${info.provider}${info.phase === 'requesting' ? '…' : ' responded'}`;
+    if (info.phase === 'failed') updateEngineSelectorUI();
+    if (el) el.textContent = info.phase === 'failed' ? info.provider + ' · ' + (info.status ? 'HTTP ' + info.status : info.code) + ' · Trying fallback…' : `${translationStage || 'Connecting'} · ${info.provider}${info.phase === 'requesting' ? '…' : ' responded'}`;
 });
 
 function setTranslationEngineStatusEl(el) {
@@ -12513,30 +12472,7 @@ async function fetchServerAiStatus() {
         const res = await fetch(`${apiBase}/api/settings/ai-status`);
         if (res.ok) {
             serverAiStatus = await res.json();
-            if (serverAiStatus?.gemini_configured) {
-                luminaGatewayAvailable = true;
-            } else if (typeof geminiApiKey !== 'undefined' && geminiApiKey && typeof isCurrentUserAdmin === 'function' && isCurrentUserAdmin()) {
-                // Auto-sync admin's saved key to server with verified Bearer token
-                (async () => {
-                    try {
-                        const headers = { 'Content-Type': 'application/json' };
-                        const tok = await getSupabaseAccessToken(false);
-                        if (!tok) return;
-                        headers['Authorization'] = `Bearer ${tok}`;
-                        const r = await fetch(`${apiBase}/api/settings/ai-key`, {
-                            method: 'POST',
-                            headers,
-                            body: JSON.stringify({ gemini_api_key: geminiApiKey })
-                        });
-                        const d = r.ok ? await r.json() : null;
-                        if (d?.gemini_configured) {
-                            if (serverAiStatus) serverAiStatus.gemini_configured = true;
-                            luminaGatewayAvailable = true;
-                            if (typeof renderAiKeyStatusPanel === 'function') renderAiKeyStatusPanel();
-                        }
-                    } catch (_) {}
-                })();
-            }
+            luminaGatewayAvailable = serverAiStatus?.gemini_configured === true;
         }
     } catch (_) {}
     return serverAiStatus;
@@ -13224,13 +13160,14 @@ function setPrimaryTranslationEngine(engine) {
     if (typeof isCurrentUserAdmin === 'function' && isCurrentUserAdmin() && typeof window !== 'undefined' && window.EngbotAdminAiRoute) {
         if (engine === 'server_kona') window.EngbotAdminAiRoute.set('translate', 'server:auto');
         else if (engine === 'lm_studio') window.EngbotAdminAiRoute.set('translate', 'local:lmstudio');
-        else if (engine === 'ensemble') window.EngbotAdminAiRoute.set('translate', 'auto');
+        else if (engine === 'ensemble' || engine === 'free') window.EngbotAdminAiRoute.set('translate', 'auto');
     }
     phaseTranslator = null; // force reload with new preference
     machineTranslator = null;
     let msg = 'Ensemble · local first when available, with server or cloud fallback';
     if (engine === 'server_kona') msg = 'Server Native AI (Kona 3.8B Georgian LLM)';
     else if (engine === 'lm_studio') msg = 'Local Model (LM Studio)';
+    else if (engine === 'free') msg = 'Free only · LM Studio and native server models';
     else if (engine === 'ensemble') msg = 'Ensemble · local first when available, with server or cloud fallback';
     else msg = 'Frontier AI (Gemini)';
     if (typeof activeTranslationJob !== 'undefined' && activeTranslationJob?.telemetry) activeTranslationJob.telemetry.selected = engine;
@@ -13293,6 +13230,7 @@ async function resetKonaCircuitBreaker() {
 
 function updateEngineSelectorUI() {
     const pref = (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && localStorage.getItem('luminaPreferredTranslationEngine')) || 'ensemble';
+    const btnFree = document.getElementById('btnEngineFree');
     const btnEnsemble = document.getElementById('btnEngineEnsemble');
     const btnKona = document.getElementById('btnEngineKona');
     const btnLm = document.getElementById('btnEngineLmStudio');
@@ -13303,6 +13241,18 @@ function updateEngineSelectorUI() {
     };
     const inactiveClass = 'px-2.5 py-1 rounded-lg text-[10px] font-bold border transition flex items-center gap-1 bg-white/5 text-on-surface-variant border-white/10 hover:text-white cursor-pointer';
 
+    const routeInfo = document.getElementById('wbTranslationRoute');
+    if (routeInfo) {
+        const route = window.EngbotAdminAiRoute?.get?.('translate') || {kind:'auto'};
+        const providers = translationCloudRoutes(route);
+        const lm = window.EngbotLmStudio;
+        const local = lm?.available?.() ? 'LM Studio first' : lm?.getHealthMetrics?.().lastError || 'LM Studio is off or has no model selected';
+        routeInfo.textContent = pref === 'lm_studio' ? 'LM Studio only' :
+            pref === 'server_kona' ? 'Using the selected server engine' :
+            route.kind === 'cloud' ? 'Selected cloud provider · ' + (providers.join(', ') || 'unavailable') :
+            [local, providers.length ? 'Cloud · ' + providers.join(', ') : 'Cloud skipped', 'Server fallback · NLLB and native AI'].join(' · ');
+    }
+    if (btnFree) btnFree.className = pref === 'free' ? activeClass.ensemble : inactiveClass;
     if (btnEnsemble) btnEnsemble.className = pref === 'ensemble' ? activeClass.ensemble : inactiveClass;
     if (btnKona) btnKona.className = pref === 'server_kona' ? activeClass.server_kona : inactiveClass;
     if (btnLm) btnLm.className = pref === 'lm_studio' ? activeClass.lm_studio : inactiveClass;
@@ -13332,20 +13282,15 @@ function getOptimalTranslationPipelineProfile(targetLang = 'ka', opts = {}) {
     const forceServerOnly = adminRoute.kind === 'server';
     const forceCloudOnly = adminRoute.kind === 'cloud';
     const isLmPrimary = adminRoute.kind === 'local' || (adminRoute.kind === 'auto' && pref === 'lm_studio');
-    const hasLocal = !forceServerOnly && !forceCloudOnly && !!(window.EngbotLmStudio?.available?.() && !isLocalSlow());
-    const hasBrowserCloudKey = !!(
-        (typeof geminiApiKey !== 'undefined' && geminiApiKey)
-        || (typeof groqApiKey !== 'undefined' && groqApiKey)
-        || (typeof mistralApiKey !== 'undefined' && mistralApiKey)
-        || (typeof openRouterApiKey !== 'undefined' && openRouterApiKey)
-        || (typeof customProviderUrl !== 'undefined' && customProviderUrl)
+    const hasLocal = !forceServerOnly && !forceCloudOnly && !!window.EngbotLmStudio?.available?.();
+    const hasRealCloud = !forceServerOnly && !isLmPrimary && pref !== 'free' && (
+        typeof translationCloudRoutes === 'function' ? translationCloudRoutes(adminRoute).length > 0 :
+            !!(typeof geminiApiKey !== 'undefined' && geminiApiKey)
     );
-    const hasServerGemini = !!(typeof serverAiStatus !== 'undefined' && serverAiStatus?.gemini_configured);
-    const hasRealCloud = !forceServerOnly && (forceCloudOnly || hasBrowserCloudKey || hasServerGemini);
     const bookChapters = Number(opts && opts.bookChapters) || 0;
     const isBigBook = bookChapters >= 25;
 
-    const localEnsemble = adminRoute.kind === 'auto' && pref === 'ensemble' && hasLocal;
+    const localEnsemble = adminRoute.kind === 'auto' && (pref === 'ensemble' || pref === 'free') && hasLocal;
     if (isLmPrimary || localEnsemble) {
         const modelId = String(window.EngbotLmStudio?.settings?.()?.model || '');
         const modelProfile = (typeof getLocalLmStudioModelProfile === 'function')
@@ -13379,7 +13324,7 @@ function getOptimalTranslationPipelineProfile(targetLang = 'ka', opts = {}) {
         // When LM Studio is active in ensemble mode, force concurrency=1 to avoid GPU queue thrash.
         // When routing through Oracle backend (no direct browser API key), cap concurrency <= 2
         // with brief inter-chunk pacing so big books never trigger Google 5 req/sec 429 storms.
-        const viaOracleServer = !hasBrowserCloudKey && hasServerGemini;
+        const viaOracleServer = typeof translationCloudRoutes === 'function' && translationCloudRoutes(adminRoute).includes('Server Gemini');
         const concurrency = hasLocal ? 1 : (viaOracleServer || isBigBook ? 2 : 3);
         const interChunkDelayMs = viaOracleServer ? (isBigBook ? 260 : 120) : (isBigBook ? 100 : 0);
         return {
@@ -13423,7 +13368,7 @@ function getPhaseTranslator() {
     const forceServerOnly = adminRoute.kind === 'server';
     const forceCloudOnly = adminRoute.kind === 'cloud';
     const isLmPrimary = adminRoute.kind === 'local' || (adminRoute.kind === 'auto' && pref === 'lm_studio');
-    const isEnsemble = adminRoute.kind === 'auto' && pref === 'ensemble';
+    const isEnsemble = adminRoute.kind === 'auto' && (pref === 'ensemble' || pref === 'free');
     const hasLocal = profile.hasLocal;
     const isLmOnly = Boolean(profile.localOnly || (isLmPrimary && hasLocal));
     const modelProfile = profile.modelProfile || (typeof getLocalLmStudioModelProfile === 'function' ? getLocalLmStudioModelProfile() : { tier: 'medium', timeoutMs: 120000, concurrency: 1, forSmallModel: false });
@@ -13473,8 +13418,8 @@ function getPhaseTranslator() {
                 }
             },
             cloud: (prompt, options) => isLmOnly ? Promise.resolve(null) : callCloudJSON(prompt, options),
-            localAvailable: () => !forceServerOnly && !forceCloudOnly && !!(window.EngbotLmStudio?.available() && !isLocalSlow()),
-            cloudAvailable: () => hasRealCloud,
+            localAvailable: () => !forceServerOnly && !forceCloudOnly && !!window.EngbotLmStudio?.available?.(),
+            cloudAvailable: () => hasRealCloud && (typeof translationCloudRoutes !== 'function' || translationCloudRoutes(adminRoute).length > 0),
             assess: assessTranslation,
             diagnose: (src, out, tgt, gloss) => {
                 const effectiveGloss = (activeTranslationBook || currentBook)?.glossary || gloss;
@@ -13516,6 +13461,7 @@ function getPhaseTranslator() {
                 else recordEngineUse('ai');
             },
             preferLocal: isLmOnly || (isEnsemble && hasLocal),
+            cloudEditLocal: isEnsemble && hasRealCloud,
             localOnly: isLmOnly,
             allowBackendFallback: !isLmOnly,
             kvCacheLayout: true,
@@ -13693,6 +13639,12 @@ async function translateChunkLocal(clean, targetLang, contextBefore = '', contex
         : undefined;
     const extraOpts = {
         onAcceptedEngine,
+        // Cloud generation has its own bounded, account-aware phase. Never
+        // replay failed keys or send an unscoped custom URL through the server.
+        nativeOnly: adminRoute.kind !== 'server' && (typeof localStorage === 'undefined' || localStorage.getItem('luminaPreferredTranslationEngine') !== 'server_kona'),
+        preferLocal: adminRoute.kind === 'auto' && !!window.EngbotLmStudio?.available?.() && (typeof localStorage === 'undefined' || localStorage.getItem('luminaPreferredTranslationEngine') !== 'server_kona'),
+        allowBackendFallback: !lmPrimary,
+        onAttempt: typeof setTranslationStage === 'function' ? setTranslationStage : undefined,
         context_before: combinedBefore,
         context_after: contextAfter,
         glossary: Array.isArray(bookRef?.glossary) && bookRef.glossary.length ? bookRef.glossary : undefined,
@@ -13727,9 +13679,7 @@ async function translateChunkLocal(clean, targetLang, contextBefore = '', contex
     return finishMachineTranslation(clean, translated, targetLang);
 }
 
-// The local tier is the source of truth for bulk work. It may use the small
-// server translator or Google/MyMemory,
-// but it always returns before an optional provider correction is considered.
+// The local tier is the source of truth for bulk work. Automatic recovery uses native server models.
 async function deterministicTranslateChunk(clean, targetLang, contextBefore = '', contextAfter = '', chapterBrief = '', onReject, onAcceptedEngine) {
     const local = await translateChunkLocal(clean, targetLang, contextBefore, contextAfter, chapterBrief, onReject, onAcceptedEngine);
     if (local && assessTranslation(clean, local, targetLang).ok) return local;
@@ -13998,7 +13948,7 @@ async function translateChunkSmart(text, targetLang = 'ka', contextBefore = '', 
             } catch (_) {}
         }
         // Server / Cloud AI direct recovery fallback ONLY when LM Studio is NOT primary local-only!
-        if (!lmPrimary && aiTranslationAvailable()) {
+        if (!lmPrimary && translationCloudRoutes().length) {
             try {
                 const cloudRecovery = await translateChunkAI(clean, targetLang, contextBefore, contextAfter, true, translationRequestController?.signal);
                 if (cloudRecovery && assessTranslation(clean, cloudRecovery, targetLang).ok) {
@@ -14898,11 +14848,16 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
             await saveTranslationJob(job);
         }
         const runSignal = translationRequestController?.signal;
-        if (localPrimary || window.EngbotLmStudio?.available?.()) {
-            if (localPrimary && window.EngbotLmStudio?.checkConnection) {
+        const autoLocal = ['ensemble','free'].includes(preferredEngine) && window.EngbotLmStudio?.available?.()
+            && (window.EngbotAdminAiRoute?.get?.('translate')?.kind || 'auto') === 'auto';
+        if (localPrimary || autoLocal) {
+            if (window.EngbotLmStudio?.checkConnection) {
                 setTranslationStage('Checking LM Studio');
                 const connectionIssue = await window.EngbotLmStudio.checkConnection(runSignal);
-                if (connectionIssue) {
+                if (connectionIssue && !localPrimary) {
+                    window.EngbotLmStudio.deferUnavailable?.(connectionIssue);
+                    setTranslationStage('LM Studio unavailable · Using fallback');
+                } else if (connectionIssue) {
                     const atSegment = (job.currentChapterChunksDone || 0) + 1;
                     const check = segmentDiagnostics(job, job.chapterIdx + 1, atSegment, 0, true);
                     check.reject('preflight', /token/i.test(connectionIssue) ? 'access_denied' :
@@ -14910,7 +14865,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     throw new Error(connectionIssue);
                 }
             }
-            if (!localPrimary || !window.EngbotLmStudio?.checkConnection) await window.EngbotLmStudio?.prepare(runSignal);
+            if (!window.EngbotLmStudio?.checkConnection) await window.EngbotLmStudio?.prepare(runSignal);
+            if (typeof updateEngineSelectorUI === 'function') updateEngineSelectorUI();
             checkOwner();
         }
 
@@ -15201,7 +15157,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
         if (!job.glossaryChecked && !targetBook.glossary?.length) {
             if (DOM.wbSentenceCounter) DOM.wbSentenceCounter.textContent = 'Building book glossary for consistent character names & terms…';
             // When LM Studio is active/selected, extract glossary locally — NEVER hammer Oracle /api/book/glossary!
-            if (!isLmOnly && typeof ensureBookGlossary === 'function') {
+            if (!isLmOnly && !window.EngbotLmStudio?.available?.() && preferredEngine === 'server_kona' && typeof ensureBookGlossary === 'function') {
                 try {
                     const srvPairs = await ensureBookGlossary(targetBook, targetLang);
                     if (Array.isArray(srvPairs) && srvPairs.length) {
@@ -15428,7 +15384,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                 if (typeof translateChunkSmart === 'function' && typeof translateChunkLocal === 'function') {
                     let segTimer;
                     const isDoubted = isDoubtedOrComplicatedSegment(chunks[i], '', scoreChunkComplexity(chunks[i]));
-                    const hasCloud = !isLmOnly && !!(luminaGatewayAvailable || geminiApiKey || groqApiKey || mistralApiKey || openRouterApiKey || customProviderUrl);
+                    const hasCloud = !isLmOnly && !!pipelineProfile.hasRealCloud;
                     const isKonaPref = !isLmOnly && (typeof isServerKonaPreferred === 'function' ? isServerKonaPreferred() : ((typeof window !== 'undefined' && typeof window.isServerKonaPreferred === 'function') ? window.isServerKonaPreferred() : true));
                     const hasLocal = !!(window.EngbotLmStudio?.available());
                     const profileTimeout = Number(pipelineProfile.timeoutMs || 0);
@@ -15616,7 +15572,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                         }
                     } catch (err) { failedAttempt('direct', err); }
                 }
-                if (!assessment.ok && !isLmOnly && typeof translateChunkAI === 'function' && typeof aiTranslationAvailable === 'function' && aiTranslationAvailable()) {
+                if (!assessment.ok && !isLmOnly && typeof translateChunkAI === 'function' && typeof translationCloudRoutes === 'function' && translationCloudRoutes().length > 0) {
                     // Tier 2 Auto-Recovery: Try Server-Side / Cloud AI recovery (skipped in LM-Studio local-only mode!)
                     try {
                         setTranslationStage('Server AI · Auto-recovering segment');
@@ -15630,12 +15586,8 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     } catch (err) { failedAttempt('cloud', err); }
                 }
                 if (!assessment.ok && !isLmOnly && typeof translateChunkLocal === 'function') {
-                    // Tier 3 Auto-Recovery: Clear cooldowns and try fast neural translation once more
+                    // Keep the backoff from failed providers across recovery passes.
                     try {
-                        if (typeof translationMachine === 'function') {
-                            translationMachine().unpause();
-                            translationMachine().resetCooldowns?.();
-                        }
                         const fallbackOut = await translateChunkLocal(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', '', trace.reject, trace.choose);
                         const polished = checkedAttempt('neural', fallbackOut);
                         if (polished) {
@@ -15685,17 +15637,12 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
 
                 // Auto-Retry Loop for Transient Provider Drops / Quota Hiccups
                 const canRetryAnyEngine = Boolean(
-                    (!isLmOnly && typeof translateChunkAI === 'function' && typeof aiTranslationAvailable === 'function' && aiTranslationAvailable())
+                    (!isLmOnly && typeof translateChunkAI === 'function' && typeof translationCloudRoutes === 'function' && translationCloudRoutes().length > 0)
                     || window.EngbotLmStudio?.available?.()
                     || (!isLmOnly && typeof translateChunkLocal === 'function')
                 );
                 for (let retryPass = 0; retryPass < (isLmOnly ? 1 : 2) && !assessment.ok && canRetryAnyEngine; retryPass++) {
                     if (cancelTranslationFlag) break;
-                    if (!isLmOnly && typeof translationMachine === 'function') {
-                        translationMachine().unpause();
-                        translationMachine().resetCooldowns?.();
-                    }
-                    window.EngbotLmStudio?.resetCooldown?.();
                     window.EngbotProviders?.reset();
                     const retryWaitMs = (typeof window !== 'undefined' && typeof window.__ENGBOT_RETRY_BACKOFF_MS === 'number')
                         ? Math.max(0, window.__ENGBOT_RETRY_BACKOFF_MS)
@@ -15703,7 +15650,7 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     await interruptibleSleep(retryWaitMs);
                     if (cancelTranslationFlag) break;
 
-                    if (!isLmOnly && typeof translateChunkAI === 'function' && typeof aiTranslationAvailable === 'function' && aiTranslationAvailable()) {
+                    if (!isLmOnly && typeof translateChunkAI === 'function' && typeof translationCloudRoutes === 'function' && translationCloudRoutes().length > 0) {
                         try {
                             setTranslationStage(`Server AI · Retry segment (pass ${retryPass + 1})`);
                             const retryCloud = await translateChunkAI(chunks[i], targetLang, chunks[i - 1] || '', chunks[i + 1] || '', true);
@@ -15967,10 +15914,6 @@ async function runWholeBookTranslation(resume = false, forceFromScratch = false,
                     if (DOM.wbLiveGeorgian) {
                         DOM.wbLiveGeorgian.textContent = `Transient error on Chapter ${index + 1}: ${errMsg}. Retrying cleanly…`;
                     }
-                    if (!isLmOnly && typeof translationMachine === 'function') {
-                        try { translationMachine().unpause(); translationMachine().resetCooldowns?.(); } catch (_) {}
-                    }
-                    window.EngbotLmStudio?.resetCooldown?.();
                     window.EngbotProviders?.reset();
                     await interruptibleSleep(waitMs);
                     if (cancelTranslationFlag) break;
@@ -16343,7 +16286,7 @@ function renderAdminTranslationTelemetry(job = null, book = null) {
         : `<span class="px-2 py-0.5 rounded-full bg-georgian-gold/20 text-georgian-gold border border-georgian-gold/40 text-[10px] font-bold">${running ? (refining ? 'Refining' : 'Translating Live') : 'Paused'}</span>`;
 
     const selected = tel.selected || job?.engineMode;
-    const modeLabel = selected === 'lm_studio' ? 'LM Studio only' : selected === 'ensemble' ? 'Ensemble' : selected === 'server_kona' ? 'Server AI' : 'Automatic';
+    const modeLabel = selected === 'lm_studio' ? 'LM Studio only' : selected === 'ensemble' ? 'Ensemble' : selected === 'free' ? 'Free only' : selected === 'server_kona' ? 'Server AI' : 'Automatic';
     const model = window.EngbotLmStudio?.settings?.()?.model;
     const latest = tel.lastEngine ? translationEngineLabels[acceptedEngineKey(tel.lastEngine)] : 'Waiting';
     const latestPosition = tel.lastChapter ? 'Ch. ' + tel.lastChapter + (tel.lastSegment ? ' · segment ' + tel.lastSegment : '') : 'No accepted output yet';

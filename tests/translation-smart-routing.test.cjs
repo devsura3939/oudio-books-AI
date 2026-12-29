@@ -326,3 +326,24 @@ test('Equal-length glossary edits invalidate completed translations', async () =
     assert.equal(await machine.translate('bank', 'ka', 'en', null, { ...opts, glossary: 'river' }), 'river');
     assert.equal(await machine.translate('bank', 'ka', 'en', null, { ...opts, glossary: 'money' }), 'money');
 });
+
+test('Native ensemble uses LM Studio before server NLLB, sends no key and skips public translation sites', async () => {
+    const machine=require('../static/translation-machine.js');
+    const calls=[];
+    const lmStudio={available:()=>true,translateDirect:async()=>{calls.push('local');return null;}};
+    const tm=machine.create({lmStudio,server:'/api/server-translate',assess:(_s,t)=>({ok:!!t}),
+        fetchImpl:async(url,init)=>{
+            calls.push(url);
+            const body=JSON.parse(init.body);
+            assert.equal(body.native_only,true);
+            assert.equal(body.force_server,true);
+            assert.equal(body.prefer_engine,'nllb');
+            assert.equal(body.api_key,undefined);
+            assert.equal(body.checker_url,undefined);
+            assert.equal(init.headers['X-Gemini-Key'],undefined);
+            return new Response(JSON.stringify({success:false,needs_review:true}));
+        },offline:async()=>{calls.push('offline');return 'გამარჯობა';}});
+    const out=await tm.translate('Hello','en','ka',undefined,{nativeOnly:true,preferLocal:true,allowBackendFallback:true,api_key:'stale',checker_url:'https://example.test'});
+    assert.equal(out,'გამარჯობა');
+    assert.deepEqual(calls,['local','/api/server-translate','offline']);
+});

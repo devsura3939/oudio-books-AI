@@ -215,7 +215,7 @@
                 'context_before', 'context_after', 'chapter_context', 'chapter_brief', 'chapterBrief',
                 'full_chapter_sample', 'prev_en', 'prev_ka', 'glossary', 'book_title', 'task_tier',
                 'prefer_engine', 'force_model', 'packGuidance', 'pack_guidance', 'chunkHints', 'chunk_hints',
-                'complexity', 'hybrid_polish', 'use_nllb_reference',
+                'complexity', 'hybrid_polish', 'use_nllb_reference', 'nativeOnly',
             ];
             const key = JSON.stringify([
                 sourceLang, targetLang, adminRoute.id, isLocalPrimaryMode, isLocalOnly, backendFallbackOk,
@@ -302,9 +302,11 @@
                     || (typeof root !== 'undefined' ? root.EngbotLmStudio : null);
 
                 // Local-Primary / Local-Only Mode: route directly to LM Studio and skip Oracle backend completely!
+                const nativeOnly = !!options.nativeOnly;
                 if (isLocalPrimaryMode) {
                     if (lmClient?.available?.() || (isLocalOnly && lmClient?.enabled?.())) {
                         try {
+                            options.onAttempt?.('LM Studio · Direct translation');
                             const lmProfile = lmClient.getModelProfile?.();
                             const lmDirect = await lmClient.translateDirect(source, targetLang, {
                                 signal,
@@ -367,7 +369,13 @@
                         if (token) headers.Authorization = `Bearer ${token}`;
                     }
                     const forceServer = adminRoute.kind === 'server';
-                    if (forceServer) {
+                    if (nativeOnly) {
+                        payload.native_only = true;
+                        payload.force_server = true;
+                        payload.prefer_engine = 'nllb';
+                        delete payload.gemini_model;
+                        options.onAttempt?.('Server AI · NLLB with native model fallback');
+                    } else if (forceServer) {
                         payload.force_server = true;
                         payload.prefer_engine = options?.prefer_engine || (adminRoute.provider === 'google' ? 'server_google' : (['nllb', 'hybrid_nllb_kona', 'translategemma_hybrid'].includes(adminRoute.provider) ? adminRoute.provider : 'server_kona'));
                         if (adminRoute.model) {
@@ -378,7 +386,7 @@
                     if (payload.prefer_engine) headers['X-Prefer-Engine'] = String(payload.prefer_engine);
                     if (payload.task_tier) headers['X-Task-Tier'] = String(payload.task_tier);
                     if (payload.gemini_model) headers['X-Gemini-Model'] = String(payload.gemini_model);
-                    if (!forceServer) try {
+                    if (!forceServer && !nativeOnly) try {
                         const rawSessionKey = options?.api_key || (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' ? (localStorage.getItem('geminiApiKey') || localStorage.getItem('lumina_saved_gemini_key') || '') : '') || (typeof globalThis !== 'undefined' && globalThis.geminiApiKey) || (typeof window !== 'undefined' && window.geminiApiKey) || '';
                         const cleanKey = String(rawSessionKey || '').trim();
                         const isNonGeminiKey = /^(?:sk-or-|gsk_|sk-proj-|sk-ant-)/i.test(cleanKey);
@@ -415,28 +423,30 @@
                         signal?.throwIfAborted();
                     }
                 }
-                // One Google request per complete source segment. MyMemory is a separate fallback.
-                const params = new URLSearchParams({ client: 'gtx', sl: sourceLang, tl: targetLang, dt: 't', q: source });
-                const google = await request('google', `https://translate.googleapis.com/translate_a/single?${params}`, {}, signal);
-                const rows = google?.[0];
-                if (Array.isArray(rows)) {
-                    const text = rows.map(row => typeof row?.[0] === 'string' ? row[0] : '').join('');
-                    const returnedSource = rows.every(row => typeof row?.[1] === 'string') ? rows.map(row => row[1]).join('') : null;
-                    const covered = returnedSource === null || returnedSource.replace(/\s/g, '') === source.replace(/\s/g, '');
-                    if (!covered) failure('google', 'incomplete source coverage');
-                    const result = covered && accept(text, 'google'); if (result) return result;
+                if (!nativeOnly) {
+                    // One Google request per complete source segment. MyMemory is a separate fallback.
+                    const params = new URLSearchParams({ client: 'gtx', sl: sourceLang, tl: targetLang, dt: 't', q: source });
+                    const google = await request('google', `https://translate.googleapis.com/translate_a/single?${params}`, {}, signal);
+                    const rows = google?.[0];
+                    if (Array.isArray(rows)) {
+                        const text = rows.map(row => typeof row?.[0] === 'string' ? row[0] : '').join('');
+                        const returnedSource = rows.every(row => typeof row?.[1] === 'string') ? rows.map(row => row[1]).join('') : null;
+                        const covered = returnedSource === null || returnedSource.replace(/\s/g, '') === source.replace(/\s/g, '');
+                        if (!covered) failure('google', 'incomplete source coverage');
+                        const result = covered && accept(text, 'google'); if (result) return result;
+                    }
+                    const memory = await complete(source, 480, async part => {
+                        const query = new URLSearchParams({ q: part, langpair: `${sourceLang}|${targetLang}` });
+                        const data = await request('mymemory', `https://api.mymemory.translated.net/get?${query}`, {}, signal);
+                        if (data?.quotaFinished || Number(data?.responseStatus) === 429) cooldown.set('mymemory', now() + 60000);
+                        if (Number(data?.responseStatus) !== 200 || data?.quotaFinished) { if (data) failure('mymemory', data.quotaFinished ? 'quota exhausted' : `service status ${data.responseStatus}`); return null; }
+                        const text = data?.responseData?.translatedText;
+                        if (/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(text || '')) return null;
+                        if (!valid(part, text, targetLang)) { failure('mymemory', `quality check: ${assess(part, text, targetLang).reason || 'invalid output'}`); return null; }
+                        return text;
+                    }, signal);
+                    if (memory) { const result = accept(memory, 'mymemory'); if (result) return result; }
                 }
-                const memory = await complete(source, 480, async part => {
-                    const query = new URLSearchParams({ q: part, langpair: `${sourceLang}|${targetLang}` });
-                    const data = await request('mymemory', `https://api.mymemory.translated.net/get?${query}`, {}, signal);
-                    if (data?.quotaFinished || Number(data?.responseStatus) === 429) cooldown.set('mymemory', now() + 60000);
-                    if (Number(data?.responseStatus) !== 200 || data?.quotaFinished) { if (data) failure('mymemory', data.quotaFinished ? 'quota exhausted' : `service status ${data.responseStatus}`); return null; }
-                    const text = data?.responseData?.translatedText;
-                    if (/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(text || '')) return null;
-                    if (!valid(part, text, targetLang)) { failure('mymemory', `quality check: ${assess(part, text, targetLang).reason || 'invalid output'}`); return null; }
-                    return text;
-                }, signal);
-                if (memory) { const result = accept(memory, 'mymemory'); if (result) return result; }
                 let fallback = null;
                 try { fallback = await offline(source, sourceLang, targetLang, signal); }
                 catch (_) { signal?.throwIfAborted(); }

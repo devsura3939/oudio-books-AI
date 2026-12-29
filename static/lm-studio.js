@@ -833,6 +833,12 @@
             }, parent);
         }
 
+        function deferUnavailable(message) {
+            cooldown = {account: accountKey(), until: now() + 60000};
+            lastErrorMessage = message;
+            lastErrorKind = 'unavailable';
+        }
+
         function resetCooldown() {
             cooldown = null;
             consecutiveFailures = 0;
@@ -965,6 +971,7 @@
             stripThinking,
             getHealthMetrics,
             checkConnection,
+            deferUnavailable,
             prepare,
             fillSettings,
             detect,

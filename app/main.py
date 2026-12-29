@@ -913,7 +913,8 @@ async def server_translate(req: Request):
         context_after = body.get("context_after") or body.get("after") or ""
         prefer_engine = body.get("prefer_engine") or body.get("engine") or req.headers.get("x-prefer-engine")
         task_tier = body.get("task_tier") or body.get("tier") or req.headers.get("x-task-tier") or "auto"
-        force_server = bool(body.get("force_server", False))
+        native_only = body.get("native_only") is True
+        force_server = native_only or bool(body.get("force_server", False))
         force_model = str(body.get("force_model") or req.headers.get("x-force-model") or "").strip() or None
         if force_model and force_model.lower() in ("nllb", "nllb-200", "nllb-200-600m", "hybrid_nllb_kona", "nllb_hybrid", "translategemma_hybrid"):
             prefer_engine = force_model.lower()
@@ -943,6 +944,7 @@ async def server_translate(req: Request):
             "gemini_model": gemini_model,
             "task_tier": task_tier,
             "force_server": force_server,
+            "native_only": native_only,
             "force_model": force_model,
             "complexity": body.get("complexity"),
             "book_id": memory_id,
