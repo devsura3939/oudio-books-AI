@@ -608,3 +608,27 @@ console.log(JSON.stringify({
     assert ", doucement," in data["frShaped"]
     assert "enfin: voilà... oui." in data["frShaped"]
 
+
+
+@pytest.mark.parametrize("timed", [True, False])
+def test_russian_narration_retries_same_locale(monkeypatch, timed):
+    voices = []
+
+    class Provider:
+        def __init__(self, voice, **kwargs):
+            self.voice = voice
+            voices.append(voice)
+
+        async def stream(self):
+            if self.voice == "ru-RU-SvetlanaNeural":
+                yield {"type": "audio", "data": b"ID3audio"}
+                yield {"type": "WordBoundary", "text": "Зима", "offset": 0, "duration": 10000}
+
+    monkeypatch.setattr(tts.edge_tts, "Communicate", Provider)
+    stream = tts._stream_edge_tts_timed if timed else tts._stream_edge_tts_audio
+    result = asyncio.run(stream("Зима", "ru-RU-DmitryNeural", "+0%", "+0Hz"))
+    assert voices == ["ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"]
+    assert result[0] == b"ID3audio" and result[-1] == "ru-RU-SvetlanaNeural"
+    if timed:
+        assert result[1][0]["text"] == "Зима"
+    assert tts.resolve_tts_voice(lang="ru-RU") == "ru-RU-SvetlanaNeural"

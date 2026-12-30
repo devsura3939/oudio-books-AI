@@ -329,17 +329,8 @@ def _multilingual_fallback_voice(voice: str) -> Optional[str]:
     return None
 
 
-async def _stream_edge_tts_audio(
-    text: str,
-    voice: str,
-    rate: str,
-    pitch: str,
-    volume: Optional[str] = None,
-) -> tuple[bytes, str]:
-    """
-    Stream audio bytes from Edge-TTS with automatic transparent fallback from
-    '*MultilingualNeural' to base '*Neural' when Microsoft returns NoAudioReceived or empty audio.
-    """
+def _voice_attempts(voice: str, rate: str, pitch: str) -> List[tuple[str, str, str]]:
+    """Keep ordinary and timestamped playback on the same retry policy."""
     attempts: List[tuple[str, str, str]] = [(voice, rate, pitch)]
     if rate != "+0%" or pitch != "+0Hz":
         attempts.append((voice, "+0%", "+0Hz"))
@@ -357,6 +348,26 @@ async def _stream_edge_tts_audio(
     if safe_net != voice and safe_net != fallback and str(voice or "").lower().startswith(("en-", "ka-")):
         attempts.append((safe_net, "+0%", "+0Hz"))
 
+    if voice in PRIORITY_ORDER and not voice.startswith("en-"):
+        locale = voice.rsplit("-", 1)[0] + "-"
+        alternate = next((v for v in PRIORITY_ORDER if v.startswith(locale) and v != voice), None)
+        if alternate and not any(attempt[0] == alternate for attempt in attempts):
+            attempts.append((alternate, "+0%", "+0Hz"))
+    return attempts
+
+
+async def _stream_edge_tts_audio(
+    text: str,
+    voice: str,
+    rate: str,
+    pitch: str,
+    volume: Optional[str] = None,
+) -> tuple[bytes, str]:
+    """
+    Stream audio bytes from Edge-TTS with automatic transparent fallback from
+    '*MultilingualNeural' to base '*Neural' when Microsoft returns NoAudioReceived or empty audio.
+    """
+    attempts = _voice_attempts(voice, rate, pitch)
     last_exc: Optional[BaseException] = None
     for idx, (candidate, eff_rate, eff_pitch) in enumerate(attempts):
         try:
@@ -394,23 +405,7 @@ async def _stream_edge_tts_timed(
     Stream timed audio + WordBoundary/SentenceBoundary timestamps from Edge-TTS with
     automatic transparent fallback from '*MultilingualNeural' to base '*Neural'.
     """
-    attempts: List[tuple[str, str, str]] = [(voice, rate, pitch)]
-    if rate != "+0%" or pitch != "+0Hz":
-        attempts.append((voice, "+0%", "+0Hz"))
-    fallback = _multilingual_fallback_voice(voice)
-    if fallback and fallback != voice:
-        attempts.append((fallback, rate, pitch))
-        if rate != "+0%" or pitch != "+0Hz":
-            attempts.append((fallback, "+0%", "+0Hz"))
-    # Ultimate safety net when Microsoft intermittently returns NoAudioReceived for a voice (e.g. AndrewNeural)
-    safe_net = (
-        ("ka-GE-EkaNeural" if _is_female_voice(voice) else "ka-GE-GiorgiNeural")
-        if str(voice or "").lower().startswith("ka-")
-        else ("en-US-AvaMultilingualNeural" if _is_female_voice(voice) else "en-US-BrianMultilingualNeural")
-    )
-    if safe_net != voice and safe_net != fallback and str(voice or "").lower().startswith(("en-", "ka-")):
-        attempts.append((safe_net, "+0%", "+0Hz"))
-
+    attempts = _voice_attempts(voice, rate, pitch)
     last_exc: Optional[BaseException] = None
     for idx, (candidate, eff_rate, eff_pitch) in enumerate(attempts):
         try:
@@ -839,7 +834,6 @@ async def generate_voice_preview(
     else:
         eff_pitch = format_tts_pitch(pitch)
 
-    is_female = _is_female_voice(resolved_voice, clean_preset)
     key = f"v6_r10_{clean_preset or 'default'}_{resolved_voice}_{eff_rate}_{eff_pitch}_{spoken_text}"
     hash_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:14]
     preset_tag = f"_{clean_preset}" if clean_preset else ""
@@ -853,6 +847,7 @@ async def generate_voice_preview(
             rate=eff_rate,
             pitch=eff_pitch,
         )
+        is_female = _is_female_voice(_actual_voice)
         trail_ms = _calibrated_trailing_pad_ms(spoken_text, is_ka=is_ka)
         mastered = await asyncio.to_thread(
             trim_speech_silence,
@@ -978,6 +973,8 @@ def resolve_tts_voice(preset: Optional[str] = None, voice: Optional[str] = None,
         return mapped
 
     # Inspect explicit language first; only fall back to majority script when lang is absent/auto
+    if lang_code.split("-")[0] == "ru":
+        return "ru-RU-SvetlanaNeural"
     if lang_code.startswith("en"):
         return "en-GB-RyanNeural"
     if lang_code.startswith("ka"):
@@ -1324,7 +1321,6 @@ async def synthesize_single_speech(
 
     eff_lang = "ka" if is_ka else (lang_code or ("en" if chosen_voice.lower().startswith("en-") else ""))
     spoken_text = prepare_universal_tts_text(text, lang=eff_lang)
-    is_female = _is_female_voice(chosen_voice, clean_preset)
 
     # Compute cache key (v6_r10 includes expressive discourse prosody + surgical de-ess & anti-click studio mastering)
     key = f"v6_r10_{clean_preset or 'default'}_{chosen_voice}_{rate_str}_{pitch_str}_{spoken_text.strip()}"
@@ -1364,6 +1360,7 @@ async def synthesize_single_speech(
             rate=rate_str,
             pitch=pitch_str,
         )
+        is_female = _is_female_voice(_actual_voice)
         trail_ms = _calibrated_trailing_pad_ms(spoken_text, is_ka=is_ka)
         audio_bytes = await asyncio.to_thread(
             trim_speech_silence,

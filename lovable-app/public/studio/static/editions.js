@@ -4,7 +4,7 @@
     'use strict';
     const limit = 200;
     const voices = {
-        ru:'ru-RU-DmitryNeural', fr:'fr-FR-HenriNeural', es:'es-ES-AlvaroNeural',
+        ru:'ru-RU-SvetlanaNeural', fr:'fr-FR-HenriNeural', es:'es-ES-AlvaroNeural',
         de:'de-DE-ConradNeural', it:'it-IT-DiegoNeural', uk:'uk-UA-OstapNeural',
         tr:'tr-TR-AhmetNeural', pt:'pt-BR-AntonioNeural', pl:'pl-PL-MarekNeural',
         zh:'zh-CN-YunxiNeural', ja:'ja-JP-KeitaNeural', ar:'ar-SA-HamedNeural',
