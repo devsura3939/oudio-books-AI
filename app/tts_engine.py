@@ -353,6 +353,9 @@ def _voice_attempts(voice: str, rate: str, pitch: str) -> List[tuple[str, str, s
         alternate = next((v for v in PRIORITY_ORDER if v.startswith(locale) and v != voice), None)
         if alternate and not any(attempt[0] == alternate for attempt in attempts):
             attempts.append((alternate, "+0%", "+0Hz"))
+            # A short outage can affect both voices. Allow a final spaced attempt.
+            if voice.startswith("ru-"):
+                attempts.append((voice, "+0%", "+0Hz"))
     return attempts
 
 
@@ -370,6 +373,8 @@ async def _stream_edge_tts_audio(
     attempts = _voice_attempts(voice, rate, pitch)
     last_exc: Optional[BaseException] = None
     for idx, (candidate, eff_rate, eff_pitch) in enumerate(attempts):
+        if idx >= 2 and idx == len(attempts) - 1 and voice.startswith("ru-"):
+            await asyncio.sleep(1.5)
         try:
             kwargs = {"text": text, "voice": candidate, "rate": eff_rate, "pitch": eff_pitch}
             if volume is not None:
@@ -408,6 +413,8 @@ async def _stream_edge_tts_timed(
     attempts = _voice_attempts(voice, rate, pitch)
     last_exc: Optional[BaseException] = None
     for idx, (candidate, eff_rate, eff_pitch) in enumerate(attempts):
+        if idx >= 2 and idx == len(attempts) - 1 and voice.startswith("ru-"):
+            await asyncio.sleep(1.5)
         try:
             try:
                 communicate = edge_tts.Communicate(

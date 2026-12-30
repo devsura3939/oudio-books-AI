@@ -16998,6 +16998,11 @@ function playUltimateFallbackTTS(text, lang, token) {
 function speakStandardSentence(text, lang) {
     stopCurrentSpeechAudio();
     const myToken = currentSpeechToken;
+    const narrator = typeof currentBook !== 'undefined' ? window.EditionLibrary?.narratorFor?.(currentBook,lang) : null;
+    if (narrator && !window.speechSynthesis) {
+        pauseFailedNarration(myToken, 'No device voice available for ' + narrator.locale, true);
+        return;
+    }
     if (!('speechSynthesis' in window)) {
         playUltimateFallbackTTS(lang === 'ka' ? applyGeorgianProsody(verbalizeGeorgianTextForTTS(text)) : verbalizeEnglishTextForTTS(text), lang, myToken);
         return;
@@ -17010,7 +17015,12 @@ function speakStandardSentence(text, lang) {
     const utter = new SpeechSynthesisUtterance();
     const voices = window.speechSynthesis.getVoices();
 
-    if (lang === 'ka') {
+    if (narrator) {
+        const match = voices.find(v=>v.lang?.toLowerCase().split(/[-_]/)[0] === narrator.code);
+        if (match) utter.voice = match;
+        utter.lang = match?.lang || narrator.locale;
+        utter.text = text;
+    } else if (lang === 'ka') {
         const normalized = applyGeorgianProsody(verbalizeGeorgianTextForTTS(text));
         const explicitlySelected = selectedVoiceURI
             ? voices.find(v => (v.voiceURI && v.voiceURI === selectedVoiceURI) || v.name === selectedVoiceURI)
@@ -17249,10 +17259,10 @@ window.clearNarrationBuffers = clearNarrationBuffers;
 
 async function fetchGatewaySpeechUrl(text, lang, overridePreset = null, priority = 'high') {
     if (!gatewayTTSAvailable && gatewayConsecutiveFailures >= 3) return null;
-    const editionLang = !overridePreset && lang !== 'ka' && typeof currentBook !== 'undefined'
-        ? currentBook?.lang : null;
-    const editionVoice = typeof window !== 'undefined' && window.EditionLibrary?.voices?.[editionLang];
-    if (editionVoice) lang = editionLang;
+    const narrator = !overridePreset && typeof currentBook !== 'undefined' && typeof window !== 'undefined'
+        ? window.EditionLibrary?.narratorFor?.(currentBook,lang) : null;
+    const editionVoice = narrator?.voice;
+    if (editionVoice) lang = narrator.code;
     const preset = editionVoice || overridePreset || gatewayPresetForLang(lang);
     const sentenceType = detectSentenceType(text, lang);
     const spoken = editionVoice ? text : lang === 'ka'
@@ -17633,6 +17643,11 @@ async function fetchGeorgianSpeechAudioUrl(text, voiceId = 'ka-GE-GiorgiNeural -
 }
 
 async function speakFreeNeural(text, lang, targetVoiceId = null, rateDelta = null, pitchDelta = null, overridePreset = null) {
+    // The secondary mirror presets below are English / Georgian only.
+    if (typeof currentBook !== 'undefined' && typeof window !== 'undefined' &&
+        window.EditionLibrary?.narratorFor?.(currentBook,lang)) {
+        return speakStandardSentence(text,lang);
+    }
     stopCurrentSpeechAudio(true); // keep the prefetch window warm
     const myToken = currentSpeechToken;
     updatePlayerUIState(true);

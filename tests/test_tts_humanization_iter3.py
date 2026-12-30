@@ -632,3 +632,24 @@ def test_russian_narration_retries_same_locale(monkeypatch, timed):
     if timed:
         assert result[1][0]["text"] == "Зима"
     assert tts.resolve_tts_voice(lang="ru-RU") == "ru-RU-SvetlanaNeural"
+
+
+def test_transient_no_audio_delays_final_attempt(monkeypatch):
+    calls = []
+
+    async def delay(seconds):
+        calls.append(seconds)
+
+    class Intermittent:
+        def __init__(self, voice, **kwargs):
+            calls.append(voice)
+
+        async def stream(self):
+            if len(calls) == 4:
+                yield {"type": "audio", "data": b"recovered"}
+
+    monkeypatch.setattr(tts.asyncio, "sleep", delay)
+    monkeypatch.setattr(tts.edge_tts, "Communicate", Intermittent)
+    result = asyncio.run(tts._stream_edge_tts_audio("Зима", "ru-RU-SvetlanaNeural", "+0%", "+0Hz"))
+    assert calls == ["ru-RU-SvetlanaNeural", "ru-RU-DmitryNeural", 1.5, "ru-RU-SvetlanaNeural"]
+    assert result[0] == b"recovered"

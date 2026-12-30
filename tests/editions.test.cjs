@@ -146,3 +146,18 @@ test('Russian PDF OCR requests Cyrillic and flags low-confidence or wrong-script
     }
     assert.equal(ctx.state.running,false);
 });
+
+test('Russian device fallback keeps numbers, Cyrillic and locale when the network voice fails',()=>{
+    const voices = [{lang:'en-GB'},{lang:'ru-RU'}];
+    const ctx = {currentBook:{lang:'ru'},currentSpeechToken:0,stopCurrentSpeechAudio(){},
+        currentGlobalSpeed:1,currentPitch:1,isAudioMuted:false,currentAudioVolume:1,
+        startBackgroundKeepAlive(){},requestScreenWakeLock(){},updateMediaSession(){},updatePlayerUIState(){},
+        SpeechSynthesisUtterance:class {},window:{EditionLibrary:library,speechSynthesis:{getVoices:()=>voices,speak(){}}}};
+    const start = source.indexOf('function speakStandardSentence(');
+    vm.runInNewContext(source.slice(start,source.indexOf('\n}',start)+2),ctx);
+    ctx.speakStandardSentence('Глава 12.','en');
+    assert.equal(ctx.window._activeUtterance.voice,voices[1]);
+    assert.equal(ctx.window._activeUtterance.lang,'ru-RU');
+    assert.equal(ctx.window._activeUtterance.text,'Глава 12.');
+    assert.equal(library.narratorFor(ctx.currentBook,'ka'),null);
+});

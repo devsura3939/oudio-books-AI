@@ -9,6 +9,12 @@
         tr:'tr-TR-AhmetNeural', pt:'pt-BR-AntonioNeural', pl:'pl-PL-MarekNeural',
         zh:'zh-CN-YunxiNeural', ja:'ja-JP-KeitaNeural', ar:'ar-SA-HamedNeural',
     };
+    function narratorFor(book, lang) {
+        if (!book || lang === 'ka') return null;
+        const code = book.lang;
+        const voice = Object.hasOwn(voices,code) ? voices[code] : null;
+        return voice ? {code,voice,locale:voice.split('-').slice(0,2).join('-')} : null;
+    }
     function sampleText(input) {
         // Bound work even when a book contains hundreds of chapters.
         const parts = Array.isArray(input) ? input : [input];
@@ -104,7 +110,7 @@
         return retry;
     }
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {language, fileProblem, sampleText, snapshot, readerCopy, publishBatch, importBatch, voices};
+        module.exports = {language, narratorFor, fileProblem, sampleText, snapshot, readerCopy, publishBatch, importBatch, voices};
         return;
     }
 
@@ -586,5 +592,5 @@
         document.addEventListener('visibilitychange',()=>{ if (session && !document.hidden) void refresh(); });
         setInterval(()=>{ if (session && !document.hidden && !session.busy && !$('view-library').classList.contains('hidden')) void refresh(); },90000);
     }
-    root.EditionLibrary = {openManager, clearQueue, cancelReview, confirmReview, reset, refresh, install, language, voices, codeFor};
+    root.EditionLibrary = {openManager, clearQueue, cancelReview, confirmReview, reset, refresh, install, language, voices, narratorFor, codeFor};
 })(typeof window === 'undefined' ? globalThis : window);
