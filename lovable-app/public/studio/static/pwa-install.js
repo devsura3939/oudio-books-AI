@@ -1,8 +1,8 @@
-/* EngBot PWA bootstrap: service-worker registration + loop-free update lifecycle
+/* Sonara PWA bootstrap: service-worker registration + loop-free update lifecycle
  * + mobile-only 1-2 tap install prompt.
  *  - PC / Desktop browsers: NEVER shows an install prompt (phone browsers only).
  *  - Android phone browsers (Chrome, Edge, Samsung Internet): captures `beforeinstallprompt`,
- *    shows a one-tap "Install" card that puts the EngBot icon on the phone home screen (no APK).
+ *    shows a one-tap "Install" card that puts the Sonara icon on the phone home screen (no APK).
  *  - iPhone / iPad Safari: shows a 2-tap "Share -> Add to Home Screen" guide.
  *  - Hidden when already running as an installed standalone app.
  *  - Smooth SW update lifecycle (`updatefound` + `controllerchange`) with reload-loop guard.
@@ -92,29 +92,29 @@
 
   var T = {
     en: {
-      title: 'Install EngBot on Phone',
-      body: 'Add the EngBot icon to your phone home screen for instant 1-tap access — no APK needed.',
+      title: 'Install Sonara on Phone',
+      body: 'Add the Sonara icon to your phone home screen for instant 1-tap access — no APK needed.',
       install: 'Install',
       later: 'Not now',
-      iosBody: 'Tap Share, then “Add to Home Screen” to place the EngBot icon on your home screen.',
+      iosBody: 'Tap Share, then “Add to Home Screen” to place the Sonara icon on your home screen.',
       iosStep1: '1. Tap',
       iosStep2: '2. Choose “Add to Home Screen”',
       got: 'Got it',
-      updateTitle: 'New EngBot update ready',
+      updateTitle: 'New Sonara update ready',
       updateBody: 'Refresh to activate the latest fixes and library sync improvements.',
       refresh: 'Refresh',
       dismiss: 'Later',
     },
     ka: {
-      title: 'დააყენეთ EngBot ტელეფონზე',
-      body: 'დაამატეთ EngBot-ის აიქონი ტელეფონის მთავარ ეკრანზე მყისიერი წვდომისთვის — APK-ის გარეშე.',
+      title: 'დააყენეთ Sonara ტელეფონზე',
+      body: 'დაამატეთ Sonara-ის აიქონი ტელეფონის მთავარ ეკრანზე მყისიერი წვდომისთვის — APK-ის გარეშე.',
       install: 'დაყენება',
       later: 'მოგვიანებით',
       iosBody: 'დააჭირეთ გაზიარების ღილაკს, შემდეგ „Add to Home Screen“ — აიქონი დაემატება მთავარ ეკრანზე.',
       iosStep1: '1. დააჭირეთ',
       iosStep2: '2. აირჩიეთ „Add to Home Screen“',
       got: 'გასაგებია',
-      updateTitle: 'EngBot-ის განახლება მზადაა',
+      updateTitle: 'Sonara-ის განახლება მზადაა',
       updateBody: 'განაახლეთ გვერდი უახლესი ფუნქციებისა და სინქრონიზაციის გასააქტიურებლად.',
       refresh: 'განახლება',
       dismiss: 'მოგვიანებით',
@@ -202,7 +202,7 @@
     bannerEl.setAttribute('aria-label', t('title'));
 
     var html =
-      '<div class="ebp-row"><img src="static/icons/icon-192.png" alt="EngBot" width="48" height="48">' +
+      '<div class="ebp-row"><img src="static/icons/icon-192.png" alt="Sonara" width="48" height="48">' +
       '<div><p class="ebp-t">' + t('title') + '</p><p class="ebp-b">' + (mode === 'ios' ? t('iosBody') : t('body')) + '</p></div></div>';
     if (mode === 'ios') {
       html +=

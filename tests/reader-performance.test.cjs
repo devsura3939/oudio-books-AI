@@ -30,46 +30,23 @@ test('Reader Responsiveness & Audio Resiliency Suite', async (t) => {
 
     // 2. Verify adaptive prefetch window calculation
     await t.test('getAdaptivePrefetchCount adjusts based on connection and hardware', () => {
-        // Fast connection, high-tier hardware -> 4
-        let sandbox = {
-            navigator: { hardwareConcurrency: 8, deviceMemory: 8, connection: { effectiveType: '4g', downlink: 10, saveData: false } },
-            isLowTierHardware: () => false
-        };
-        vm.createContext(sandbox);
-        vm.runInContext(`
-            function getAdaptivePrefetchCount() {
-                const conn = (typeof navigator !== 'undefined') ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection) : null;
-                if (conn) {
-                    if (conn.saveData) return 6;
-                    if (conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g' || conn.effectiveType === '3g') return 6;
-                    if (conn.downlink && conn.downlink < 2.5) return 6;
-                }
-                if (typeof isLowTierHardware === 'function' && isLowTierHardware()) {
-                    return 5;
-                }
-                return 4;
-            }
-        `, sandbox);
-        assert.equal(sandbox.getAdaptivePrefetchCount(), 4);
-
-        // Slow connection (3G) -> 6
-        sandbox.navigator.connection.effectiveType = '3g';
-        assert.equal(sandbox.getAdaptivePrefetchCount(), 6);
-
-        // SaveData active -> 6
-        sandbox.navigator.connection.effectiveType = '4g';
-        sandbox.navigator.connection.saveData = true;
-        assert.equal(sandbox.getAdaptivePrefetchCount(), 6);
-
-        // Low downlink (< 2.5 Mbps) -> 6
-        sandbox.navigator.connection.saveData = false;
-        sandbox.navigator.connection.downlink = 1.2;
-        assert.equal(sandbox.getAdaptivePrefetchCount(), 6);
-
-        // Low tier hardware on 4G -> 5
-        sandbox.navigator.connection.downlink = 10;
-        sandbox.isLowTierHardware = () => true;
-        assert.equal(sandbox.getAdaptivePrefetchCount(), 5);
+        const connection = {effectiveType:'4g',downlink:10,saveData:false};
+        const sandbox = {navigator:{deviceMemory:8,connection}};
+        const start = appSource.indexOf('function getAdaptivePrefetchCount()');
+        const end = appSource.indexOf('const gatewayPrefetchInFlight',start);
+        vm.runInNewContext(appSource.match(/const TTS_LOOKAHEAD_SENTENCES = [0-9]+;/)[0] +
+            appSource.slice(start,end),sandbox);
+        assert.equal(sandbox.getAdaptivePrefetchCount(),2);
+        connection.effectiveType = '3g';
+        assert.equal(sandbox.getAdaptivePrefetchCount(),3);
+        connection.saveData = true;
+        assert.equal(sandbox.getAdaptivePrefetchCount(),1);
+        connection.saveData = false;
+        connection.effectiveType = '4g';
+        connection.downlink = 1.2;
+        assert.equal(sandbox.getAdaptivePrefetchCount(),3);
+        sandbox.navigator.deviceMemory = 2;
+        assert.equal(sandbox.getAdaptivePrefetchCount(),1);
     });
 
     // 3. Verify calibrated fast pagination runs without 500 DOM reflows

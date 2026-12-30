@@ -12,13 +12,13 @@
     <link rel="apple-touch-icon" sizes="180x180" href="static/icons/apple-touch-icon.png">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="EngBot">
+    <meta name="apple-mobile-web-app-title" content="Sonara">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="format-detection" content="telephone=no">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <title>EngBot - AI Audiobook & Moon+ Reader</title>
+    <title>Sonara — Read, listen & translate</title>
 
     <!-- Preconnect & DNS-Prefetch to API, font, and CDN origins for faster first paint & TTS -->
     <link rel="preconnect" href="https://92.5.71.162.sslip.io" crossorigin>
@@ -730,7 +730,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=49">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=63">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=64">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -1066,10 +1066,8 @@
         <section class="entry" aria-labelledby="entryName">
             <header class="entry-art">
                 <div class="entry-brand">
-                    <svg viewBox="0 0 42 36" width="40" height="34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M2 8v20q10-1 19 5 9-6 19-5V8M8 2q7 0 13 5 6-5 13-5v20q-7 0-13 5-6-5-13-5zM21 7v20"/>
-                    </svg>
-                    <h1 id="entryName">EngBot Studio</h1>
+                    <img class="sonara-symbol" src="static/icons/icon-192.png" alt="" width="36" height="36">
+                    <h1 id="entryName">Sonara</h1>
                 </div>
                 <p>Read, listen and translate<br>in English and Georgian.</p>
                 <svg class="entry-scene" viewBox="0 0 480 480" aria-hidden="true" fill="none">
@@ -1316,13 +1314,8 @@
         </button>
         <div class="flex items-center gap-1.5 min-w-0">
             <button type="button" onclick="goToStudioHome()" class="engbot-brand-trigger flex items-center gap-2 min-w-0 px-2 py-1 rounded-full hover:bg-white/[0.06] active:scale-[0.97] transition" aria-label="Go to Library Home" title="Go to Home">
-                <svg class="w-6 h-6 shrink-0" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                    <path d="M4.5 9.5C4.5 7.2 6.4 5.3 8.7 5.3H14.5C15.3 5.3 16 6 16 6.8V25.6C16 25.6 12.6 23.4 8.8 23.4H6.3C5.3 23.4 4.5 22.6 4.5 21.6V9.5Z" fill="url(#engbotPrismGrad)" fill-opacity="0.22" stroke="url(#engbotPrismGrad)" stroke-width="1.9" stroke-linejoin="round"/>
-                    <path d="M27.5 9.5C27.5 7.2 25.6 5.3 23.3 5.3H17.5C16.7 5.3 16 6 16 6.8V25.6C16 25.6 19.4 23.4 23.2 23.4H25.7C26.7 23.4 27.5 22.6 27.5 21.6V9.5Z" fill="url(#engbotGoldGrad)" fill-opacity="0.16" stroke="url(#engbotGoldGrad)" stroke-width="1.9" stroke-linejoin="round"/>
-                    <path d="M10.2 12.4V17M21.8 11.4V18" stroke="url(#engbotPrismGrad)" stroke-width="2" stroke-linecap="round"/>
-                    <circle cx="16" cy="5" r="1.7" fill="#2ee6c5"/>
-                </svg>
-                <span class="font-label-caps font-bold tracking-tight text-white text-[15px]">EngBot</span>
+                <img class="sonara-symbol" src="static/icons/icon-192.png" alt="" width="36" height="36">
+                <span class="font-label-caps font-bold tracking-tight text-white text-[15px]">Sonara</span>
             </button>
             <div id="adminVersionPillMobile" class="hidden items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container/15 border border-primary-container/30 text-[10px] font-mono text-primary-fixed font-semibold">
                 <span>👑</span><span>v1.59.0</span>
@@ -1357,15 +1350,11 @@
             <div class="flex items-center justify-between p-4 border-b border-white/[0.07]">
                 <button type="button" onclick="goToStudioHome()" class="engbot-brand-trigger flex items-center gap-2.5 text-left px-1.5 py-1 rounded-2xl hover:bg-white/[0.05] transition" aria-label="Go to Library Home" title="Go to Home">
                     <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#161e31] to-[#0a0e18] border border-white/15 flex items-center justify-center shrink-0">
-                        <svg class="w-5 h-5" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                            <path d="M4.5 9.5C4.5 7.2 6.4 5.3 8.7 5.3H14.5C15.3 5.3 16 6 16 6.8V25.6C16 25.6 12.6 23.4 8.8 23.4H6.3C5.3 23.4 4.5 22.6 4.5 21.6V9.5Z" fill="url(#engbotPrismGrad)" fill-opacity="0.22" stroke="url(#engbotPrismGrad)" stroke-width="1.9" stroke-linejoin="round"/>
-                            <path d="M27.5 9.5C27.5 7.2 25.6 5.3 23.3 5.3H17.5C16.7 5.3 16 6 16 6.8V25.6C16 25.6 19.4 23.4 23.2 23.4H25.7C26.7 23.4 27.5 22.6 27.5 21.6V9.5Z" fill="url(#engbotGoldGrad)" fill-opacity="0.16" stroke="url(#engbotGoldGrad)" stroke-width="1.9" stroke-linejoin="round"/>
-                            <path d="M10.2 12.4V17M21.8 11.4V18" stroke="url(#engbotPrismGrad)" stroke-width="2" stroke-linecap="round"/>
-                        </svg>
+                        <img class="sonara-symbol" src="static/icons/icon-192.png" alt="" width="36" height="36">
                     </div>
                     <div>
-                        <span class="font-label-caps font-bold text-white block leading-tight text-sm">EngBot Studio</span>
-                        <span class="text-[11px] text-on-surface-variant">Reading Atelier</span>
+                        <span class="font-label-caps font-bold text-white block leading-tight text-sm">Sonara</span>
+                        <span class="text-[11px] text-on-surface-variant">Books &amp; audio</span>
                     </div>
                 </button>
                 <button onclick="closeMobileNav()" class="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center transition" aria-label="Close menu">
@@ -1436,18 +1425,13 @@
     <nav id="studioSidebar" aria-label="Main navigation" class="hidden md:flex flex-col h-full py-7 px-4 glass-nav w-64 fixed left-0 top-0 z-40">
         <button type="button" onclick="goToStudioHome()" class="engbot-brand-trigger mb-5 w-full px-2.5 py-2 rounded-2xl flex items-center gap-3 text-left hover:bg-white/[0.06] active:scale-[0.98] transition cursor-pointer group" aria-label="Go to Library Home" title="Go to Home">
             <div class="w-10 h-10 rounded-[14px] bg-gradient-to-br from-[#161e31] to-[#0a0e18] border border-white/15 flex items-center justify-center shrink-0 shadow-[0_8px_20px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)] group-hover:scale-105 transition-transform">
-                <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                    <path d="M4.5 9.5C4.5 7.2 6.4 5.3 8.7 5.3H14.5C15.3 5.3 16 6 16 6.8V25.6C16 25.6 12.6 23.4 8.8 23.4H6.3C5.3 23.4 4.5 22.6 4.5 21.6V9.5Z" fill="url(#engbotPrismGrad)" fill-opacity="0.22" stroke="url(#engbotPrismGrad)" stroke-width="1.9" stroke-linejoin="round"/>
-                    <path d="M27.5 9.5C27.5 7.2 25.6 5.3 23.3 5.3H17.5C16.7 5.3 16 6 16 6.8V25.6C16 25.6 19.4 23.4 23.2 23.4H25.7C26.7 23.4 27.5 22.6 27.5 21.6V9.5Z" fill="url(#engbotGoldGrad)" fill-opacity="0.16" stroke="url(#engbotGoldGrad)" stroke-width="1.9" stroke-linejoin="round"/>
-                    <path d="M10.2 12.4V17M21.8 11.4V18" stroke="url(#engbotPrismGrad)" stroke-width="2" stroke-linecap="round"/>
-                    <circle cx="16" cy="5" r="1.7" fill="#2ee6c5"/>
-                </svg>
+                <img class="sonara-symbol" src="static/icons/icon-192.png" alt="" width="36" height="36">
             </div>
             <div>
                 <h1 class="font-label-caps text-[17px] font-bold tracking-tight text-white flex items-center gap-1.5 group-hover:text-primary-container transition-colors">
-                    EngBot
+                    Sonara
                 </h1>
-                <p class="text-on-surface-variant text-[10.5px] font-medium tracking-wider uppercase">Reading Atelier</p>
+                <p class="text-on-surface-variant text-[10.5px] font-medium tracking-wider uppercase">Books &amp; audio</p>
             </div>
         </button>
 
@@ -1566,7 +1550,7 @@
 
             <button onclick="openModal('voiceModal')" class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-white transition">
                 <span class="material-symbols-outlined text-primary-container text-[17px]">record_voice_over</span>
-                <span id="topVoiceBadge">Narrator: EngBot</span>
+                <span id="topVoiceBadge">Narrator: Sonara</span>
                 <span class="material-symbols-outlined text-sm text-on-surface-variant">expand_more</span>
             </button>
 
@@ -1594,12 +1578,21 @@
         <!-- View: Library (Home) -->
         <div id="view-library" class="space-y-8">
             
-            <button type="button" class="edition-launch hidden" data-admin-only hidden onclick="EditionLibrary.openManager()">
-                <span class="material-symbols-outlined" aria-hidden="true">library_add</span>Manage books &amp; publishing
-            </button>
-            <!-- Hero Section: Continue Listening & Reading -->
-            <div class="workspace-heading"><div><h2>Your library</h2><p>Pick up where you left off.</p></div><span class="workspace-icon material-symbols-outlined" aria-hidden="true">auto_stories</span></div>
+            <div class="workspace-heading collection-intro">
+                <div><h2>Your library</h2><p id="collectionSummary">Pick up where you left off.</p></div>
+                <button type="button" class="edition-launch hidden" data-admin-only hidden onclick="EditionLibrary.openManager()">
+                    <span class="material-symbols-outlined" aria-hidden="true">library_add</span>Manage books &amp; publishing
+                </button>
+            </div>
             <section id="heroSection" aria-label="Continue reading">
+                <svg class="sonara-horizon" viewBox="0 0 480 260" fill="none" aria-hidden="true">
+                    <circle cx="367" cy="115" r="59" fill="currentColor" opacity=".42"/>
+                    <circle cx="367" cy="115" r="74" stroke="currentColor" opacity=".38"/>
+                    <path d="M0 230 Q102 65 258 170 T510 116V275H0Z" fill="var(--room-accent)" opacity=".12"/>
+                    <path d="M10 267 Q110 89 254 185T510 130M10 280 Q110 102 254 198T510 143M10 293 Q110 115 254 211T510 156" stroke="var(--room-accent)" opacity=".4"/>
+                    <path d="M60 268 Q230 240 310 165T490 113V280H60Z" fill="var(--room-panel)" opacity=".58"/>
+                    <path d="M60 260 Q230 232 310 157T490 105M60 251 Q230 223 310 148T490 96" stroke="currentColor" opacity=".65"/>
+                </svg>
                 <button type="button" id="heroPlayBtn" onclick="togglePlayPause()" aria-label="Play or pause current book" title="Play / Pause">
                     <img id="heroCover" src="" alt="Current book cover" decoding="async" fetchpriority="high">
                     <span class="hero-play"><span class="material-symbols-outlined" id="heroPlayIcon">play_arrow</span></span>
@@ -1639,10 +1632,19 @@
                         </div>
                         <p id="shelfMetaText">All your books, in one place.</p>
                     </div>
+                    <div class="collection-controls">
+                    <select id="readingFilter" onchange="renderDigitalShelf()" aria-label="Filter by reading progress">
+                        <option value="all">All progress</option>
+                        <option value="new">Not started</option>
+                        <option value="reading">In progress</option>
+                        <option value="done">Finished</option>
+                    </select>
                     <div class="shelf-filters" role="group" aria-label="Filter library by language">
                         <button type="button" data-shelf-language="all" aria-pressed="true">All books</button>
                         <button type="button" data-shelf-language="en" aria-pressed="false">English</button>
                         <button type="button" data-shelf-language="ka" aria-pressed="false">ქართული</button>
+                        <button type="button" data-shelf-language="ru" aria-pressed="false">Русский</button>
+                    </div>
                     </div>
                 </div>
                 <div id="librarySyncBanner" class="sync-status-banner hidden mb-3 flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-amber-400/35 bg-amber-500/10 text-xs text-amber-100" role="status" aria-live="polite" hidden>
@@ -2431,7 +2433,7 @@
                     <span class="material-symbols-outlined text-[16px]">bedtime</span>
                     <span id="dockSleepLabelMobile" class="hidden"></span>
                 </button>
-                <button type="button" onclick="openModal('voiceModal')" class="p-1.5 rounded-full bg-white/[0.05] text-primary-container border border-white/10 active:scale-90 transition" title="Voice & EngBot TTS" aria-label="Voice settings">
+                <button type="button" onclick="openModal('voiceModal')" class="p-1.5 rounded-full bg-white/[0.05] text-primary-container border border-white/10 active:scale-90 transition" title="Voice & Sonara TTS" aria-label="Voice settings">
                     <span class="material-symbols-outlined text-[18px]">record_voice_over</span>
                 </button>
                 <button onclick="EngbotReadingUI.bookmark()" class="p-1.5 rounded-full bg-georgian-gold/10 text-georgian-gold border border-georgian-gold/25 active:scale-90 transition" title="Bookmark position" aria-label="Bookmark position">
@@ -2673,7 +2675,7 @@
         </button>
         <button type="button" onclick="navToSection('engbot', event)" id="bottomNavEngbot" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
             <span class="material-symbols-outlined text-[22px]">graphic_eq</span>
-            <span>EngBot</span>
+            <span>Sonara</span>
         </button>
         <button type="button" onclick="navToSection('profile', event)" id="bottomNavProfile" class="flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium transition text-on-surface-variant hover:text-white">
             <span class="material-symbols-outlined text-[22px]">account_circle</span>
@@ -2685,40 +2687,64 @@
     <!-- ════════════════ ACCOUNT / PROFILE CABINET MODAL ════════════════ -->
     <div id="editionManager" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="editionHeading">
         <div class="modal-content editions">
-            <div class="edition-tools">
-                <h2 id="editionHeading">Library manager</h2>
-                <button type="button" onclick="closeModal('editionManager')" aria-label="Close library manager">Close</button>
+            <div class="edition-tools ed-header">
+                <div><small>ADMIN STUDIO</small><h2 id="editionHeading">Library manager</h2></div>
+                <button type="button" onclick="closeModal('editionManager')" aria-label="Close library manager"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
             </div>
             <p id="editionStatus" role="status" aria-live="polite"></p>
+            <progress id="editionProgress" hidden aria-label="Batch progress"></progress>
             <button type="button" id="editionStop" hidden>Stop after this file</button>
-            <details id="editionResults">
-                <summary>Import results</summary>
+            <details id="editionResults" hidden>
+                <summary id="editionResultTitle">Import results</summary>
                 <ol id="editionLog"></ol>
             </details>
+            <datalist id="editionCodes">
+                <option value="en">English</option><option value="ka">Georgian</option><option value="ru">Russian</option>
+                <option value="de">German</option><option value="fr">French</option><option value="es">Spanish</option>
+                <option value="it">Italian</option><option value="uk">Ukrainian</option><option value="tr">Turkish</option>
+            </datalist>
             <fieldset id="editionControls">
                 <div class="edition-import">
-                    <h3>Import to your private library</h3>
-                    <p>Select up to 200 PDF, TXT, Markdown or unprotected EPUB files, up to 100 MB each. Scanned pages use your OCR settings. Keep this tab open until the queue finishes.</p>
-                    <div class="edition-tools">
-                        <label>Language <input type="text" id="editionLanguage" class="ed-code" maxlength="3" placeholder="Auto" aria-label="Import language code" title="Leave blank for automatic detection or enter a language code like en, ka or ru"></label>
+                    <label id="editionDrop">
                         <input type="file" id="editionFiles" multiple accept=".pdf,.txt,.md,.epub" aria-label="Choose books to import">
-                        <button type="button" id="editionRetry" hidden>Retry remaining</button>
+                        <span class="material-symbols-outlined" aria-hidden="true">upload_file</span>
+                        <span><strong>Import private books</strong><small>Drop or choose up to 200 files · 100 MB each</small><small>PDF, TXT, Markdown or DRM-free EPUB</small></span>
+                        <span class="ed-browse">Browse files</span>
+                    </label>
+                    <div id="editionQueue" hidden>
+                        <details><summary id="editionQueueTitle"></summary><ol id="editionPending"></ol></details>
+                        <div class="edition-tools">
+                            <label>Language <input type="text" id="editionLanguage" class="ed-code" maxlength="3" list="editionCodes" placeholder="Auto" aria-label="Import language code"></label>
+                            <button type="button" onclick="EditionLibrary.clearQueue()">Clear queue</button>
+                            <button type="button" id="editionRetry" class="ed-primary">Start import</button>
+                        </div>
+                        <small>Leave Auto for mixed languages. For Russian scans, enter ru and use Auto OCR. Keep this tab open during import.</small>
                     </div>
                 </div>
-                <div class="edition-tools">
+                <div class="edition-tools ed-filter">
                     <select id="editionView" aria-label="Edition list">
                         <option value="private">My editions</option>
                         <option value="published">Published to readers</option>
                     </select>
                     <input type="search" id="editionQuery" placeholder="Find title, author or language" aria-label="Filter editions">
                 </div>
-                <p>Translations appear separately when complete. Check the language code before publishing. Labels such as EN, KA or RU identify the edition. Published text is limited to 20 MB per book.</p>
+                <details class="ed-help"><summary>How publishing works</summary>
+                    <p>Translations appear as separate books when complete. Check each language code before sharing. Published editions are visible to all signed-in readers, up to 20 MB of text each. Unpublishing keeps your private books.</p>
+                </details>
                 <div class="edition-tools ed-selection">
                     <label><input type="checkbox" id="editionAll"> Select visible</label>
                     <small id="editionCount"></small>
                     <button type="button" id="editionClear">Clear</button>
                     <button type="button" id="editionSubmit" class="ed-primary" disabled>Publish selected (0)</button>
                 </div>
+                <section id="editionReview" hidden aria-label="Review publication">
+                    <strong id="editionReviewTitle"></strong>
+                    <ol id="editionReviewBooks"></ol>
+                    <div class="edition-tools">
+                        <button type="button" onclick="EditionLibrary.cancelReview()">Back to selection</button>
+                        <button type="button" id="editionConfirm" class="ed-primary" onclick="EditionLibrary.confirmReview()">Confirm publication</button>
+                    </div>
+                </section>
                 <div id="editionRows" class="edition-list"></div>
             </fieldset>
         </div>
@@ -2829,7 +2855,7 @@
 
             <!-- Footer info -->
             <div class="pt-2 text-center text-[10px] text-on-surface-variant/70 border-t border-white/[0.08] flex items-center justify-between px-1">
-                <span>EngBot Audiobooks AI</span>
+                <span>Sonara Audiobooks AI</span>
                 <span data-admin-build hidden class="font-mono">v1.57.0 Multi-Domain</span>
             </div>
         </div>
@@ -2953,7 +2979,7 @@
                     </button>
                 </div>
                 <div class="relative">
-                    <textarea id="llmPromptTextarea" readonly rows="12" class="w-full bg-black/50 border border-white/15 rounded-2xl p-4 font-mono text-[11px] leading-relaxed text-neutral-200 select-all focus:outline-none custom-scrollbar">You are an Autonomous AI Linguistic Trainer for the EngBot / Lumina Audiobooks Engine (English <-> Georgian).
+                    <textarea id="llmPromptTextarea" readonly rows="12" class="w-full bg-black/50 border border-white/15 rounded-2xl p-4 font-mono text-[11px] leading-relaxed text-neutral-200 select-all focus:outline-none custom-scrollbar">You are an Autonomous AI Linguistic Trainer for the Sonara Audiobooks Engine (English <-> Georgian).
 
 MISSION:
 Your job is to inspect translation/transcription benchmarks, diagnose quality defects or literalisms, and formulate non-executable, structured rule proposals.
@@ -3089,7 +3115,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
 
             <!-- Footer info -->
             <div class="pt-3 text-center text-[10px] text-on-surface-variant/70 border-t border-white/10 flex items-center justify-between">
-                <span>EngBot Autonomous Training Engine</span>
+                <span>Sonara Autonomous Training Engine</span>
                 <span class="font-mono">Deterministic Benchmark Guarantee</span>
             </div>
         </div>
@@ -3352,7 +3378,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
         </div>
     </div>
 
-    <!-- ════════════════ Voice & EngBot TTS Modal ════════════════ -->
+    <!-- ════════════════ Voice & Sonara TTS Modal ════════════════ -->
     <!-- Gemini AI Settings Modal -->
     <div id="aiSettingsModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="AI Settings">
         <div class="modal-content glass-panel p-6 md:p-8 rounded-3xl max-w-3xl w-full border border-white/15 shadow-2xl mx-4 space-y-5">
@@ -3700,7 +3726,7 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
                 <div>
                     <h2 class="text-lg md:text-xl font-bold text-white flex items-center gap-2">
                         <span class="material-symbols-outlined text-primary-container">tune</span>
-                        Voice & EngBot TTS
+                        Voice & Sonara TTS
                     </h2>
                     <p class="text-xs text-on-surface-variant mt-0.5">Choose a narrator and adjust playback.</p>
                 </div>
@@ -4072,35 +4098,35 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </script>
 
     <script src="static/library-sync.js?v=1.59.0&release=49"></script>
-    <script src="static/supabase-store.js?v=1.59.0&release=63"></script>
-    <script src="static/engine-core.js?v=1.59.0&release=63"></script>
-    <script src="static/provider-runtime.js?v=1.59.0&release=63"></script>
-    <script src="static/studio-ui.js?v=1.59.0&release=49"></script>
+    <script src="static/supabase-store.js?v=1.59.0&release=64"></script>
+    <script src="static/engine-core.js?v=1.59.0&release=64"></script>
+    <script src="static/provider-runtime.js?v=1.59.0&release=64"></script>
+    <script src="static/studio-ui.js?v=1.59.0&release=64"></script>
     <script src="static/training-client.js?v=1.59.0&release=41"></script>
-    <script src="static/job-store.js?v=1.59.0&release=63"></script>
+    <script src="static/job-store.js?v=1.59.0&release=64"></script>
     <script src="static/training-runner.js?v=1.59.0&release=20"></script>
     <script src="static/training-studio.js?v=1.59.0&release=20"></script>
     <script src="static/narration.js?v=1.59.0&release=47"></script>
-    <script src="static/model-discovery.js?v=1.59.0&release=63"></script>
+    <script src="static/model-discovery.js?v=1.59.0&release=64"></script>
     <script src="static/ai-settings.js?v=1.59.0&release=20"></script>
-    <script src="static/lm-studio.js?v=1.59.0&release=63"></script>
-    <script src="static/chapter-context.js?v=1.59.0&release=63"></script>
-    <script src="static/translation-phases.js?v=1.59.0&release=63"></script>
-    <script src="static/local-translation.js?v=1.59.0&release=63"></script>
-    <script src="static/translation-machine.js?v=1.59.0&release=63"></script>
-    <script src="static/book-structure.js?v=1.59.0&release=26"></script>
-    <script src="static/editions.js?v=1.59.0&release=63"></script>
+    <script src="static/lm-studio.js?v=1.59.0&release=64"></script>
+    <script src="static/chapter-context.js?v=1.59.0&release=64"></script>
+    <script src="static/translation-phases.js?v=1.59.0&release=64"></script>
+    <script src="static/local-translation.js?v=1.59.0&release=64"></script>
+    <script src="static/translation-machine.js?v=1.59.0&release=64"></script>
+    <script src="static/book-structure.js?v=1.59.0&release=64"></script>
+    <script src="static/editions.js?v=1.59.0&release=64"></script>
     <script>EditionLibrary.install();</script>
-    <script src="static/app.js?v=1.59.0&release=63"></script>
-    <script src="static/reading-state.js?v=1.59.0&release=63"></script>
+    <script src="static/app.js?v=1.59.0&release=64"></script>
+    <script src="static/reading-state.js?v=1.59.0&release=64"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=49"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
-    <script src="static/georgian-linguistics.js?v=1.59.0&release=63"></script>
-    <script src="static/english-linguistics.js?v=1.59.0&release=63"></script>
-    <script src="static/engine-pack.js?v=1.59.0&release=63"></script>
-    <script src="static/scanner.js?v=1.59.0&release=63"></script>
-    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=63"></script>
-    <script src="static/pwa-install.js?v=1.59.0&release=49" defer></script>
+    <script src="static/georgian-linguistics.js?v=1.59.0&release=64"></script>
+    <script src="static/english-linguistics.js?v=1.59.0&release=64"></script>
+    <script src="static/engine-pack.js?v=1.59.0&release=64"></script>
+    <script src="static/scanner.js?v=1.59.0&release=64"></script>
+    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=64"></script>
+    <script src="static/pwa-install.js?v=1.59.0&release=64" defer></script>
 
     <!-- ════════════════ Catch Me Up (Server-LLM AI Recap) Modal ════════════════ -->
     <div id="catchMeUpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="AI Book Recap" onclick="if (event.target === this) closeCatchMeUpRecap()">

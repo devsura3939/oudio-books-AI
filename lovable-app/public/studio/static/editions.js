@@ -9,21 +9,45 @@
         tr:'tr-TR-AhmetNeural', pt:'pt-BR-AntonioNeural', pl:'pl-PL-MarekNeural',
         zh:'zh-CN-YunxiNeural', ja:'ja-JP-KeitaNeural', ar:'ar-SA-HamedNeural',
     };
+    function sampleText(input) {
+        // Bound work even when a book contains hundreds of chapters.
+        const parts = Array.isArray(input) ? input : [input];
+        const count = Math.min(16, parts.length);
+        const samples = [];
+        for (let i = 0; i < count; i++) {
+            const part = parts[Math.floor((i + .5) * parts.length / count)];
+            const raw = String(part?.text ?? part ?? '');
+            const n = raw.length <= 900 ? 1 : Math.max(1, Math.floor(16 / count));
+            for (let j = 0; j < n; j++) {
+                const start = Math.floor(j * raw.length / n);
+                samples.push(raw.slice(start, Math.min(start + 900, Math.floor((j + 1) * raw.length / n))));
+            }
+        }
+        return samples.join(' ');
+    }
+    function fileProblem(file) {
+        if (!/\.(pdf|epub|txt|md)$/i.test(file.name)) return 'Unsupported format';
+        if (!file.size) return 'Empty file';
+        if (file.size > 100*1024*1024) return 'Over 100 MB';
+        return '';
+    }
     function language(value, sample = '') {
-        const raw = String(value || '').toLowerCase().split(/[-_]/)[0];
+        const raw = String(value || '').trim().toLowerCase().split(/[-_]/)[0];
         const code = ({kat:'ka',geo:'ka',rus:'ru',eng:'en',deu:'de',fra:'fr',spa:'es',ukr:'uk'})[raw] || raw;
         if (/^[a-z]{2,3}$/.test(code) && code !== 'und') return code;
-        const text = sample.slice(0, 14000);
+        const text = typeof sample === 'string' && sample.length <= 14000 ? sample : sampleText(sample);
         const count = re => (text.match(re) || []).length;
         const cyr = count(/[а-яёіїєґ]/ig), ka = count(/[ა-ჰᲐ-Ჿ]/g), latin = count(/[a-z]/ig);
         for (const [code, re] of [['ar', /[\u0621-\u064a]/g], ['zh', /[\u4e00-\u9fff]/g], ['el', /[\u0370-\u03ff]/g], ['he', /[\u05d0-\u05ea]/g]]) {
             if (count(re) > Math.max(ka, latin, cyr)) return code === 'zh' && /[\u3040-\u30ff]/.test(text) ? 'ja' : code;
         }
+        if (count(/[\u3040-\u30ff]/g) > Math.max(ka, latin, cyr)) return 'ja';
+        if (count(/[가-힣]/g) > Math.max(ka, latin, cyr)) return 'ko';
         if (cyr > Math.max(ka, latin)) return /[іїєґ]/i.test(text) ? 'uk' : 'ru';
         return ka > latin ? 'ka' : 'en';
     }
     function codeFor(book) {
-        return language(book.lang || book.language || book.originalLang, book.chapters?.[0]?.text);
+        return language(book.lang || book.language || book.originalLang, book.chapters);
     }
     function snapshot(book, override) {
         if (!book || book.sharedEdition || !book.id || !book.chapters?.length) throw Error('Select a private book with chapters.');
@@ -80,7 +104,7 @@
         return retry;
     }
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {language, snapshot, readerCopy, publishBatch, importBatch, voices};
+        module.exports = {language, fileProblem, sampleText, snapshot, readerCopy, publishBatch, importBatch, voices};
         return;
     }
 
@@ -146,6 +170,10 @@
             $('sharedQuery').value = '';
             $('editionView').value = 'private';
             session.stop = true;
+            clearQueue();
+            cancelReview(false);
+            $('editionResults').hidden = true;
+            $('editionProgress').hidden = true;
             if ($('editionManager')?.classList.contains('active')) closeModal('editionManager');
             for (const id of ['editionRows','editionLog','sharedRows','editionStatus','sharedNotice','editionQuery','editionFiles']) {
                 const el = $(id);
@@ -239,6 +267,7 @@
         try {
             valid(s,true);
             openModal('editionManager');
+            cancelReview(false);
             s.operation = 'load';
             s.selected.clear();
             $('editionStatus').textContent = 'Checking library access…';
@@ -259,8 +288,9 @@
         s.busy = value;
         $('editionControls').disabled = value;
         $('editionStop').hidden = !(value && s.operation === 'import');
-        $('editionRetry').hidden = !s.queue.length;
-        $('editionRetry').textContent = 'Retry remaining (' + s.queue.length + ')';
+        $('editionProgress').hidden = !value || s.operation === 'load';
+        if (value) $('editionProgress').removeAttribute('value');
+        else renderQueue(s);
     }
     function renderAdmin(s) {
         const list = $('editionRows');
@@ -269,7 +299,7 @@
         const query = $('editionQuery').value.toLowerCase().trim();
         const released = new Set(s.published.map(item=>item.source));
         const items = (live ? s.published : s.books).filter(book =>
-            (book.title + ' ' + (book.author || '') + ' ' + codeFor(book)).toLowerCase().includes(query));
+            !query || (book.title + ' ' + (book.author || '') + ' ' + codeFor(book)).toLowerCase().includes(query));
         s.visible = items;
         const update = () => {
             const n = s.selected.size;
@@ -278,6 +308,8 @@
             $('editionAll').checked = !!items.length && items.every(b=>s.selected.has(b.id));
             $('editionAll').indeterminate = !$('editionAll').checked && items.some(b=>s.selected.has(b.id));
             $('editionCount').textContent = items.length + ' shown';
+            $('editionClear').hidden = !n;
+            $('editionAll').disabled = !items.length;
         };
         for (const book of items) {
             const row = node('div',null,'edition-row');
@@ -311,6 +343,7 @@
                 lang.className = 'ed-code';
                 lang.setAttribute('aria-label','Publication language for ' + book.title);
                 lang.setAttribute('title','Language code for this edition, e.g. en, ka, ru');
+                lang.setAttribute('list','editionCodes');
                 lang.maxLength = 3;
                 lang.oninput = () => s.overrides.set(book.id,lang.value.trim().toLowerCase());
                 const open = async mode => {
@@ -349,18 +382,71 @@
             }
         }
     }
+    function renderQueue(s) {
+        $('editionQueue').hidden = !s.queue.length;
+        const pending = $('editionPending');
+        pending.replaceChildren();
+        let bytes = 0, ready = 0;
+        for (const file of s.queue) {
+            const problem = fileProblem(file);
+            const row = node('li',file.name + (problem ? ' · ' + problem : ''),problem?'ed-error':'');
+            const remove = action('Remove', () => {
+                valid(s,true);
+                if (s.busy) return;
+                s.queue = s.queue.filter(f=>f!==file);
+                renderQueue(s);
+            });
+            remove.setAttribute('aria-label','Remove ' + file.name);
+            row.append(remove);
+            pending.append(row);
+            if (!problem) { bytes += file.size; ready++; }
+        }
+        $('editionQueueTitle').textContent = ready + ' ready · ' + (bytes/1048576).toFixed(2) + ' MB' +
+            (ready < s.queue.length ? ' · ' + (s.queue.length-ready) + ' excluded' : '');
+        $('editionRetry').disabled = !ready;
+        $('editionRetry').textContent = (s.retry?'Retry remaining':'Start import') + ' (' + ready + ')';
+    }
+    function clearQueue() {
+        session.queue = [];
+        session.retry = false;
+        $('editionFiles').value = '';
+        renderQueue(session);
+    }
+    function enqueue(files) {
+        const s = session;
+        if (!s?.admin || s.busy || s.review) return;
+        valid(s,true);
+        if (files.length + s.queue.length > limit) {
+            $('editionStatus').textContent = 'Queue limited to 200 files. Add at most ' + (limit-s.queue.length) + ' more.';
+            return;
+        }
+        s.queue.push(...files);
+        s.retry = false;
+        $('editionStatus').textContent = 'Review your files, then start the import. Identical books will be skipped.';
+        $('editionPending').parentElement.open = s.queue.some(fileProblem);
+        renderQueue(s);
+    }
+    function progressBar(done,total) {
+        $('editionProgress').max = total;
+        $('editionProgress').value = done;
+    }
     function importFiles(files) {
         return runOperation('import', async s => {
             if (!files.length || files.length > limit) throw Error('Choose 1–200 files at once.');
             await api(s,adminBase);
             $('editionLog').replaceChildren();
+            $('editionResults').hidden = false;
+            $('editionResultTitle').textContent = 'Import results';
             $('editionResults').open = true;
+            progressBar(0, files.length);
             const existing = new Set((await getAllBooks()).map(b=>String(b.id)));
             valid(s,true);
             const code = $('editionLanguage').value.trim().toLowerCase();
             if (code && !/^[a-z]{2,3}$/.test(code)) throw Error('Use a language code such as en, ka or ru, or leave blank for auto.');
-            let added = 0, skipped = 0, review = 0;
+            let added = 0, skipped = 0, review = 0, pending = 0;
             const read = async (file,index) => {
+                valid(s,true);
+                if (index && index % 10 === 0) await root.EngbotUI.nextPaint();
                 valid(s,true);
                 const progress = text => {
                     if (s === session) $('editionStatus').textContent = (index+1) + '/' + files.length + ' · ' + file.name + ' · ' + text;
@@ -370,56 +456,84 @@
                 progress('Checking for duplicates…');
                 const digest = await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
                 const id = 'import_' + Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+                valid(s,true);
                 if (existing.has(id)) return {duplicate:true};
                 const epub = /\.epub$/i.test(file.name) ? await api(s,adminBase+'/epub',file,true) : null;
                 const check = () => valid(s,true);
                 check();
                 const result = await handleFileUpload(file, {id,code,epub,check,progress,uid:s.uid});
                 check();
+                if (!result) throw Error('Could not save the book. Check your file and retry.');
                 existing.add(id);
                 return result;
             };
             s.queue = await importBatch(files,read,(file,result,error)=>{
                 if (s !== session) return;
+                progressBar($('editionLog').childElementCount + 1,files.length);
                 let text;
                 if (error) text = 'Failed · ' + error.message;
                 else if (result.duplicate) { skipped++; text = 'Already imported'; }
                 else {
                     added++;
-                    text = 'Added · ' + result.language.toUpperCase() + ' · ' + result.count + ' ch.';
-                    if (result.pending) text += ' · Cloud sync pending';
+                    text = 'Added · ' + result.title + ' · ' + result.language.toUpperCase() + ' · ' + result.count + ' ch.';
+                    if (result.pending) { pending++; text += ' · Cloud sync pending'; }
                     if (result.review?.length) {
                         review++;
                         text += ' · Review PDF pages ' + result.review.join(', ');
                     }
                 }
-                $('editionLog').append(node('li', file.name + ' — ' + text,error?'ed-error':''));
+                $('editionLog').prepend(node('li', file.name + ' — ' + text,error?'ed-error':''));
+                $('editionResultTitle').textContent = 'Import results · ' + $('editionLog').childElementCount + ' of ' + files.length;
             },()=>s.stop || session !== s);
             valid(s,true);
+            s.retry = true;
+            $('editionResults').open = !!(s.queue.length || review);
             $('editionFiles').value = '';
             $('editionView').value = 'private';
             $('editionQuery').value = '';
             s.selected.clear();
-            $('editionStatus').textContent = added + ' added · ' + skipped + ' duplicates · ' + review + ' to review · ' + s.queue.length + ' remaining';
+            $('editionStatus').textContent = added + ' added · ' + skipped + ' duplicates · ' + review + ' to review · ' + s.queue.length + ' remaining' + (pending ? ' · ' + pending + ' pending sync' : '');
             await renderDigitalShelf();
+            valid(s,true);
             await manage(s);
         });
     }
+    function cancelReview(focus = true) {
+        session.review = null;
+        $('editionReview').hidden = true;
+        $('editionReviewBooks').replaceChildren();
+        if (focus) $('editionSubmit').focus();
+    }
     function submit() {
-        return runOperation('publish',async s => {
+        const s = session;
+        if (!s || s.busy) return;
+        try {
+            valid(s,true);
             const live = $('editionView').value === 'published';
             const books = (live?s.published:s.books).filter(b=>s.selected.has(b.id));
             if (!books.length || books.length > limit || books.length !== s.selected.size) throw Error('Refresh and check your selection.');
             const items = books.map(book=>({book,language:s.overrides.get(book.id) ?? codeFor(book)}));
             if (!live && items.some(x=>!/^[a-z]{2,3}$/.test(x.language))) throw Error('Check the language codes for the selected books.');
-            const preview = items.slice(0,6).map(x=>x.book.title + ' (' + x.language.toUpperCase() + ')').join('\n');
             const hidden = books.filter(book => !s.visible.some(row=>row.id === book.id)).length;
             const message = live ? 'Unpublish ' + books.length + ' editions for all readers? Private books will stay in your library.'
                 : 'Publish ' + books.length + ' editions to all current and future signed-in readers? Existing publications will be updated. Only publish books you have permission to share.';
-            if (!confirm(message + (hidden ? '\nIncludes ' + hidden + ' selected editions outside the current filter.' : '') + '\n\n' + preview + (books.length>6 ? '\n… and ' + (books.length-6) + ' more' : ''))) return;
+            s.review = {live,books,items};
+            $('editionReviewTitle').textContent = message + (hidden ? ' Includes ' + hidden + ' selected outside this filter.' : '');
+            $('editionReviewBooks').replaceChildren(...items.map(x=>node('li',x.book.title + ' · ' + x.language.toUpperCase())));
+            $('editionConfirm').textContent = (live ? 'Unpublish ' : 'Publish ') + books.length;
+            $('editionReview').hidden = false;
+            $('editionReview').querySelector('button').focus();
+        } catch (err) { $('editionStatus').textContent = err.message; }
+    }
+    function confirmReview() {
+        return runOperation('publish',async s => {
+            if (!s.review) return;
+            const {live,books,items} = s.review;
+            cancelReview(false);
             const send = (path,data) => api(s,adminBase+'/'+path,data);
             const res = live ? await send('withdraw',{ids:books.map(b=>b.id)}) :
                 await publishBatch(items,send,(n,title)=>{
+                    progressBar(n,items.length);
                     $('editionStatus').textContent = 'Preparing ' + (n+1) + '/' + items.length + ' · ' + title;
                 });
             valid(s,true);
@@ -430,13 +544,29 @@
     }
     function install() {
         $('editionFiles').onchange = event => {
-            if (event.target.files.length) void importFiles([...event.target.files]);
+            if (event.target.files.length) enqueue([...event.target.files]);
+            event.target.value = '';
+        };
+        const drop = $('editionDrop');
+        drop.ondragover = event => {
+            event.preventDefault();
+            if (!session?.busy) drop.classList.add('dragging');
+        };
+        drop.ondragleave = () => drop.classList.remove('dragging');
+        drop.ondrop = event => {
+            event.preventDefault();
+            drop.classList.remove('dragging');
+            if (event.dataTransfer.files.length) enqueue([...event.dataTransfer.files]);
         };
         $('editionStop').onclick = () => {
             session.stop = true;
+            clearQueue();
+            cancelReview(false);
+            $('editionResults').hidden = true;
+            $('editionProgress').hidden = true;
             $('editionStatus').textContent = 'Stopping after this file…';
         };
-        $('editionRetry').onclick = () => importFiles(session.queue);
+        $('editionRetry').onclick = () => importFiles(session.queue.filter(f=>!fileProblem(f)));
         $('editionSubmit').onclick = submit;
         $('editionQuery').oninput = () => renderAdmin(session);
         $('editionView').onchange = () => {session.selected.clear(); renderAdmin(session);};
@@ -446,7 +576,7 @@
                 if (!event.target.checked) s.selected.delete(item.id);
                 else if (s.selected.size < limit) s.selected.add(item.id);
             }
-            if (s.visible.length > limit) $('editionStatus').textContent = 'Up to 200 selected. Filter by title to narrow this list.';
+            if (event.target.checked && s.visible.some(item=>!s.selected.has(item.id))) $('editionStatus').textContent = 'Up to 200 selected. Filter by title to narrow this list.';
             renderAdmin(s);
         };
         $('editionClear').onclick = () => {session.selected.clear(); renderAdmin(session);};
@@ -456,5 +586,5 @@
         document.addEventListener('visibilitychange',()=>{ if (session && !document.hidden) void refresh(); });
         setInterval(()=>{ if (session && !document.hidden && !session.busy && !$('view-library').classList.contains('hidden')) void refresh(); },90000);
     }
-    root.EditionLibrary = {openManager, reset, refresh, install, language, voices, codeFor};
+    root.EditionLibrary = {openManager, clearQueue, cancelReview, confirmReview, reset, refresh, install, language, voices, codeFor};
 })(typeof window === 'undefined' ? globalThis : window);

@@ -122,3 +122,21 @@ def test_main_routes_resolve_without_proxy(monkeypatch, tmp_path):
     assert result.headers.get("cache-control") == "no-store"
     assert client.get(base, headers={"Authorization":"Bearer test"}).status_code == 403
     assert client.get(shelf).status_code == 401
+
+
+def test_epub_missing_metadata_uses_body_language_and_omits_navigation(client):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+        z.writestr("book.opf", """<package><manifest>
+          <item id="a" media-type="application/xhtml+xml" href="a.xhtml"/>
+          <item id="n" media-type="application/xhtml+xml" href="toc.xhtml" properties="nav"/>
+          </manifest><spine><itemref idref="n" linear="no"/><itemref idref="a"/></spine></package>""")
+        z.writestr("toc.xhtml", "<p>Table of contents</p>")
+        z.writestr("a.xhtml", """<html xml:lang="ru"><body><nav>Next</nav>
+                   <h3>Глава 1</h3><p>Тихая ночь.</p></body></html>""")
+    res = client.post(base + "/epub", content=data.getvalue(), headers=admin)
+    assert res.status_code == 200
+    assert res.json()["language"] == "ru"
+    assert res.json()["chapters"] == [{"title": "Глава 1", "text": "Глава 1\nТихая ночь."}]
+    assert client.post(base + "/epub", content=data.getvalue(), headers=reader).status_code == 403

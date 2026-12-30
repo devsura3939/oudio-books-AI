@@ -31,12 +31,11 @@
     function createFallbackCoverDataUri(title, author='') {
         const cleanTitle = displayTitle(title);
         const palettes = [
-            ['#101d35', '#070c17', '#3ef4c8', '#60a5fa'],
-            ['#2a1522', '#0b060a', '#f3c969', '#fb7185'],
-            ['#0f2620', '#060e0b', '#5eead4', '#34d399'],
-            ['#171b36', '#080914', '#7dd3fc', '#a78bfa'],
-            ['#261c14', '#0b0806', '#fbbf24', '#f59e0b'],
-            ['#201429', '#09060d', '#e879f9', '#60a5fa']
+            ['#214953','#0b2b36','#ffcb87','#75cdb8'],
+            ['#8a4250','#471d36','#ffda97','#dc8486'],
+            ['#315583','#142548','#ffdfaa','#8cb4dd'],
+            ['#315942','#102e2a','#f9cd79','#89b89a'],
+            ['#604779','#2d2346','#ffb77c','#b2a1d5']
         ];
         let hash = 0;
         for (let i = 0; i < cleanTitle.length; i++) hash = ((hash << 5) - hash + cleanTitle.charCodeAt(i)) | 0;
@@ -46,7 +45,7 @@
         let line = '';
         for (const word of words) {
             const next = line ? `${line} ${word}` : word;
-            if (next.length > 18 && line) {
+            if (next.length > 14 && line) {
                 lines.push(line);
                 line = word;
                 if (lines.length === 3) break;
@@ -55,17 +54,17 @@
             }
         }
         if (line && lines.length < 4) lines.push(line);
-        if (!lines.length) lines.push('EngBot Book');
+        if (!lines.length) lines.push('Untitled book');
         if (lines.length === 4 && words.join(' ').length > lines.join(' ').length) {
             lines[3] = lines[3].replace(/[\s,.…]+$/, '') + '…';
         }
-        const startY = 250 - (lines.length - 1) * 18;
+        const startY = 170 - (lines.length - 1) * 22;
         const titleTspans = lines.map((l, idx) =>
-            `<tspan x="206" y="${startY + idx * 40}">${escapeSvgText(l.slice(0, 22))}</tspan>`
+            `<tspan x="206" y="${startY + idx * 46}">${escapeSvgText(l.length > 14 ? l.slice(0, 13)+'…' : l)}</tspan>`
         ).join('');
         const cleanAuthor = String(author || '').trim();
         const authorEl = cleanAuthor && cleanAuthor !== 'Unknown author'
-            ? `<text x="206" y="476" text-anchor="middle" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="16" opacity="0.82">${escapeSvgText(cleanAuthor.slice(0, 30))}</text>`
+            ? `<text x="206" y="282" text-anchor="middle" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="20" opacity="0.82">${escapeSvgText(cleanAuthor.slice(0, 30))}</text>`
             : '';
         const svg =
             `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">` +
@@ -73,10 +72,13 @@
             `<linearGradient id="sp" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/><stop offset="55%" stop-color="#000000" stop-opacity="0.45"/><stop offset="100%" stop-color="#000000" stop-opacity="0"/></linearGradient></defs>` +
             `<rect width="400" height="600" fill="url(#bg)"/>` +
             `<rect width="24" height="600" fill="url(#sp)"/>` +
-            `<circle cx="206" cy="240" r="142" fill="none" stroke="${accent}" stroke-opacity="0.22" stroke-width="1.5"/>` +
-            `<circle cx="206" cy="240" r="98" fill="none" stroke="${accent2}" stroke-opacity="0.18" stroke-width="1.2"/>` +
-            `<text x="206" y="88" text-anchor="middle" fill="${accent}" font-family="monospace" font-size="11" letter-spacing="3" font-weight="700">ENGBOT EDITION</text>` +
-            `<text text-anchor="middle" fill="#f8fafc" font-family="Georgia,serif" font-size="30" font-weight="600">${titleTspans}</text>` +
+            `<rect x="33" y="22" width="344" height="556" fill="none" stroke="${accent}" stroke-opacity=".6" stroke-width="2"/>` +
+            `<path d="M175 60H237M206 51v18" stroke="${accent}" stroke-width="3"/>` +
+            `<circle cx="206" cy="429" r="82" fill="${accent}"/>` +
+            `<path d="M24 379 Q140 371 231 485 T400 418V600H24Z" fill="${accent2}"/>` +
+            `<path d="M24 509 Q125 529 236 442 T400 378V600H24Z" fill="${bot}" opacity=".88"/>` +
+            `<path d="M35 490 Q136 511 227 431 T377 353 M35 567H377" fill="none" stroke="${accent}" stroke-width="2"/>` +
+            `<text text-anchor="middle" fill="#f8fafc" font-family="Georgia,serif" font-size="36" font-weight="600">${titleTspans}</text>` +
             `${authorEl}` +
             `<line x1="146" y1="520" x2="266" y2="520" stroke="${accent}" stroke-opacity="0.45" stroke-width="2" stroke-linecap="round"/>` +
             `</svg>`;
@@ -107,7 +109,7 @@
         const headingTitle = card?.querySelector?.('h4')?.textContent
             || (img.id === 'heroCover' && typeof document !== 'undefined' ? document.getElementById('heroTitle')?.textContent : '')
             || (img.getAttribute?.('alt') || '').replace(/\s*cover$/i, '')
-            || 'EngBot Book';
+            || 'Untitled book';
         let nextSrc = '';
         if (typeof window !== 'undefined' && typeof window.generateDynamicStudioCover === 'function') {
             try { nextSrc = window.generateDynamicStudioCover(headingTitle) || ''; } catch (_) { nextSrc = ''; }
@@ -195,6 +197,9 @@
             const original=window[name];
             if(typeof original!=='function'||original._engbotWrapped) return;
             const wrapped=function(...args){
+                // Batch imports have their own progress, cancellation and per-file errors.
+                // Do not share the single-upload promise or swallow parser exceptions.
+                if(name==='handleFileUpload' && args[1]?.check) return original.apply(this,args);
                 const activeEl=document.activeElement;
                 const button=(activeEl&&typeof activeEl.closest==='function')?activeEl.closest('button'):null;
                 return run(name,label,()=>original.apply(this,args),button).catch(error=>{

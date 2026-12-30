@@ -80,3 +80,69 @@ test('Text, EPUB and PDF imports reuse the app parser, without autoplay, and pre
     ctx.isCurrentUserAdmin=()=>false;
     await assert.rejects(ctx.handleFileUpload({name:'x.txt'},opts),/Administrator/);
 });
+
+test('Preflight rejects impossible files before reading, and samples the body across a book',()=>{
+    assert.match(library.fileProblem({name:'bad.zip',size:1}),/Unsupported/);
+    assert.match(library.fileProblem({name:'empty.PDF',size:0}),/Empty/);
+    assert.match(library.fileProblem({name:'big.txt',size:104857601}),/100 MB/);
+    assert.equal(library.fileProblem({name:'good.EPUB',size:10}),'');
+    const pages = Array.from({length:200},(_,i)=>({text:(i<15?'Contents and rights. ':'გაზაფხული დადგა. ').repeat(1000)}));
+    assert.ok(library.sampleText(pages).length < 15000);
+    assert.equal(library.language('',pages),'ka');
+    assert.equal(library.language('RU-ru',pages),'ru');
+    assert.equal(library.language('','Introduction '.repeat(1400)+'Зимняя ночь. '.repeat(8000)),'ru');
+    assert.equal(library.language('','日本語です。'),'ja');
+});
+
+test('Markdown metadata, multilingual headings, and long text are preserved for narration',()=>{
+    const parser = require('../static/book-structure.js');
+    const doc = parser.textDocument('---\r\ntitle: "White nights"\r\nauthor: Author\r\nlang: ru\r\n---\r\n## Глава 1\r\nНочь.\r\n## Глава 2\r\nУтро.',true);
+    assert.equal(doc.title,'White nights');
+    assert.equal(doc.author,'Author');
+    assert.equal(doc.language,'ru');
+    const blocks = parser.textChapters(doc.text,true,doc.language,doc.title);
+    assert.deepEqual(blocks.map(c=>c.title),['Глава 1','Глава 2']);
+    assert.equal(blocks[1].text,'Утро.');
+    assert.equal(parser.needsOcr('Глава первая'),false);
+    const full = 'წიგნი მაგიდაზე დევს. '.repeat(6000).trim();
+    const chunks = parser.textChapters(full,false,'ka','წიგნი');
+    assert.ok(chunks.every(c=>c.text.length<=18000 && c.text_ka === c.text));
+    assert.equal(chunks.map(c=>c.text).join(' '),full);
+});
+
+test('Consecutive title and chapter headings do not create an empty audiobook chapter',()=>{
+    const {textChapters} = require('../static/book-structure.js');
+    const blocks = textChapters('# Story 1\n\n## Chapter 1\n\nThe door opened.',true,'en','Story 1');
+    assert.equal(blocks.length,1);
+    assert.equal(blocks[0].title,'Chapter 1');
+    assert.equal(blocks[0].text,'The door opened.');
+});
+
+test('Batch failures reach the queue intact even while a standalone upload is pending',async()=>{
+    const code = fs.readFileSync(require.resolve('../static/studio-ui.js'),'utf8');
+    const window = {addEventListener(){},handleFileUpload:async(name,batch)=>{
+        if(batch) throw Error('Damaged text in '+name);
+        return name;
+    }};
+    const document = {readyState:'loading',getElementById:()=>null,addEventListener(){},querySelectorAll:()=>[]};
+    vm.runInNewContext(code,{globalThis:window,window,document,setTimeout,clearTimeout});
+    window.EngbotUI.install();
+    const standalone = window.handleFileUpload('first');
+    await assert.rejects(window.handleFileUpload('second',{check(){}}),/Damaged text in second/);
+    assert.equal(await standalone,'first');
+});
+
+test('Russian PDF OCR requests Cyrillic and flags low-confidence or wrong-script pages',async()=>{
+    const scanner = fs.readFileSync(require.resolve('../static/scanner.js'),'utf8');
+    const ctx = {state:{},URL:{createObjectURL:()=>'',revokeObjectURL(){}},
+        ocrLocal:async(blob,lang)=>{assert.equal(lang,'rus');return blob;}};
+    vm.runInNewContext(scanner.slice(scanner.indexOf('  async function transcribeBlob('),
+        scanner.indexOf('  async function searchVisualPages(')),ctx);
+    const result = await ctx.transcribeBlob({text:'Глава первая',confidence:89},'rus');
+    assert.equal(result.text,'Глава первая');
+    assert.equal(result.warning,'');
+    for (const sample of [{text:'not Cyrillic',confidence:96},{text:'Глава',confidence:25}]) {
+        assert.match((await ctx.transcribeBlob(sample,'rus')).warning,/Russian OCR/);
+    }
+    assert.equal(ctx.state.running,false);
+});

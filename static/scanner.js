@@ -1521,7 +1521,7 @@ ${hint ? 'Context hints (not evidence for missing words): ' + hint : ''}`;
   }
 
   async function tessWorkerFor(lang) {
-    const target = lang === "kat" ? "kat" : lang === "auto" ? "eng+kat" : "eng";
+    const target = lang === "rus" ? "rus" : lang === "kat" ? "kat" : lang === "auto" ? "eng+kat" : "eng";
     if (state.tessWorker && state.tessLang === target) return state.tessWorker;
     if (state.tessWorker) {
       try {
@@ -2642,6 +2642,17 @@ ${text.slice(0, 10000)}`;
       state.cancel = false;
       const page = { id: 'pdf-ocr', blob, url: URL.createObjectURL(blob), rotation: 0, text: '', status: 'pending' };
       try {
+        if (lang === 'rus') {
+          // The default server and post-edit dictionaries are English / Georgian.
+          // Preserve Cyrillic verbatim and flag doubtful pages for human review.
+          const result = await ocrLocal(blob, 'rus');
+          const text = result.text.trim();
+          const letters = (text.match(/\p{L}/gu) || []).length;
+          const cyrillic = (text.match(/\p{Script=Cyrillic}/gu) || []).length;
+          const review = !letters || cyrillic < letters * .55 || result.confidence < 65;
+          return {text, quality:result.confidence, engine:'tesseract-rus', status:review?'review':'done',
+            warning:review?'Check Russian OCR on this page.':'', unreadable:!text};
+        }
         await scanOnePage(page, lang);
         if (state.cancel || page.status === 'pending') throw new Error('Page recognition was cancelled. No partial book was saved.');
         const isUnreadable = page.status === 'unreadable' || page.status === 'error';

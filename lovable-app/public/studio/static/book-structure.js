@@ -10,6 +10,8 @@
         const t = line.trim(), lower = t.toLowerCase();
         if (!t || t.length > 100 || /\.{2,}|….*\d+\s*$/.test(t)) return false;
         return /^(chapter|part|book|section|volume)\s+(\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)(?!\p{L})/iu.test(t)
+            || /^(?:глава|часть|книга|раздел|том)\s+(?:\d+|[ivxlcdm]+|первая|вторая|третья|четв[её]ртая|пятая|шестая|седьмая|восьмая|девятая|десятая)(?!\p{L})/iu.test(t)
+            || /^(?:пролог|эпилог|введение|предисловие|послесловие|оглавление)\s*[:—–-]?\s*$/iu.test(t)
             || /^(prologue|epilogue|introduction|preface|foreword|afterword|appendix|conclusion|contents|table of contents|dedication|acknowledgements?)\s*[:—–-]?\s*$/iu.test(t)
             || /^(თავი|ნაწილი|წიგნი|კარი)\s+(\d+|[ivxlcdm]+|[ა-ჰ]|პირველი|მეორე|მესამე|მეოთხე|მეხუთე|მეექვსე|მეშვიდე|მერვე|მეცხრე|მეათე|მეთერთმეტე|მეთორმეტე|მეცამეტე|მეთოთხმეტე|მეთხუთმეტე|მეთექვსმეტე|მეჩვიდმეტე|მეთვრამეტე|მეცხრამეტე|მეოცე)(?!\p{L})/u.test(lower)
             || /^(პირველი|მეორე|მესამე|მეოთხე|მეხუთე|მეექვსე|მეშვიდე|მერვე|მეცხრე|მეათე)\s+თავი/u.test(lower)
@@ -173,5 +175,67 @@
         if (/^(?:the\s+end|finis|fin|end|contents|dedication)\b/i.test(trimmed)) return false;
         return true;
     }
-    return { heading, pageLines, outline, structure, needsOcr, sanitizeText, isAcadNusxFont, decodeAcadNusx };
+    function textDocument(input, markdown = false) {
+        let text = sanitizeText(input).replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+        const meta = {};
+        const front = markdown && /^---[ \t]*\n([\s\S]{1,4000}?)\n---[ \t]*(?:\n|$)/.exec(text);
+        if (front) {
+            for (const line of front[1].split('\n')) {
+                const field = /^(title|author|lang|language):\s*(.+)$/i.exec(line);
+                if (field) meta[field[1].toLowerCase()] = field[2].trim().replace(/^(['"])(.*)\1$/,'$2');
+            }
+            if (Object.keys(meta).length) text = text.slice(front[0].length);
+        }
+        const head = text.trimStart().slice(0,1000).split('\n').slice(0,5).map(x=>x.trim());
+        const first = head[0].replace(/^#\s+/,'');
+        const by = head.find(line=>/^(?:by|written by|автор|ავტორი):?\s+\S/i.test(line));
+        if (by) meta.author ||= by.replace(/^(?:by|written by|автор|ავტორი):?\s+/i,'');
+        if ((by || (markdown && /^#\s/.test(head[0]))) && first.length < 160 && !heading(first) && first !== by) meta.title ||= first;
+        return {text, title:meta.title, author:meta.author, language:meta.lang || meta.language};
+    }
+    function textChapters(text, markdown, language, title) {
+        const ka = language === 'ka';
+        const blocks = [];
+        let name = title, lines = [];
+        function flush() {
+            // The reader displays the book and section headings above the body.
+            // Remove only exact leading duplicates when substantive prose follows.
+            let start = 0;
+            while (start < lines.length && (!lines[start].trim() || lines[start].trim() === name ||
+                lines[start].trim() === title)) start++;
+            let rest = lines.slice(start === lines.length ? 0 : start).join('\n').trim();
+            lines = [];
+            let part = 1;
+            while (rest) {
+                // Keep a heading-free novel from becoming one massive pagination / TTS task.
+                let end = rest.length;
+                if (end > 18000) {
+                    const window = rest.slice(0,18000);
+                    end = Math.max(window.lastIndexOf('\n'),window.lastIndexOf('. ')+1);
+                    if (end < 9000) end = window.lastIndexOf(' ');
+                    if (end < 9000) end = /[\uD800-\uDBFF]/.test(window.at(-1)) ? 17999 : 18000;
+                }
+                const body = rest.slice(0,end).trim();
+                rest = rest.slice(end).trimStart();
+                const words = wordCount(body);
+                blocks.push({id:blocks.length+1, title:name + (part===1?'':' · '+part), text:body,
+                    ...(ka?{text_ka:body}:{}),word_count:words, estimated_duration_sec:Math.round(words*60/140)});
+                part++;
+            }
+        }
+        let headingOnly = false;
+        for (const raw of text.split('\n')) {
+            const md = markdown && /^#{1,3}\s+(.{1,150}?)\s*#*\s*$/.exec(raw);
+            const line = md ? md[1] : raw;
+            if (md || heading(line)) {
+                if (!headingOnly) flush();
+                name = line.trim();
+                headingOnly = true;
+            } else if (line.trim()) headingOnly = false;
+            lines.push(line);
+        }
+        flush();
+        return blocks;
+    }
+    return { textDocument, textChapters, heading, pageLines, outline, structure, needsOcr, sanitizeText, isAcadNusxFont, decodeAcadNusx };
 });

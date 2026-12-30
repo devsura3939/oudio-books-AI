@@ -145,7 +145,8 @@ let _isApplyingBookSettings = false;
 
 function getBookPrimaryLanguage(book) {
     if (!book) return 'en';
-    if ((book.sharedEdition || book.batchImport || book.isTranslatedEdition) && /^[a-z]{2,3}$/.test(book.lang)) return book.lang;
+    if (/^[a-z]{2,3}$/.test(book.lang) && (book.sharedEdition || book.batchImport ||
+        book.isTranslatedEdition || !['en','ka','eng','geo','kat'].includes(book.lang))) return book.lang;
     if (typeof EngbotCore !== 'undefined' && typeof EngbotCore.bookSourceLanguage === 'function') {
         const src = EngbotCore.bookSourceLanguage(book);
         if (src === 'ka' || src === 'en') return src;
@@ -173,7 +174,7 @@ function bookHasGeorgianTranslation(book) {
 }
 
 function healBookLanguageMetadata(book) {
-    if (book?.sharedEdition || (book?.batchImport && !['ka','en'].includes(book.lang))) return false;
+    if (book?.sharedEdition || book?.batchImport || (book?.lang && /^[a-z]{2}$/.test(book.lang) && !['ka','en'].includes(book.lang))) return false;
     if (!book || !Array.isArray(book.chapters) || book.chapters.length === 0) return false;
     const detected = (typeof EngbotCore !== 'undefined' && typeof EngbotCore.bookSourceLanguage === 'function')
         ? EngbotCore.bookSourceLanguage(book)
@@ -7981,6 +7982,8 @@ async function logout() {
     if (DOM.chaptersContainer) DOM.chaptersContainer.classList.add('hidden');
     if (DOM.chaptersList) DOM.chaptersList.innerHTML = '';
     if (DOM.booksGrid) DOM.booksGrid.innerHTML = '';
+    const progressFilter = document.getElementById('readingFilter');
+    if (progressFilter) progressFilter.value = 'all';
     if (DOM.playerDock) {
         DOM.playerDock.classList.remove('translate-y-0', 'opacity-100');
         DOM.playerDock.classList.add('translate-y-12', 'opacity-0', 'pointer-events-none');
@@ -8513,7 +8516,7 @@ function updateVoiceModalHintText(valueOverride = null) {
     const val = valueOverride || (DOM.voiceModalSelect && DOM.voiceModalSelect.value) || getCurrentVoiceChoice() || '';
     DOM.voiceModalHint.textContent = val.startsWith('device:')
         ? '📱 Device voice active — spoken directly by your phone/browser.'
-        : '🎙️ High-fidelity EngBot neural narration — works on mobile & desktop in English and Georgian.';
+        : '🎙️ High-fidelity Sonara neural narration — works on mobile & desktop in English and Georgian.';
 }
 
 function populateVoiceList(opts = {}) {
@@ -9282,7 +9285,8 @@ function prepareChapterSentences(rawText, explicitLang) {
     }
 
     _preparedChapterCache.set(cacheKey, { raw: textStr, sentences: allSentences });
-    if (_preparedChapterCache.size > 12) {
+    const maxEntries = typeof isLowTierHardware === 'function' && isLowTierHardware() ? 4 : 12;
+    while (_preparedChapterCache.size > maxEntries) {
         _preparedChapterCache.delete(_preparedChapterCache.keys().next().value);
     }
     return allSentences;
@@ -17341,12 +17345,12 @@ async function fetchGatewaySpeechUrl(text, lang, overridePreset = null, priority
 }
 
 // ── Rolling 2-sentence lookahead prefetch queue ────────────────────────────
-// Clean 2-sentence lookahead by default (3 on slow/2g/3g/saveData links) so
+// Use just one speculative request on metered or memory-constrained devices so
 // transitions stay gapless without flooding network bandwidth or mobile RAM.
 function getAdaptivePrefetchCount() {
     const conn = (typeof navigator !== 'undefined') ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection) : null;
+    if (conn?.saveData || (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 && navigator.deviceMemory <= 2)) return 1;
     if (conn) {
-        if (conn.saveData) return 3;
         if (conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g' || conn.effectiveType === '3g') return 3;
         if (conn.downlink && conn.downlink < 2.0) return 3;
     }
@@ -17397,7 +17401,7 @@ function prefetchNextGatewaySentence(index, lang, retryCount = 0) {
 /** Keeps a prioritized 2-sentence lookahead prefetch queue warm in strict reading order. */
 let _prefetchedNextChapterKey = '';
 function primeGatewayPrefetchWindow(fromIndex, lang) {
-    const ahead = Math.max(TTS_LOOKAHEAD_SENTENCES, getAdaptivePrefetchCount());
+    const ahead = getAdaptivePrefetchCount();
     const myGen = narrationGeneration;
     // Prioritized sequential queue: sentence N+1 always warms first before N+2 so transitions stay gapless
     let chain = Promise.resolve();
@@ -17410,7 +17414,7 @@ function primeGatewayPrefetchWindow(fromIndex, lang) {
     }
     // Near end of chapter: pre-warm the first 2 sentences of Chapter N+1 in the exact same language & voice
     // so the chapter boundary is instant and gapless with zero buffering pause.
-    if (fromIndex + ahead >= sentenceQueue.length && currentBook && Array.isArray(currentBook.chapters)) {
+    if (ahead > 1 && fromIndex + ahead >= sentenceQueue.length && currentBook && Array.isArray(currentBook.chapters)) {
         const curIdx = currentBook.chapters.findIndex(c => String(c.id) === String(currentPlayingChapterId));
         if (curIdx >= 0 && curIdx < currentBook.chapters.length - 1) {
             const nextChap = currentBook.chapters[curIdx + 1];
@@ -18739,11 +18743,8 @@ function openPrintableBookWindow(bookTitle, bookHtml) {
 // ══════════════════════════════════════════════════════════════════════════
 
 function cleanBookTitle(rawName) {
-    return rawName
-        .replace(/\.pdf$/i, '')
-        .replace(/[_\-]+/g, ' ')
-        .replace(/\b(fastpencil|pbo|edition|version|full|book|pdf|download|epub|compressed|ocr)\b/gi, '')
-        .trim();
+    return String(rawName || '').replace(/\.(?:pdf|epub|txt|md)$/i, '')
+        .replace(/_+/g,' ').replace(/\s+/g,' ').trim() || 'Untitled book';
 }
 
 async function fetchBookCoverArt(title, opts) {
@@ -18777,118 +18778,7 @@ async function fetchBookCoverArt(title, opts) {
 
 
 function generateDynamicStudioCover(title, author = '') {
-    const canvas = document.createElement('canvas');
-    canvas.width = 400;
-    canvas.height = 600;
-    const ctx = canvas.getContext('2d');
-
-    const palettes = [
-        { top: '#0c1626', mid: '#09101c', bot: '#04070c', accent: '#3ef4c8', accent2: '#60a5fa', ink: '#f8fafc', muted: 'rgba(226,232,240,0.62)' }, // Aurora Void
-        { top: '#24121d', mid: '#150a12', bot: '#090508', accent: '#f3c969', accent2: '#fb7185', ink: '#faf5ef', muted: 'rgba(250,245,239,0.62)' }, // Crimson & Gold Foil
-        { top: '#0c201b', mid: '#081512', bot: '#040a08', accent: '#5eead4', accent2: '#34d399', ink: '#f0fdf4', muted: 'rgba(240,253,244,0.62)' }, // Obsidian Emerald
-        { top: '#13162b', mid: '#0b0e1c', bot: '#060710', accent: '#7dd3fc', accent2: '#a78bfa', ink: '#f1f5f9', muted: 'rgba(241,245,249,0.62)' }, // Deep Cobalt Prism
-        { top: '#211912', mid: '#140f0b', bot: '#090705', accent: '#fbbf24', accent2: '#f59e0b', ink: '#fefce8', muted: 'rgba(254,252,232,0.62)' }, // Bronze Atelier
-        { top: '#1c1224', mid: '#110b17', bot: '#08050b', accent: '#e879f9', accent2: '#60a5fa', ink: '#faf5ff', muted: 'rgba(250,245,255,0.62)' }  // Silk Nocturne
-    ];
-    let hash = 0;
-    const raw = String(title || 'EngBot Book');
-    for (let i = 0; i < raw.length; i++) hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
-    const pal = palettes[Math.abs(hash) % palettes.length];
-
-    // Deep dimensional backdrop
-    const grad = ctx.createLinearGradient(0, 0, 400, 600);
-    grad.addColorStop(0, pal.top);
-    grad.addColorStop(0.55, pal.mid);
-    grad.addColorStop(1, pal.bot);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 400, 600);
-
-    // Subtle spatial radial aurora behind crest
-    const aura = ctx.createRadialGradient(210, 185, 8, 210, 185, 220);
-    aura.addColorStop(0, pal.accent + '29');
-    aura.addColorStop(0.55, pal.accent2 + '12');
-    aura.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(0, 0, 400, 600);
-
-    // Crisp orbital geometric rings (spatial luxury motif)
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(208, 230, 148, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = pal.accent + '44';
-    ctx.beginPath(); ctx.arc(208, 230, 112, -0.4, Math.PI * 1.35); ctx.stroke();
-    ctx.strokeStyle = pal.accent2 + '38';
-    ctx.beginPath(); ctx.arc(208, 230, 74, 0.8, Math.PI * 1.9); ctx.stroke();
-    ctx.restore();
-
-    // Realistic book spine hinge groove on left
-    const spine = ctx.createLinearGradient(0, 0, 26, 0);
-    spine.addColorStop(0, 'rgba(255,255,255,0.16)');
-    spine.addColorStop(0.28, 'rgba(255,255,255,0.04)');
-    spine.addColorStop(0.55, 'rgba(0,0,0,0.48)');
-    spine.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = spine;
-    ctx.fillRect(0, 0, 26, 600);
-
-    // Corner precision bracket ticks
-    ctx.strokeStyle = pal.accent + '88';
-    ctx.lineWidth = 1.5;
-    const corners = [[32, 32, 1, 1], [368, 32, -1, 1], [32, 568, 1, -1], [368, 568, -1, -1]];
-    corners.forEach(([cx, cy, dx, dy]) => {
-        ctx.beginPath();
-        ctx.moveTo(cx + dx * 14, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy + dy * 14);
-        ctx.stroke();
-    });
-
-    // Tracked monospace colophon badge at top
-    ctx.fillStyle = pal.accent;
-    ctx.font = '600 10px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('ENGBOT  EDITION', 206, 86);
-
-    // Monumental Editorial Serif Title
-    ctx.fillStyle = pal.ink;
-    ctx.font = '400 30px "Instrument Serif", "EB Garamond", Georgia, serif';
-    const words = raw.trim().split(/\s+/).filter(Boolean);
-    const lines = [];
-    let currentLine = '';
-    for (let i = 0; i < words.length; i++) {
-        const testLine = currentLine ? `${currentLine} ${words[i]}` : words[i];
-        if (ctx.measureText(testLine).width > 286 && currentLine) {
-            lines.push(currentLine);
-            currentLine = words[i];
-            if (lines.length >= 5) break;
-        } else {
-            currentLine = testLine;
-        }
-    }
-    if (currentLine && lines.length < 6) lines.push(currentLine);
-    const lineHeight = 38;
-    let y = Math.max(205, 290 - ((lines.length - 1) * lineHeight) / 2);
-    for (const l of lines) {
-        ctx.fillText(l, 206, y);
-        y += lineHeight;
-    }
-
-    // Precision horizontal rule + Author colophon
-    const ruleGrad = ctx.createLinearGradient(110, 488, 302, 488);
-    ruleGrad.addColorStop(0, 'transparent');
-    ruleGrad.addColorStop(0.5, pal.accent + '66');
-    ruleGrad.addColorStop(1, 'transparent');
-    ctx.strokeStyle = ruleGrad;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(110, 488);
-    ctx.lineTo(302, 488);
-    ctx.stroke();
-
-    const cleanAuthor = String(author || '').trim();
-    ctx.fillStyle = pal.muted;
-    ctx.font = '500 12px "Plus Jakarta Sans", Inter, sans-serif';
-    ctx.fillText(cleanAuthor ? cleanAuthor.slice(0, 34) : 'Spatial Audio & Moon Reader', 206, 518);
-
-    return canvas.toDataURL('image/jpeg', 0.92);
+    return window.EngbotUI.createFallbackCoverDataUri(title, author);
 }
 
 async function handleFileUpload(file, batch = null) {
@@ -18930,13 +18820,13 @@ async function handleFileUpload(file, batch = null) {
     };
 
     if (!batch && progressContainer) progressContainer.classList.remove('hidden');
-    if (statusText) {
+    if (!batch && statusText) {
         statusText.classList.remove('text-error');
         statusText.textContent = isPdf ? "Extracting text from PDF..." : "Reading document text...";
     }
-    if (progressBar) progressBar.style.width = '15%';
-    if (progressPct) progressPct.textContent = '15%';
-    await window.EngbotUI.nextPaint();
+    if (!batch && progressBar) progressBar.style.width = '15%';
+    if (!batch && progressPct) progressPct.textContent = '15%';
+    if (!batch || isPdf) await window.EngbotUI.nextPaint();
 
     let newBook = null;
     let pendingPdf = null;
@@ -18953,9 +18843,9 @@ async function handleFileUpload(file, batch = null) {
 
         if (batch?.epub) {
             const data = batch.epub;
-            detectedLang = window.EditionLibrary.language(batch.code || data.language, data.chapters.slice(0,4).map(c=>c.text).join(' '));
+            detectedLang = window.EditionLibrary.language(batch.code || data.language, data.chapters);
             isGeorgianBook = detectedLang === 'ka';
-            title = data.title || title.replace(/\.epub$/i, '');
+            title = data.title && !/^(untitled|unknown)$/i.test(data.title) ? data.title : title;
             author = data.creator || 'EPUB';
             chapters = data.chapters.map((c,i)=>({
                 id:i+1, title:c.title || (isGeorgianBook ? 'თავი ' : 'Chapter ') + (i+1),
@@ -18992,9 +18882,10 @@ async function handleFileUpload(file, batch = null) {
 
             const textLayerPages = rawPages.filter(p => !p.needsOcr && p.text.trim());
             const preliminaryLang = textLayerPages.length
-                ? EngbotCore.detectBookLanguageFromPages(textLayerPages)
+                ? window.EditionLibrary.language(batch?.code, textLayerPages)
                 : 'auto';
-            const ocrHintLang = batch?.code === 'ka' ? 'kat' : batch?.code === 'en' ? 'eng' : preliminaryLang === 'en' ? 'eng' : preliminaryLang === 'ka' ? 'kat' : 'auto';
+            const scanLang = batch?.code || preliminaryLang;
+            const ocrHintLang = scanLang === 'ka' ? 'kat' : scanLang === 'en' ? 'eng' : 'auto';
 
             // Pass 2: Run OCR only on pages that actually need it, using the book's detected language hint,
             // compact JPEG transfer (~15x smaller than raw PNG), blank-page short-circuit, and bounded 2-lane parallelism.
@@ -19066,7 +18957,8 @@ async function handleFileUpload(file, batch = null) {
                     let engineUsed = null;
                     let bestQuality = 0;
                     const ocrRoute = (typeof window !== 'undefined' && window.EngbotAdminAiRoute?.get) ? window.EngbotAdminAiRoute.get('ocr') : { id: 'auto', kind: 'auto' };
-                    const useParsePageServer = ocrRoute.id === 'auto' || ocrRoute.kind === 'server' || ocrRoute.id === 'cloud:gemini';
+                    const localRussian = scanLang === 'ru' && ocrRoute.id === 'auto';
+                    const useParsePageServer = (!localRussian && ocrRoute.id === 'auto') || ocrRoute.kind === 'server' || ocrRoute.id === 'cloud:gemini';
 
                     // Tier 1: Server-side neural Vision / OCR + small model repair (honors admin OCR AI choice)
                     if (useParsePageServer) try {
@@ -19121,7 +19013,7 @@ async function handleFileUpload(file, batch = null) {
                     // Tier 2: In-browser local OCR (LuminaScanner)
                     if (!entry.blank && (!parsedText || bestQuality < 0.55) && blob && window.LuminaScanner) {
                         try {
-                            const ocr = await window.LuminaScanner.transcribeBlob(blob, ocrHintLang);
+                            const ocr = await window.LuminaScanner.transcribeBlob(blob, localRussian ? 'rus' : ocrHintLang);
                             if (ocr?.text?.trim() && (!parsedText ||
                                 (!ocr.unreadable && Number(ocr.quality) > bestQuality * 100 + 10 &&
                                  ocr.text.trim().length >= parsedText.length * 0.8))) {
@@ -19151,7 +19043,8 @@ async function handleFileUpload(file, batch = null) {
             };
 
             if (ocrIndices.length > 0) {
-                const ocrConcurrency = Math.min(2, ocrIndices.length);
+                const constrained = typeof isLowTierHardware === 'function' && isLowTierHardware();
+                const ocrConcurrency = Math.min(constrained || scanLang === 'ru' ? 1 : 2, ocrIndices.length);
                 await Promise.all(Array.from({ length: ocrConcurrency }, runOcrWorker));
             }
 
@@ -19163,13 +19056,12 @@ async function handleFileUpload(file, batch = null) {
             try { info = (await pdf.getMetadata()).info || {}; } catch (e) {}
 
             const usableMeta = (v) => {
-                const t = (v || '').trim();
+                const t = String(v || '').trim();
+                if (/^(?:scan|img|document|untitled)[ _-]*\d*(?:\.pdf)?$|^https?:|[\\/]|\.docx?$/i.test(t)) return null;
                 return t.length > 1 && !/^\(?(anonymous|unknown|untitled|none|n\/a|microsoft word.*)\)?$/i.test(t) ? t : null;
             };
 
-            const detectedFromPages = EngbotCore.detectBookLanguageFromPages(pageTexts);
-            detectedLang = batch ? window.EditionLibrary.language(batch.code,
-                pageTexts.filter(p=>p.text).slice(0,12).map(p=>p.text).join(' ')) : detectedFromPages === 'ka' ? 'ka' : 'en';
+            detectedLang = window.EditionLibrary.language(batch?.code, pageTexts.filter(p=>p.text?.trim()));
             isGeorgianBook = detectedLang === 'ka';
 
             if (detectedLang === 'en' && window.EngbotEnglishLinguistics) {
@@ -19189,14 +19081,17 @@ async function handleFileUpload(file, batch = null) {
                 pagesForReview: rawPages.filter(p => p.needsReview).map(p => p.index),
             };
             title = usableMeta(info.Title)
-                || structure.title
+                || (structure.coverIndex ? structure.title : null)
                 || title;
-            author = usableMeta(info.Author) || structure.author || (isGeorgianBook ? 'ქართული აუდიოწიგნი' : 'PDF Audiobook');
+            author = usableMeta(info.Author) || (structure.coverIndex ? structure.author : null) || (isGeorgianBook ? 'ქართული აუდიოწიგნი' : 'PDF Audiobook');
 
             if (!batch) try { coverUrl = await fetchBookCoverArt(title, { fallback: false }); } catch (e) {}
             if (!coverUrl) coverUrl = await renderPdfPageAsCover(pdf, structure.coverIndex || 1);
             if (!coverUrl) coverUrl = generateDynamicStudioCover(cleanBookTitle(title));
 
+            if (!pageTexts.some(page=>page.text.trim())) {
+                throw Error('No readable text found. Check the PDF and OCR settings, or choose its language before retrying.');
+            }
             chapters = structure.chapters.length
                 ? structure.chapters
                 : splitIntoChapters(pageTexts.map(p => p.text).join('\n\n'), isGeorgianBook);
@@ -19204,22 +19099,25 @@ async function handleFileUpload(file, batch = null) {
             pendingPdf = null;
         } else {
             // Text or Markdown document
-            const fullText = await file.text();
-            if (batch && (fullText.includes('\0') || (fullText.match(/\uFFFD/g) || []).length > Math.max(3,fullText.length / 200))) {
+            const prefix = file.slice ? new Uint8Array(await file.slice(0,2).arrayBuffer()) : [];
+            const encoding = prefix[0] === 255 && prefix[1] === 254 ? 'utf-16le' :
+                prefix[0] === 254 && prefix[1] === 255 ? 'utf-16be' : '';
+            const fullText = encoding ? new TextDecoder(encoding).decode(await file.arrayBuffer()) : await file.text();
+            if (fullText.includes('\0') || (fullText.match(/\uFFFD/g) || []).length > Math.max(3, fullText.length/200)) {
                 throw Error('Save this document as UTF-8 and try again.');
             }
             updateUploadProgress(50, "Formatting document chapters...");
-
-            detectedLang = batch ? window.EditionLibrary.language(batch.code,fullText) : EngbotCore.detectLanguage(fullText) === 'ka' ? 'ka' : 'en';
+            const md = fileName.endsWith('.md');
+            const doc = window.EngbotBookStructure.textDocument(fullText, md);
+            detectedLang = window.EditionLibrary.language(batch?.code || doc.language,doc.text);
             isGeorgianBook = detectedLang === 'ka';
-            author = isGeorgianBook ? 'ქართული ტექსტი' : 'Text Document';
-
-            chapters = detectBookStructure([{ index: 1, text: fullText }], { isKa: isGeorgianBook, skipCover: true }).chapters;
-            if (batch && !chapters.length && fullText.trim()) chapters = [{id:1, title, text:fullText.trim()}];
-            coverUrl = generateDynamicStudioCover(cleanBookTitle(title));
+            title = doc.title || title;
+            author = doc.author || (isGeorgianBook ? 'ქართული ტექსტი' : 'Text Document');
+            chapters = window.EngbotBookStructure.textChapters(doc.text,md,detectedLang,title);
+            coverUrl = generateDynamicStudioCover(title,doc.author);
         }
 
-        if (batch && (!chapters.length || chapters.some(c=>!c.text?.trim()))) throw Error('Missing chapter text. Check the original file or OCR settings.');
+        if (!chapters.length || chapters.some(c=>!c.text?.trim())) throw Error('Missing chapter text. Check the original file or OCR settings.');
         updateUploadProgress(90, isGeorgianBook ? "თავების სტრუქტურირება..." : "Structuring chapters...");
 
         if (isGeorgianBook) {
@@ -19275,7 +19173,7 @@ async function handleFileUpload(file, batch = null) {
             console.warn('[upload] saveBookToDB notice:', saveErr);
             if (saveErr.message && saveErr.message.includes('Cloud sync failed; local copy retained')) {
                 cloudSyncedOk = false;
-                if (typeof showToast === 'function') {
+                if (!batch && typeof showToast === 'function') {
                     showToast(`Saved "${title}" on this device — cloud sync failed. Tap "Retry sync" to upload across devices.`, 'warning', 5500);
                 }
             } else {
@@ -19286,7 +19184,7 @@ async function handleFileUpload(file, batch = null) {
         // Keep the parsed text available immediately, but also retain the
         // original PDF in the user's private Supabase folder for every device.
         if (batch) {
-            return {language:detectedLang, count:chapters.length, review:importSummary?.pagesForReview,
+            return {title, language:detectedLang, count:chapters.length, review:importSummary?.pagesForReview,
                 pending:!usingCloud || !cloudSyncedOk};
         }
         if (isPdf && usingCloud && cloudSyncedOk && window.LuminaStore && typeof window.LuminaStore.uploadSourceFile === 'function') {
@@ -19371,7 +19269,7 @@ async function handleFileUpload(file, batch = null) {
                 _lastShelfRenderSig = '';
                 await renderDigitalShelf();
                 selectBook(newBook.id, true);
-                if (typeof showToast === 'function') {
+                if (!batch && typeof showToast === 'function') {
                     showToast(`Saved "${newBook.title}" locally — cloud upload pending. Tap "Retry sync" to sync across devices.`, 'warning', 5500);
                 }
             }, 600);
@@ -19597,8 +19495,8 @@ function detectTitleAndAuthor(text) {
     if (!lines.length) return { title: null, author: null };
 
     let author = null;
-    const byIdx = lines.findIndex(l => /^(by|written by|ავტორი|ავტორი:)\s+/i.test(l));
-    if (byIdx >= 0) author = lines[byIdx].replace(/^(by|written by|ავტორი:?)\s+/i, '').trim();
+    const byIdx = lines.findIndex(l => /^(by|written by|автор:?|ავტორი|ავტორი:)\s+/i.test(l));
+    if (byIdx >= 0) author = lines[byIdx].replace(/^(by|written by|автор:?|ავტორი:?)\s+/i, '').trim();
 
     const candidates = lines.filter((l, i) => i !== byIdx && !/^(a novel|novel|რომანი)$/i.test(l));
     // The title is normally the longest of the first few display lines.
@@ -19826,22 +19724,36 @@ async function renderDigitalShelf(filterText = (DOM.searchInput || document.getE
     if (revision !== shelfRenderRevision || !DOM.booksGrid) return;
     const query = filterText.trim().toLocaleLowerCase();
     const language = document.querySelector('[data-shelf-language][aria-pressed="true"]')?.dataset.shelfLanguage || 'all';
+    const progress = document.getElementById('readingFilter')?.value || 'all';
+    const summary = document.getElementById('collectionSummary');
+    if (summary) {
+        const underway = books.filter(b => b.progressPct > 0 && b.progressPct < 100).length;
+        const finished = books.filter(b => b.progressPct >= 100).length;
+        summary.textContent = books.length
+            ? [books.length + (books.length === 1 ? ' book' : ' books'), underway + ' in progress', finished + ' finished'].join('   ·   ')
+            : 'Add a book to start reading or listening.';
+    }
     const filtered = books.filter(book => {
+        const state = book.progressPct >= 100 ? 'done' : book.progressPct > 0 ? 'reading' : 'new';
+        if (progress !== 'all' && state !== progress) return false;
         const primaryLang = getBookPrimaryLanguage(book);
         const hasKaTranslation = primaryLang !== 'ka' && bookHasGeorgianTranslation(book);
         return (language === 'all' || primaryLang === language || (language === 'ka' && hasKaTranslation))
             && (!query || `${window.EngbotUI.displayTitle(book.title)} ${book.author || ''}`.toLocaleLowerCase().includes(query));
     });
-    const shelfSig = `${language}|${query}|${currentBook?.id || ''}|${filtered.map(b => `${b.id}:${b.progressPct || 0}:${b.title}:${bookHasGeorgianTranslation(b) ? 1 : 0}`).join(',')}`;
+    const shelfSig = `${progress}|${language}|${query}|${currentBook?.id || ''}|${filtered.map(b => `${b.id}:${b.progressPct || 0}:${b.title}:${bookHasGeorgianTranslation(b) ? 1 : 0}`).join(',')}`;
     if (shelfSig === _lastShelfRenderSig && DOM.booksGrid.childElementCount > 0) return;
-    _lastShelfRenderSig = shelfSig;
     if (DOM.shelfMetaText) {
         const total = `${books.length} ${books.length === 1 ? 'book' : 'books'}`;
-        DOM.shelfMetaText.textContent = query || language !== 'all'
+        DOM.shelfMetaText.textContent = query || progress !== 'all' || language !== 'all'
             ? `${filtered.length} of ${total}` : `${total} in your library`;
     }
     const fragment = document.createDocumentFragment();
-    for (const book of filtered) {
+    for (const [index,book] of filtered.entries()) {
+        if (index && index % 25 === 0) {
+            await window.EngbotUI.nextPaint();
+            if (revision !== shelfRenderRevision) return;
+        }
         const title = window.EngbotUI.displayTitle(book.title);
         const stats = getBookStats(book);
         const card = document.createElement('article');
@@ -19864,7 +19776,7 @@ async function renderDigitalShelf(filterText = (DOM.searchInput || document.getE
                 </div>
             </div>
             <h4 title="${escapeHtml(book.title)}">${escapeHtml(title)}</h4>
-            <div class="studio-book-meta"><span>${stats.chaptersCount} chapters · ${stats.totalFormattedTime}</span><span class="studio-language">${lang}</span></div>`;
+            <div class="studio-book-meta"><span>${stats.chaptersCount} ${stats.chaptersCount === 1 ? 'chapter' : 'chapters'} · ${stats.totalFormattedTime}</span><span class="studio-language">${lang}</span></div>`;
         const open = async (button, listen = false, read = false) => {
             try {
                 await window.EngbotUI.run('book-' + book.id, 'Opening your book…', async () => {
@@ -19889,9 +19801,10 @@ async function renderDigitalShelf(filterText = (DOM.searchInput || document.getE
     if (!filtered.length) {
         const empty = document.createElement('div');
         empty.className = 'col-span-full py-12 text-center';
-        empty.textContent = query ? 'No books match your search.' : language !== 'all' ? 'No books in this language yet.' : 'Your library is empty. Upload a PDF or scan a book to begin.';
+        empty.textContent = progress !== 'all' ? 'No matching books. Try All progress.' : query ? 'No books match your search.' : language !== 'all' ? 'No books in this language yet.' : 'Your library is empty. Upload a PDF or scan a book to begin.';
         fragment.appendChild(empty);
     }
+    _lastShelfRenderSig = shelfSig;
     DOM.booksGrid.replaceChildren(fragment);
 }
 
@@ -19952,12 +19865,12 @@ async function selectBook(bookId, autoPlayFirst = false, shared = null) {
     }
     if (DOM.heroTitle) DOM.heroTitle.textContent = title;
     if (DOM.heroAuthor) {
-        const author = currentBook.author && currentBook.author !== 'Unknown author' ? currentBook.author : '';
+        const author = currentBook.author && !['Unknown author','EPUB','Text Document','PDF Audiobook','ქართული აუდიოწიგნი','ქართული ტექსტი'].includes(currentBook.author) ? currentBook.author : '';
         DOM.heroAuthor.textContent = author ? `By ${author}` : '';
         DOM.heroAuthor.style.display = author ? 'inline' : 'none';
     }
     if (DOM.heroMetaStats) {
-        DOM.heroMetaStats.textContent = `${stats.chaptersCount} chapters · ~${stats.totalFormattedTime}`;
+        DOM.heroMetaStats.textContent = `${stats.chaptersCount} ${stats.chaptersCount === 1 ? 'chapter' : 'chapters'} · ~${stats.totalFormattedTime}`;
     }
 
     const hasKa = bookHasGeorgian(currentBook);

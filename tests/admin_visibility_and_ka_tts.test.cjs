@@ -245,6 +245,6 @@ test('Georgian TTS JS verbalizer, transliterator, acoustic prosody & ElevenLabs 
     // v5 presets & Obsidian editorial design tokens present
     assert.match(appJs, /id:\s*'ka-classic'/);
     assert.match(appJs, /id:\s*'ka-modern'/);
-    assert.match(appJs, /ENGBOT\s+EDITION/);
+    assert.match(appJs, /return window\.EngbotUI\.createFallbackCoverDataUri\(title, author\)/);
     assert.doesNotMatch(appJs, /LUMINA MOON AUDIOBOOK/);
 });

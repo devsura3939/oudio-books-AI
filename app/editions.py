@@ -146,22 +146,28 @@ class ChapterText(HTMLParser):
     def __init__(self):
         super().__init__()
         self.skip = 0
+        self.language = ""
         self.parts = []
         self.heading = []
         self.in_heading = False
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style", "head"):
+        if tag in ("script", "style", "head", "nav"):
             self.skip += 1
-        if tag in ("h1", "h2") and not self.heading:
+        if tag in ("html", "body"):
+            attrs = dict(attrs)
+            self.language = attrs.get("xml:lang") or attrs.get("lang") or self.language
+        if self.skip:
+            return
+        if tag in ("h1", "h2", "h3") and not self.heading:
             self.in_heading = True
         if tag in ("br", "p", "li", "div", "h1", "h2", "h3"):
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style", "head"):
+        if tag in ("script", "style", "head", "nav"):
             self.skip = max(0, self.skip - 1)
-        if tag in ("h1", "h2"):
+        if tag in ("h1", "h2", "h3"):
             self.in_heading = False
         if tag in ("p", "li", "div", "h1", "h2", "h3"):
             self.parts.append("\n")
@@ -200,8 +206,11 @@ def parse_epub(raw):
             package = xml(opf)
             manifest = {item.attrib["id"]: item for item in package.findall(".//{*}manifest/{*}item")}
             chapters = []
+            languages = {}
             for ref in package.findall(".//{*}spine/{*}itemref"):
                 item = manifest[ref.attrib["idref"]]
+                if ref.get("linear") == "no" and "nav" in item.get("properties", "").split():
+                    continue
                 if item.get("media-type") not in ("application/xhtml+xml", "text/html"):
                     continue
                 href = urlsplit(item.attrib["href"])
@@ -213,11 +222,15 @@ def parse_epub(raw):
                 parser.close()
                 text = "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())
                 if text:
+                    if parser.language:
+                        languages[parser.language] = languages.get(parser.language, 0) + len(text)
                     chapters.append({"title": "".join(parser.heading).strip()[:500], "text": text})
             if not chapters:
                 raise ValueError()
             metadata = {k: (package.findtext(".//{*}metadata/{*}" + k) or "").strip()[:500]
                         for k in ("title", "creator", "language")}
+            if not metadata["language"] and languages:
+                metadata["language"] = max(languages, key=languages.get)[:32]
             return {**metadata, "chapters": chapters}
     except (ValueError, KeyError, AttributeError, zipfile.BadZipFile, ET.ParseError, RuntimeError, OSError) as exc:
         raise HTTPException(422, "Use a readable, unprotected UTF-8 text EPUB within the size limits.") from exc
