@@ -1289,6 +1289,12 @@ def prepare_universal_tts_text(text: str, lang: Optional[str] = None) -> str:
     return _normalize_universal_pauses(text)
 
 
+def _speech_cache_path(clean_preset, chosen_voice, rate_str, pitch_str, spoken_text) -> Path:
+    key = f"v6_r10_{clean_preset or 'default'}_{chosen_voice}_{rate_str}_{pitch_str}_{spoken_text.strip()}"
+    hash_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+    return TTS_CACHE_DIR / f"{hash_key}.mp3"
+
+
 async def synthesize_single_speech(
     text: str,
     preset: Optional[str] = None,
@@ -1330,9 +1336,8 @@ async def synthesize_single_speech(
     spoken_text = prepare_universal_tts_text(text, lang=eff_lang)
 
     # Compute cache key (v6_r10 includes expressive discourse prosody + surgical de-ess & anti-click studio mastering)
-    key = f"v6_r10_{clean_preset or 'default'}_{chosen_voice}_{rate_str}_{pitch_str}_{spoken_text.strip()}"
-    hash_key = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
-    cache_path = TTS_CACHE_DIR / f"{hash_key}.mp3"
+    cache_path = _speech_cache_path(clean_preset, chosen_voice, rate_str, pitch_str, spoken_text)
+    hash_key = cache_path.stem
 
     if cache_path.exists():
         try:
@@ -1439,12 +1444,24 @@ async def synthesize_speech_with_timings(
     eff_lang = "ka" if is_ka else (lang_code or ("en" if chosen_voice.lower().startswith("en-") else ""))
     spoken_text = prepare_universal_tts_text(text, lang=eff_lang)
 
-    raw_bytes, timings, boundary_type, actual_voice = await _stream_edge_tts_timed(
-        text=spoken_text,
-        voice=chosen_voice,
-        rate=rate_str,
-        pitch=pitch_str,
-    )
+    try:
+        raw_bytes, timings, boundary_type, actual_voice = await _stream_edge_tts_timed(
+            text=spoken_text,
+            voice=chosen_voice,
+            rate=rate_str,
+            pitch=pitch_str,
+        )
+    except Exception:
+        # The provider can lose timing service after ordinary playback succeeds.
+        # Only use the same text, voice and prosody. Never invent word offsets.
+        cached = _speech_cache_path(clean_preset, chosen_voice, rate_str, pitch_str, spoken_text)
+        try:
+            raw_bytes = await asyncio.to_thread(cached.read_bytes)
+        except OSError:
+            raw_bytes = b""
+        if not raw_bytes:
+            raise
+        timings, boundary_type, actual_voice = [], "none", chosen_voice
 
     # Keep raw Edge-TTS stream untouched so word timestamps stay 100% aligned to playback time
     return {

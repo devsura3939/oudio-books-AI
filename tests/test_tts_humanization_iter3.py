@@ -407,7 +407,8 @@ def test_atomic_write_bytes_replaces_cleanly_and_never_corrupts_on_failure(tmp_p
 def test_cache_key_preserves_v6_prefix_with_r10_bump():
     import inspect
 
-    src_single = inspect.getsource(tts.synthesize_single_speech)
+    assert "_speech_cache_path(" in inspect.getsource(tts.synthesize_single_speech)
+    src_single = inspect.getsource(tts._speech_cache_path)
     src_preview = inspect.getsource(tts.generate_voice_preview)
     assert "v6_r10_" in src_single and "v6_" in src_single
     assert "v6_r10_" in src_preview and "v6_" in src_preview
@@ -653,3 +654,23 @@ def test_transient_no_audio_delays_final_attempt(monkeypatch):
     result = asyncio.run(tts._stream_edge_tts_audio("Зима", "ru-RU-SvetlanaNeural", "+0%", "+0Hz"))
     assert calls == ["ru-RU-SvetlanaNeural", "ru-RU-DmitryNeural", 1.5, "ru-RU-SvetlanaNeural"]
     assert result[0] == b"recovered"
+
+
+def test_timing_outage_uses_exact_cached_audio_without_inventing_offsets(monkeypatch, tmp_path):
+    import base64
+
+    async def no_timings(**kwargs):
+        raise RuntimeError("timing outage")
+
+    monkeypatch.setattr(tts, "TTS_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(tts, "_stream_edge_tts_timed", no_timings)
+    voice = "ru-RU-SvetlanaNeural"
+    opts = dict(lang="ru", voice=voice, rate="+0%", pitch="+0Hz")
+    text = "Наступила тихая зима."
+    path = tts._speech_cache_path(None, voice, "+0%", "+0Hz", tts.prepare_universal_tts_text(text, "ru"))
+    path.write_bytes(b"ID3matching")
+    result = asyncio.run(tts.synthesize_speech_with_timings(text, **opts))
+    assert base64.b64decode(result["audio_base64"]) == b"ID3matching"
+    assert result["timings"] == [] and result["boundary_type"] == "none"
+    with pytest.raises(RuntimeError, match="timing outage"):
+        asyncio.run(tts.synthesize_speech_with_timings("Другая книга.", **opts))
