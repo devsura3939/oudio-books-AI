@@ -174,3 +174,75 @@ def test_audio_requires_admin_and_matching_session(client, monkeypatch):
     monkeypatch.setattr(audio, "normalize_mp3", fail)
     result = client.post(path, headers=admin, json=payload)
     assert result.status_code == 502 and "private text" not in result.text
+
+
+@pytest.fixture()
+def audio_queue(tmp_path, monkeypatch):
+    from app import audio_jobs as q
+    monkeypatch.setattr(q, "DB", tmp_path / "jobs.sqlite3")
+    q.initialize()
+    return q
+
+
+def test_private_resumable_audio_queue(client, audio_queue):
+    q = audio_queue
+    job = dict(ticket="c"*64, owner="owner", preset="ka-male", lang="ka", texts=["ერთი", "ორი"])
+    path = base + "/audio/jobs"
+    transfer = base + "/audio/transfer"
+    req = dict(ticket=job["ticket"], action="part")
+    assert client.post(path, json=job).status_code == 401
+    assert client.post(path, headers=reader, json=job).status_code == 403
+    assert client.post(path, headers=admin, json={**job, "owner":"other"}).status_code == 403
+    for bad in (dict(ticket="bad"), dict(texts=[]), dict(texts=[" "]), dict(lang="en")):
+        assert client.post(path, headers=admin, json={**job, **bad}).status_code == 422
+    for _ in range(2):
+        assert client.post(path, headers=admin, json=job).json()=={"accepted":True}
+    assert client.post(path, headers=admin, json={**job,"texts":["new"]}).status_code == 409
+    assert client.post(transfer, headers=admin, json={"action":"part"}).status_code == 422
+    assert client.post(transfer, json={**req,"ticket":"b"*64}).status_code == 404
+    first, second = q.claim(), q.claim()
+    assert first["n"] == 0 and second["n"] == 1 and not q.claim()
+    q.finish(second, b"two")
+    with q.connection() as db:
+        db.execute("UPDATE parts SET due=0 WHERE n=0")
+    recovered = q.claim()
+    assert recovered["lease"] != first["lease"]
+    q.finish(recovered, b"one")
+    q.finish(first, b"stale")
+    res = client.post(transfer, json=req)
+    assert res.content == b"one" and "no-store" in res.headers["cache-control"]
+    assert client.post(transfer, json={**req,"offset":1}).content == b"two"
+    import struct
+    assert client.post(transfer, json={**req,"action":"stream"}).content == (
+        struct.pack(">I",3)+b"one"+struct.pack(">I",3)+b"two")
+    with q.connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM parts WHERE text IS NOT NULL").fetchone()[0] == 0
+    assert client.post(transfer, json={**req,"action":"discard"}).status_code == 204
+    assert client.post(transfer, json=req).status_code == 404
+    with q.connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM parts").fetchone()[0] == 0
+
+
+def test_audio_backoff_cancel_and_expiry(client, audio_queue):
+    q = audio_queue
+    job = dict(ticket="a"*64, owner="owner", preset="en-gb-male", lang="en", texts=["Test"])
+    path = base + "/audio/jobs"
+    transfer = base + "/audio/transfer"
+    req = dict(ticket=job["ticket"], action="part")
+    assert client.post(path,headers=admin,json=job).is_success
+    failed = q.claim()
+    q.finish(failed, reason="Temporary outage.")
+    assert q.claim() is None
+    with q.connection() as db:
+        db.execute("UPDATE parts SET due=0,tries=11")
+    q.finish(q.claim(),reason="Unavailable.")
+    assert client.post(transfer,json=req).status_code == 409
+    with q.connection() as db:
+        db.execute("UPDATE jobs SET expires=0")
+    q.cleanup()
+    assert client.post(transfer,json=req).status_code == 404
+    assert client.post(path,headers=admin,json=job).is_success
+    claimed = q.claim()
+    q.discard(claimed["job"])
+    q.finish(claimed,b"late")
+    assert client.post(transfer,json=req).status_code == 404

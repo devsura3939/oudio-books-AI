@@ -13,7 +13,8 @@
  *
  * Bump CACHE_VERSION to drop every old cache on the next visit.
  */
-const CACHE_VERSION = 'engbot-v1.59.0-r68';
+if (typeof importScripts==='function') importScripts('static/audio-transfer.js?v=69');
+const CACHE_VERSION = 'engbot-v1.59.0-r69';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
@@ -29,7 +30,7 @@ const SCOPE_URL = self.registration.scope;               // e.g. https://host/  
 const BASE_PATH = new URL(SCOPE_URL).pathname;           // e.g. /              or  /repo/
 const rel = (p) => new URL(p, SCOPE_URL).href;
 
-const PLAYER_URLS = ['static/offline.html', 'static/offline-audio.css', 'static/offline-audio.js'].map(rel);
+const PLAYER_URLS = ['static/offline.html', 'static/offline-audio.css', 'static/offline-audio.js', 'static/audio-transfer.js'].map(rel);
 const SHELL_URLS = [
   ...PLAYER_URLS,
   SCOPE_URL,

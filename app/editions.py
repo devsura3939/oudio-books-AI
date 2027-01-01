@@ -268,6 +268,17 @@ def build_router(verify):
         from .offline_audio import render
         return await render(await bounded_body(req, 16384), uid)
 
+    @router.post("/api/admin/editions/audio/jobs")
+    async def start_audio_job(req: Request, uid=Depends(admin)):
+        from .audio_jobs import enqueue
+        return await asyncio.to_thread(enqueue, await bounded_body(req, MAX_EDITION), uid)
+
+    @router.post("/api/admin/editions/audio/transfer")
+    async def collect_audio(req: Request):
+        # A scoped, expiring ticket is required even for the background worker.
+        from .audio_jobs import transfer
+        return await transfer(await bounded_body(req, 1024))
+
     @router.post("/api/admin/editions/epub")
     async def epub(req: Request, uid=Depends(admin)):
         return await asyncio.to_thread(parse_epub, await bounded_body(req, 100 * 1024 * 1024))

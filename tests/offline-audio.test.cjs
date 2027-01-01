@@ -106,3 +106,25 @@ test('a failed speculative request cannot skip a part or discard its predecessor
     },noop,noop,new AbortController().signal),/unavailable/);
     assert.deepEqual(meta.tracks.map(t=>t.done),[1,0]);
 });
+
+const {consume}=require('../static/audio-transfer.js');
+test('native transfer keeps frames ordered across arbitrary network boundaries and keepalives',async()=>{
+    const job={offset:2,total:4};
+    const network=new ReadableStream({start(c){
+        for (const bytes of [[0,0],[0,0,0,0,0],[3,1],[2,3,0,0,0,2,4,5]]) c.enqueue(Uint8Array.from(bytes));
+        c.close();
+    }});
+    const results=[];
+    await consume(job,network,async(j,data)=>{
+        assert.equal(data.type,'audio/mpeg');
+        results.push([j.offset++,...new Uint8Array(await data.arrayBuffer())]);
+        return true;
+    });
+    assert.deepEqual(results,[[2,1,2,3],[3,4,5]]);
+});
+test('a short background stream does not advance over an incomplete part',async()=>{
+    const job={offset:0,total:2};
+    const stream=new Blob([Uint8Array.from([0,0,0,1,42,0,0,0,2,42])]).stream();
+    await assert.rejects(consume(job,stream,async j=>{j.offset++;return true;}),/interrupted/);
+    assert.equal(job.offset,1);
+});

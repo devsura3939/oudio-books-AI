@@ -332,7 +332,11 @@ def _enforce_rate_limit(req: Request, scope: str, capacity: float, refill_per_se
 @asynccontextmanager
 async def _lifespan(app_instance: FastAPI):
     testing = bool(os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("TESTING"))
+    audio_workers = []
     if not testing:
+        from app import audio_jobs
+        await asyncio.to_thread(audio_jobs.initialize)
+        audio_workers = [asyncio.create_task(audio_jobs.work()) for _ in range(2)]
         # Warm Redis connection off the event loop and start lightweight lag telemetry
         asyncio.create_task(asyncio.to_thread(_runtime_guard.get_redis_client))
         await start_event_loop_monitor(1.0)
@@ -363,6 +367,9 @@ async def _lifespan(app_instance: FastAPI):
     try:
         yield
     finally:
+        for worker in audio_workers:
+            worker.cancel()
+        await asyncio.gather(*audio_workers, return_exceptions=True)
         await stop_event_loop_monitor()
         await close_http_clients()
         _close_translate_executor()
@@ -433,7 +440,7 @@ class APIGZipMiddleware:
     responses so streaming and MP3 playback stay fast, unbuffered, and byte-exact.
     """
 
-    _SKIP_EXACT = frozenset({"/api/tts", "/api/book/recap/stream"})
+    _SKIP_EXACT = frozenset({"/api/admin/editions/audio/transfer", "/api/tts", "/api/book/recap/stream"})
     _SKIP_PREFIXES = ("/api/audio/", "/api/progress/", "/api/download/zip/", "/api/v1/")
 
     def __init__(self, app_asgi, minimum_size: int = 800, compresslevel: int = 5) -> None:

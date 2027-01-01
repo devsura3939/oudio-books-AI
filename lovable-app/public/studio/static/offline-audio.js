@@ -324,17 +324,36 @@
     }
     function lock() {
         controller?.abort(); controller=null;
+        clearTimeout(pollTimer); pending=null;
         user=null; reset();
         sources=[]; saved=[];
         if (view) {view.onclose=null; view.close(); view.remove(); view=null; player=null;}
         if (standalone) document.getElementById('offlineNote').textContent='Sign in as the administrator online to access saved audio.';
     }
     function logout() {
+        const prior=user || localStorage.getItem(ownerKey);
+        if (prior && transfers) transfers.current().then(job=>{
+            if (job?.owner===prior) return transfers.cancel(job);
+        }).catch(()=>{});
         lock();
         localStorage.removeItem(ownerKey);
     }
     function session(uid,admin) {
-        if (user && (!admin || uid !== user)) lock();
+        if (user && (!admin || uid !== user)) {
+            if (uid && uid!==user) logout();
+            else lock();
+        }
+        if (uid && admin && transfers) {
+            user=uid;
+            schedule();
+            // The browser may have committed IndexedDB before flushing localStorage
+            // when the OS killed it. Restore the marker only after re-verification.
+            if (localStorage.getItem(ownerKey)!==uid) {
+                shelf(uid).then(list=>{
+                    if (list.length && user===uid && active()) localStorage.setItem(ownerKey,uid);
+                }).catch(()=>{});
+            }
+        }
         if (uid && !admin && localStorage.getItem(ownerKey)) localStorage.removeItem(ownerKey);
     }
     root.addEventListener('storage',e=>{
@@ -428,6 +447,110 @@
             return fn();
         });
     }
+    function audioEndpoint() {
+        return new URL(getTTSApiEndpoint().replace(/\/api\/tts$/,'/api/admin/editions/audio'),root.location.href).href;
+    }
+    const transfers=root.SonaraTransfers;
+    let pending=null, pollTimer, checking=false, refreshAgain=false, nextTry=0, attempts=0;
+    const queued=()=>pending && pending.id===book?.id && pending.owner===user;
+    function schedule(delay=0) {
+        clearTimeout(pollTimer);
+        if (!user || !transfers) return;
+        pollTimer=setTimeout(checkQueue,delay);
+    }
+    function explain(job) {
+        if (job.stage==='error') return job.error+' Use Pause to clear the queue before resuming.';
+        if (job.stage==='upload') {
+            if (standalone) return 'Return to the library online to finish sending the book.';
+            if (!navigator.onLine) return 'Waiting for internet. The book will be sent automatically when you reconnect.';
+            return job.error||'Sending remaining text to the server. Keep Sonara open until accepted.';
+        }
+        const count=job.offset+' of '+job.total+' new parts saved here.';
+        if (!navigator.onLine) return 'Server accepted. Offline now. Transfer resumes automatically. '+count;
+        if (job.native) return 'Browser background download in progress. '+count;
+        if (job.error) return job.error+' '+count;
+        const seconds=(Date.now()-job.started)/1000;
+        const eta=job.offset>=3 && seconds>=3?' · About '+clock((job.total-job.offset)*seconds/job.offset)+' left':'';
+        return 'Server accepted. You can switch apps. '+count+eta;
+    }
+    async function syncDisplay(job) {
+        const old=pending;
+        pending=job;
+        if (!view || !book || (!queued() && old?.id!==book.id)) return;
+        const before=book;
+        const latest=await transaction(false,store=>store.get(key(before)));
+        if (!view || book!==before || !active() || pending!==job) return;
+        if (latest) {
+            book=latest;
+            for (let i=0;i<latest.tracks.length;i++) {
+                if (old?.ticket!==job?.ticket || before.tracks[i].done!==book.tracks[i].done) renderRow(i);
+            }
+            updateSummary();
+        }
+        if (queued()) note(explain(job));
+        else if (old) {
+            note(complete(book)?'Book saved on this device. Ready offline.':'Paused. Saved parts are kept.');
+            await refreshShelf(epoch);
+        }
+    }
+    async function checkQueue() {
+        if (checking) {refreshAgain=true;return;}
+        if (!active()) return;
+        checking=true;
+        const uid=user;
+        let repeat=false;
+        try {
+            let job=await transfers.current();
+            if (user!==uid || !active() || (job && job.owner!==user)) return;
+            if (job && job.stage!=='error') {
+                repeat=true;
+                if (job.stage==='upload' && !standalone && navigator.onLine && Date.now()>=nextTry) {
+                    if (queued()) note(explain(job));
+                    const allowed=()=>active() && user===uid;
+                    if (job.url!==audioEndpoint()) throw Error('Return to the original narration server to resume.');
+                    await transfers.submit(job,getSupabaseAccessToken,allowed);
+                    if (!allowed()) return;
+                    job=await transfers.current();
+                    if (job?.stage==='transfer') transfers.syncLater();
+                }
+                if (job?.stage==='transfer' && navigator.onLine) {
+                    await transfers.wake();
+                    // A stale worker from the previous release may ignore messages.
+                    if (!job.native && Date.now()-job.updated>30000) transfers.run().catch(()=>{});
+                }
+            }
+            if (user!==uid || !active() || (job && job.owner!==user)) return;
+            if (!job || job.stage!=='upload') {attempts=0;nextTry=0;}
+            await syncDisplay(job);
+        } catch (e) {
+            repeat=true;
+            nextTry=Date.now()+Math.min(60000,2000*2**Math.min(5,attempts++));
+            if (queued()) note((e.message||'Connection interrupted.')+' Retrying automatically.');
+        } finally {
+            checking=false;
+            if (refreshAgain) {refreshAgain=false;schedule();}
+            else if (repeat) schedule(view?.open && !document.hidden?1500:10000);
+        }
+    }
+    async function pauseDownload() {
+        if (controller) controller.abort();
+        if (!queued()) return;
+        check();
+        const job=pending;
+        await transfers.cancel(job);
+        await syncDisplay(null);
+        schedule();
+    }
+    function reconnect() {
+        nextTry=0;
+        schedule();
+    }
+    root.addEventListener('online',reconnect);
+    root.addEventListener('pageshow',reconnect);
+    document.addEventListener('visibilitychange',()=>{
+        if (document.hidden && pending?.stage==='transfer') transfers.wake().catch(()=>{});
+        else if (!document.hidden) reconnect();
+    });
     function updateSummary() {
         const done=book.tracks.filter(ready).length;
         const size=book.tracks.reduce((n,t)=>n+t.bytes,0);
@@ -439,12 +562,12 @@
         $('remove').hidden=!size;
         $('whole').disabled=!complete(book) || size>maxFile;
         $('whole').textContent=size>maxFile?'Use chapter MP3s above 512 MB':'Export book MP3';
-        $('download').hidden=!pieces || complete(book) || !!controller;
+        $('download').hidden=!pieces || complete(book) || !!controller || !!queued();
         $('download').disabled=book.tracks.some(t=>!t.count);
         $('download').textContent=progress.value?'Resume book':'Download whole book';
-        $('pause').hidden=!controller;
+        $('pause').hidden=!controller && !queued();
         $('choices').disabled=savedSelect.disabled=!!controller;
-        $('remove').disabled=!!controller;
+        $('remove').disabled=!!controller || !!queued();
     }
     function renderRow(i) {
         const t=book.tracks[i], row=rows.children[i];
@@ -458,7 +581,7 @@
         if (ready(t)) row.append(button('Play',()=>play(i)),button('MP3',()=>exportMp3(i)));
         else if (pieces && t.count) {
             const start=button(t.done?'Resume':'Download',()=>download(i));
-            start.disabled=!!controller;
+            start.disabled=!!controller || !!queued();
             row.append(start);
         }
     }
@@ -469,10 +592,11 @@
         rows.replaceChildren();
         book.tracks.forEach((t,i)=>{rows.append(document.createElement('li'));renderRow(i);});
         updateSummary();
+        if (queued()) {note(explain(pending));schedule();}
         if (pieces && book.tracks.some(t=>!t.count)) note('Some chapters lack text in this language. Download available chapters individually.');
     }
     async function download(index) {
-        if (controller || !pieces) return;
+        if (controller || !pieces || queued()) return;
         check();
         const rev=epoch;
         const job=controller=new AbortController();
@@ -488,6 +612,24 @@
                 else if (book.tracks.some(t=>t.done)) throw Error('Removed in another tab. Reopen the book.');
                 render();
                 navigator.storage?.persist?.().catch(()=>{});
+                if (transfers) {
+                    if (await transfers.current()) throw Error('A book is already downloading. Select it in Saved audio to pause it.');
+                    check(rev);
+                    if (index===null) {
+                        localStorage.setItem(ownerKey,user);
+                        const url=audioEndpoint();
+                        const task=await transfers.queue(book,pieces,url);
+                        if (!task) return;
+                        if (job.signal.aborted || !active() || rev!==epoch) {
+                            await transfers.cancel(task);
+                            throw new DOMException('Paused','AbortError');
+                        }
+                        pending=task;
+                        nextTry=0;attempts=0;
+                        note(explain(task)); schedule();
+                        return;
+                    }
+                }
                 const started=performance.now();
                 let savedBytes=0, savedParts=0;
                 await prepare(book,pieces,index,request,async(next,i,j,blob)=>{
@@ -528,6 +670,8 @@
     async function refreshShelf(rev) {
         const list=await shelf(user);
         check(rev);
+        if (!standalone && list.length && localStorage.getItem(ownerKey)!==user)
+            localStorage.setItem(ownerKey,user);
         const last=localStorage.getItem(lastKey(user));
         list.sort((a,b)=>Number(b.id===last)-Number(a.id===last));
         saved=list;
@@ -599,7 +743,7 @@
     }
     async function remove() {
         check();
-        if (controller || !confirm('Remove this recording from this browser? Your book and exported files stay unchanged.')) return;
+        if (controller || queued() || !confirm('Remove this recording from this browser? Your book and exported files stay unchanged.')) return;
         const target=book, rev=epoch;
         await exclusive(async()=>{
             check(rev);
@@ -632,7 +776,7 @@
                 <label>Book<select id="sa-book"></select></label>
                 <label>Language<select id="sa-lang"></select></label>
                 <label>Narrator<select id="sa-preset"></select></label>
-                <p>Keep this tab open while downloading. If interrupted, resume on this device. Export an MP3 to keep a separate copy.</p>
+                <p>Whole books continue on the server after acceptance. Temporary parts expire after 72 hours. If your phone suspends transfers, reopen Sonara to sync automatically. Keep this tab open for single chapters.</p>
               </fieldset>
               <label>Saved audio<select id="sa-saved"></select></label>
               <div id="sa-access"><a href="static/offline.html" target="_blank" rel="noopener">Open offline player ↗</a>
@@ -677,7 +821,7 @@
         voiceSelect.onchange=run(choose);
         savedSelect.onchange=run(chooseSaved);
         $('download').onclick=run(()=>download(null));
-        $('pause').onclick=()=>controller?.abort();
+        $('pause').onclick=run(pauseDownload);
         $('resume').onclick=run(()=>{
             if (playing>=0 && player.src) return player.play();
             const p=position();
@@ -736,7 +880,7 @@
         label.textContent='Checking offline access…';
         try {
             if (navigator.serviceWorker && root.caches) {
-                const urls=['offline.html','offline-audio.css','offline-audio.js'];
+                const urls=['offline.html','offline-audio.css','offline-audio.js','audio-transfer.js'];
                 const results=await Promise.all(urls.map(file=>caches.match(new URL('static/'+file,location.href).href)));
                 if (results.every(r=>r?.ok)) {
                     label.textContent='Player available offline. Stay signed in on this browser.';
@@ -760,6 +904,11 @@
         note('Opening audio library…');
         const rev=epoch;
         await refreshShelf(rev);
+        if (transfers) {
+            const job=await transfers.current();
+            check(rev);
+            pending=job?.owner===user?job:null;
+        }
         if (!standalone) {
             cacheStatus();
             const list=await getAllBooks().catch(()=>[]);
@@ -772,10 +921,13 @@
                 return setLanguage();
             }
         }
-        if (saved.length) {savedSelect.value=saved[0].id;return chooseSaved();}
+        if (saved.length) {
+            savedSelect.value=pending?.id || saved[0].id;
+            await chooseSaved(); schedule(); return;
+        }
         note(standalone?'No saved audio. Download a chapter online first.':'Open or import a book to download audio.');
     }
-    root.SonaraAudio={open:preferred=>open(preferred).catch(error),session,logout,busy:()=>!!controller || playing>=0,ownsMedia:()=>!!mediaActions.length,
+    root.SonaraAudio={open:preferred=>open(preferred).catch(error),session,logout,busy:()=>!!controller || playing>=0 || pending?.stage==='upload',ownsMedia:()=>!!mediaActions.length,
         pause:()=>{ player?.pause(); disconnectMedia(); }};
     if (standalone) {
         user=savedOwner(localStorage,sessionStorage);

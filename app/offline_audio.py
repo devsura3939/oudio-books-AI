@@ -37,6 +37,13 @@ def normalize_mp3(audio: bytes) -> bytes:
     return data
 
 
+def resolve_voice(lang, preset):
+    voice = tts_engine.PRESET_TO_EDGE_VOICE.get(preset) if lang in ("en", "ka") else INTERNATIONAL.get(lang)
+    if not voice or not voice.startswith(lang + "-"):
+        raise HTTPException(422, "Check the selected language, voice and chapter text.")
+    return voice
+
+
 async def render(raw: bytes, uid: str) -> Response:
     try:
         part = Segment.model_validate_json(raw)
@@ -44,9 +51,9 @@ async def render(raw: bytes, uid: str) -> Response:
         raise HTTPException(422, "Invalid audio segment.") from exc
     if uid != part.owner:
         raise HTTPException(403, "The active account changed.")
-    voice = tts_engine.PRESET_TO_EDGE_VOICE.get(part.preset) if part.lang in ("en", "ka") else INTERNATIONAL.get(part.lang)
-    if not voice or not voice.startswith(part.lang + "-") or not part.text.strip():
-        raise HTTPException(422, "Check the selected language, voice and chapter text.")
+    if not part.text.strip():
+        raise HTTPException(422, "Missing chapter text.")
+    voice = resolve_voice(part.lang, part.preset)
     if _slots.locked():
         raise HTTPException(429, "Two downloads are already running. Retry shortly.")
     try:
