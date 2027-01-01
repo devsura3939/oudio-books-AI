@@ -55,3 +55,54 @@ test('offline access requires a matching admin and no logout',()=>{
     data.lumina_explicitly_logged_out='true';
     assert.equal(as('a'),null);
 });
+
+const {restore,playlist,locate,clock}=require('../static/offline-audio.js');
+const track=s=>({done:1,count:1,bytes:s*8000});
+test('native playlists cross contiguous chapters with accurate chapter-relative positions',()=>{
+    const tracks=[track(8.16),track(7.2),track(2.4),{...track(5),done:0},track(2)];
+    const list=playlist(tracks,0);
+    assert.deepEqual(list.map(t=>t.i),[0,1,2]);
+    assert.deepEqual(locate(list,8.16),{i:1,seconds:0});
+    assert.deepEqual(locate(list,3),{i:0,seconds:3});
+    assert.equal(locate(list,17).i,2);
+    assert.ok(Math.abs(locate(list,17).seconds-1.64)<1e-6);
+    assert.deepEqual(playlist(tracks,1,60000).map(t=>t.i),[1]);
+    assert.deepEqual(playlist(tracks,1,1).map(t=>t.i),[1]);
+    assert.deepEqual(playlist(tracks,3),[]);
+    assert.deepEqual(playlist(tracks,4).map(t=>t.i),[4]);
+});
+test('restore handles old checkpoints, end boundaries, damaged data and partial recordings',()=>{
+    const tracks=[{...track(3),done:0},track(30),track(15)];
+    const pos=(i,seconds)=>restore(tracks,JSON.stringify({i,seconds}));
+    assert.deepEqual(pos(2,7.26),{i:2,seconds:7.26});
+    assert.deepEqual(pos(1,30),{i:2,seconds:0});
+    assert.deepEqual(pos(0,1),{i:1,seconds:0});
+    assert.deepEqual(pos(8,-5),{i:1,seconds:0});
+    assert.deepEqual(restore(tracks,'invalid'),{i:1,seconds:0});
+    assert.equal(clock(3670.1),'1:01:10');
+});
+test('prefetch is bounded, commits in order and respects low data mode',async()=>{
+    for (const width of [1,2]) {
+        const {meta,pieces}=await create();
+        let inFlight=0,peak=0,calls=0;
+        const commits=[];
+        await prepare(meta,pieces,null,async()=>{
+            peak=Math.max(peak,++inFlight);
+            await new Promise(resolve=>setTimeout(resolve,++calls===1?20:1));
+            inFlight--;
+            return blob;
+        },(_,i,j)=>commits.push([i,j]),noop,new AbortController().signal,width);
+        assert.equal(peak,width);
+        assert.deepEqual(commits,[[0,0],[0,1],[1,0]]);
+    }
+});
+test('a failed speculative request cannot skip a part or discard its predecessor',async()=>{
+    const {meta,pieces}=await create();
+    let calls=0;
+    await assert.rejects(prepare(meta,pieces,null,async()=>{
+        if (++calls===2) throw Error('unavailable');
+        await new Promise(resolve=>setTimeout(resolve,8));
+        return blob;
+    },noop,noop,new AbortController().signal),/unavailable/);
+    assert.deepEqual(meta.tracks.map(t=>t.done),[1,0]);
+});

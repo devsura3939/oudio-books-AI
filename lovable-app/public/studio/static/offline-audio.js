@@ -50,31 +50,89 @@
         return {pieces,meta:{id,owner,sourceId:book.id,title:book.title,lang,preset,label,tracks}};
     }
 
-    async function prepare(meta, pieces, index, request, commit, progress, signal) {
+    // The encoder writes 64 kbit/s constant-rate MP3 without per-part headers.
+    // Joining adjacent chapters lets the native player cross boundaries even
+    // when the browser suspends JS. Limit memory on long books.
+    const bytesPerSecond=8000;
+    function playlist(tracks,first,limit=96*1024*1024) {
+        const list=[];
+        let bytes=0;
+        for (let i=first; ready(tracks[i]); i++) {
+            const size=tracks[i].bytes;
+            if (list.length && bytes+size>limit) break;
+            list.push({i,start:bytes/bytesPerSecond,duration:size/bytesPerSecond});
+            bytes+=size;
+        }
+        return list;
+    }
+    function locate(list,time) {
+        let n=list.length-1;
+        while (n>0 && list[n].start>time) n--;
+        const t=list[n];
+        return {i:t.i,seconds:Math.max(0,Math.min(time-t.start,t.duration))};
+    }
+    function restore(tracks,raw) {
+        try {
+            const p=JSON.parse(raw);
+            if (Number.isInteger(p?.i) && ready(tracks[p.i]) && Number.isFinite(p.seconds) && p.seconds>=0) {
+                if (p.seconds < tracks[p.i].bytes/bytesPerSecond) return {i:p.i,seconds:p.seconds};
+                return {i:ready(tracks[p.i+1])?p.i+1:p.i,seconds:0};
+            }
+        } catch (_) {}
+        return {i:tracks.findIndex(ready),seconds:0};
+    }
+    function clock(seconds) {
+        const s=Math.floor(seconds);
+        return (s>=3600?Math.floor(s/3600)+':':'')+String(Math.floor(s/60)%60).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+    }
+    async function prepare(meta,pieces,index,request,commit,progress,signal,width=2) {
+        const queue=[];
         for (let i=0; i<meta.tracks.length; i++) {
-            if (index !== null && index !== i) continue;
-            const track = meta.tracks[i];
+            if (index!==null && index!==i) continue;
+            const track=meta.tracks[i];
             if (!track.count) throw Error('Chapter '+(i+1)+' has no text in this language.');
-            for (let j=track.done; j<track.count; j++) {
+            for (let j=track.done; j<track.count; j++) queue.push({i,j});
+        }
+        // Keep at most one speculative part. Commit only in book order so a
+        // failed request, pause or quota error never advances past a hole.
+        const pending=new AbortController();
+        const abort=()=>pending.abort();
+        signal.throwIfAborted();
+        signal.addEventListener('abort',abort,{once:true});
+        function start(item) {
+            if (!item || item.result || pending.signal.aborted) return;
+            item.result=Promise.resolve().then(()=>request(pieces[item.i][item.j],pending.signal))
+                .then(blob=>({blob}),error=>({error}));
+        }
+        try {
+            for (let k=0;k<queue.length;k++) {
                 signal.throwIfAborted();
+                const item=queue[k], {i,j}=item, track=meta.tracks[i];
                 progress(i,j,track);
-                const blob = await request(pieces[i][j],signal);
+                start(item);
+                if (width>1) start(queue[k+1]);
+                const {blob,error}=await item.result;
+                delete item.result;
                 signal.throwIfAborted();
+                if (error) throw error;
                 if (blob?.type !== mime || !blob.size || blob.size % 192 ||
                     new Uint8Array(await blob.slice(0,1).arrayBuffer())[0] !== 255) {
                     throw Error('Invalid MP3 response. Please retry.');
                 }
                 signal.throwIfAborted();
-                const next = {...track,done:j+1,bytes:track.bytes+blob.size};
-                const tracks = meta.tracks.slice();
-                tracks[i] = next;
+                const next={...track,done:j+1,bytes:track.bytes+blob.size};
+                const tracks=meta.tracks.slice();
+                tracks[i]=next;
                 await commit({...meta,tracks},i,j,blob);
                 Object.assign(track,next);
             }
+        } finally {
+            signal.removeEventListener('abort',abort);
+            abort();
         }
     }
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {split,plan,complete,ready,savedOwner,prepare,chapterText,safeName};
+        module.exports = {split,plan,complete,ready,savedOwner,prepare,chapterText,safeName,restore,playlist,locate,clock};
         return;
     }
 
@@ -110,18 +168,21 @@
         parts.put(blob,[...key(book),i,j]);
         books.put(book,key(book));
     });
-    async function assemble(book, index) {
-        const tracks = index === null ? book.tracks : [book.tracks[index]];
+    async function assemble(book,index,last=index) {
+        const first=index??0, end=last??(book.tracks.length-1);
+        const tracks=book.tracks.slice(first,end+1);
         if (!tracks.length || !tracks.every(ready)) throw Error('Finish downloading first.');
-        const bytes = tracks.reduce((n,t)=>n+t.bytes,0);
-        if (index === null && bytes > maxFile) throw Error('This book exceeds 512 MB. Export individual chapters instead.');
-        const blobs = [];
-        for (const [i,t] of tracks.entries()) {
-            const parts = await transaction(false,(_,s)=>s.getAll(range([...key(book),index ?? i])));
-            if (parts.length !== t.count || parts.reduce((n,p)=>n+p.size,0) !== t.bytes)
-                throw Error('Audio is missing. Remove this download and save it again.');
-            for (const blob of parts) blobs.push(blob);
+        const bytes=tracks.reduce((n,t)=>n+t.bytes,0);
+        if (index===null && bytes>maxFile) throw Error('This book exceeds 512 MB. Export individual chapters instead.');
+        const bounds=IDBKeyRange.bound([...key(book),first],[...key(book),end,[]]);
+        const blobs=await transaction(false,(_,s)=>s.getAll(bounds));
+        let offset=0;
+        for (const t of tracks) {
+            let size=0;
+            for (let j=0;j<t.count;j++) size+=blobs[offset++]?.size||0;
+            if (size!==t.bytes) throw Error('Audio is missing. Remove this download and save it again.');
         }
+        if (offset!==blobs.length) throw Error('Unexpected parts. Remove this download and save it again.');
         return new Blob(blobs,{type:mime});
     }
 
@@ -152,21 +213,102 @@
         if (view) { $('save').hidden=true; $('save').removeAttribute('href'); }
     }
     const positionKey = b=>'sonara.position.'+b.owner+'.'+b.id;
-    function remember() {
-        if (playing < 0 || !book || !player.src || !active()) return;
-        try { localStorage.setItem(positionKey(book),JSON.stringify({i:playing,seconds:player.currentTime})); } catch (_) {}
-    }
+    const lastKey=uid=>'sonara.audio.last.'+uid;
+    let timeline=[], lastSaved='', mediaActions=[], pendingSeek=null;
     function position() {
+        let raw;
+        try {raw=localStorage.getItem(positionKey(book));} catch (_) {}
+        return restore(book.tracks,raw);
+    }
+    function resumeLabel(p) {
+        $('resume').textContent=p.i<0?'Continue listening':'Listen · Ch. '+(p.i+1)+' · '+clock(p.seconds);
+    }
+    function mediaState() {
+        if (playing<0 || !navigator.mediaSession) return;
         try {
-            const p=JSON.parse(localStorage.getItem(positionKey(book)));
-            if (ready(book.tracks[p.i])) return p;
+            const session=navigator.mediaSession;
+            session.playbackState=player.paused?'paused':'playing';
+            if (Number.isFinite(player.duration) && player.duration>0) {
+                session.setPositionState?.({duration:player.duration,playbackRate:player.playbackRate,
+                    position:Math.min(player.duration,Math.max(0,player.currentTime))});
+            }
         } catch (_) {}
-        return {i:book.tracks.findIndex(ready),seconds:0};
+    }
+    function chapterClock(p) {
+        $('elapsed').textContent=clock(p.seconds)+' / '+clock(book.tracks[p.i].bytes/bytesPerSecond);
+    }
+    function showChapter(i) {
+        playing=i;
+        const name=(i+1)+' · '+book.tracks[i].name;
+        $('now').textContent=name;
+        if (navigator.mediaSession && root.MediaMetadata) {
+            try {
+                navigator.mediaSession.metadata=new MediaMetadata({title:name,artist:book.title,album:'Sonara · Offline'});
+            } catch (_) {}
+        }
+    }
+    function remember() {
+        if (playing<0 || !book || !player.src || !active() || pendingSeek!==null || !player.readyState) return;
+        const p=locate(timeline,player.currentTime);
+        if (playing!==p.i) showChapter(p.i);
+        chapterClock(p);
+        mediaState();
+        const raw=JSON.stringify(p);
+        if (lastSaved===raw) return;
+        try {
+            localStorage.setItem(positionKey(book),raw);
+            if (localStorage.getItem(lastKey(user))!==book.id) localStorage.setItem(lastKey(user),book.id);
+            lastSaved=raw;
+            resumeLabel(p);
+        } catch (_) {note('Browser storage is full or disabled. Listening position could not be saved.');}
+    }
+    function seekTo(time) {
+        if (playing<0 || !Number.isFinite(time) || !Number.isFinite(player.duration)) return;
+        player.currentTime=Math.max(0,Math.min(time,player.duration));
+    }
+    function jump(delta) {
+        const i=playing+delta;
+        if (!ready(book?.tracks[i])) return;
+        const entry=timeline.find(t=>t.i===i);
+        if (!entry) return play(i);
+        seekTo(entry.start);
+        return player.play();
+    }
+    function connectMedia() {
+        if (!navigator.mediaSession || mediaActions.length) return;
+        const actions={
+            play:()=>player.play(),pause:()=>player.pause(),stop:()=>player.pause(),
+            seekbackward:d=>seekTo(player.currentTime-(d.seekOffset||15)),
+            seekforward:d=>seekTo(player.currentTime+(d.seekOffset||15)),
+            seekto:d=>seekTo(d.seekTime),nexttrack:()=>jump(1),previoustrack:()=>jump(-1),
+        };
+        for (const [action,handler] of Object.entries(actions)) {
+            try {
+                navigator.mediaSession.setActionHandler(action,details=>{
+                    if (playing>=0 && active()) run(()=>handler(details||{}))();
+                });
+                mediaActions.push(action);
+            } catch (_) {}
+        }
+    }
+    function disconnectMedia() {
+        if (!mediaActions.length) return;
+        for (const action of mediaActions) {
+            try {navigator.mediaSession.setActionHandler(action,null);} catch (_) {}
+        }
+        mediaActions=[];
+        try {
+            navigator.mediaSession.playbackState='none';
+            navigator.mediaSession.metadata=null;
+            navigator.mediaSession.setPositionState?.();
+        } catch (_) {}
+        if (!standalone) root.initMediaSessionHandlers?.();
     }
     function release() {
         playId++;
         if (player) {
-            remember(); playing=-1;
+            remember(); playing=-1; timeline=[]; pendingSeek=null; lastSaved='';
+            disconnectMedia();
             player.pause(); player.removeAttribute('src'); player.load();
             $('now').textContent=''; $('deck').hidden=true;
         }
@@ -204,19 +346,25 @@
 
     async function play(i,seconds=0) {
         check();
+        if (!ready(book?.tracks[i])) return;
         release();
         const rev=epoch, token=playId;
         if (!standalone && typeof isPlaying!=='undefined' && isPlaying && !isPaused) stopSpeech();
-        const blob=await assemble(book,i);
+        const list=playlist(book.tracks,i);
+        const blob=await assemble(book,i,list[list.length-1].i);
         check(rev);
         if (token!==playId) return;
-        playing=i;
+        timeline=list;
+        showChapter(i);
+        chapterClock({i,seconds});
+        connectMedia();
         audioUrl=URL.createObjectURL(blob);
+        pendingSeek=seconds>0?seconds:null;
         player.src=audioUrl;
         $('deck').hidden=false;
         $('deck').scrollIntoView({block:'nearest'});
-        $('now').textContent=(i+1)+' · '+book.tracks[i].name;
-        if (seconds>0) player.currentTime=seconds;
+        $('span').textContent=list.length===1?'Chapter '+(i+1):
+            'Continuous audio · Chapters '+(i+1)+'–'+(list[list.length-1].i+1);
         try { await player.play(); }
         catch (_) { if (token===playId) note('Press Play in the audio controls to start.'); }
     }
@@ -287,6 +435,7 @@
         progress.max=book.tracks.reduce((n,t)=>n+t.count,0)||1;
         progress.value=book.tracks.reduce((n,t)=>n+t.done,0);
         $('resume').disabled=!done;
+        resumeLabel(position());
         $('remove').hidden=!size;
         $('whole').disabled=!complete(book) || size>maxFile;
         $('whole').textContent=size>maxFile?'Use chapter MP3s above 512 MB':'Export book MP3';
@@ -339,18 +488,26 @@
                 else if (book.tracks.some(t=>t.done)) throw Error('Removed in another tab. Reopen the book.');
                 render();
                 navigator.storage?.persist?.().catch(()=>{});
+                const started=performance.now();
+                let savedBytes=0, savedParts=0;
                 await prepare(book,pieces,index,request,async(next,i,j,blob)=>{
                     check(rev);
                     await commit(next,i,j,blob);
                     check(rev);
-                    localStorage.setItem(ownerKey,user);
+                    savedBytes+=blob.size;
+                    savedParts++;
+                    if (savedParts===1) localStorage.setItem(ownerKey,user);
                 },(i,j,t)=>{
                     location='Chapter '+(i+1)+' · part '+(j+1)+' of '+t.count;
-                    note(location+' · Preparing audio…');
                     updateSummary();
-                    if (i) renderRow(i-1);
+                    const seconds=(performance.now()-started)/1000;
+                    const remaining=index===null?progress.max-progress.value:t.count-t.done;
+                    const eta=savedParts>=3 && seconds>=3?' · About '+clock(remaining*seconds/savedParts)+' left':'';
+                    const speed=savedParts && seconds>0?' · '+(savedBytes/bytesPerSecond/seconds).toFixed(1)+'× real time':' · Preparing audio…';
+                    note(location+speed+eta);
+                    if (i && j===0) renderRow(i-1);
                     renderRow(i);
-                },job.signal);
+                },job.signal,navigator.connection?.saveData?1:2);
                 check(rev);
                 cacheStatus();
                 note(complete(book)?'Book saved on this device. Play offline or export an MP3.':'Chapter saved on this device.');
@@ -371,6 +528,8 @@
     async function refreshShelf(rev) {
         const list=await shelf(user);
         check(rev);
+        const last=localStorage.getItem(lastKey(user));
+        list.sort((a,b)=>Number(b.id===last)-Number(a.id===last));
         saved=list;
         savedSelect.replaceChildren(new Option(list.length?'Choose a saved recording':'No downloads yet',''),
             ...list.map(b=>new Option(b.title+' · '+b.lang.toUpperCase()+' · '+b.label.split(' — ')[0]+
@@ -452,6 +611,7 @@
         check(rev);
         reset();
         localStorage.removeItem(positionKey(target));
+        if (localStorage.getItem(lastKey(user))===target.id) localStorage.removeItem(lastKey(user));
         bookSelect.value=''; langSelect.replaceChildren(); voiceSelect.replaceChildren();
         await refreshShelf(epoch);
         if (!saved.length) localStorage.removeItem(ownerKey);
@@ -489,7 +649,13 @@
                   <button id="sa-resume" disabled>Continue listening</button>
                   <button id="sa-whole" disabled>Export book MP3</button>
                 </div>
-                <div id="sa-deck" hidden><strong id="sa-now"></strong><audio id="sa-player" controls preload="metadata"></audio></div>
+                <div id="sa-deck" hidden><strong id="sa-now"></strong><small id="sa-span"></small><audio id="sa-player" controls playsinline preload="metadata"></audio>
+                  <div class="sa-transport">
+                    <button id="sa-back" aria-label="Rewind 15 seconds">−15 s</button>
+                    <span id="sa-elapsed" aria-label="Chapter time"></span>
+                    <button id="sa-ahead" aria-label="Forward 15 seconds">+15 s</button>
+                  </div>
+                </div>
                 <ol id="sa-rows"></ol>
                 <button id="sa-remove">Remove recording</button>
               </section>
@@ -512,23 +678,57 @@
         savedSelect.onchange=run(chooseSaved);
         $('download').onclick=run(()=>download(null));
         $('pause').onclick=()=>controller?.abort();
-        $('resume').onclick=run(()=>{const p=position();return play(p.i,p.seconds);});
+        $('resume').onclick=run(()=>{
+            if (playing>=0 && player.src) return player.play();
+            const p=position();
+            return play(p.i,p.seconds);
+        });
+        $('back').onclick=()=>seekTo(player.currentTime-15);
+        $('ahead').onclick=()=>seekTo(player.currentTime+15);
         $('whole').onclick=run(()=>exportMp3(null));
         $('remove').onclick=run(remove);
         let last=0;
-        player.ontimeupdate=()=>{if (Date.now()-last>4000) {remember();last=Date.now();}};
-        player.onpause=remember;
+        player.onloadedmetadata=()=>{
+            if (pendingSeek!==null && player.src===audioUrl) {
+                const target=pendingSeek;
+                player.currentTime=target;
+                pendingSeek=null;
+            }
+        };
+        player.ontimeupdate=()=>{
+            if (playing<0 || pendingSeek!==null) return;
+            const p=locate(timeline,player.currentTime);
+            if (!document.hidden) chapterClock(p);
+            if (Date.now()-last>=2000 || p.i!==playing) {
+                remember(); last=Date.now();
+            }
+        };
+        player.onplay=()=>{
+            if (playing<0) return;
+            connectMedia();
+            showChapter(playing);
+            mediaState();
+        };
+        player.onplaying=player.onpause=player.onseeked=player.onratechange=remember;
         player.onerror=()=>{if (playing>=0) note('Playback failed. Try exporting the chapter MP3.');};
         player.onended=run(()=>{
-            const next=playing+1;
-            if (playing>=0 && ready(book?.tracks[next])) return play(next);
-            if (playing>=0) {
-                release();
+            if (playing<0 || !player.ended) return;
+            const next=timeline[timeline.length-1].i+1;
+            if (ready(book?.tracks[next])) return play(next);
+            release();
+            if (next===book.tracks.length) {
                 localStorage.removeItem(positionKey(book));
-                note(next===book.tracks.length?'End of book.':'Next chapter is not downloaded.');
-            }
+                note('End of book.');
+            } else note('Next chapter is not downloaded.');
+            resumeLabel(position());
         });
     }
+    document.addEventListener('visibilitychange',()=>{
+        if (document.hidden) remember();
+        else if (user && !active()) lock();
+        else if (playing>=0 && !player.paused) remember();
+    });
+    document.addEventListener('freeze',remember);
     root.addEventListener('pagehide',remember);
     root.addEventListener('pageshow',()=>{if (user && !active()) lock();});
     async function cacheStatus() {
@@ -575,7 +775,8 @@
         if (saved.length) {savedSelect.value=saved[0].id;return chooseSaved();}
         note(standalone?'No saved audio. Download a chapter online first.':'Open or import a book to download audio.');
     }
-    root.SonaraAudio={open:preferred=>open(preferred).catch(error),session,logout,pause:()=>player?.pause()};
+    root.SonaraAudio={open:preferred=>open(preferred).catch(error),session,logout,busy:()=>!!controller || playing>=0,ownsMedia:()=>!!mediaActions.length,
+        pause:()=>{ player?.pause(); disconnectMedia(); }};
     if (standalone) {
         user=savedOwner(localStorage,sessionStorage);
         if (!user) lock();

@@ -263,6 +263,7 @@
 
   function isUserActivelyEngaged() {
     try {
+      if (window.SonaraAudio?.busy?.()) return true;
       if (typeof document.querySelector === 'function') {
         if (document.querySelector('.modal-overlay.active, #readerView.active')) return true;
         var medias = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('audio, video') : [];

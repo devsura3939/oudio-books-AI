@@ -53,3 +53,12 @@ dialog.sa-panel {
   .audio-shortcuts { width:100%; }
   .audio-shortcuts .edition-launch { flex:1 1 auto; justify-content:center; }
 }
+#sa-span { margin:0 6px 6px; }
+
+.sa-transport { display:flex; align-items:center; justify-content:space-between; gap:4px; margin-top:6px; }
+.sa-transport button { padding:5px 9px; background:#13283d; }
+#sa-elapsed { font-size:13px; font-variant-numeric:tabular-nums; color:#d5eee9; text-align:center; }
+@media (max-height:520px) {
+  #sa-deck { position:static; }
+  .sa-panel header { position:static; }
+}

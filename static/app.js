@@ -16647,6 +16647,7 @@ function getMediaSessionArtwork(coverUrl, bookTitle) {
  * Updates OS lock-screen Media Session controls, artwork, title, author, and chapter info
  */
 function updateMediaSession() {
+    if (globalThis.SonaraAudio?.ownsMedia?.()) return;
     if (!('mediaSession' in navigator)) return;
 
     try {
@@ -16722,6 +16723,7 @@ window.setAudioVolume = setAudioVolume;
  * Registers Media Session hardware / headphone / lock-screen action handlers
  */
 function initMediaSessionHandlers() {
+    if (globalThis.SonaraAudio?.ownsMedia?.()) return;
     if (!('mediaSession' in navigator)) return;
 
     const actionMap = [
