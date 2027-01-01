@@ -13,7 +13,7 @@
  *
  * Bump CACHE_VERSION to drop every old cache on the next visit.
  */
-const CACHE_VERSION = 'engbot-v1.59.0-r66';
+const CACHE_VERSION = 'engbot-v1.59.0-r67';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
@@ -29,7 +29,9 @@ const SCOPE_URL = self.registration.scope;               // e.g. https://host/  
 const BASE_PATH = new URL(SCOPE_URL).pathname;           // e.g. /              or  /repo/
 const rel = (p) => new URL(p, SCOPE_URL).href;
 
+const PLAYER_URLS = ['static/offline.html', 'static/offline-audio.css', 'static/offline-audio.js'].map(rel);
 const SHELL_URLS = [
+  ...PLAYER_URLS,
   SCOPE_URL,
   rel('manifest.webmanifest'),
   rel('static/icons/icon-192.png'),
@@ -118,7 +120,19 @@ async function networkFirstNavigation(event) {
     return response;
   } catch (_) {
     const cached = (await cache.match(SCOPE_URL)) || (await caches.match(SCOPE_URL));
-    if (cached) return cached;
+    if (cached) {
+      // The OS may still report Wi-Fi as online after the internet connection drops.
+      // Let the shell check the local account before opening the offline player.
+      const url = new URL(event.request.url);
+      if (url.pathname === BASE_PATH && (!url.search || url.search === '?source=pwa') &&
+          await cache.match(PLAYER_URLS[0])) {
+        const html = await cached.text();
+        const headers = new Headers(cached.headers);
+        for (const name of ['content-length','content-encoding','etag']) headers.delete(name);
+        return new Response(html.replace('/*cachedNavigation*/false','true'), {headers});
+      }
+      return cached;
+    }
     return new Response(
       '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
         '<title>EngBot offline</title><body style="font-family:system-ui;background:#070911;color:#e6e9f2;' +
@@ -197,6 +211,16 @@ self.addEventListener('fetch', (event) => {
   // Never intercept Supabase REST/Auth/Storage/Realtime or backend API calls on any origin.
   if (isApi || /^\/(?:rest|auth|storage|realtime|functions)\/v\d+\//i.test(url.pathname)) return;
 
+  if (PLAYER_URLS.includes(url.href)) {
+    event.respondWith(caches.open(SHELL_CACHE).then(async cache => {
+      const hit = await cache.match(request);
+      if (hit) return hit;
+      const response = await fetch(request);
+      if (response.ok) await cache.put(request, response.clone());
+      return response;
+    }));
+    return;
+  }
   if (request.mode === 'navigate') {
     if (inScope && !isApi) event.respondWith(networkFirstNavigation(event));
     return;

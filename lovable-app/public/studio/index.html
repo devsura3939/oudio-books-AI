@@ -18,6 +18,14 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
+    <script>
+    try {
+        if ((!navigator.onLine || /*cachedNavigation*/false) && (!location.search || location.search === '?source=pwa') && !location.hash &&
+            localStorage.getItem('sonara.audio.owner') && localStorage.getItem('lumina_explicitly_logged_out') !== 'true') {
+            location.replace('static/offline.html');
+        }
+    } catch (_) {}
+    </script>
     <title>Sonara — Read, listen & translate</title>
 
     <!-- Preconnect & DNS-Prefetch to API, font, and CDN origins for faster first paint & TTS -->
@@ -730,7 +738,8 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=49">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=66">
+    <link rel="stylesheet" href="static/offline-audio.css?v=1.59.0&release=67">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=67">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -1580,9 +1589,14 @@
             
             <div class="workspace-heading collection-intro">
                 <div><h2>Your library</h2><p id="collectionSummary">Pick up where you left off.</p></div>
+                <div class="audio-shortcuts">
+                <button type="button" class="edition-launch hidden" data-admin-only hidden onclick="SonaraAudio.open()">
+                    <span class="material-symbols-outlined" aria-hidden="true">headphones</span>Download audio
+                </button>
                 <button type="button" class="edition-launch hidden" data-admin-only hidden onclick="EditionLibrary.openManager()">
                     <span class="material-symbols-outlined" aria-hidden="true">library_add</span>Manage books &amp; publishing
                 </button>
+                </div>
             </div>
             <section id="heroSection" aria-label="Continue reading">
                 <svg class="sonara-horizon" viewBox="0 0 480 260" fill="none" aria-hidden="true">
@@ -1707,6 +1721,9 @@
                         </button>
                     </div>
                 </div>
+                <button type="button" class="edition-launch hidden" data-admin-only hidden onclick="SonaraAudio.open(currentBook)">
+                    <span class="material-symbols-outlined" aria-hidden="true">download</span>Download audio
+                </button>
                 <div id="chaptersList" class="space-y-2.5">
                     <!-- Chapters injected dynamically -->
                 </div>
@@ -2786,9 +2803,14 @@
                     Account & Preferences
                 </div>
 
+                <div class="audio-shortcuts">
+                <button type="button" class="edition-launch hidden" data-admin-only hidden onclick="closeAccountCabinet(); SonaraAudio.open()">
+                    <span class="material-symbols-outlined" aria-hidden="true">headphones</span>Download audio
+                </button>
                 <button type="button" class="edition-launch hidden" data-admin-only hidden onclick="closeAccountCabinet(); EditionLibrary.openManager()">
                     <span class="material-symbols-outlined" aria-hidden="true">library_add</span>Manage books &amp; publishing
                 </button>
+                </div>
                 <!-- AI Training Lab & LLM Keys Shortcut -->
                 <button type="button" id="cabinetBtnTraining" data-admin-only hidden onclick="openTrainingLabModal()" class="hidden w-full py-2.5 px-3.5 rounded-xl bg-primary-container/10 hover:bg-primary-container/18 text-white border border-primary-container/25 text-xs font-semibold transition flex items-center justify-between">
                     <span class="flex items-center gap-2.5">
@@ -4098,35 +4120,36 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </script>
 
     <script src="static/library-sync.js?v=1.59.0&release=49"></script>
-    <script src="static/supabase-store.js?v=1.59.0&release=66"></script>
-    <script src="static/engine-core.js?v=1.59.0&release=66"></script>
-    <script src="static/provider-runtime.js?v=1.59.0&release=66"></script>
-    <script src="static/studio-ui.js?v=1.59.0&release=66"></script>
+    <script src="static/supabase-store.js?v=1.59.0&release=67"></script>
+    <script src="static/engine-core.js?v=1.59.0&release=67"></script>
+    <script src="static/provider-runtime.js?v=1.59.0&release=67"></script>
+    <script src="static/studio-ui.js?v=1.59.0&release=67"></script>
     <script src="static/training-client.js?v=1.59.0&release=41"></script>
-    <script src="static/job-store.js?v=1.59.0&release=66"></script>
+    <script src="static/job-store.js?v=1.59.0&release=67"></script>
     <script src="static/training-runner.js?v=1.59.0&release=20"></script>
     <script src="static/training-studio.js?v=1.59.0&release=20"></script>
     <script src="static/narration.js?v=1.59.0&release=47"></script>
-    <script src="static/model-discovery.js?v=1.59.0&release=66"></script>
+    <script src="static/model-discovery.js?v=1.59.0&release=67"></script>
     <script src="static/ai-settings.js?v=1.59.0&release=20"></script>
-    <script src="static/lm-studio.js?v=1.59.0&release=66"></script>
-    <script src="static/chapter-context.js?v=1.59.0&release=66"></script>
-    <script src="static/translation-phases.js?v=1.59.0&release=66"></script>
-    <script src="static/local-translation.js?v=1.59.0&release=66"></script>
-    <script src="static/translation-machine.js?v=1.59.0&release=66"></script>
-    <script src="static/book-structure.js?v=1.59.0&release=66"></script>
-    <script src="static/editions.js?v=1.59.0&release=66"></script>
+    <script src="static/lm-studio.js?v=1.59.0&release=67"></script>
+    <script src="static/chapter-context.js?v=1.59.0&release=67"></script>
+    <script src="static/translation-phases.js?v=1.59.0&release=67"></script>
+    <script src="static/local-translation.js?v=1.59.0&release=67"></script>
+    <script src="static/translation-machine.js?v=1.59.0&release=67"></script>
+    <script src="static/book-structure.js?v=1.59.0&release=67"></script>
+    <script src="static/offline-audio.js?v=1.59.0&release=67"></script>
+    <script src="static/editions.js?v=1.59.0&release=67"></script>
     <script>EditionLibrary.install();</script>
-    <script src="static/app.js?v=1.59.0&release=66"></script>
-    <script src="static/reading-state.js?v=1.59.0&release=66"></script>
+    <script src="static/app.js?v=1.59.0&release=67"></script>
+    <script src="static/reading-state.js?v=1.59.0&release=67"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=49"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
-    <script src="static/georgian-linguistics.js?v=1.59.0&release=66"></script>
-    <script src="static/english-linguistics.js?v=1.59.0&release=66"></script>
-    <script src="static/engine-pack.js?v=1.59.0&release=66"></script>
-    <script src="static/scanner.js?v=1.59.0&release=66"></script>
-    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=66"></script>
-    <script src="static/pwa-install.js?v=1.59.0&release=66" defer></script>
+    <script src="static/georgian-linguistics.js?v=1.59.0&release=67"></script>
+    <script src="static/english-linguistics.js?v=1.59.0&release=67"></script>
+    <script src="static/engine-pack.js?v=1.59.0&release=67"></script>
+    <script src="static/scanner.js?v=1.59.0&release=67"></script>
+    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=67"></script>
+    <script src="static/pwa-install.js?v=1.59.0&release=67" defer></script>
 
     <!-- ════════════════ Catch Me Up (Server-LLM AI Recap) Modal ════════════════ -->
     <div id="catchMeUpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="AI Book Recap" onclick="if (event.target === this) closeCatchMeUpRecap()">

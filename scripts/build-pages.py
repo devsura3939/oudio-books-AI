@@ -12,6 +12,7 @@ def main():
     files = [
         root / name for name in ("index.html", "sw.js", "manifest.webmanifest")
     ]
+    files.append(root / "static" / "offline.html")
     for pattern in ("static/*.js", "static/*.css", "static/icons/*.png"):
         files.extend(root.glob(pattern))
     for lang in ("ka", "en"):

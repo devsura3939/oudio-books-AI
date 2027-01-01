@@ -2301,7 +2301,8 @@ html body #booksGrid .studio-language { color: var(--room-accent); background: v
     .ed-browse { display: none; }
     #editionView, #editionQueue label, #editionQueue .ed-primary { width: 100%; }
     #editionManager .edition-row { padding: 12px 8px; contain-intrinsic-size: auto 130px; }
-    #editionManager .edition-row .edition-tools { display: grid; grid-template-columns: auto 1fr 1fr 1.25fr; }
+    #editionManager .edition-row .edition-tools { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); }
+    #editionManager .edition-row .ed-code { grid-row: span 2; }
     #editionManager .edition-row .ed-code { width: 60px; }
     #editionManager .edition-row .edition-tools button { padding-inline: 4px; font-size: 12px; }
 }

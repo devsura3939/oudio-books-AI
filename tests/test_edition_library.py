@@ -140,3 +140,37 @@ def test_epub_missing_metadata_uses_body_language_and_omits_navigation(client):
     assert res.json()["language"] == "ru"
     assert res.json()["chapters"] == [{"title": "Глава 1", "text": "Глава 1\nТихая ночь."}]
     assert client.post(base + "/epub", content=data.getvalue(), headers=reader).status_code == 403
+
+
+def test_audio_requires_admin_and_matching_session(client, monkeypatch):
+    from app import offline_audio as audio
+    path = base + "/audio"
+    payload = dict(owner="owner", preset="ka-male", lang="ka", text="გამარჯობა")
+    assert client.post(path, json=payload).status_code == 401
+    assert client.post(path, headers=reader, json=payload).status_code == 403
+    assert client.post(path, headers=admin, json={**payload, "owner":"other"}).status_code == 403
+    assert client.post(path, headers=admin, content=b"x"*17000).status_code == 413
+    for bad in ({"text":"  "}, {"text":"a"*1801}, {"preset":"unknown"}, {"lang":"en"}, {"lang":"xx"}):
+        assert client.post(path, headers=admin, json={**payload, **bad}).status_code == 422
+
+    calls = []
+
+    async def speak(**kwargs):
+        calls.append(kwargs)
+        return b"mp3"
+
+    monkeypatch.setattr(audio.tts_engine, "synthesize_single_speech", speak)
+    monkeypatch.setattr(audio, "normalize_mp3", lambda data: data+b"!")
+    for lang, preset in (("ka","ka-male"), ("en","en-gb-male"), ("ru","native")):
+        result = client.post(path, headers=admin, json={**payload, "lang":lang, "preset":preset})
+        assert result.status_code == 200 and result.content == b"mp3!"
+        assert result.headers["content-type"] == "audio/mpeg"
+        assert "no-store" in result.headers["cache-control"]
+        assert calls[-1]["voice"].startswith(lang+"-")
+
+    def fail(_):
+        raise ValueError("private text")
+
+    monkeypatch.setattr(audio, "normalize_mp3", fail)
+    result = client.post(path, headers=admin, json=payload)
+    assert result.status_code == 502 and "private text" not in result.text

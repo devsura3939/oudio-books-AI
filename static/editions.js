@@ -363,6 +363,11 @@
                     if (mode === 'translate') await startWholeBookTranslation(false);
                 };
                 tools.append(lang,action('Read',()=>open('read')),action('Listen',()=>open('listen')),action('Translate',()=>open('translate')));
+                tools.append(action('Audio',()=>{
+                    valid(s,true);
+                    closeModal('editionManager');
+                    return root.SonaraAudio.open(book);
+                }));
                 row.append(tools);
             }
             list.append(row);

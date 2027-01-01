@@ -263,6 +263,11 @@ def build_router(verify):
     def manage(uid=Depends(admin)):
         return listing(uid, True)
 
+    @router.post("/api/admin/editions/audio")
+    async def download_audio(req: Request, uid=Depends(admin)):
+        from .offline_audio import render
+        return await render(await bounded_body(req, 16384), uid)
+
     @router.post("/api/admin/editions/epub")
     async def epub(req: Request, uid=Depends(admin)):
         return await asyncio.to_thread(parse_epub, await bounded_body(req, 100 * 1024 * 1024))

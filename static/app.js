@@ -6558,6 +6558,7 @@ function updateAuthUI() {
     const isVerified = Boolean(verifiedAuthUserId && currentUser?.id && verifiedAuthUserId === currentUser.id);
     const isAdmin = Boolean(isVerified && emailClean === 'ananiadevsurashvili@gmail.com');
     if (typeof window !== 'undefined') window.EditionLibrary?.reset(isVerified ? String(currentUser.id) : null);
+    if (typeof window !== "undefined") window.SonaraAudio?.session(isVerified ? String(currentUser.id) : null, isAdmin);
     document.querySelectorAll('[data-admin-build]').forEach(el => { el.hidden = !isAdmin; });
     document.querySelectorAll('[data-admin-only]').forEach(el => {
         el.hidden = !isAdmin;
@@ -7940,6 +7941,7 @@ async function register(email, password, rememberParam, username) {
 }
 
 async function logout() {
+    window.SonaraAudio?.logout();
     window.EditionLibrary?.reset(null);
     document.body?.classList?.remove('reading-publication');
     verifiedAuthUserId = null;
@@ -16795,6 +16797,7 @@ window.initMediaSessionHandlers = initMediaSessionHandlers;
 // ══════════════════════════════════════════════════════════════════════════
 
 async function speakCurrentSentence() {
+    if (typeof window !== 'undefined') window.SonaraAudio?.pause();
     window.EngbotReadingUI?.capture('listen');
     if (!isPlaying || isPaused) return;
     saveActiveSession('speakSentence');
