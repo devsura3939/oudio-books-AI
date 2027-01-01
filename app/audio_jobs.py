@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from typing import Literal
 
 from fastapi import HTTPException, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import offline_audio
@@ -44,7 +44,7 @@ class Upload(Ticket):
 
 
 class Transfer(Ticket):
-    action: Literal["part", "stream", "discard"]
+    action: Literal["part", "stream", "discard", "status"]
     offset: int = Field(default=0, ge=0, lt=12000)
 
 
@@ -72,6 +72,7 @@ def initialize():
                 job TEXT REFERENCES jobs(id) ON DELETE CASCADE,
                 n INTEGER, text TEXT, audio BLOB, due REAL NOT NULL DEFAULT 0,
                 tries INTEGER NOT NULL DEFAULT 0, lease TEXT, PRIMARY KEY(job,n));
+            CREATE INDEX IF NOT EXISTS audio_progress ON parts(job, length(audio), tries);
             CREATE INDEX IF NOT EXISTS claimed_audio ON parts(due) WHERE lease IS NOT NULL;
             CREATE INDEX IF NOT EXISTS pending_audio ON parts(due) WHERE audio IS NULL;
         """)
@@ -191,6 +192,29 @@ def read(key, offset):
         return row["total"], row["audio"], row["tries"]
 
 
+def progress(key):
+    # The covering index contains only sizes and counters, never MP3 bodies.
+    # Count committed outputs, including parts completed out of sequence.
+    now = time.time()
+    with connection() as db:
+        row = db.execute("""SELECT total, expires, error, count(length(audio)) AS generated,
+                          coalesce(sum(length(audio)), 0) AS bytes,
+                          sum(CASE WHEN length(audio) IS NULL AND tries>0 THEN 1 ELSE 0 END) AS retrying
+                          FROM jobs JOIN parts INDEXED BY audio_progress ON job=id
+                          WHERE id=? AND expires>? GROUP BY id""", (key, now)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Server copy expired. Resume from saved parts.")
+    remaining = row["total"] - row["generated"]
+    elapsed = max(0, now - (row["expires"] - RETENTION))
+    eta = None
+    if not remaining:
+        eta = 0
+    elif row["generated"] >= 2 and elapsed >= 1 and not (row["error"] or row["retrying"]):
+        eta = max(1, round(remaining * elapsed / row["generated"]))
+    return {"total": row["total"], "generated": row["generated"], "bytes": row["bytes"],
+            "retrying": row["retrying"], "failed": bool(row["error"]), "eta": eta}
+
+
 def discard(key):
     with connection() as db:
         db.execute("DELETE FROM jobs WHERE id=?", (key,))
@@ -215,6 +239,8 @@ async def frames(key, offset, total):
 
 async def transfer(raw):
     req = parse(Transfer, raw)
+    if req.action == "status":
+        return JSONResponse(await asyncio.to_thread(progress, req.key), headers=HEADERS)
     if req.action == "discard":
         await asyncio.to_thread(discard, req.key)
         return Response(status_code=204, headers=HEADERS)

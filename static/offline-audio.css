@@ -36,7 +36,7 @@ dialog.sa-panel {
 #sa-save { display:inline-block; margin-top:8px; }
 #sa-detail { padding-top:18px; }
 #sa-title { font-size:19px; }
-#sa-progress { accent-color:#72e3cf; width:100%; height:9px; display:block; margin:13px 0 6px; }
+.sa-panel .sa-meter progress { accent-color:#72e3cf; width:100%; height:9px; display:block; margin:6px 0; }
 #sa-deck { background:#20394f; padding:10px; margin-top:12px; border-radius:16px; position:sticky; top:92px; }
 #sa-now { display:block; margin:0 6px 6px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 #sa-player { display:block; width:100%; height:44px; }
@@ -62,3 +62,22 @@ dialog.sa-panel {
   #sa-deck { position:static; }
   .sa-panel header { position:static; }
 }
+
+.sa-meter { margin:12px 0; padding:13px; border:1px solid #324b62; background:#0b1826; border-radius:14px; }
+.sa-meter > div { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; }
+.sa-meter b, #sa-deviceEta { color:#77eddb; font-variant-numeric:tabular-nums; }
+#sa-server b { color:#98bfff; }
+#sa-rendered { accent-color:#87b4ff; }
+#sa-summary { margin-top:4px; }
+.sa-alerts { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
+.sa-alerts small { flex:1 1 200px; }
+#sa-notify[aria-pressed=true] { border-color:#72e3cf; color:#77eddb; }
+button.sa-mini {
+  position:fixed; z-index:10000; left:50%; transform:translateX(-50%);
+  bottom:calc(86px + env(safe-area-inset-bottom,0px)); width:max-content; max-width:94vw;
+  min-height:44px; padding:11px 16px; border-radius:18px; border:1px solid #6298c4;
+  font:600 13px/1.4 system-ui,sans-serif; color:#f1f8ff; background:#142c43;
+  box-shadow:0 6px 22px #0005; cursor:pointer; overflow-wrap:anywhere;
+}
+button.sa-mini.sa-ready { color:#042d2b; background:#72e3cf; }
+button.sa-mini[hidden] { display:none!important; }

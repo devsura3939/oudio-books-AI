@@ -128,3 +128,31 @@ test('a short background stream does not advance over an incomplete part',async(
     await assert.rejects(consume(job,stream,async j=>{j.offset++;return true;}),/interrupted/);
     assert.equal(job.offset,1);
 });
+
+const {estimates,percent,duration}=require('../static/offline-audio.js');
+test('progress never shows complete until the last part is durable',()=>{
+    assert.equal(percent(999,1000),99);
+    assert.equal(percent(1000,1000),100);
+    assert.equal(percent(0,0),0);
+    const job={stage:'transfer',offset:6,total:10,samples:3,msPerPart:3000,sampledAt:1000};
+    const server={generated:10,total:10,eta:0};
+    assert.deepEqual(estimates(job,server,2000,true),{server:'Complete',device:'About 15 sec left'});
+    assert.equal(estimates({...job,offset:10},server,2000,false).device,'Ready offline');
+    assert.equal(estimates(job,server,50000,true).device,'Estimating…');
+    assert.equal(estimates(job,server,2000,false).device,'Waiting for internet');
+    assert.equal(estimates({...job,native:'job'},server,2000,true).device,'Browser downloading…');
+});
+test('time estimates overlap server generation with transfer and suppress stalled predictions',()=>{
+    const job={stage:'transfer',offset:5,total:20,samples:3,msPerPart:2000,sampledAt:1000};
+    const server={generated:10,total:20,eta:40};
+    assert.deepEqual(estimates(job,server,1500,true),{server:'About 40 sec left',device:'About 45 sec left'});
+    assert.equal(estimates(job,{...server,retrying:1},1500,true).device,'Retrying…');
+    assert.equal(estimates(job,null,1500,true).device,'Estimating…');
+    assert.equal(duration(3690),'About 1 hr 2 min left');
+    assert.equal(duration(null),'Estimating…');
+});
+test('incomplete and empty books cannot trigger a notification',async()=>{
+    const {announce}=require('../static/audio-transfer.js');
+    for (const tracks of [[],[track(3),{...track(2),done:0}],[{count:0,done:0,bytes:0}],[track(0)]])
+        await announce({tracks});
+});

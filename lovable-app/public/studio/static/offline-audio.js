@@ -3,7 +3,7 @@
     'use strict';
     const ownerKey = 'sonara.audio.owner';
     const mime = 'audio/mpeg';
-    const mb = n => (n / 1048576).toFixed(1) + ' MB';
+    const mb = n => n<104858?Math.ceil(n/1024)+' KB':(n / 1048576).toFixed(1)+' MB';
     const ready = t => t?.count > 0 && t.done === t.count;
     const complete = book => book.tracks.length > 0 && book.tracks.every(ready);
     const safeName = name => String(name).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0,100);
@@ -85,6 +85,33 @@
         const s=Math.floor(seconds);
         return (s>=3600?Math.floor(s/3600)+':':'')+String(Math.floor(s/60)%60).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
     }
+    const percent=(n,total)=>!total?0:n>=total?100:Math.floor(n*100/total);
+    function duration(seconds) {
+        if (!Number.isFinite(seconds)) return 'Estimating…';
+        if (seconds<=0) return 'Complete';
+        if (seconds<10) return 'Under 10 sec left';
+        if (seconds<60) return 'About '+Math.ceil(seconds/5)*5+' sec left';
+        const minutes=Math.ceil(seconds/60);
+        if (minutes<60) return 'About '+minutes+' min left';
+        return 'About '+Math.floor(minutes/60)+' hr '+minutes%60+' min left';
+    }
+    function estimates(job,server,now,online) {
+        const ready=job.offset===job.total;
+        if (ready) return {server:'Complete',device:'Ready offline'};
+        if (job.stage==='error' || server?.failed) return {server:'Stopped',device:'Interrupted'};
+        if (job.stage==='upload') return {server:'Waiting for upload',device:'Waiting for audio'};
+        const generated=server?.generated===job.total;
+        if (!online) return {server:generated?'Complete':'Last known',device:'Waiting for internet'};
+        const generation=generated?'Complete':server?.retrying?'Retrying…':duration(server?.eta);
+        if (job.native) return {server:generation,device:'Browser downloading…'};
+        if (job.error || server?.retrying) return {server:generation,device:'Retrying…'};
+        const timed=job.samples>=2 && job.msPerPart>0 && now-job.sampledAt<45000;
+        const transfer=timed?(job.total-job.offset)*job.msPerPart/1000:null;
+        // Narration and transfer overlap. The last part must still reach disk.
+        const eta=generated?transfer:!Number.isFinite(server?.eta)?null:
+            Math.max(server.eta+(timed?job.msPerPart/1000:0),transfer||0);
+        return {server:generation,device:duration(eta)};
+    }
     async function prepare(meta,pieces,index,request,commit,progress,signal,width=2) {
         const queue=[];
         for (let i=0; i<meta.tracks.length; i++) {
@@ -132,7 +159,7 @@
         }
     }
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {split,plan,complete,ready,savedOwner,prepare,chapterText,safeName,restore,playlist,locate,clock};
+        module.exports = {split,plan,complete,ready,savedOwner,prepare,chapterText,safeName,restore,playlist,locate,clock,percent,duration,estimates};
         return;
     }
 
@@ -325,6 +352,8 @@
     function lock() {
         controller?.abort(); controller=null;
         clearTimeout(pollTimer); pending=null;
+        clearTimeout(noticeTimer); snapshot=null;
+        mini?.remove(); mini=null;
         user=null; reset();
         sources=[]; saved=[];
         if (view) {view.onclose=null; view.close(); view.remove(); view=null; player=null;}
@@ -458,6 +487,116 @@
         if (!user || !transfers) return;
         pollTimer=setTimeout(checkQueue,delay);
     }
+    let snapshot, pollingTicket, nextStatus=0, mini, noticeTimer;
+    function sampled(job) {
+        return snapshot?.ticket===job.ticket?snapshot.data:null;
+    }
+    function refreshStatus(job) {
+        if (!job || job.stage!=='transfer' || document.hidden || !navigator.onLine ||
+            pollingTicket===job.ticket || sampled(job)?.generated===job.total) return;
+        if (snapshot?.ticket===job.ticket && Date.now()<nextStatus) return;
+        pollingTicket=job.ticket;
+        nextStatus=Date.now()+3500;
+        // The transfer must never wait for the progress endpoint.
+        transfers.status(job).then(data=>{
+            if (pending?.ticket!==job.ticket || !active()) return;
+            snapshot={ticket:job.ticket,data};
+            paintTransfer();
+        }).catch(()=>{
+            if (pending?.ticket!==job.ticket || !active()) return;
+            snapshot={ticket:job.ticket,data:sampled(job),stale:true};
+            nextStatus=Date.now()+8000;
+            paintTransfer();
+        }).finally(()=>{if (pollingTicket===job.ticket) pollingTicket=null;});
+    }
+    function miniProgress(text,ready=false) {
+        if (!mini) {
+            mini=document.createElement('button');
+            mini.type='button';mini.className='sa-mini';
+            document.body.append(mini);
+        }
+        if (!ready) mini.onclick=run(()=>open());
+        mini.setAttribute('aria-live',ready?'polite':'off');
+        mini.hidden=false;
+        mini.textContent=text;
+        mini.classList.toggle('sa-ready',ready);
+    }
+    function paintTransfer() {
+        const job=pending;
+        if (!job || !active()) {
+            if (mini && !mini.classList.contains('sa-ready')) mini.hidden=true;
+            if (view) $('server').hidden=true;
+            return;
+        }
+        const data=sampled(job);
+        const stale=snapshot?.ticket===job.ticket && snapshot.stale;
+        const eta=estimates(job,stale?null:data,Date.now(),navigator.onLine);
+        if (stale) eta.server=data?'Last known':'Reconnecting…';
+        const serverDone=data?Math.max(job.offset,data.generated):job.offset;
+        const known=!!data || job.stage==='upload';
+        const serverPct=known?percent(serverDone,job.total)+'%':'…';
+        const prior=job.prior||0;
+        if (!view?.open) {
+            miniProgress('Server '+serverPct+'  ·  Saved '+percent(prior+job.offset,prior+job.total)+'%  ·  '+eta.device);
+        } else if (mini) mini.hidden=true;
+        if (!view || !queued()) return;
+        $('server').hidden=false;
+        $('rendered').max=job.total;
+        if (known) $('rendered').value=serverDone;
+        else $('rendered').removeAttribute('value');
+        $('renderPct').textContent=serverPct;
+        $('serverLabel').textContent=job.total<progress.max?'Server · remaining batch':'Generated on server';
+        const size=data && data.generated===serverDone?' · '+mb(data.bytes):'';
+        $('serverInfo').textContent=(known?serverDone+' of '+job.total+' parts'+size:'Checking server')+' · '+eta.server;
+        $('deviceEta').textContent=eta.device;
+    }
+    async function claimNotice() {
+        if (!transfers || !active() || document.hidden) return;
+        const uid=user;
+        const receipt=await transfers.takeNotice(uid);
+        if (!receipt || !active() || uid!==user) return;
+        const latest=await transaction(false,store=>store.get([uid,receipt.id]));
+        if (!latest || !complete(latest) || !active() || uid!==user) return;
+        const message='Ready offline · '+receipt.title;
+        if (view?.open) {
+            note(message);
+        } else {
+            miniProgress(message,true);
+            mini.onclick=run(()=>open(null,receipt.id));
+            clearTimeout(noticeTimer);
+            noticeTimer=setTimeout(()=>{if (mini?.classList.contains('sa-ready')) mini.hidden=true;},15000);
+        }
+    }
+    const readNotice=()=>claimNotice().catch(()=>{});
+    root.addEventListener('sonara-ready',readNotice);
+    root.navigator.serviceWorker?.addEventListener?.('message',e=>{if(e.data==='sonara-ready') readNotice();});
+    function canNotify() {
+        return !!(root.Notification?.requestPermission && navigator.serviceWorker);
+    }
+    async function alertControl() {
+        const uid=user;
+        const on=canNotify() && Notification.permission==='granted' && await transfers.alerts(uid);
+        if (!view || uid!==user) return;
+        const button=$('notify');
+        button.hidden=!canNotify() || Notification.permission==='denied';
+        button.setAttribute('aria-pressed',String(!!on));
+        button.textContent=on?'Notifications on':'Notify when ready';
+        $('notificationInfo').textContent=on?'You’ll get a notification when the whole book is saved here.':
+            !canNotify()?'In-app alerts only. On iPhone, open Sonara from the Home Screen.':
+            Notification.permission==='denied'?'In-app alerts only. Allow notifications in browser settings for system alerts.':
+            'In-app alerts are on. Allow device notifications to get an alert outside Sonara.';
+    }
+    async function toggleAlerts() {
+        const uid=user;
+        const enable=$('notify').getAttribute('aria-pressed')!=='true';
+        if (enable && Notification.permission!=='granted') {
+            const result=await Notification.requestPermission();
+            if (result!=='granted') return alertControl();
+        }
+        if (uid!==user || !active()) return;
+        await transfers.alerts(uid,enable);
+        await alertControl();
+    }
     function explain(job) {
         if (job.stage==='error') return job.error+' Use Pause to clear the queue before resuming.';
         if (job.stage==='upload') {
@@ -465,17 +604,16 @@
             if (!navigator.onLine) return 'Waiting for internet. The book will be sent automatically when you reconnect.';
             return job.error||'Sending remaining text to the server. Keep Sonara open until accepted.';
         }
-        const count=job.offset+' of '+job.total+' new parts saved here.';
-        if (!navigator.onLine) return 'Server accepted. Offline now. Transfer resumes automatically. '+count;
-        if (job.native) return 'Browser background download in progress. '+count;
-        if (job.error) return job.error+' '+count;
-        const seconds=(Date.now()-job.started)/1000;
-        const eta=job.offset>=3 && seconds>=3?' · About '+clock((job.total-job.offset)*seconds/job.offset)+' left':'';
-        return 'Server accepted. You can switch apps. '+count+eta;
+        if (!navigator.onLine) return 'Server accepted. Transfer resumes when you reconnect.';
+        if (job.error) return job.error;
+        if (job.native) return 'The browser is downloading in the background. Saved parts update after it finishes.';
+        return 'Server accepted. You can switch apps.';
     }
     async function syncDisplay(job) {
         const old=pending;
         pending=job;
+        refreshStatus(job);
+        paintTransfer();
         if (!view || !book || (!queued() && old?.id!==book.id)) return;
         const before=book;
         const latest=await transaction(false,store=>store.get(key(before)));
@@ -487,8 +625,10 @@
             }
             updateSummary();
         }
-        if (queued()) note(explain(job));
-        else if (old) {
+        if (queued()) {
+            const message=explain(job);
+            if (status.textContent!==message) note(message);
+        } else if (old) {
             note(complete(book)?'Book saved on this device. Ready offline.':'Paused. Saved parts are kept.');
             await refreshShelf(epoch);
         }
@@ -505,7 +645,7 @@
             if (job && job.stage!=='error') {
                 repeat=true;
                 if (job.stage==='upload' && !standalone && navigator.onLine && Date.now()>=nextTry) {
-                    if (queued()) note(explain(job));
+                    if (queued() && status.textContent!==explain(job)) note(explain(job));
                     const allowed=()=>active() && user===uid;
                     if (job.url!==audioEndpoint()) throw Error('Return to the original narration server to resume.');
                     await transfers.submit(job,getSupabaseAccessToken,allowed);
@@ -520,6 +660,7 @@
                 }
             }
             if (user!==uid || !active() || (job && job.owner!==user)) return;
+            if (!job) readNotice();
             if (!job || job.stage!=='upload') {attempts=0;nextTry=0;}
             await syncDisplay(job);
         } catch (e) {
@@ -529,7 +670,7 @@
         } finally {
             checking=false;
             if (refreshAgain) {refreshAgain=false;schedule();}
-            else if (repeat) schedule(view?.open && !document.hidden?1500:10000);
+            else if (repeat) schedule(document.hidden?10000:view?.open?1500:3000);
         }
     }
     async function pauseDownload() {
@@ -542,7 +683,7 @@
         schedule();
     }
     function reconnect() {
-        nextTry=0;
+        nextTry=0;nextStatus=0;
         schedule();
     }
     root.addEventListener('online',reconnect);
@@ -557,6 +698,11 @@
         $('summary').textContent=done+' of '+book.tracks.length+' chapters saved · '+mb(size);
         progress.max=book.tracks.reduce((n,t)=>n+t.count,0)||1;
         progress.value=book.tracks.reduce((n,t)=>n+t.done,0);
+        $('savedPct').textContent=percent(progress.value,progress.max)+'%';
+        $('savedParts').textContent=progress.value+' of '+progress.max+' parts';
+        $('deviceEta').textContent=complete(book)?'Ready offline':controller?'Downloading…':progress.value?'Partially saved':'';
+        $('server').hidden=!queued();
+        paintTransfer();
         $('resume').disabled=!done;
         resumeLabel(position());
         $('remove').hidden=!size;
@@ -652,6 +798,7 @@
                 },job.signal,navigator.connection?.saveData?1:2);
                 check(rev);
                 cacheStatus();
+                if (complete(book)) await transfers?.announce(book).catch(()=>{});
                 note(complete(book)?'Book saved on this device. Play offline or export an MP3.':'Chapter saved on this device.');
             });
         } catch (e) {
@@ -785,8 +932,19 @@
               <a hidden id="sa-save"></a>
               <section id="sa-detail" hidden>
                 <strong id="sa-title"></strong><small id="sa-voice"></small>
-                <progress id="sa-progress" aria-label="Audio saved"></progress>
-                <small id="sa-summary"></small>
+                <div class="sa-meter" id="sa-server" hidden>
+                  <div><strong id="sa-serverLabel">Generated on server</strong><b id="sa-renderPct"></b></div>
+                  <progress id="sa-rendered" aria-labelledby="sa-serverLabel"></progress>
+                  <small id="sa-serverInfo"></small>
+                </div>
+                <div class="sa-meter">
+                  <div><strong>Saved on this device</strong><b id="sa-savedPct"></b></div>
+                  <progress id="sa-progress" aria-label="Audio saved on this device"></progress>
+                  <div><small id="sa-savedParts"></small><small id="sa-deviceEta"></small></div>
+                  <small id="sa-summary"></small>
+                </div>
+                <div class="sa-alerts"><button id="sa-notify" hidden>Notify when ready</button>
+                    <small id="sa-notificationInfo"></small></div>
                 <div class="sa-actions">
                   <button id="sa-download">Download whole book</button>
                   <button id="sa-pause" hidden>Pause download</button>
@@ -815,11 +973,12 @@
             view.oncancel=e=>e.preventDefault();
         }
         $('close').onclick=()=>{ if (standalone) location.href='../?library=1'; else view.close(); };
-        view.onclose=()=>{ release(); forgetUrl(); };
+        view.onclose=()=>{ release(); forgetUrl(); paintTransfer(); };
         bookSelect.onchange=run(setLanguage);
         langSelect.onchange=run(setVoice);
         voiceSelect.onchange=run(choose);
         savedSelect.onchange=run(chooseSaved);
+        $('notify').onclick=run(toggleAlerts);
         $('download').onclick=run(()=>download(null));
         $('pause').onclick=run(pauseDownload);
         $('resume').onclick=run(()=>{
@@ -890,7 +1049,7 @@
         } catch (_) {}
         label.textContent='Offline player not cached yet. Reload online before leaving, or export MP3s.';
     }
-    async function open(preferred) {
+    async function open(preferred,focusId) {
         if (!standalone) {
             if (!root.isCurrentUserAdmin?.()) return;
             user=String(verifiedAuthUserId);
@@ -898,6 +1057,9 @@
         check();
         mount();
         if (!view.open) view.showModal();
+        if (mini) mini.hidden=true;
+        alertControl().catch(()=>{});
+        readNotice();
         if (controller) return;
         reset();
         view.scrollTop=0;
@@ -922,7 +1084,8 @@
             }
         }
         if (saved.length) {
-            savedSelect.value=pending?.id || saved[0].id;
+            const chosen=focusId || (standalone?new URLSearchParams(location.hash.slice(1)).get('recording'):null);
+            savedSelect.value=saved.some(b=>b.id===chosen)?chosen:(pending?.id || saved[0].id);
             await chooseSaved(); schedule(); return;
         }
         note(standalone?'No saved audio. Download a chapter online first.':'Open or import a book to download audio.');

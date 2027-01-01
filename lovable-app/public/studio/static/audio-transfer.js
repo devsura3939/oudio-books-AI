@@ -48,7 +48,8 @@
         const ticket=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
         const texts=pieces.flatMap((p,i)=>p.slice(book.tracks[i].done));
         if (!texts.length) return;
-        const job={ticket,owner:book.owner,id:book.id,url,offset:0,total:texts.length,stage:'upload',started:Date.now()};
+        const job={ticket,owner:book.owner,id:book.id,url,offset:0,total:texts.length,stage:'upload',started:Date.now(),
+            prior:book.tracks.reduce((n,t)=>n+t.done,0)};
         const data=JSON.stringify({ticket,owner:book.owner,lang:book.lang,preset:book.preset,texts});
         if (texts.length>12000 || new Blob([data]).size>20*1024*1024)
             throw Error('This book exceeds the background limit. Download individual chapters.');
@@ -67,6 +68,51 @@
     async function registration() {
         return worker?root.registration:await navigator.serviceWorker?.getRegistration();
     }
+    const alertKey=uid=>'sonara-alerts.'+uid;
+    const readyKey=uid=>'sonara-ready.'+uid;
+    async function alerts(uid,enabled) {
+        if (typeof enabled==='boolean') {
+            await change((_,books)=>books.put(enabled,alertKey(uid)));
+            return enabled;
+        }
+        const read=await change((_,books)=>books.get(alertKey(uid)),true);
+        return read.result===true;
+    }
+    async function takeNotice(uid) {
+        const receipt=await change((_,books)=>{
+            const r=books.get(readyKey(uid));
+            r.onsuccess=()=>{if (r.result) books.delete(readyKey(uid));};
+            return r;
+        });
+        return receipt.result;
+    }
+    async function announce(book) {
+        if (!book?.tracks?.length || !book.tracks.every(t=>t.count>0 && t.done===t.count && t.bytes>0)) return;
+        try {
+            const reg=await registration();
+            if (reg?.showNotification && await alerts(book.owner)) {
+                await reg.showNotification('Audiobook ready offline',{
+                    body:book.title+' · '+book.tracks.length+(book.tracks.length===1?' chapter':' chapters')+' saved on this device.',
+                    icon:new URL('static/icons/icon-192.png',reg.scope).href,
+                    tag:'sonara-ready-'+book.id, data:{sonaraAudio:book.id}
+                });
+                return;
+            }
+        } catch (_) { /* Permission changed or system notifications unavailable. */ }
+        // Only the first visible tab claims the fallback, even after a restart.
+        await change((_,books)=>books.put({id:book.id,title:book.title},readyKey(book.owner)));
+        if (worker) {
+            for (const page of await root.clients.matchAll({type:'window'})) page.postMessage('sonara-ready');
+        } else root.dispatchEvent(new Event('sonara-ready'));
+    }
+    async function status(job) {
+        const res=await fetch(job.url+'/transfer',{...opts(job,'status'),signal:timeout(8000)});
+        if (!res.ok) throw Error('Progress unavailable.');
+        const data=await res.json();
+        if (data.total!==job.total || !Number.isInteger(data.generated) ||
+            data.generated<0 || data.generated>job.total) throw Error('Mismatched server progress.');
+        return data;
+    }
     async function cancel(job) {
         if (!job) return;
         const removed=await change((j,books)=>{
@@ -83,7 +129,8 @@
             } catch (_) {}
         }
     }
-    async function append(job,blob) {
+    async function append(job,blob,elapsed=0) {
+        let completed;
         if (!blob.size || blob.size%192 || blob.size>32*1024*1024 ||
             new Uint8Array(await blob.slice(0,1).arrayBuffer())[0]!==255) throw Error('Invalid MP3.');
         const success=await change((j,books,parts)=>{
@@ -97,15 +144,32 @@
                 parts.put(blob,[...key,i,t.done]);
                 t.done++; t.bytes+=blob.size;
                 j.offset++; j.error=''; j.updated=Date.now();
+                if (elapsed>0 && elapsed<45000) {
+                    j.msPerPart=j.msPerPart?0.65*j.msPerPart+0.35*elapsed:elapsed;
+                    j.samples=(j.samples||0)+1;
+                    j.sampledAt=j.updated;
+                }
                 books.put(book,key);
-                if (j.offset===j.total) books.delete(slot);
-                else books.put(j,slot);
+                if (j.offset===j.total) {
+                    const expected=book.tracks.reduce((n,t)=>n+t.count,0);
+                    const count=parts.count(IDBKeyRange.bound(key,[...key,[]]));
+                    count.onsuccess=()=>{
+                        if (count.result!==expected || !book.tracks.every(t=>t.count && t.done===t.count)) {
+                            books.transaction.abort();
+                            return;
+                        }
+                        completed=book;
+                        books.delete(slot);
+                    };
+                } else books.put(j,slot);
             };
             return true;
         });
         if (success) {
             job.offset++;
-            if (job.offset===job.total) await discard(job);
+            // The final write transaction has committed. A second tab or late
+            // worker response cannot win the cursor check and announce again.
+            if (completed) await Promise.all([discard(job),announce(completed).catch(()=>{})]);
         }
         return success;
     }
@@ -179,13 +243,15 @@
                     continue;
                 }
                 if (await nativeStart(job)) return;
+                const started=Date.now();
                 const res=await fetch(job.url+'/transfer',{...opts(job,'part'),signal:timeout(45000)});
                 if (res.status===202) {
                     await patch(job,{error:res.headers.get('Retry-After')==='3'?'Narrator busy. Retrying automatically.':'',updated:Date.now()});
                     continue;
                 }
                 if (!res.ok) return await problem(res,job);
-                if (!await append(job,await res.blob())) return;
+                const blob=await res.blob();
+                if (!await append(job,blob,Date.now()-started)) return;
             } catch (e) {
                 if (e.name==='QuotaExceededError') {
                     await patch(job,{stage:'error',error:'Storage full. Free up space, then resume.'});
@@ -251,6 +317,14 @@
         await syncLater();
     }
     if (worker && root.registration) {
+        root.addEventListener('notificationclick',event=>{
+            const id=event.notification.data?.sonaraAudio;
+            if (typeof id!=='string' || !/^[a-f0-9]{64}$/.test(id)) return;
+            event.notification.close();
+            const url=new URL('static/offline.html',root.registration.scope);
+            url.hash='recording='+id;
+            event.waitUntil(root.clients.openWindow(url.href));
+        });
         root.addEventListener('message',e=>{
             if (e.data===tag) e.waitUntil(run().catch(syncLater));
         });
@@ -261,6 +335,6 @@
             });
         }
     }
-    root.SonaraTransfers={queue,current,submit,cancel,wake,syncLater,run};
-    if (typeof module!=='undefined') module.exports={queue,current,submit,cancel,append,consume,run};
+    root.SonaraTransfers={queue,current,submit,cancel,wake,syncLater,run,alerts,announce,takeNotice,status};
+    if (typeof module!=='undefined') module.exports={queue,current,submit,cancel,append,consume,run,announce,status};
 })(globalThis);

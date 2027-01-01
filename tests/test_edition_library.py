@@ -246,3 +246,35 @@ def test_audio_backoff_cancel_and_expiry(client, audio_queue):
     q.discard(claimed["job"])
     q.finish(claimed,b"late")
     assert client.post(transfer,json=req).status_code == 404
+
+
+def test_live_generation_status_is_scoped_and_counts_out_of_order_parts(client, audio_queue):
+    q = audio_queue
+    job = dict(ticket="c"*64, owner="owner", preset="ka-male", lang="ka", texts=["ერთი", "ორი", "სამი"])
+    endpoint = base + "/audio/transfer"
+    req = dict(ticket=job["ticket"], action="status")
+    assert client.post(base + "/audio/jobs", headers=admin, json=job).is_success
+    assert client.post(endpoint, json={**req, "ticket":"e"*64}).status_code == 404
+    response = client.post(endpoint, json=req)
+    assert "no-store" in response.headers["cache-control"]
+    assert response.json() == dict(total=3, generated=0, bytes=0, retrying=0, failed=False, eta=None)
+    first, second = q.claim(), q.claim()
+    q.finish(second, b"two")
+    assert client.post(endpoint, json=req).json()["generated"] == 1
+    third = q.claim()
+    q.finish(first, b"one")
+    # Simulate ten seconds of elapsed time without slowing down the suite.
+    with q.connection() as db:
+        db.execute("UPDATE jobs SET expires=expires-10")
+    data = client.post(endpoint, json=req).json()
+    assert data["generated"] == 2 and data["bytes"] == 6 and 4 <= data["eta"] <= 7
+    q.finish(third, reason="Temporary interruption")
+    data = client.post(endpoint, json=req).json()
+    assert data["retrying"] == 1 and data["eta"] is None
+    with q.connection() as db:
+        db.execute("UPDATE parts SET due=0 WHERE audio IS NULL")
+    q.finish(q.claim(), b"three")
+    assert client.post(endpoint, json=req).json() == dict(
+        total=3, generated=3, bytes=11, retrying=0, failed=False, eta=0)
+    q.discard(first["job"])
+    assert client.post(endpoint, json=req).status_code == 404

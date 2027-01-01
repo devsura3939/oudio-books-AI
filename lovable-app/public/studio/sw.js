@@ -13,8 +13,8 @@
  *
  * Bump CACHE_VERSION to drop every old cache on the next visit.
  */
-if (typeof importScripts==='function') importScripts('static/audio-transfer.js?v=69');
-const CACHE_VERSION = 'engbot-v1.59.0-r69';
+if (typeof importScripts==='function') importScripts('static/audio-transfer.js?v=70');
+const CACHE_VERSION = 'engbot-v1.59.0-r70';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;
@@ -212,6 +212,8 @@ self.addEventListener('fetch', (event) => {
   // Never intercept Supabase REST/Auth/Storage/Realtime or backend API calls on any origin.
   if (isApi || /^\/(?:rest|auth|storage|realtime|functions)\/v\d+\//i.test(url.pathname)) return;
 
+  // Notification links select a recording via a fragment in the cached player.
+  url.hash = '';
   if (PLAYER_URLS.includes(url.href)) {
     event.respondWith(caches.open(SHELL_CACHE).then(async cache => {
       const hit = await cache.match(request);
