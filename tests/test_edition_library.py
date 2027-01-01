@@ -278,3 +278,86 @@ def test_live_generation_status_is_scoped_and_counts_out_of_order_parts(client, 
         total=3, generated=3, bytes=11, retrying=0, failed=False, eta=0)
     q.discard(first["job"])
     assert client.post(endpoint, json=req).status_code == 404
+
+
+def test_notification_pause_preserves_audio_and_ignores_stale_controls(client, audio_queue):
+    q = audio_queue
+    job = dict(ticket="c"*64, owner="owner", preset="en-gb-male", lang="en", texts=["One", "Two", "Three"])
+    assert client.post(base+"/audio/jobs", json=job, headers=admin).is_success
+    path = base + "/audio/transfer"
+    def control(action, revision):
+        return client.post(path, json=dict(ticket=job["ticket"], action=action, revision=revision))
+    first = q.claim()
+    q.finish(first, b"saved")
+    second = q.claim()
+    assert control("pause", 1).json() == {"paused":True, "revision":1}
+    q.finish(second, b"already running")
+    assert q.claim() is None
+    assert q.progress(first["job"])["eta"] is None
+    assert control("resume", 2).json() == {"paused":False, "revision":2}
+    assert control("pause", 1).json() == {"paused":False, "revision":2}
+    assert q.claim()["n"] == 2
+    assert control("part", 0).content == b"saved"
+    assert control("discard", 0).is_success
+    assert control("resume", 3).status_code == 404
+
+
+def test_push_registration_and_delivery(client, audio_queue, monkeypatch):
+    from app import audio_notifications as pushes
+    import base64
+    import requests
+    q = audio_queue
+    path = base+"/audio/notifications"
+    public = base+"/audio/push-key"
+    assert client.get(public,headers=reader).status_code == 403
+    key = client.get(public,headers=admin).json()["key"]
+    assert key == client.get(public,headers=admin).json()["key"]
+    job = dict(ticket="a"*64, owner="owner", preset="en-gb-male", lang="en", texts=["Private sample"])
+    assert client.post(base+"/audio/jobs", json=job, headers=admin).is_success
+    auth = base64.urlsafe_b64encode(b"a"*16).decode().rstrip("=")
+    req = dict(ticket=job["ticket"], notice="b"*32, subscription={
+        "endpoint":"https://fcm.googleapis.com/fcm/send/testing",
+        "keys":{"p256dh":key,"auth":auth}})
+    assert client.post(path,json=req).status_code == 401
+    assert client.post(path,json=req,headers=reader).status_code == 403
+    assert client.post(path,json={**req,"ticket":"e"*64},headers=admin).status_code == 404
+    for url in ("http://fcm.googleapis.com/test","https://invalid.example/test"):
+        bad = {**req, "subscription":{**req["subscription"],"endpoint":url}}
+        assert client.post(path,json=bad,headers=admin).status_code == 422
+    assert client.post(path,json=req,headers=admin).json() == {"enabled":True}
+    item = q.claim()
+    q.finish(item,b"abc")
+    with q.connection() as db:
+        db.execute("UPDATE audio_controls SET next_push=0")
+    row = pushes.due()
+    assert row and not pushes.due()
+    calls = []
+    def capture(self, url, **kwargs):
+        calls.append(kwargs)
+        response=requests.Response()
+        response.status_code=201
+        response._content=b""
+        response.url=url
+        return response
+    monkeypatch.setattr(requests.Session,"post",capture)
+    pushes.deliver(row)
+    assert len(calls)==1 and calls[0]["allow_redirects"] is False
+    assert b"Private sample" not in calls[0]["data"]
+    assert calls[0]["headers"]["content-encoding"] == "aes128gcm"
+    # The server can finish before the phone. Wake it a bounded number
+    # of times, then stop even if it never collects the remainder.
+    for expected in range(2, 5):
+        with q.connection() as db:
+            db.execute("UPDATE audio_controls SET next_push=0")
+        pushes.deliver(pushes.due())
+        assert len(calls) == expected
+    with q.connection() as db:
+        db.execute("UPDATE audio_controls SET next_push=0")
+    assert pushes.due() is None
+    assert client.post(path,json=req,headers=admin).json() == {"enabled":True}
+    assert client.post(path,json={**req,"subscription":None},headers=admin).json()=={"enabled":False}
+    with q.connection() as db:
+        assert db.execute("SELECT subscription FROM audio_controls").fetchone()[0] is None
+    q.discard(item["job"])
+    with q.connection() as db:
+        assert db.execute("SELECT count(*) FROM audio_controls").fetchone()[0]==0

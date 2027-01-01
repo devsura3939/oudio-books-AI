@@ -31,3 +31,4 @@ ORACLE_CREDENTIALS.md
 data/editions.sqlite3*
 
 data/audio-jobs.sqlite3*
+data/audio-push.pem

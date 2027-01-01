@@ -98,6 +98,7 @@
     function estimates(job,server,now,online) {
         const ready=job.offset===job.total;
         if (ready) return {server:'Complete',device:'Ready offline'};
+        if (job.stage==='paused') return {server:job.controlPending?'Pause pending':'Paused',device:'Paused'};
         if (job.stage==='error' || server?.failed) return {server:'Stopped',device:'Interrupted'};
         if (job.stage==='upload') return {server:'Waiting for upload',device:'Waiting for audio'};
         const generated=server?.generated===job.total;
@@ -501,6 +502,7 @@
         transfers.status(job).then(data=>{
             if (pending?.ticket!==job.ticket || !active()) return;
             snapshot={ticket:job.ticket,data};
+            if (job.live) transfers.display(job,data).catch(()=>{});
             paintTransfer();
         }).catch(()=>{
             if (pending?.ticket!==job.ticket || !active()) return;
@@ -569,22 +571,89 @@
     }
     const readNotice=()=>claimNotice().catch(()=>{});
     root.addEventListener('sonara-ready',readNotice);
-    root.navigator.serviceWorker?.addEventListener?.('message',e=>{if(e.data==='sonara-ready') readNotice();});
+    root.navigator.serviceWorker?.addEventListener?.('message',e=>{
+        if (e.data==='sonara-ready') readNotice();
+        if (e.data==='sonara-control') {snapshot=null;reconnect();}
+    });
     function canNotify() {
         return !!(root.Notification?.requestPermission && navigator.serviceWorker);
+    }
+    let pushRegistration, pushKey, pushAttempt;
+    async function preparePush() {
+        if (standalone || !canNotify() || !root.PushManager || pushKey) return;
+        if (pushAttempt) return pushAttempt;
+        const uid=user;
+        pushAttempt=(async()=>{
+            const token=await getSupabaseAccessToken(false);
+            if (!token || !active() || uid!==user) return;
+            const reg=await navigator.serviceWorker.getRegistration();
+            if (!reg?.pushManager) return;
+            const res=await fetch(audioEndpoint()+'/push-key',{cache:'no-store',redirect:'error',
+                headers:{Authorization:'Bearer '+token}});
+            if (!res.ok) return;
+            const {key}=await res.json();
+            const decoded=atob(key.replace(/-/g,'+').replace(/_/g,'/'));
+            pushKey=Uint8Array.from(decoded,c=>c.charCodeAt(0));
+            pushRegistration=reg;
+        })();
+        try {await pushAttempt;} finally {pushAttempt=null;}
+    }
+    function describeLive(enabled) {
+        const button=$('live');
+        button.hidden=!canNotify() || Notification.permission==='denied';
+        button.setAttribute('aria-pressed',String(enabled));
+        button.textContent=enabled?'Live updates on':'Live notifications';
+        if (!enabled) return;
+        const actionHint=root.Notification?.maxActions>0?'Use Pause or Resume in the notification.':
+            'Tap the notification for controls if buttons are hidden.';
+        $('notificationInfo').textContent=(pending?.live && pending.pushEnabled?
+            'Background progress enabled. ':standalone?'Manage background updates in the main library. ':
+            'Progress updates while the browser is running. ')+actionHint;
+    }
+    async function toggleLive() {
+        const uid=user;
+        const enable=$('live').getAttribute('aria-pressed')!=='true';
+        let subscribed=false;
+        if (enable) {
+            // Call subscribe directly from the tap if the key is cached (iOS).
+            const subscribe=()=>pushRegistration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pushKey});
+            if (pushRegistration && pushKey) {
+                try {subscribed=!!await subscribe();} catch (_) {}
+            }
+            if (Notification.permission==='default') await Notification.requestPermission();
+            if (Notification.permission!=='granted') return alertControl();
+            if (!subscribed && !standalone) {
+                await preparePush().catch(()=>{});
+                if (pushRegistration && pushKey) {
+                    try {subscribed=!!await subscribe();} catch (_) {}
+                }
+            }
+        }
+        if (!active() || user!==uid) return;
+        await transfers.live(uid,enable);
+        await alertControl();
+        if (enable && !subscribed && view) $('notificationInfo').textContent=
+            'Device updates only. Enable notifications in the main library to retry background registration.';
+        if (enable && subscribed && view) $('notificationInfo').textContent=
+            'Live updates enabled for whole books. Tap the notification if controls are hidden.';
+        reconnect();
     }
     async function alertControl() {
         const uid=user;
         const on=canNotify() && Notification.permission==='granted' && await transfers.alerts(uid);
         if (!view || uid!==user) return;
+        const live=on && await transfers.live(uid);
+        if (!view || uid!==user) return;
         const button=$('notify');
         button.hidden=!canNotify() || Notification.permission==='denied';
         button.setAttribute('aria-pressed',String(!!on));
-        button.textContent=on?'Notifications on':'Notify when ready';
+        button.textContent=on?'Ready alerts on':'Notify when ready';
         $('notificationInfo').textContent=on?'You’ll get a notification when the whole book is saved here.':
             !canNotify()?'In-app alerts only. On iPhone, open Sonara from the Home Screen.':
             Notification.permission==='denied'?'In-app alerts only. Allow notifications in browser settings for system alerts.':
-            'In-app alerts are on. Allow device notifications to get an alert outside Sonara.';
+            'Enable live notifications for progress, time left and download controls on supported devices.';
+        describeLive(!!live);
+        preparePush().catch(()=>{});
     }
     async function toggleAlerts() {
         const uid=user;
@@ -594,11 +663,16 @@
             if (result!=='granted') return alertControl();
         }
         if (uid!==user || !active()) return;
+        if (!enable) await transfers.live(uid,false);
         await transfers.alerts(uid,enable);
         await alertControl();
+        reconnect();
     }
     function explain(job) {
-        if (job.stage==='error') return job.error+' Use Pause to clear the queue before resuming.';
+        if (job.stage==='paused') return job.controlPending?
+            'Paused here. The server will pause when it reconnects.':'Paused. Resume before the temporary server copy expires (72 hours from start).';
+        if (job.stage==='error') return job.error+' Clear the queue to restart from saved parts.';
+        if (job.controlPending) return 'Resuming when connected…';
         if (job.stage==='upload') {
             if (standalone) return 'Return to the library online to finish sending the book.';
             if (!navigator.onLine) return 'Waiting for internet. The book will be sent automatically when you reconnect.';
@@ -612,6 +686,8 @@
     async function syncDisplay(job) {
         const old=pending;
         pending=job;
+        if (view && (old?.pushEnabled!==job?.pushEnabled || old?.live!==job?.live))
+            alertControl().catch(()=>{});
         refreshStatus(job);
         paintTransfer();
         if (!view || !book || (!queued() && old?.id!==book.id)) return;
@@ -653,7 +729,14 @@
                     job=await transfers.current();
                     if (job?.stage==='transfer') transfers.syncLater();
                 }
-                if (job?.stage==='transfer' && navigator.onLine) {
+                if (job?.notice && job.owner===uid && !standalone && navigator.onLine && job.url===audioEndpoint() &&
+                    job.live!==!!job.pushEnabled && !(job.nextPushAttempt>Date.now())) {
+                    // Confirm registration before telling the user they can switch apps.
+                    await transfers.attachPush(job,getSupabaseAccessToken,()=>active() && user===uid);
+                    job=await transfers.current();
+                    if (!active() || user!==uid || (job && job.owner!==uid)) return;
+                }
+                if ((job?.stage==='transfer' || job?.controlPending) && navigator.onLine) {
                     await transfers.wake();
                     // A stale worker from the previous release may ignore messages.
                     if (!job.native && Date.now()-job.updated>30000) transfers.run().catch(()=>{});
@@ -670,10 +753,28 @@
         } finally {
             checking=false;
             if (refreshAgain) {refreshAgain=false;schedule();}
-            else if (repeat) schedule(document.hidden?10000:view?.open?1500:3000);
+            else if (repeat) schedule(document.hidden?10000:pending?.stage==='paused'?5000:view?.open?1500:3000);
         }
     }
-    async function pauseDownload() {
+    async function togglePause() {
+        if (controller || !queued() || !['transfer','paused'].includes(pending.stage)) return cancelDownload();
+        check();
+        const job=pending;
+        const pause=job.stage==='transfer';
+        $('pause').disabled=true;
+        try {
+            const task=transfers.toggle(job,pause);
+            schedule(150);
+            await task;
+            const latest=await transfers.current();
+            if (active() && user===job.owner && (!latest || latest.owner===user)) await syncDisplay(latest);
+        } finally {
+            if (view) $('pause').disabled=false;
+            snapshot=null;
+            reconnect();
+        }
+    }
+    async function cancelDownload() {
         if (controller) controller.abort();
         if (!queued()) return;
         check();
@@ -712,6 +813,9 @@
         $('download').disabled=book.tracks.some(t=>!t.count);
         $('download').textContent=progress.value?'Resume book':'Download whole book';
         $('pause').hidden=!controller && !queued();
+        $('pause').textContent=queued() && pending.stage==='paused'?'Resume download':
+            queued() && pending.stage==='error'?'Clear queue':'Pause download';
+        $('cancel').hidden=!queued() || pending.stage!=='paused';
         $('choices').disabled=savedSelect.disabled=!!controller;
         $('remove').disabled=!!controller || !!queued();
     }
@@ -944,10 +1048,12 @@
                   <small id="sa-summary"></small>
                 </div>
                 <div class="sa-alerts"><button id="sa-notify" hidden>Notify when ready</button>
+                    <button id="sa-live" hidden>Live notifications</button>
                     <small id="sa-notificationInfo"></small></div>
                 <div class="sa-actions">
                   <button id="sa-download">Download whole book</button>
                   <button id="sa-pause" hidden>Pause download</button>
+                  <button id="sa-cancel" hidden>Cancel download</button>
                   <button id="sa-resume" disabled>Continue listening</button>
                   <button id="sa-whole" disabled>Export book MP3</button>
                 </div>
@@ -980,7 +1086,12 @@
         savedSelect.onchange=run(chooseSaved);
         $('notify').onclick=run(toggleAlerts);
         $('download').onclick=run(()=>download(null));
-        $('pause').onclick=run(pauseDownload);
+        $('live').onclick=run(toggleLive);
+        $('pause').onclick=run(togglePause);
+        $('cancel').onclick=run(async()=>{
+            if (confirm('Cancel this download and discard the temporary server copy? Saved parts stay on this device.'))
+                await cancelDownload();
+        });
         $('resume').onclick=run(()=>{
             if (playing>=0 && player.src) return player.play();
             const p=position();

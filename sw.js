@@ -13,8 +13,8 @@
  *
  * Bump CACHE_VERSION to drop every old cache on the next visit.
  */
-if (typeof importScripts==='function') importScripts('static/audio-transfer.js?v=70');
-const CACHE_VERSION = 'engbot-v1.59.0-r70';
+if (typeof importScripts==='function') importScripts('static/audio-transfer.js?v=71');
+const CACHE_VERSION = 'engbot-v1.59.0-r71';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const CDN_CACHE = `${CACHE_VERSION}-cdn`;

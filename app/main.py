@@ -334,9 +334,10 @@ async def _lifespan(app_instance: FastAPI):
     testing = bool(os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("TESTING"))
     audio_workers = []
     if not testing:
-        from app import audio_jobs
+        from app import audio_jobs, audio_notifications
         await asyncio.to_thread(audio_jobs.initialize)
         audio_workers = [asyncio.create_task(audio_jobs.work()) for _ in range(2)]
+        audio_workers.append(asyncio.create_task(audio_notifications.work()))
         # Warm Redis connection off the event loop and start lightweight lag telemetry
         asyncio.create_task(asyncio.to_thread(_runtime_guard.get_redis_client))
         await start_event_loop_monitor(1.0)

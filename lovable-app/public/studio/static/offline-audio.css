@@ -71,7 +71,7 @@ dialog.sa-panel {
 #sa-summary { margin-top:4px; }
 .sa-alerts { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
 .sa-alerts small { flex:1 1 200px; }
-#sa-notify[aria-pressed=true] { border-color:#72e3cf; color:#77eddb; }
+#sa-live[aria-pressed=true], #sa-notify[aria-pressed=true] { border-color:#72e3cf; color:#77eddb; }
 button.sa-mini {
   position:fixed; z-index:10000; left:50%; transform:translateX(-50%);
   bottom:calc(86px + env(safe-area-inset-bottom,0px)); width:max-content; max-width:94vw;

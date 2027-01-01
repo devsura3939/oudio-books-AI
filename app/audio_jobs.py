@@ -44,7 +44,8 @@ class Upload(Ticket):
 
 
 class Transfer(Ticket):
-    action: Literal["part", "stream", "discard", "status"]
+    action: Literal["part", "stream", "discard", "status", "pause", "resume"]
+    revision: int = Field(default=0, ge=0, le=2147483647)
     offset: int = Field(default=0, ge=0, lt=12000)
 
 
@@ -68,6 +69,12 @@ def initialize():
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, digest TEXT NOT NULL,
                 lang TEXT NOT NULL, preset TEXT NOT NULL, expires INTEGER NOT NULL,
                 total INTEGER NOT NULL, error TEXT);
+            CREATE TABLE IF NOT EXISTS audio_controls(
+                job TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                revision INTEGER NOT NULL DEFAULT 0, paused REAL NOT NULL DEFAULT 0,
+                idle REAL NOT NULL DEFAULT 0, subscription TEXT, notice TEXT,
+                next_push REAL NOT NULL DEFAULT 0, last_generated INTEGER NOT NULL DEFAULT -1,
+                reminders INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS parts(
                 job TEXT REFERENCES jobs(id) ON DELETE CASCADE,
                 n INTEGER, text TEXT, audio BLOB, due REAL NOT NULL DEFAULT 0,
@@ -125,7 +132,9 @@ def claim():
             return None
         row = db.execute("""SELECT job,n,text,tries,owner,lang,preset FROM parts
             JOIN jobs ON jobs.id=parts.job WHERE audio IS NULL AND due<=?
-            AND expires>? AND error IS NULL ORDER BY expires,n LIMIT 1""", (now, now)).fetchone()
+            AND expires>? AND error IS NULL
+            AND NOT EXISTS (SELECT 1 FROM audio_controls c WHERE c.job=jobs.id AND c.paused>0)
+            ORDER BY expires,n LIMIT 1""", (now, now)).fetchone()
         if row is None:
             return None
         lease = secrets.token_hex(16)
@@ -192,12 +201,33 @@ def read(key, offset):
         return row["total"], row["audio"], row["tries"]
 
 
+def control(req):
+    # A delayed pause must not override a newer resume, including after reconnect.
+    now = time.time()
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM jobs WHERE id=? AND expires>?", (req.key, now)).fetchone():
+            raise HTTPException(404, "Server copy expired. Resume from saved parts.")
+        db.execute("INSERT OR IGNORE INTO audio_controls(job) VALUES(?)", (req.key,))
+        row = db.execute("SELECT revision,paused FROM audio_controls WHERE job=?", (req.key,)).fetchone()
+        if req.revision <= row["revision"]:
+            return {"paused": bool(row["paused"]), "revision": row["revision"]}
+        pause = req.action == "pause"
+        idle = now-row["paused"] if row["paused"] and not pause else 0
+        db.execute("""UPDATE audio_controls SET revision=?, paused=?, idle=idle+?,
+            next_push=?, last_generated=-1, reminders=0 WHERE job=?""",
+            (req.revision, (row["paused"] or now) if pause else 0, idle, now+30, req.key))
+        return {"paused": pause, "revision": req.revision}
+
+
 def progress(key):
     # The covering index contains only sizes and counters, never MP3 bodies.
     # Count committed outputs, including parts completed out of sequence.
     now = time.time()
     with connection() as db:
         row = db.execute("""SELECT total, expires, error, count(length(audio)) AS generated,
+                          (SELECT idle FROM audio_controls c WHERE c.job=jobs.id) AS idle,
+                          (SELECT paused FROM audio_controls c WHERE c.job=jobs.id) AS paused,
                           coalesce(sum(length(audio)), 0) AS bytes,
                           sum(CASE WHEN length(audio) IS NULL AND tries>0 THEN 1 ELSE 0 END) AS retrying
                           FROM jobs JOIN parts INDEXED BY audio_progress ON job=id
@@ -205,11 +235,11 @@ def progress(key):
     if row is None:
         raise HTTPException(404, "Server copy expired. Resume from saved parts.")
     remaining = row["total"] - row["generated"]
-    elapsed = max(0, now - (row["expires"] - RETENTION))
+    elapsed = max(0, now - (row["expires"] - RETENTION) - (row["idle"] or 0))
     eta = None
     if not remaining:
         eta = 0
-    elif row["generated"] >= 2 and elapsed >= 1 and not (row["error"] or row["retrying"]):
+    elif row["generated"] >= 2 and elapsed >= 1 and not (row["paused"] or row["error"] or row["retrying"]):
         eta = max(1, round(remaining * elapsed / row["generated"]))
     return {"total": row["total"], "generated": row["generated"], "bytes": row["bytes"],
             "retrying": row["retrying"], "failed": bool(row["error"]), "eta": eta}
@@ -239,6 +269,8 @@ async def frames(key, offset, total):
 
 async def transfer(raw):
     req = parse(Transfer, raw)
+    if req.action in ("pause", "resume"):
+        return JSONResponse(await asyncio.to_thread(control, req), headers=HEADERS)
     if req.action == "status":
         return JSONResponse(await asyncio.to_thread(progress, req.key), headers=HEADERS)
     if req.action == "discard":

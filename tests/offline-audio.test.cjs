@@ -156,3 +156,35 @@ test('incomplete and empty books cannot trigger a notification',async()=>{
     for (const tracks of [[],[track(3),{...track(2),done:0}],[{count:0,done:0,bytes:0}],[track(0)]])
         await announce({tracks});
 });
+
+const {notificationText,notificationOptions,sameVersion,opts}=require('../static/audio-transfer.js');
+test('live notification distinguishes saved parts from server generation and omits stale ETAs',()=>{
+    const job={stage:'transfer',offset:2,prior:2,total:8,samples:3,msPerPart:20000,sampledAt:1000};
+    const stats={generated:6,total:8,eta:30};
+    assert.equal(notificationText(job,stats,2000),'Saved 40% · Server 75% · About 2 min left');
+    const generated={generated:8,total:8,eta:0};
+    assert.equal(notificationText(job,generated,2000),'Saved 40% · Server 100% · About 2 min left');
+    assert.equal(notificationText(job,generated,90000),'Saved 40% · Server 100% · Estimating time');
+    assert.match(notificationText(job,null,90000),/Server ≥25% · Estimating/);
+    assert.match(notificationText({...job,controlPending:true},stats),/Reconnecting/);
+    assert.match(notificationText({...job,stage:'paused',controlPending:true},stats),/Paused on device/);
+    assert.match(notificationText({...job,stage:'error'},stats),/Open Sonara to retry/);
+});
+test('notification controls carry a revision without exposing the transfer ticket',()=>{
+    const job={stage:'transfer',ticket:'private-ticket',id:'a'.repeat(64),notice:'b'.repeat(32),
+        revision:4,offset:1,total:8,owner:'private-owner'};
+    const options=j=>notificationOptions(j,null,'https://example.test/books/');
+    const active=options(job);
+    assert.deepEqual(active.actions,[{action:'pause',title:'Pause'}]);
+    assert.doesNotMatch(JSON.stringify(active),/private-/);
+    const paused={...job,stage:'paused',revision:5};
+    assert.equal(options(paused).tag,active.tag);
+    assert.deepEqual(options(paused).actions,[{action:'resume',title:'Resume'}]);
+    assert.equal(options(paused).data.revision,5);
+    assert.equal(sameVersion(paused,job),false);
+    assert.equal(sameVersion(job,{...job,ticket:'another'}),false);
+    assert.equal(sameVersion(paused,{...paused}),true);
+    assert.equal(JSON.parse(opts(paused,'pause').body).revision,5);
+    assert.equal(JSON.parse(opts({...job,revision:6},'resume').body).revision,6);
+    assert.equal(options({...job,stage:'error'}).actions,undefined);
+});

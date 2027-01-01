@@ -273,6 +273,16 @@ def build_router(verify):
         from .audio_jobs import enqueue
         return await asyncio.to_thread(enqueue, await bounded_body(req, MAX_EDITION), uid)
 
+    @router.get("/api/admin/editions/audio/push-key")
+    async def audio_push_key(uid=Depends(admin)):
+        from .audio_notifications import public_key
+        return await asyncio.to_thread(public_key)
+
+    @router.post("/api/admin/editions/audio/notifications")
+    async def audio_notifications(req: Request, uid=Depends(admin)):
+        from .audio_notifications import register
+        return await asyncio.to_thread(register, await bounded_body(req, 5000), uid)
+
     @router.post("/api/admin/editions/audio/transfer")
     async def collect_audio(req: Request):
         # A scoped, expiring ticket is required even for the background worker.
