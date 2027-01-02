@@ -248,3 +248,50 @@ test('Georgian TTS JS verbalizer, transliterator, acoustic prosody & ElevenLabs 
     assert.match(appJs, /return window\.EngbotUI\.createFallbackCoverDataUri\(title, author\)/);
     assert.doesNotMatch(appJs, /LUMINA MOON AUDIOBOOK/);
 });
+
+test('Download audio on shelf cards targets the clicked book independently of the player', async () => {
+    const src = read('static/app.js');
+    const shelf = src.slice(src.indexOf('let shelfRenderRevision ='), src.indexOf('function renderDiscoverClassics('));
+    const books = [{id:'a',title:'Playing'}, {id:'b',title:'Other'}];
+    const opened = [];
+    let admin = false;
+    const elements = [];
+    const make = () => {
+        const controls = new Map();
+        return {querySelector(selector) {
+            if (selector.includes('download-audio')) selector = 'download';
+            if (!controls.has(selector)) controls.set(selector,{hidden:true,addEventListener() {}});
+            return controls.get(selector);
+        }};
+    };
+    const grid = {replaceChildren(){elements.splice(0, elements.length, ...cards);}};
+    const cards = [];
+    const ctx = {
+        window: {EngbotUI:{displayTitle:t=>t}, SonaraAudio:{open:b=>opened.push(b.id)}},
+        DOM:{booksGrid:grid}, getAllBooks:async()=>books, currentBook:books[0],
+        _lastShelfRenderSig:'', isCurrentUserAdmin:()=>admin,
+        getBookStats:()=>({chaptersCount:1}), getBookPrimaryLanguage:()=>'en',
+        bookHasGeorgianTranslation:()=>false, generateDynamicStudioCover:()=>'', escapeHtml:s=>s,
+        document: {getElementById:()=>null, querySelector:()=>null,createElement:make,
+            createDocumentFragment:()=>{cards.length=0;return {
+                appendChild:c=>cards.push(c), querySelectorAll:()=>cards.map(c=>c.querySelector('download'))
+            };}}
+    };
+    vm.runInNewContext(shelf,ctx);
+    await ctx.renderDigitalShelf('');
+    assert.match(elements[1].innerHTML,/data-admin-only hidden data-action="download-audio"/);
+    const second = () => elements[1].querySelector('download');
+    assert.equal(second().hidden,true);
+    second().onclick();
+    assert.deepEqual(opened,[]);
+    admin = true;
+    await ctx.renderDigitalShelf('');
+    assert.equal(second().hidden,false);
+    second().onclick();
+    assert.deepEqual(opened,['b']);
+    assert.equal(ctx.currentBook.id,'a');
+    admin = false;
+    second().onclick();
+    assert.deepEqual(opened,['b']);
+    assert.match(read('index.html'), /id="dockAudioDownload"[^>]*data-admin-only hidden[^>]*SonaraAudio\.open\(currentBook\)/);
+});

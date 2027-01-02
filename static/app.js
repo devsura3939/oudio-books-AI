@@ -19796,7 +19796,11 @@ async function renderDigitalShelf(filterText = (DOM.searchInput || document.getE
                 </div>
             </div>
             <h4 title="${escapeHtml(book.title)}">${escapeHtml(title)}</h4>
-            <div class="studio-book-meta"><span>${stats.chaptersCount} ${stats.chaptersCount === 1 ? 'chapter' : 'chapters'} · ${stats.totalFormattedTime}</span><span class="studio-language">${lang}</span></div>`;
+            <div class="studio-book-meta"><span>${stats.chaptersCount} ${stats.chaptersCount === 1 ? 'chapter' : 'chapters'} · ${stats.totalFormattedTime}</span><span class="studio-language">${lang}</span></div>
+            <button type="button" class="book-audio-download" data-admin-only hidden data-action="download-audio"
+                    aria-haspopup="dialog" aria-label="Download audio for ${escapeHtml(title)}">
+                <span class="material-symbols-outlined" aria-hidden="true">download</span>Download audio
+            </button>`;
         const open = async (button, listen = false, read = false) => {
             try {
                 await window.EngbotUI.run('book-' + book.id, 'Opening your book…', async () => {
@@ -19811,6 +19815,9 @@ async function renderDigitalShelf(filterText = (DOM.searchInput || document.getE
         }, { once: true });
         card.querySelector('[data-action="listen"]').onclick = e => open(e.currentTarget, true);
         card.querySelector('[data-action="read"]').onclick = e => open(e.currentTarget, false, true);
+        card.querySelector('[data-action="download-audio"]').onclick = () => {
+            if (isCurrentUserAdmin()) window.SonaraAudio.open(book);
+        };
         card.querySelector('[data-action="recap"]').onclick = e => {
             e.stopPropagation();
             openCatchMeUpRecap(book.id);
@@ -19823,6 +19830,10 @@ async function renderDigitalShelf(filterText = (DOM.searchInput || document.getE
         empty.className = 'col-span-full py-12 text-center';
         empty.textContent = progress !== 'all' ? 'No matching books. Try All progress.' : query ? 'No books match your search.' : language !== 'all' ? 'No books in this language yet.' : 'Your library is empty. Upload a PDF or scan a book to begin.';
         fragment.appendChild(empty);
+    }
+    // Verification can finish between render batches while cards are detached.
+    if (isCurrentUserAdmin()) {
+        fragment.querySelectorAll('.book-audio-download').forEach(button => { button.hidden = false; });
     }
     _lastShelfRenderSig = shelfSig;
     DOM.booksGrid.replaceChildren(fragment);

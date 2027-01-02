@@ -1,3 +1,17 @@
+.book-audio-download:not([hidden]) {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  min-height:44px; padding:6px; border-radius:12px; font-size:13px; font-weight:700;
+  color:var(--room-accent); background:var(--room-feature);
+  border:1px solid color-mix(in srgb,var(--room-accent) 32%,transparent);
+}
+.book-audio-download .material-symbols-outlined { font-size:20px; }
+.book-audio-download:hover { border-color:currentColor; }
+.book-audio-download:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+#booksGrid .book-audio-download { width:100%; margin-top:10px; }
+#dockAudioDownload { width:44px; flex:none; border-radius:50%; }
+@media (max-width:400px) {
+  #booksGrid .book-audio-download { font-size:12px; gap:4px; padding-inline:2px; }
+}
 .audio-shortcuts { display:flex; flex-wrap:wrap; gap:8px; max-width:100%; align-items:center; }
 .sonara-offline { margin:0; color:#e7f2fe; background:#0b1521; font:16px/1.5 system-ui,sans-serif; }
 .sonara-offline main { margin:15vh auto; width:min(90%,560px); }

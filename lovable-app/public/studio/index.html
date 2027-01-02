@@ -738,8 +738,8 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <link rel="stylesheet" href="static/styles.css?v=1.59.0&release=49">
-    <link rel="stylesheet" href="static/offline-audio.css?v=1.59.0&release=71">
-    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=71">
+    <link rel="stylesheet" href="static/offline-audio.css?v=1.59.0&release=72">
+    <link rel="stylesheet" href="static/studio-ui.css?v=1.59.0&release=72">
 </head>
 <body class="min-h-screen flex flex-col md:flex-row antialiased">
     <!-- Shared Vector Gradients for Acoustic Prism Codex Emblem -->
@@ -2395,6 +2395,10 @@
                     <span>Resume</span>
                 </button>
                 <button type="button" onclick="EngbotReadingUI.bookmark()" class="reading-bookmark-button hidden md:grid shrink-0" aria-label="Bookmark listening position" title="Bookmark this place"><span class="material-symbols-outlined">bookmark_add</span></button>
+                <button type="button" id="dockAudioDownload" class="book-audio-download hidden" data-admin-only hidden
+                        onclick="SonaraAudio.open(currentBook)" aria-haspopup="dialog" aria-label="Download audio for current book" title="Download audio">
+                    <span class="material-symbols-outlined" aria-hidden="true">download</span>
+                </button>
                 <button id="btnClosePlayerDockMobile" type="button" onclick="dismissPlayerDock()" class="md:hidden w-8 h-8 rounded-full flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.14] text-on-surface-variant hover:text-white border border-white/10 transition active:scale-90 shrink-0" aria-label="Close player" title="Close player">
                     <span class="material-symbols-outlined text-[18px]">close</span>
                 </button>
@@ -4120,37 +4124,37 @@ CRITICAL LINGUISTIC RULES FOR GEORGIAN:
     </script>
 
     <script src="static/library-sync.js?v=1.59.0&release=49"></script>
-    <script src="static/supabase-store.js?v=1.59.0&release=71"></script>
-    <script src="static/engine-core.js?v=1.59.0&release=71"></script>
-    <script src="static/provider-runtime.js?v=1.59.0&release=71"></script>
-    <script src="static/studio-ui.js?v=1.59.0&release=71"></script>
+    <script src="static/supabase-store.js?v=1.59.0&release=72"></script>
+    <script src="static/engine-core.js?v=1.59.0&release=72"></script>
+    <script src="static/provider-runtime.js?v=1.59.0&release=72"></script>
+    <script src="static/studio-ui.js?v=1.59.0&release=72"></script>
     <script src="static/training-client.js?v=1.59.0&release=41"></script>
-    <script src="static/job-store.js?v=1.59.0&release=71"></script>
+    <script src="static/job-store.js?v=1.59.0&release=72"></script>
     <script src="static/training-runner.js?v=1.59.0&release=20"></script>
     <script src="static/training-studio.js?v=1.59.0&release=20"></script>
     <script src="static/narration.js?v=1.59.0&release=47"></script>
-    <script src="static/model-discovery.js?v=1.59.0&release=71"></script>
+    <script src="static/model-discovery.js?v=1.59.0&release=72"></script>
     <script src="static/ai-settings.js?v=1.59.0&release=20"></script>
-    <script src="static/lm-studio.js?v=1.59.0&release=71"></script>
-    <script src="static/chapter-context.js?v=1.59.0&release=71"></script>
-    <script src="static/translation-phases.js?v=1.59.0&release=71"></script>
-    <script src="static/local-translation.js?v=1.59.0&release=71"></script>
-    <script src="static/translation-machine.js?v=1.59.0&release=71"></script>
-    <script src="static/book-structure.js?v=1.59.0&release=71"></script>
-    <script src="static/audio-transfer.js?v=1.59.0&release=71"></script>
-    <script src="static/offline-audio.js?v=1.59.0&release=71"></script>
-    <script src="static/editions.js?v=1.59.0&release=71"></script>
+    <script src="static/lm-studio.js?v=1.59.0&release=72"></script>
+    <script src="static/chapter-context.js?v=1.59.0&release=72"></script>
+    <script src="static/translation-phases.js?v=1.59.0&release=72"></script>
+    <script src="static/local-translation.js?v=1.59.0&release=72"></script>
+    <script src="static/translation-machine.js?v=1.59.0&release=72"></script>
+    <script src="static/book-structure.js?v=1.59.0&release=72"></script>
+    <script src="static/audio-transfer.js?v=1.59.0&release=72"></script>
+    <script src="static/offline-audio.js?v=1.59.0&release=72"></script>
+    <script src="static/editions.js?v=1.59.0&release=72"></script>
     <script>EditionLibrary.install();</script>
-    <script src="static/app.js?v=1.59.0&release=71"></script>
-    <script src="static/reading-state.js?v=1.59.0&release=71"></script>
+    <script src="static/app.js?v=1.59.0&release=72"></script>
+    <script src="static/reading-state.js?v=1.59.0&release=72"></script>
     <script src="static/reading-ui.js?v=1.59.0&release=49"></script>
     <script src="static/repair-review.js?v=1.59.0&release=20"></script>
-    <script src="static/georgian-linguistics.js?v=1.59.0&release=71"></script>
-    <script src="static/english-linguistics.js?v=1.59.0&release=71"></script>
-    <script src="static/engine-pack.js?v=1.59.0&release=71"></script>
-    <script src="static/scanner.js?v=1.59.0&release=71"></script>
-    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=71"></script>
-    <script src="static/pwa-install.js?v=1.59.0&release=71" defer></script>
+    <script src="static/georgian-linguistics.js?v=1.59.0&release=72"></script>
+    <script src="static/english-linguistics.js?v=1.59.0&release=72"></script>
+    <script src="static/engine-pack.js?v=1.59.0&release=72"></script>
+    <script src="static/scanner.js?v=1.59.0&release=72"></script>
+    <script src="static/embeddinggemma-studio.js?v=2.0.0&release=72"></script>
+    <script src="static/pwa-install.js?v=1.59.0&release=72" defer></script>
 
     <!-- ════════════════ Catch Me Up (Server-LLM AI Recap) Modal ════════════════ -->
     <div id="catchMeUpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="AI Book Recap" onclick="if (event.target === this) closeCatchMeUpRecap()">
